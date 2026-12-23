@@ -162,7 +162,8 @@ function kimiSessionsDir(homeDir?: string): string {
  * Kimi Code keeps each conversation in its own directory,
  * `<KIMI_CODE_HOME>/sessions/<workspace>/session_<uuid>/`, and `kimi --session`
  * takes that directory name. Every file under it belongs to that one conversation,
- * and its `state.json` records the conversation's `workDir`.
+ * and its `state.json` records the folder the conversation runs in: `workDir`, or
+ * `cwd` since Kimi 2.
  */
 async function kimiCandidates(since: number, homeDir?: string): Promise<NativeSessionCandidate[]> {
     const files = await recentFiles(kimiSessionsDir(homeDir), since);
@@ -177,11 +178,13 @@ async function kimiCandidates(since: number, homeDir?: string): Promise<NativeSe
             const sessionDir = parts.slice(0, idIndex + 1).join(sep);
             const state = JSON.parse(await readFile(join(sessionDir, "state.json"), "utf-8")) as {
                 workDir?: unknown;
+                cwd?: unknown;
             };
-            // Without its workDir the conversation could be another workspace's; retry next poll.
-            if (typeof state.workDir !== "string") continue;
+            const cwd = state.workDir ?? state.cwd;
+            // Without its folder the conversation could be another workspace's; retry next poll.
+            if (typeof cwd !== "string") continue;
             const info = await stat(file);
-            byId.set(id, { id, cwd: state.workDir, createdAt: info.birthtimeMs || info.mtimeMs });
+            byId.set(id, { id, cwd, createdAt: info.birthtimeMs || info.mtimeMs });
         } catch {
             continue;
         }

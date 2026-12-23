@@ -1,4 +1,4 @@
-import type { ApiRequestContext, ApiRouter } from "../router";
+import type { ApiRouter } from "../router";
 import type { TaskStore } from "../../services/task-store";
 import type { PtyManager } from "../../services/pty-manager";
 import type { SettingsStore } from "../../services/settings-store";
@@ -12,6 +12,7 @@ import type {
 } from "@taskflow/shared";
 import { MSG, supportsSdkMode } from "@taskflow/shared";
 import type { ConversationReport, CreateSessionOpts } from "../../services/session-lifecycle";
+import { availableAgentTypes } from "../../services/runtime-detector";
 import { ForbiddenError } from "../../services/errors";
 import { jsonResponse, errorResponse } from "./response-helpers";
 import { isUuid } from "../../utils/uuid";
@@ -21,7 +22,13 @@ const SELF_CLOSE_DELAY_MS = 300;
 
 interface SessionRouteLifecycle {
     createSession: (opts: CreateSessionOpts) => Promise<string>;
-    resumeSession: (sessionId: string) => Promise<string>;
+    resumeSession: (
+        sessionId: string,
+        cols?: number,
+        rows?: number,
+        callerCtx?: undefined,
+        startedBySessionId?: string,
+    ) => Promise<string>;
     moveSession: (sessionId: string, target: SessionOwnerRef) => Promise<void>;
     renameSession: (sessionId: string, label: string) => Promise<boolean>;
     reportConversation?: (sessionId: string, report: ConversationReport) => Promise<boolean>;
@@ -30,7 +37,7 @@ interface SessionRouteLifecycle {
     closeClientSession: (
         sessionId: string,
         callerCtx?: undefined,
-        controllingSessionId?: string,
+        closingSessionId?: string,
     ) => Promise<void>;
     getLiveOrStartingOwner?: (sessionId: string) => SessionOwnerRef | null;
 }
@@ -59,34 +66,6 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
     } = deps;
 
     const allowedSessionStatuses = new Set<SessionStatus>(["working", "attention", "initializing"]);
-    const availableAgentTypes = new Set(agents.filter((a) => a.available).map((a) => a.type));
-
-    /**
-     * An SDK session's token is limited, a CLI session's is not, so an SDK session may only
-     * start SDK sessions, and only in its own project. Returns the refusal, or null.
-     */
-    async function refuseSdkAgentLaunch(
-        ctx: Extract<ApiRequestContext, { principal: "sdk-agent" }>,
-        targetProjectId: string,
-    ): Promise<Response | null> {
-        const currentOwner = () => (ctx.revalidateOwner ? ctx.revalidateOwner() : ctx.owner);
-        const owner = currentOwner();
-        const ownProjectId = owner?.taskId
-            ? (await taskStore.getTask(owner.taskId))?.projectId
-            : owner?.projectId;
-        // Checked again after the lookup: the session may have moved or lost its token.
-        const ownerNow = currentOwner();
-        if (
-            !ownProjectId ||
-            ownerNow?.taskId !== owner?.taskId ||
-            ownerNow?.projectId !== owner?.projectId
-        ) {
-            return errorResponse("This session may not start sessions", 403);
-        }
-        return ownProjectId === targetProjectId
-            ? null
-            : errorResponse("An SDK session may only start sessions in its own project", 403);
-    }
 
     apiRouter.register("GET", "/api/sessions/:sessionId/status", async (_req, params) => {
         const status = trayStateTracker.getSessionStatus(params.sessionId);
@@ -135,10 +114,10 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         if (!running || !(await sessionLifecycle.isSdkSession(sessionId))) {
             return errorResponse(`Session not found: ${sessionId}`, 404);
         }
-        const controllingSessionId = ctx?.principal === "sdk-agent" ? ctx.sessionId : undefined;
+        const closingSessionId = ctx?.principal === "sdk-agent" ? ctx.sessionId : undefined;
         const close = () =>
-            sessionLifecycle.closeClientSession(sessionId, undefined, controllingSessionId);
-        if (controllingSessionId === sessionId) {
+            sessionLifecycle.closeClientSession(sessionId, undefined, closingSessionId);
+        if (closingSessionId === sessionId) {
             setTimeout(() => {
                 close().catch((error: unknown) => {
                     console.error(`[api] Session ${sessionId} failed to close itself:`, error);
@@ -191,11 +170,8 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         if (mode !== undefined && mode !== "cli" && mode !== "sdk") {
             return errorResponse('Field "mode" must be "cli" or "sdk"', 400);
         }
-        const sdkCaller = ctx?.principal === "sdk-agent" ? ctx : null;
-        if (sdkCaller && mode === "cli") {
-            return errorResponse("An SDK session may only start sessions in SDK mode", 403);
-        }
-        const resolvedMode = mode === "sdk" || sdkCaller ? "sdk" : "cli";
+        const startedBySessionId = ctx?.principal === "sdk-agent" ? ctx.sessionId : undefined;
+        const resolvedMode = mode ?? (startedBySessionId ? "sdk" : "cli");
 
         // A task names its own project, so projectId is only required for a
         // project-level session. When both are given they must agree.
@@ -206,9 +182,10 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         // Resolve agent type: use provided value or fall back to defaultAgent setting
         let resolvedType: AgentType;
         if (type !== undefined) {
-            if (typeof type !== "string" || !availableAgentTypes.has(type as AgentType)) {
+            const availableTypes = availableAgentTypes(agents);
+            if (typeof type !== "string" || !availableTypes.has(type as AgentType)) {
                 return errorResponse(
-                    `Field "type" must be one of the available agent types: ${[...availableAgentTypes].join(", ")}`,
+                    `Field "type" must be one of the available agent types: ${[...availableTypes].join(", ")}`,
                     400,
                 );
             }
@@ -216,7 +193,7 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         } else {
             const settings = await settingsStore.get();
             resolvedType = settings.general.defaultAgent;
-            if (!availableAgentTypes.has(resolvedType)) {
+            if (!availableAgentTypes(agents).has(resolvedType)) {
                 return errorResponse(`Default agent "${resolvedType}" is not available`, 400);
             }
         }
@@ -242,7 +219,6 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         try {
             let resolvedPrompt = typeof prompt === "string" ? prompt : undefined;
             let owner: SessionOwnerRef;
-            let targetProjectId: string;
 
             if (typeof taskId === "string") {
                 const task = await taskStore.getTask(taskId);
@@ -259,25 +235,18 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
                     resolvedPrompt = task.description;
                 }
                 owner = { taskId };
-                targetProjectId = task.projectId;
             } else if (typeof projectId === "string") {
                 if (!(await taskStore.getProject(projectId))) {
                     return errorResponse(`Project not found: ${projectId}`, 404);
                 }
                 owner = { projectId };
-                targetProjectId = projectId;
             } else {
                 return errorResponse('Field "projectId" or "taskId" is required', 400);
             }
 
-            if (sdkCaller) {
-                const refusal = await refuseSdkAgentLaunch(sdkCaller, targetProjectId);
-                if (refusal) return refusal;
-            }
-
             const sessionId = await sessionLifecycle.createSession({
                 owner,
-                startedBySessionId: sdkCaller?.sessionId,
+                startedBySessionId,
                 type: resolvedType,
                 mode: resolvedMode,
                 prompt: resolvedPrompt,
@@ -302,10 +271,16 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         }
     });
 
-    apiRouter.register("POST", "/api/sessions/:sessionId/resume", async (_req, params) => {
+    apiRouter.register("POST", "/api/sessions/:sessionId/resume", async (_req, params, ctx) => {
         try {
             return jsonResponse({
-                sessionId: await sessionLifecycle.resumeSession(params.sessionId),
+                sessionId: await sessionLifecycle.resumeSession(
+                    params.sessionId,
+                    undefined,
+                    undefined,
+                    undefined,
+                    ctx?.principal === "sdk-agent" ? ctx.sessionId : undefined,
+                ),
             });
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";

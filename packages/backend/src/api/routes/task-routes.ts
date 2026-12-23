@@ -1,6 +1,6 @@
 import type { BrowserTabService } from "../../services/browser-tab-service";
 import type { SimTabService } from "../../services/sim/sim-tab-service";
-import { isSdkAgentOwnerCurrent, type ApiRouter } from "../router";
+import { isCallerStillAuthorized, type ApiRouter } from "../router";
 import type { TaskStore } from "../../services/task-store";
 import type { PtyManager } from "../../services/pty-manager";
 import type { GitService } from "../../services/git-service";
@@ -360,7 +360,7 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                 normalizedMessage,
                 meta,
                 () => {
-                    if (!isSdkAgentOwnerCurrent(ctx, { taskId: params.taskId })) {
+                    if (!isCallerStillAuthorized(ctx)) {
                         throw new ForbiddenError("Forbidden");
                     }
                 },

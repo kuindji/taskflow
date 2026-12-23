@@ -44,6 +44,7 @@ function claudeSettings(overrides: Partial<ClaudeSettings> = {}): ClaudeSettings
         permissionMode: "default",
         accounts: [],
         defaultAccount: "default",
+        useBuiltInSdk: false,
         ...overrides,
     };
 }

@@ -11,6 +11,7 @@ import {
     type WsEvent,
 } from "@taskflow/shared";
 
+import { createAlertPreference } from "../alerts/alert-preference";
 import {
     ATTENTION_SETTLE_MS,
     createAlertDetector,
@@ -700,6 +701,62 @@ describe("alert detector", () => {
             foreground = false;
             send(opened());
             foreground = true;
+            store.load({ tasks: [sdkTask()] });
+            detector.ownersChanged();
+            expect(alerts).toEqual([]);
+        });
+    });
+
+    describe("turning notifications off and on again within the settle time", () => {
+        /** Wired as in `AlertProvider`. */
+        const setupWithPreference = (tasks: Task[]) => {
+            setup({ tasks });
+            const preference = createAlertPreference({
+                load: () => Promise.resolve(null),
+                save: () => Promise.resolve(),
+            });
+            preference.set(true);
+            detector = createAlertDetector({
+                emit: (alert) => alerts.push(alert),
+                getState: store.get,
+                isForeground: () => foreground && preference.isEnabled(),
+                schedule: scheduler.schedule,
+                newId: () => `a${++nextId}`,
+            });
+            preference.subscribe(() => {
+                if (!preference.isEnabled()) detector.backgrounded();
+            });
+            return preference;
+        };
+
+        test("a waiting session doesn't alert late, and the next turn does", () => {
+            const preference = setupWithPreference([sdkTask()]);
+            send(status("s1", "working"));
+            send(status("s1", "attention"));
+            preference.set(false);
+            preference.set(true);
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts).toEqual([]);
+
+            send(status("s1", "working"));
+            send(status("s1", "attention"));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
+        });
+
+        test("a request waiting for its workspace doesn't alert late", () => {
+            const preference = setupWithPreference([]);
+            send(
+                pending({
+                    sessionId: "s1",
+                    count: 1,
+                    kind: "approval",
+                    openedKind: "approval",
+                    openedRequestId: "r1",
+                }),
+            );
+            preference.set(false);
+            preference.set(true);
             store.load({ tasks: [sdkTask()] });
             detector.ownersChanged();
             expect(alerts).toEqual([]);

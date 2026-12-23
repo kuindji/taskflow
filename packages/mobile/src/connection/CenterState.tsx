@@ -1,15 +1,20 @@
 import type { ReactElement, ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { AmbientGlow } from "../ui/Chrome";
 import { PenIcon } from "../ui/PenIcon";
 import type { MobilePenIconName } from "../ui/pen-icons.generated";
+import { SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 
-/** Centred state screen: optional icon badge, Rubik heading, muted body, stacked pill buttons. */
+/**
+ * Centred state screen inside the Projects tab: optional icon badge, Rubik heading, muted body,
+ * stacked pill buttons. Scrolls when the column is too short for it.
+ */
 export function CenterState(props: {
     title: string;
     body: string;
@@ -18,14 +23,24 @@ export function CenterState(props: {
     children: ReactNode;
 }): ReactElement {
     const theme = useTheme();
+    const insets = useSafeAreaInsets();
+    const tabBarClearance = useTabBarClearance();
     const isDanger = props.tone === "danger";
     const badgeFill = isDanger ? theme.destructiveTint : theme.card;
     const iconColor = isDanger ? theme.destructiveTintForeground : theme.accent;
 
     return (
-        <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
+        <View style={[styles.screen, { backgroundColor: theme.background }]}>
             <AmbientGlow />
-            <View style={styles.body}>
+            <ScrollView
+                alwaysBounceVertical={false}
+                contentContainerStyle={[
+                    styles.body,
+                    {
+                        paddingTop: insets.top + SPACING.md,
+                        paddingBottom: tabBarClearance + SPACING.md,
+                    },
+                ]}>
                 {props.icon ? (
                     <View style={[styles.badge, { backgroundColor: badgeFill }]}>
                         <PenIcon name={props.icon} color={iconColor} size={28} />
@@ -39,19 +54,18 @@ export function CenterState(props: {
                 </AppText>
                 <AppText style={[styles.p, { color: theme.mutedForeground }]}>{props.body}</AppText>
                 <View style={styles.actions}>{props.children}</View>
-            </View>
-        </SafeAreaView>
+            </ScrollView>
+        </View>
     );
 }
 
 const styles = StyleSheet.create({
     screen: { flex: 1 },
     body: {
-        flex: 1,
+        flexGrow: 1,
         alignItems: "center",
         justifyContent: "center",
         paddingHorizontal: 28,
-        paddingBottom: 64,
     },
     badge: {
         width: 64,

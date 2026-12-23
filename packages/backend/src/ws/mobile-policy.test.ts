@@ -1,8 +1,8 @@
-import { describe, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { MSG } from "@taskflow/shared";
 import type { TaskStore } from "../services/task-store";
 import { expectRejects } from "../../tests/expect-rejects";
-import { createMobileWsGuard } from "./mobile-policy";
+import { createMobileBroadcastFilter, createMobileWsGuard } from "./mobile-policy";
 import type { ClientContext } from "./router";
 
 const guard = createMobileWsGuard({
@@ -27,6 +27,15 @@ describe("mobile WS allowlist", () => {
         }
     });
 
+    test("agent CLI updates are for the desktop only", async () => {
+        for (const type of [MSG.PROVIDER_UPDATES_LIST, MSG.PROVIDER_UPDATE, MSG.CLAUDE_SDK_INFO]) {
+            await expectRejects(guard(type, {}, ctx), /not permitted for mobile/);
+        }
+        const reachesMobile = createMobileBroadcastFilter(() => true);
+        expect(reachesMobile({ type: MSG.PROVIDER_UPDATES_LIST, payload: {} })).toBe(false);
+        expect(reachesMobile({ type: MSG.CLAUDE_SDK_INFO, payload: {} })).toBe(false);
+    });
+
     test("SDK visits are session-scoped: they need a sessionId the phone may see", async () => {
         await expectRejects(guard(MSG.SDK_SESSION_VISIT, { outcome: "o1" }, ctx));
         const eligible = createMobileWsGuard({
@@ -37,6 +46,21 @@ describe("mobile WS allowlist", () => {
         });
         await eligible(MSG.SDK_SESSION_VISIT, { sessionId: "s1", outcome: "o1" }, ctx);
         await expectRejects(guard(MSG.SDK_SESSION_VISIT, { sessionId: "s1", outcome: "o1" }, ctx));
+    });
+
+    test("agent commands are session-scoped", async () => {
+        const eligible = createMobileWsGuard({
+            taskStore: {} as TaskStore,
+            isMobileEnabled: () => true,
+            isMobileSessionActive: () => true,
+            isSessionMobileEligible: async () => true,
+        });
+        await expectRejects(guard(MSG.SDK_SESSION_COMMANDS, {}, ctx), /sessionId/);
+        await expectRejects(
+            guard(MSG.SDK_SESSION_COMMANDS, { sessionId: "s1" }, ctx),
+            /not accessible/,
+        );
+        await eligible(MSG.SDK_SESSION_COMMANDS, { sessionId: "s1" }, ctx);
     });
 
     test("attachment uploads and discards are session-scoped", async () => {
@@ -56,5 +80,9 @@ describe("mobile WS allowlist", () => {
     test("themes and git status are allowed", async () => {
         await guard(MSG.THEMES_LIST, {}, ctx);
         await guard(MSG.GIT_STATUS, {}, ctx);
+    });
+
+    test("usage limits are allowed", async () => {
+        await guard(MSG.USAGE_LIMITS_GET, {}, ctx);
     });
 });

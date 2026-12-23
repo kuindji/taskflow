@@ -3,6 +3,7 @@ import type { SdkHtmlRender } from "@taskflow/shared";
 import type {
     AgentLaunchOptions,
     SdkAgentType,
+    SdkCommand,
     SdkImageAttachment,
     SdkOutputImage,
     SdkSessionConfig,
@@ -152,6 +153,8 @@ export interface SdkDriverHandle {
     readonly imageInput?: boolean;
     /** The driver supports injecting a user message into an actively running turn. */
     readonly activeSteering?: boolean;
+    /** True while the running or starting turn is one that takes no steering. Absent = never. */
+    steeringPaused?(): boolean;
     /** Optional synchronous pre-enqueue / pre-edit validation (throws `SdkDefinitivePreDeliveryError`). */
     validatePrompt?(text: string, images?: SdkPromptImage[]): void;
     /**
@@ -163,6 +166,8 @@ export interface SdkDriverHandle {
     steerPrompt?(text: string, images?: SdkPromptImage[]): Promise<void>;
     interrupt(opts?: { force?: boolean }): Promise<void>;
     respondRequest(payload: Omit<SdkSessionRespondRequestPayload, "sessionId">): Promise<void>;
+    /** What the agent can run right now when a prompt starts with `/name`. Absent = nothing to offer. */
+    listCommands?(): Promise<SdkCommand[]>;
     setConfig?(payload: Omit<SdkSessionSetConfigPayload, "sessionId">): Promise<void>;
     close(): Promise<void>;
     /**

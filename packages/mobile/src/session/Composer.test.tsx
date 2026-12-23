@@ -5,18 +5,29 @@ import {
     useSdkSessionStore,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
-import { bundledThemes } from "@taskflow/shared";
+import { bundledThemes, MSG, type SdkCommand } from "@taskflow/shared";
 
 import type { ConnectionContextValue } from "../connection/useConnection";
 import { act, createElement, createRoot } from "../lib/test-react";
+import { sdkState } from "../lib/session-test-fixtures";
 import { buildMobileTheme } from "../lib/theme-build";
 import { sessionUi } from "./session-ui-store";
+
+interface Selection {
+    start: number;
+    end: number;
+}
+type SelectionHandler = (event: { nativeEvent: { selection: Selection } }) => void;
+type ChangeHandler = (event: { nativeEvent: { text: string; selection?: Selection } }) => void;
 
 interface CapturedInput {
     id: number;
     value?: string;
     autoFocus?: boolean;
-    onChangeText?: (text: string) => void;
+    onChange?: ChangeHandler;
+    onSelectionChange?: SelectionHandler;
+    onFocus?: () => void;
+    onBlur?: () => void;
     clearCalls: number;
     focused: boolean;
 }
@@ -24,13 +35,17 @@ interface CapturedInput {
 let nextInputId = 0;
 const mountedInputs: CapturedInput[] = [];
 let nextFocused = false;
+const setSelectionCalls: [number, number][] = [];
 const keyboardListeners = new Map<string, (event?: unknown) => void>();
 let keyboardDismissals = 0;
 
 function FakeTextInput(props: {
     value?: string;
     autoFocus?: boolean;
-    onChangeText?: (text: string) => void;
+    onChange?: ChangeHandler;
+    onSelectionChange?: SelectionHandler;
+    onFocus?: () => void;
+    onBlur?: () => void;
     ref?: { current: unknown } | ((instance: unknown) => void);
 }) {
     const id = ++nextInputId;
@@ -38,7 +53,10 @@ function FakeTextInput(props: {
         id,
         value: props.value,
         autoFocus: props.autoFocus,
-        onChangeText: props.onChangeText,
+        onChange: props.onChange,
+        onSelectionChange: props.onSelectionChange,
+        onFocus: props.onFocus,
+        onBlur: props.onBlur,
         clearCalls: 0,
         focused: nextFocused,
     };
@@ -47,6 +65,9 @@ function FakeTextInput(props: {
             entry.clearCalls += 1;
         },
         isFocused: () => entry.focused,
+        setSelection: (start: number, end: number) => {
+            setSelectionCalls.push([start, end]);
+        },
     };
     if (typeof props.ref === "function") props.ref(handle);
     else if (props.ref) props.ref.current = handle;
@@ -83,12 +104,14 @@ await mock.module("react-native", () => ({
         onPress?: () => void;
         disabled?: boolean;
         accessibilityLabel?: string;
+        accessibilityHint?: string;
     }) =>
         createElement(
             "button",
             {
                 type: "button",
                 "aria-label": props.accessibilityLabel,
+                "aria-description": props.accessibilityHint,
                 disabled: props.disabled,
                 onClick: props.disabled ? undefined : props.onPress,
             },
@@ -96,6 +119,7 @@ await mock.module("react-native", () => ({
                 ? props.children({ pressed: false })
                 : props.children,
         ),
+    ScrollView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
     StyleSheet: {
         create: <T extends Record<string, unknown>>(styles: T): T => styles,
         hairlineWidth: 1,
@@ -154,8 +178,10 @@ afterEach(() => {
     mountedInputs.length = 0;
     nextInputId = 0;
     nextFocused = false;
+    setSelectionCalls.length = 0;
     useSdkSessionStore.setState({
         sessions: {},
+        commandsBySession: {},
         draftsBySession: {},
         draftRevisionsBySession: {},
     });
@@ -166,17 +192,24 @@ function mountComposer(transport: SdkTransport, sessionId = "s1") {
     const sessionKey = makeSdkSessionKey("b1", sessionId);
     const container = document.createElement("div");
     const root = createRoot(container);
-    act(() => {
-        root.render(
-            <ConnectionContext.Provider value={mockConnection}>
-                <ThemeProvider theme={theme}>
-                    <Composer sessionKey={sessionKey} sessionId={sessionId} transport={transport} />
-                </ThemeProvider>
-            </ConnectionContext.Provider>,
-        );
-    });
+    const show = (id: string) => {
+        act(() => {
+            root.render(
+                <ConnectionContext.Provider value={mockConnection}>
+                    <ThemeProvider theme={theme}>
+                        <Composer
+                            sessionKey={makeSdkSessionKey("b1", id)}
+                            sessionId={id}
+                            transport={transport}
+                        />
+                    </ThemeProvider>
+                </ConnectionContext.Provider>,
+            );
+        });
+    };
+    show(sessionId);
     cleanups.push(() => act(() => root.unmount()));
-    return { container, sessionKey };
+    return { container, sessionKey, show };
 }
 
 describe("Composer", () => {
@@ -196,13 +229,13 @@ describe("Composer", () => {
         expect(beforeSendInput).toBeDefined();
 
         act(() => {
-            beforeSendInput?.onChangeText?.("Hello agent");
+            beforeSendInput?.onChange?.({ nativeEvent: { text: "Hello agent" } });
         });
         expect(useSdkSessionStore.getState().draftsBySession[sessionKey]).toBe("Hello agent");
 
         const sendButton = container.querySelector('button[aria-label="Send"]');
         expect(sendButton).not.toBeNull();
-        const staleOnChange = mountedInputs.at(-1)?.onChangeText;
+        const staleOnChange = mountedInputs.at(-1)?.onChange;
 
         await act(async () => {
             sendButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -224,7 +257,7 @@ describe("Composer", () => {
 
         // A queued native onChange from the pre-clear TextInput must not restore the sent text.
         act(() => {
-            staleOnChange?.("Hello agent");
+            staleOnChange?.({ nativeEvent: { text: "Hello agent" } });
         });
         expect(useSdkSessionStore.getState().draftsBySession[sessionKey]).toBeUndefined();
     });
@@ -270,7 +303,7 @@ describe("Composer", () => {
 
         const { container, sessionKey } = mountComposer(transport);
         act(() => {
-            mountedInputs.at(-1)?.onChangeText?.("Keep me");
+            mountedInputs.at(-1)?.onChange?.({ nativeEvent: { text: "Keep me" } });
         });
 
         const sendButton = container.querySelector('button[aria-label="Send"]');
@@ -283,5 +316,259 @@ describe("Composer", () => {
         expect(useSdkSessionStore.getState().draftsBySession[sessionKey]).toBe("Keep me");
         expect(mountedInputs.at(-1)?.value).toBe("Keep me");
         expect(mountedInputs.every((entry) => entry.clearCalls === 0)).toBe(true);
+    });
+});
+
+const COMMANDS: SdkCommand[] = [
+    { name: "context", description: "Show current context usage", kind: "command" },
+    {
+        name: "compact",
+        description: "Summarize the conversation",
+        argumentHint: "<instructions>",
+        kind: "command",
+    },
+    { name: "unslop", description: "Cut AI tells from any writing", kind: "skill" },
+];
+
+/** Answers command requests from `lists` (per session) and accepts everything else. */
+function commandTransport(lists: Record<string, SdkCommand[] | Promise<SdkCommand[]>>) {
+    const requests: { type: string; sessionId: string }[] = [];
+    const transport: SdkTransport = {
+        sendRequest: async <TRes,>(type: string, payload: unknown) => {
+            const { sessionId } = payload as { sessionId: string };
+            requests.push({ type, sessionId });
+            if (type !== MSG.SDK_SESSION_COMMANDS) return {} as TRes;
+            const commands = await lists[sessionId];
+            if (!commands) throw new Error("Unknown request");
+            return { commands } as TRes;
+        },
+        subscribeEvents: () => () => {},
+    };
+    return {
+        transport,
+        commandRequests: () => requests.filter(({ type }) => type === MSG.SDK_SESSION_COMMANDS),
+        prompts: () => requests.filter(({ type }) => type === MSG.SDK_SESSION_PROMPT),
+    };
+}
+
+/** Lets a command request answer and the menu draw. */
+const settle = () =>
+    act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+const focusInput = () => act(() => mountedInputs.at(-1)?.onFocus?.());
+const moveCaret = (start: number, end = start) =>
+    act(() =>
+        mountedInputs.at(-1)?.onSelectionChange?.({ nativeEvent: { selection: { start, end } } }),
+    );
+/** Like iOS: the change carries the caret; a selection event follows only if its offset moved. */
+const type = async (text: string, caret = text.length) => {
+    const selection = { start: caret, end: caret };
+    act(() => mountedInputs.at(-1)?.onChange?.({ nativeEvent: { text, selection } }));
+    await settle();
+};
+const press = async (container: HTMLElement, label: string) => {
+    const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    if (!button) throw new Error(`No button labelled ${label}`);
+    act(() => button.click());
+    await settle();
+};
+const rowLabels = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll("button"))
+        .map((button) => button.getAttribute("aria-label") ?? "")
+        .filter((label) => label.startsWith("/"));
+
+describe("Composer slash menu", () => {
+    test("lists the agent's commands and filters them with one request", async () => {
+        const { transport, commandRequests } = commandTransport({ s1: COMMANDS });
+        const { container } = mountComposer(transport);
+        focusInput();
+        await type("/");
+        expect(rowLabels(container)).toEqual([
+            "/compact, Summarize the conversation",
+            "/context, Show current context usage",
+            "/unslop, Cut AI tells from any writing",
+        ]);
+        expect(container.textContent).toContain("Commands");
+        expect(container.textContent).toContain("Skills");
+        expect(container.textContent).toContain("<instructions>");
+        // The label replaces the row's text for VoiceOver, so the arguments go in the hint.
+        expect(
+            Array.from(container.querySelectorAll("[aria-description]")).map((row) => [
+                row.getAttribute("aria-label"),
+                row.getAttribute("aria-description"),
+            ]),
+        ).toEqual([["/compact, Summarize the conversation", "<instructions>"]]);
+        await type("/com");
+        expect(rowLabels(container)).toEqual(["/compact, Summarize the conversation"]);
+        expect(commandRequests()).toEqual([{ type: MSG.SDK_SESSION_COMMANDS, sessionId: "s1" }]);
+    });
+
+    test("uses the end of a text whose caret was not reported", async () => {
+        const { transport } = commandTransport({ s1: COMMANDS });
+        const { container, sessionKey } = mountComposer(transport);
+        const setDraft = (text: string) =>
+            act(() => useSdkSessionStore.getState().setDraft(sessionKey, text));
+        focusInput();
+        await type("/");
+        setDraft("/un");
+        expect(rowLabels(container)).toEqual(["/unslop, Cut AI tells from any writing"]);
+        setDraft("/un x");
+        expect(rowLabels(container)).toEqual([]);
+    });
+
+    test("takes the caret from an edit that leaves its offset in place", async () => {
+        const { transport } = commandTransport({ s1: COMMANDS });
+        const { container } = mountComposer(transport);
+        focusInput();
+        await type("/comx now", 4);
+        // Forward delete: iOS sends no selection event, because the caret is still at 4.
+        await type("/com now", 4);
+        expect(rowLabels(container)).toEqual(["/compact, Summarize the conversation"]);
+    });
+
+    test("follows the caret and closes for a selection", async () => {
+        const { transport } = commandTransport({ s1: COMMANDS });
+        const { container } = mountComposer(transport);
+        focusInput();
+        await type("/com now");
+        expect(rowLabels(container)).toEqual([]);
+        moveCaret(3);
+        await settle();
+        expect(rowLabels(container)).toHaveLength(1);
+        moveCaret(1, 4);
+        expect(rowLabels(container)).toEqual([]);
+    });
+
+    test("a pressed row completes the draft and sends nothing", async () => {
+        const { transport, prompts } = commandTransport({ s1: COMMANDS });
+        const { container, sessionKey } = mountComposer(transport);
+        const draft = () => useSdkSessionStore.getState().draftsBySession[sessionKey];
+        focusInput();
+        await type("/com");
+        await press(container, "/compact, Summarize the conversation");
+        expect(draft()).toBe("/compact ");
+        expect(setSelectionCalls).toEqual([[9, 9]]);
+        expect(rowLabels(container)).toEqual([]);
+
+        // The text after the first word stays, with the caret in front of it.
+        await type("/com keep the plan", 4);
+        await press(container, "/compact, Summarize the conversation");
+        expect(draft()).toBe("/compact keep the plan");
+        expect(setSelectionCalls.at(-1)).toEqual([9, 9]);
+        expect(rowLabels(container)).toEqual([]);
+
+        // Picking the name that is already there changes no text, only the caret.
+        moveCaret(8);
+        await press(container, "/compact, Summarize the conversation");
+        expect(draft()).toBe("/compact keep the plan");
+        expect(setSelectionCalls).toHaveLength(3);
+        expect(rowLabels(container)).toEqual([]);
+        expect(prompts()).toEqual([]);
+    });
+
+    test("shows a loading row until the first list arrives", async () => {
+        const answer = Promise.withResolvers<SdkCommand[]>();
+        const { transport } = commandTransport({ s1: answer.promise });
+        const { container } = mountComposer(transport);
+        focusInput();
+        await type("/");
+        expect(container.textContent).toContain("Loading commands…");
+        await act(async () => {
+            answer.resolve(COMMANDS);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(container.textContent).not.toContain("Loading commands…");
+        expect(rowLabels(container)).toHaveLength(3);
+    });
+
+    test("shows neither a menu nor an error when the request fails", async () => {
+        const { transport, commandRequests } = commandTransport({});
+        const { container, sessionKey } = mountComposer(transport);
+        focusInput();
+        await type("/");
+        expect(commandRequests()).toHaveLength(1);
+        expect(rowLabels(container)).toEqual([]);
+        expect(container.textContent).not.toContain("Loading commands…");
+        expect(container.textContent).not.toContain("Unknown request");
+        await type("/com");
+        expect(useSdkSessionStore.getState().draftsBySession[sessionKey]).toBe("/com");
+    });
+
+    test("stays closed for a path and in a closed session", async () => {
+        const { transport, commandRequests } = commandTransport({ s1: COMMANDS });
+        const { container, sessionKey } = mountComposer(transport);
+        focusInput();
+        await type("/Users/me");
+        expect(rowLabels(container)).toEqual([]);
+        expect(commandRequests()).toEqual([]);
+
+        const closed = sdkState([], [], {
+            snapshotMeta: { state: "closed", turnStatus: null, activeTurnId: null },
+        });
+        act(() => useSdkSessionStore.setState({ sessions: { [sessionKey]: closed } }));
+        await type("/");
+        expect(rowLabels(container)).toEqual([]);
+        expect(commandRequests()).toEqual([]);
+    });
+
+    test("closes when the input loses the focus and opens again with it", async () => {
+        const { transport } = commandTransport({ s1: COMMANDS });
+        const { container } = mountComposer(transport);
+        await type("/");
+        expect(rowLabels(container)).toEqual([]);
+        focusInput();
+        await settle();
+        expect(rowLabels(container)).toHaveLength(3);
+        act(() => mountedInputs.at(-1)?.onBlur?.());
+        expect(rowLabels(container)).toEqual([]);
+    });
+
+    test("never shows another session's commands", async () => {
+        const answer = Promise.withResolvers<SdkCommand[]>();
+        const { transport, commandRequests } = commandTransport({
+            s1: COMMANDS,
+            s2: answer.promise,
+        });
+        const { container, show } = mountComposer(transport);
+        focusInput();
+        await type("/");
+        expect(rowLabels(container)).toHaveLength(3);
+
+        show("s2");
+        expect(rowLabels(container)).toEqual([]);
+        focusInput();
+        await type("/");
+        expect(rowLabels(container)).toEqual([]);
+        expect(container.textContent).toContain("Loading commands…");
+        expect(commandRequests().map(({ sessionId }) => sessionId)).toEqual(["s1", "s2"]);
+        await act(async () => {
+            answer.resolve([{ name: "review", description: "", kind: "command" }]);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(rowLabels(container)).toEqual(["/review"]);
+    });
+
+    test("a refused send keeps the menu closed until the draft starts anew", async () => {
+        const { transport } = commandTransport({ s1: COMMANDS });
+        const refusing: SdkTransport = {
+            ...transport,
+            sendRequest: async <TRes,>(name: string, payload: unknown) => {
+                if (name === MSG.SDK_SESSION_PROMPT) throw new Error("offline");
+                return transport.sendRequest<TRes>(name, payload);
+            },
+        };
+        const { container } = mountComposer(refusing);
+        focusInput();
+        await type("/compact");
+        expect(rowLabels(container)).toHaveLength(1);
+        await press(container, "Send");
+        expect(container.textContent).toContain("offline");
+        expect(rowLabels(container)).toEqual([]);
+        await type("/compac");
+        expect(rowLabels(container)).toEqual([]);
+        await type("");
+        await type("/");
+        expect(rowLabels(container)).toHaveLength(3);
     });
 });

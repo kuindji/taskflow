@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, realpath } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import type { WsEvent } from "@taskflow/shared";
+import type { SdkCommand, WsEvent } from "@taskflow/shared";
 import { config } from "../src/config";
 import { createChatNamer } from "../src/services/chat-namer";
 import type { readFirstNativeMessage } from "../src/services/first-message";
@@ -112,6 +112,7 @@ export class FakeSdkHandle implements SdkDriverHandle {
     /** The images of each `sendPrompt` call, parallel to `prompts`. */
     promptImages: Array<SdkPromptImage[] | undefined> = [];
     imageInput?: boolean;
+    commands?: SdkCommand[];
     responses: unknown[] = [];
     configs: unknown[] = [];
     closed = false;
@@ -124,6 +125,9 @@ export class FakeSdkHandle implements SdkDriverHandle {
         this.promptImages.push(images);
         if (this.promptGate) await this.promptGate;
         if (this.promptError) throw this.promptError;
+    }
+    async listCommands(): Promise<SdkCommand[]> {
+        return this.commands ?? [];
     }
     async interrupt(): Promise<void> {}
     async respondRequest(payload: unknown): Promise<void> {
@@ -199,6 +203,8 @@ export async function createSdkSessionHarness(
         generateChatName?: (message: string) => Promise<string>;
         /** The first message in an agent's own files. Without it, there is none. */
         readFirstNativeMessage?: typeof readFirstNativeMessage;
+        /** Used for sessions instead of the fake one. */
+        sdkDriver?: SdkSessionDriver;
     } = {},
 ) {
     const tempDir = opts.tempDir ?? (await realpath(await mkdtemp(join(tmpdir(), prefix))));
@@ -281,7 +287,7 @@ export async function createSdkSessionHarness(
         isMobileSessionActive: (id) => activeMobileSessions.has(id),
         isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
         loadTranscript: (id, ctx, build) => lifecycle.loadSdkTranscript(id, ctx, build),
-        drivers: [driver],
+        drivers: [opts.sdkDriver ?? driver],
         coalesceWindowMs: 10,
         claimAttachments: opts.claimAttachments,
         onUserMessage: (id, text) => chatNamer?.noteMessage(id, text),

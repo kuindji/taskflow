@@ -95,6 +95,7 @@ const DEFAULTS: AppSettings = {
         permissionMode: "default",
         accounts: [],
         defaultAccount: "default",
+        useBuiltInSdk: false,
     },
     codex: {
         defaultModel: "",
@@ -312,6 +313,11 @@ function normalizeClaudeSettings(settings: ClaudeSettings, defaults: ClaudeSetti
         !(CLAUDE_EFFORT_LEVELS as readonly unknown[]).includes(settings.defaultEffort)
     ) {
         settings.defaultEffort = defaults.defaultEffort;
+        changed = true;
+    }
+
+    if (typeof settings.useBuiltInSdk !== "boolean") {
+        settings.useBuiltInSdk = defaults.useBuiltInSdk;
         changed = true;
     }
 

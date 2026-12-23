@@ -92,6 +92,7 @@ function machineSettings(claudeAccounts: AppSettings["claude"]["accounts"]): App
             defaultModel: "default",
             defaultEffort: "default",
             permissionMode: "default",
+            useBuiltInSdk: false,
         },
         codex: {
             accounts: [],

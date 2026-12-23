@@ -2,7 +2,7 @@
 
 This document lists third-party open-source code adapted into Taskflow and distributed with the application.
 
-The mobile app shows the t3code, JetBrains Mono, and Rubik entries below, plus the license of every package in its production dependency closure, under Machines → Open source licenses. Regenerate that list (`packages/mobile/src/generated/licenses.json`) with `bun packages/mobile/scripts/gen-licenses.ts` after changing the app's dependencies or this file.
+The mobile app shows the t3code, JetBrains Mono, and Rubik entries below, plus the license of every package in its production dependency closure, under Settings → Open source licenses. Regenerate that list (`packages/mobile/src/generated/licenses.json`) with `bun packages/mobile/scripts/gen-licenses.ts` after changing the app's dependencies or this file.
 
 ---
 
@@ -87,6 +87,13 @@ The mobile app shows the t3code, JetBrains Mono, and Rubik entries below, plus t
   - `packages/mobile/src/lib/composer-images.ts` (adapted from `apps/mobile/src/lib/composerImages.ts` and `composerImageFit.ts`)
   - `packages/mobile/src/native/composer-image-deps.ts` (adapted from `apps/mobile/src/lib/composerImageFit.ts`)
   - `packages/mobile/src/session/media/ComposerAttachments.tsx` (adapted from `apps/mobile/src/components/ComposerAttachmentStrip.tsx`)
+- **Commit:** `fadb18476218cbc5b8c9d9b9cf0d0000accdb1ae` (usage limits and the tab bar)
+- **Adapted files:**
+  - `packages/backend/src/services/usage-limits/claude-reader.ts` (adapted from `apps/server/src/provider/ClaudeProvider.ts` and `claudeUsageLimits.ts`)
+  - `packages/backend/src/services/usage-limits/codex-reader.ts` (adapted from `apps/server/src/provider/codexUsageLimits.ts`)
+  - `packages/backend/src/services/usage-limits/antigravity-reader.ts` (adapted from `apps/server/src/provider/antigravityUsageLimits.ts`)
+  - `packages/mobile/modules/taskflow-tab-bar/ios/TaskflowTabBarView.swift` (adapted from `apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift`)
+  - `packages/mobile/modules/taskflow-tab-bar/ios/TaskflowTabBarModule.swift` (the tab bar's view definition, from `apps/mobile/modules/t3-native-controls/ios/T3NativeControlsModule.swift`)
 
 ```text
 MIT License

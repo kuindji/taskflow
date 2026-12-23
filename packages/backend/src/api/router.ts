@@ -19,19 +19,12 @@ export type ApiRequestContext =
       };
 
 /**
- * Revalidates an `sdk-agent` token and checks that its live owner still matches
- * the mutation target right before committing a write. Returns `true` for non-agent principals.
+ * Whether the caller may still write: an `sdk-agent` token can be revoked while its request
+ * runs, e.g. when the phone behind the session is unpaired. Always true for other principals.
  */
-export function isSdkAgentOwnerCurrent(
-    ctx: ApiRequestContext | undefined,
-    expected: { taskId?: string; projectId?: string },
-): boolean {
+export function isCallerStillAuthorized(ctx: ApiRequestContext | undefined): boolean {
     if (ctx?.principal !== "sdk-agent") return true;
-    const liveOwner = ctx.revalidateOwner ? ctx.revalidateOwner() : ctx.owner;
-    if (!liveOwner) return false;
-    if (expected.taskId !== undefined) return liveOwner.taskId === expected.taskId;
-    if (expected.projectId !== undefined) return liveOwner.projectId === expected.projectId;
-    return false;
+    return ctx.revalidateOwner ? ctx.revalidateOwner() !== null : true;
 }
 
 type RouteHandler = (
@@ -52,9 +45,6 @@ type PrincipalGuard = (
     ctx: ApiRequestContext,
 ) => Promise<boolean> | boolean;
 
-/** Whether an SDK session may check and close another session. */
-type SessionControlCheck = (callerSessionId: string, targetSessionId: string) => boolean;
-
 interface Route {
     method: string;
     pattern: RegExp;
@@ -62,118 +52,10 @@ interface Route {
     handler: RouteHandler;
 }
 
-/**
- * Default policy for `principal === "sdk-agent"` tokens.
- * Restricts SDK child processes strictly to their current dynamic owner's
- * task/project/devserver `taskflow-cli` routes, `GET /api/sessions/:sessionId/owner`
- * for their own sessionId, starting sessions, and checking or closing themselves and
- * the sessions they started. `POST /api/sessions` limits what may be started.
- */
-async function isSdkAgentRouteAllowed(
-    method: string,
-    pathname: string,
-    ctx: Extract<ApiRequestContext, { principal: "sdk-agent" }>,
-    resolveTaskProjectId?: (taskId: string) => Promise<string | null>,
-    canControlSession?: SessionControlCheck,
-): Promise<boolean> {
-    if (
-        pathname.startsWith("/api/browser") ||
-        pathname.startsWith("/cdp") ||
-        pathname.startsWith("/api/settings") ||
-        pathname.startsWith("/api/mobile") ||
-        pathname.startsWith("/api/system")
-    ) {
-        return false;
-    }
-
-    if (pathname === "/api/mcp")
-        return method === "POST" || method === "GET" || method === "DELETE";
-
-    if (method === "GET" && pathname === "/api/cli-help") {
-        return true;
-    }
-
-    const sessionOwnerMatch = /^\/api\/sessions\/([^/]+)\/owner$/.exec(pathname);
-    if (sessionOwnerMatch) {
-        return method === "GET" && sessionOwnerMatch[1] === ctx.sessionId;
-    }
-
-    if (method === "GET" && pathname === "/api/agents") return true;
-    if (method === "POST" && pathname === "/api/sessions") return true;
-    const sessionControlMatch = /^\/api\/sessions\/([^/]+)\/(status|done)$/.exec(pathname);
-    if (sessionControlMatch) {
-        const [, targetId, action] = sessionControlMatch;
-        return (
-            method === (action === "status" ? "GET" : "POST") &&
-            (canControlSession?.(ctx.sessionId, targetId) ?? false)
-        );
-    }
-
-    if (pathname === "/api/dev-servers" || /^\/api\/dev-servers\/[^/]+$/.test(pathname)) {
-        if (ctx.owner.master) return false;
-        return method === "GET" || method === "POST" || method === "DELETE";
-    }
-
-    if (ctx.owner.taskId) {
-        const taskId = ctx.owner.taskId;
-        if (pathname === `/api/tasks/${taskId}`) {
-            return method === "GET";
-        }
-        if (pathname === `/api/tasks/${taskId}/log`) {
-            return method === "POST";
-        }
-        if (
-            pathname === `/api/tasks/${taskId}/attributes` ||
-            new RegExp(`^/api/tasks/${escapeRegExp(taskId)}/attributes/[^/]+$`).test(pathname)
-        ) {
-            return (
-                method === "GET" || method === "POST" || method === "PATCH" || method === "DELETE"
-            );
-        }
-
-        const projectId = ctx.owner.projectId ?? (await resolveTaskProjectId?.(taskId)) ?? null;
-        if (projectId) {
-            if (method === "GET" && pathname === "/api/projects") return true;
-            if (
-                method === "GET" &&
-                (pathname === `/api/projects/${projectId}/attributes` ||
-                    new RegExp(`^/api/projects/${escapeRegExp(projectId)}/attributes/[^/]+$`).test(
-                        pathname,
-                    ))
-            ) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    if (ctx.owner.projectId) {
-        const projectId = ctx.owner.projectId;
-        if (method === "GET" && pathname === "/api/projects") return true;
-        if (
-            pathname === `/api/projects/${projectId}/attributes` ||
-            new RegExp(`^/api/projects/${escapeRegExp(projectId)}/attributes/[^/]+$`).test(pathname)
-        ) {
-            return (
-                method === "GET" || method === "POST" || method === "PATCH" || method === "DELETE"
-            );
-        }
-        return false;
-    }
-
-    return false;
-}
-
-function escapeRegExp(value: string): string {
-    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 export class ApiRouter {
     private routes: Route[] = [];
     private guard: RouteGuard | null = null;
     private principalGuard: PrincipalGuard | null = null;
-    private resolveTaskProjectId: ((taskId: string) => Promise<string | null>) | null = null;
-    private canControlSession: SessionControlCheck | null = null;
 
     setGuard(guard: RouteGuard): void {
         this.guard = guard;
@@ -181,14 +63,6 @@ export class ApiRouter {
 
     setPrincipalGuard(guard: PrincipalGuard): void {
         this.principalGuard = guard;
-    }
-
-    setTaskProjectResolver(resolver: (taskId: string) => Promise<string | null>): void {
-        this.resolveTaskProjectId = resolver;
-    }
-
-    setSessionControlCheck(check: SessionControlCheck): void {
-        this.canControlSession = check;
     }
 
     register(method: string, path: string, handler: RouteHandler): void {
@@ -220,19 +94,6 @@ export class ApiRouter {
 
         if (ctx.principal === "media-token" && matchMediaRoute(method, url.pathname) === null) {
             return errorResponse("Forbidden", 403);
-        }
-
-        if (ctx.principal === "sdk-agent") {
-            const allowed = await isSdkAgentRouteAllowed(
-                method,
-                url.pathname,
-                ctx,
-                this.resolveTaskProjectId ?? undefined,
-                this.canControlSession ?? undefined,
-            );
-            if (!allowed) {
-                return errorResponse("Not available to SDK sessions", 403);
-            }
         }
 
         for (const route of this.routes) {

@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, mock } from "bun:test";
 import {
     MASTER_OWNER_ID,
     MSG,
+    type AgentAvailability,
     type AgentLaunchOptions,
     type AppSettings,
     type SessionOwnerRef,
@@ -729,6 +730,8 @@ describe("session creation route", () => {
     let taskInB: string;
     let createdOwners: SessionOwnerRef[];
     let createdOptions: (AgentLaunchOptions | undefined)[];
+    let agents: AgentAvailability[];
+    let settingsStore: SettingsStore;
 
     beforeEach(async () => {
         tempDir = await mkdtemp(join(tmpdir(), "taskflow-api-session-create-"));
@@ -751,16 +754,21 @@ describe("session creation route", () => {
 
         createdOwners = [];
         createdOptions = [];
+        settingsStore = new SettingsStore(join(tempDir, "settings.json"));
+        agents = [
+            { type: "claude", available: true, path: "claude", version: "1" },
+            { type: "codex", available: false, path: "", version: "" },
+        ];
         registerApiRoutes({
             apiRouter,
             taskStore,
             ptyManager: new FakePtyManager() as never,
             broadcast: () => {},
-            settingsStore: new SettingsStore(join(tempDir, "settings.json")),
+            settingsStore,
             flowStore: {} as never,
             flowRunner: {} as never,
             gitService: {} as never,
-            agents: [{ type: "claude", available: true, path: "claude", version: "1" }],
+            agents,
             ...sharedTestDeps,
             sessionLifecycle: {
                 ...sharedTestDeps.sessionLifecycle,
@@ -819,6 +827,29 @@ describe("session creation route", () => {
 
         expect(response?.status).toBe(201);
         expect(createdOptions).toEqual([{ type: "claude", model: "haiku" }]);
+    });
+
+    it("launches an agent installed after startup, and refuses one removed since", async () => {
+        const request = { projectId: projectA, type: "codex" };
+        expect((await post(request))?.status).toBe(400);
+
+        Object.assign(agents[1], { available: true, path: "codex", version: "1" });
+        Object.assign(agents[0], { available: false, path: "", version: "" });
+        expect((await post(request))?.status).toBe(201);
+        expect((await post({ projectId: projectA }))?.status).toBe(400);
+        // The default agent is Claude.
+        expect((await post({ projectId: projectA, type: undefined }))?.status).toBe(400);
+    });
+
+    it("checks the default agent as it is once the settings are read", async () => {
+        agents[0].available = false;
+        const readSettings = settingsStore.get.bind(settingsStore);
+        settingsStore.get = async () => {
+            const settings = await readSettings();
+            agents[0].available = true;
+            return settings;
+        };
+        expect((await post({ projectId: projectA, type: undefined }))?.status).toBe(201);
     });
 
     it("rejects an unknown project and a request with no owner", async () => {

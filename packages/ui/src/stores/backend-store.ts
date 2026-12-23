@@ -27,6 +27,7 @@ import { useBrowserTabStore } from "./browser-tab-store";
 import { useSimTabStore } from "./sim-tab-store";
 import { useDevServerStore } from "./dev-server-store";
 import { useProjectStore } from "./project-store";
+import { useProviderUpdateStore } from "./provider-update-store";
 import { useScheduleStore } from "./schedule-store";
 import { useSessionStore } from "./session-store";
 import { useSettingsStore } from "./settings-store";
@@ -682,6 +683,7 @@ export const useBackendStore = create<BackendStore>((_set, get) => ({
         void Promise.allSettled([
             useNotificationStore.getState().fetchNotifications(id),
             useDevServerStore.getState().fetchDevServers(id),
+            useProviderUpdateStore.getState().fetchProviderUpdates(id),
             useBrowserTabStore.getState().fetchBrowserTabs(id),
             useSimTabStore.getState().fetchSimTabs(id),
             useScheduleStore.getState().fetchSchedules(id),

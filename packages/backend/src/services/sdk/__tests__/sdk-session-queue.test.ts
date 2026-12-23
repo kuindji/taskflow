@@ -35,6 +35,7 @@ async function expectRejects(promise: Promise<unknown>, substr: string): Promise
 class QueueFakeHandle implements SdkDriverHandle {
     imageInput = true;
     activeSteering = false;
+    paused = false;
     prompts: Array<{ text: string; images?: SdkPromptImage[] }> = [];
     steers: Array<{ text: string; images?: SdkPromptImage[] }> = [];
     sendImpl?: (text: string, images?: SdkPromptImage[]) => Promise<void>;
@@ -56,6 +57,10 @@ class QueueFakeHandle implements SdkDriverHandle {
             return;
         }
         this.steers.push({ text, images });
+    }
+
+    steeringPaused(): boolean {
+        return this.paused;
     }
 
     async interrupt(opts?: { force?: boolean }): Promise<void> {
@@ -159,6 +164,21 @@ describe("SdkSessionManager queued prompts and steering", () => {
             handle,
         });
         return { handle, reg };
+    }
+
+    type LiveRegistration = ReturnType<typeof startSession>["reg"];
+
+    function startTurn(reg: LiveRegistration, turnId: string): void {
+        reg.onEvent({ type: "turn.started", turnId, startedAt: new Date().toISOString() });
+    }
+
+    function completeTurn(reg: LiveRegistration, turnId: string): void {
+        reg.onEvent({
+            type: "turn.completed",
+            turnId,
+            status: "completed",
+            finishedAt: new Date().toISOString(),
+        });
     }
 
     function queueEventsFor(clientId: string): SdkSessionQueueChangedEvent[] {
@@ -429,6 +449,101 @@ describe("SdkSessionManager queued prompts and steering", () => {
         const afterDefinitive = queueEventsFor("c1").at(-1);
         expect(afterDefinitive?.queueHeld).toBe(true);
         expect(afterDefinitive?.queuedPrompts[0]?.deliveryState).toBeUndefined();
+    });
+
+    test("a queued /review that is refused stays queued and held; one lost in transport is uncertain", async () => {
+        for (const [failure, deliveryState] of [
+            [new SdkDefinitivePreDeliveryError("Couldn't apply this chat's settings"), undefined],
+            [new Error("timed out"), "uncertain"],
+        ] as const) {
+            const sessionId = `s-review-${deliveryState}`;
+            const { handle, reg } = startSession(sessionId);
+            await manager.subscribe("c1", sessionId);
+            await manager.sendPrompt(sessionId, "turn 1");
+            startTurn(reg, "t1");
+            await manager.sendPrompt(sessionId, "/review", undefined, { mode: "queue" });
+            handle.sendImpl = async () => {
+                throw failure;
+            };
+            completeTurn(reg, "t1");
+            const deadline = Date.now() + 2000;
+            while (!queueEventsFor("c1").at(-1)?.queueHeld && Date.now() < deadline) {
+                await Bun.sleep(5);
+            }
+            const latest = queueEventsFor("c1").at(-1);
+            expect(latest?.queueHeld).toBe(true);
+            expect(latest?.queuedPrompts.map((p) => [p.text, p.deliveryState])).toEqual([
+                ["/review", deliveryState],
+            ]);
+        }
+    });
+
+    test("a turn that takes no steering queues follow-ups, and the next turn steers again", async () => {
+        const { handle, reg } = startSession("s-paused", { activeSteering: true });
+        await manager.sendPrompt("s-paused", "/review");
+        handle.paused = true;
+        startTurn(reg, "R");
+
+        const followUp = await manager.sendPrompt("s-paused", "also this", undefined, {
+            mode: "steer",
+        });
+        expect(followUp.disposition).toBe("queued");
+        const promptId = followUp.queuedPromptId;
+        if (!promptId) throw new Error("expected a queued prompt id");
+        await expectRejects(
+            manager.promoteQueuedPrompt("s-paused", promptId),
+            "Cannot steer into the active turn right now",
+        );
+        expect(handle.steers).toEqual([]);
+
+        handle.paused = false;
+        completeTurn(reg, "R");
+        await Bun.sleep(15);
+        await queue.drain();
+        expect(handle.prompts.map((p) => p.text)).toEqual(["/review", "also this"]);
+        startTurn(reg, "t2");
+        const steered = await manager.sendPrompt("s-paused", "and that", undefined, {
+            mode: "steer",
+        });
+        expect(steered.disposition).toBe("steered");
+        expect(handle.steers.map((p) => p.text)).toEqual(["and that"]);
+    });
+
+    test("subscribers see steering go away for a turn that takes none, and come back after it", async () => {
+        const { handle, reg } = startSession("s-offer", { activeSteering: true });
+        const snapshotOf = async (clientId: string) => {
+            const res = await manager.subscribe(clientId, "s-offer");
+            if (res.kind !== "snapshot") throw new Error("expected a snapshot");
+            return res.snapshot;
+        };
+        const before = await snapshotOf("c1");
+        expect(before.activeSteering).toBe(true);
+
+        // Dispatching: nothing is announced, and a snapshot taken now stays consistent with that.
+        handle.paused = true;
+        expect((await snapshotOf("c2")).activeSteering).toBe(true);
+        expect(queueEventsFor("c1")).toEqual([]);
+
+        startTurn(reg, "R");
+        const during = queueEventsFor("c1");
+        expect(during).toHaveLength(1);
+        expect(during[0].activeSteering).toBeUndefined();
+        expect(during[0].revision).toBeGreaterThan(before.queueRevision ?? 0);
+        const midReview = await snapshotOf("c3");
+        expect(midReview.activeSteering).toBeUndefined();
+        expect(midReview.queueRevision).toBe(during[0].revision);
+
+        handle.paused = false;
+        completeTurn(reg, "R");
+        const after = queueEventsFor("c1");
+        expect(after).toHaveLength(2);
+        expect(after[1].activeSteering).toBe(true);
+        expect(after[1].revision).toBeGreaterThan(during[0].revision);
+
+        // An ordinary turn changes nothing, so it announces nothing.
+        startTurn(reg, "t2");
+        completeTurn(reg, "t2");
+        expect(queueEventsFor("c1")).toHaveLength(2);
     });
 
     test("serializes queue removal with turn completion so a removed prompt is never dispatched", async () => {

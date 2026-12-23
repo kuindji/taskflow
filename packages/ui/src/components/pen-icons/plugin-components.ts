@@ -27,6 +27,7 @@ import LucideFunnel from "pen-icons/react/lucide/funnel";
 import LucideFolderOpen from "pen-icons/react/lucide/folder-open";
 import LucideFolderPlus from "pen-icons/react/lucide/folder-plus";
 import LucideFolderTree from "pen-icons/react/lucide/folder-tree";
+import LucideGauge from "pen-icons/react/lucide/gauge";
 import LucideGitBranch from "pen-icons/react/lucide/git-branch";
 import LucideGitCommitHorizontal from "pen-icons/react/lucide/git-commit-horizontal";
 import LucideGitFork from "pen-icons/react/lucide/git-fork";
@@ -94,6 +95,7 @@ export const PLUGIN_COMPONENTS: Readonly<Record<keyof typeof PLUGIN_ICONS, PenIc
     "folder-open": LucideFolderOpen,
     "folder-plus": LucideFolderPlus,
     "folder-tree": LucideFolderTree,
+    gauge: LucideGauge,
     "git-branch": LucideGitBranch,
     "git-commit": LucideGitCommitHorizontal,
     "git-fork": LucideGitFork,

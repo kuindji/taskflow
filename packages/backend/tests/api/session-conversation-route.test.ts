@@ -129,7 +129,7 @@ describe("POST /api/sessions/:sessionId/conversation", () => {
         expect(await openId(id)).toBe(id);
     });
 
-    it("refuses what it doesn't know, and an SDK session", async () => {
+    it("refuses what it doesn't know, and a phone", async () => {
         const id = await start();
         expect(await report("missing", "launch", prompt(OLD))).toBe(404);
         expect(await report(id, launchOf(id), "{")).toBe(400);
@@ -138,8 +138,6 @@ describe("POST /api/sessions/:sessionId/conversation", () => {
         for (const wrong of ["", "--dangerously-skip-permissions", "../../other", `${OLD}/..`]) {
             expect(await report(id, launchOf(id), prompt(wrong))).toBe(400);
         }
-        const sdk: ApiRequestContext = { principal: "sdk-agent", sessionId: id, owner: { taskId } };
-        expect(await report(id, launchOf(id), prompt(OLD), sdk)).toBe(403);
         const mobile: ApiRequestContext = { principal: "mobile", mobileSessionId: "mob-1" };
         expect(await report(id, launchOf(id), prompt(OLD), mobile)).toBe(403);
         expect(await openId(id)).toBe(id);

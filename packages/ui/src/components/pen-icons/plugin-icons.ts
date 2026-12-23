@@ -29,6 +29,7 @@ export const PLUGIN_ICONS = {
     "folder-open": ["lucide", "folder-open"],
     "folder-plus": ["lucide", "folder-plus"],
     "folder-tree": ["lucide", "folder-tree"],
+    gauge: ["lucide", "gauge"],
     "git-branch": ["lucide", "git-branch"],
     "git-commit": ["lucide", "git-commit-horizontal"],
     "git-fork": ["lucide", "git-fork"],

@@ -286,9 +286,6 @@ async function createHarness(opts?: {
 
     const router = new Router();
     const apiRouter = new ApiRouter();
-    apiRouter.setTaskProjectResolver(
-        async (taskId) => (await store.getTask(taskId))?.projectId ?? null,
-    );
 
     const refs: {
         server?: ReturnType<typeof createServer>;

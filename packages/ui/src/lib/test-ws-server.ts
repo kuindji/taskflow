@@ -17,8 +17,8 @@ export interface TestServer {
 /**
  * A minimal backend for tests that need real sockets. Each request is answered
  * with `respond(type, payload)`, by default `{ from: label }` — enough to tell
- * which server a request reached. A promise holds the answer back until it settles;
- * an `Error`, plain or promised, is sent as the request's failure.
+ * which server a request reached. A promise holds the answer back until it settles; an
+ * `Error`, returned or rejected with, is answered the way the backend reports a failed request.
  */
 export function startTestServer(
     label: string,
@@ -60,8 +60,11 @@ export function startTestServer(
                                 : { payload }),
                         }),
                     );
-                if (answer instanceof Promise) void answer.then(reply);
-                else reply(answer);
+                if (answer instanceof Promise) {
+                    void answer.then(reply, (error: unknown) =>
+                        reply(error instanceof Error ? error : new Error(String(error))),
+                    );
+                } else reply(answer);
             },
         },
     });

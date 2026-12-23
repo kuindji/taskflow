@@ -52,6 +52,7 @@ import { PiSection } from "./sections/PiSection";
 import { KimiSection } from "./sections/KimiSection";
 import { AntigravitySection } from "./sections/AntigravitySection";
 import { ClaudeOptions } from "@/components/shared/ClaudeOptions";
+import { ClaudeSdkRow } from "./sections/ClaudeSdkRow";
 import { RemoteSection } from "./sections/RemoteSection";
 import { MobileAccessSection } from "./sections/MobileAccessSection";
 
@@ -374,6 +375,13 @@ function SettingsModal() {
         [updateSettings],
     );
 
+    const handleUseBuiltInClaudeSdk = useCallback(
+        (useBuiltInSdk: boolean) => {
+            void updateSettings({ claude: { useBuiltInSdk } });
+        },
+        [updateSettings],
+    );
+
     const handleClaudeAccounts = useCallback(
         (patch: { accounts?: AgentAccount[]; defaultAccount?: string }) =>
             updateSettings({ claude: patch }),
@@ -630,6 +638,11 @@ function SettingsModal() {
                                     onModelChange={handleClaudeModel}
                                     onEffortChange={handleClaudeEffort}
                                     onPermissionModeChange={handleClaudePermissionMode}
+                                />
+                                <ClaudeSdkRow
+                                    backendId={primaryId}
+                                    value={settings.claude.useBuiltInSdk}
+                                    onChange={handleUseBuiltInClaudeSdk}
                                 />
                                 <AgentAccountsSection
                                     agent="claude"

@@ -29,6 +29,7 @@ declare module "pen-icons/react" {
     export const LucideFolderPlus: PenIcon;
     export const LucideFolderTree: PenIcon;
     export const LucideFunnel: PenIcon;
+    export const LucideGauge: PenIcon;
     export const LucideGitBranch: PenIcon;
     export const LucideGitCommitHorizontal: PenIcon;
     export const LucideGitFork: PenIcon;
@@ -98,6 +99,7 @@ declare module "~pen-icons/react" {
     export const LucideFolderPlus: PenIcon;
     export const LucideFolderTree: PenIcon;
     export const LucideFunnel: PenIcon;
+    export const LucideGauge: PenIcon;
     export const LucideGitBranch: PenIcon;
     export const LucideGitCommitHorizontal: PenIcon;
     export const LucideGitFork: PenIcon;

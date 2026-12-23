@@ -1,4 +1,4 @@
-import { isSdkAgentOwnerCurrent, type ApiRouter } from "../router";
+import { isCallerStillAuthorized, type ApiRouter } from "../router";
 import type { TaskStore } from "../../services/task-store";
 import type { AttributeLayer, Project, Task, WsEvent } from "@taskflow/shared";
 import { MSG, resolveAttributes } from "@taskflow/shared";
@@ -101,9 +101,8 @@ function registerAttributeRoutes(deps: AttributeRouteDeps): void {
             }
 
             const ownerId = params[idParam];
-            const expected = kind === "task" ? { taskId: ownerId } : { projectId: ownerId };
             const assertAuthorized = () => {
-                if (!isSdkAgentOwnerCurrent(ctx, expected)) {
+                if (!isCallerStillAuthorized(ctx)) {
                     throw new ForbiddenError("Forbidden");
                 }
             };
@@ -151,9 +150,8 @@ function registerAttributeRoutes(deps: AttributeRouteDeps): void {
             }
 
             const ownerId = params[idParam];
-            const expected = kind === "task" ? { taskId: ownerId } : { projectId: ownerId };
             const assertAuthorized = () => {
-                if (!isSdkAgentOwnerCurrent(ctx, expected)) {
+                if (!isCallerStillAuthorized(ctx)) {
                     throw new ForbiddenError("Forbidden");
                 }
             };
@@ -189,9 +187,8 @@ function registerAttributeRoutes(deps: AttributeRouteDeps): void {
 
         apiRouter.register("DELETE", `${basePath}/:attrId`, async (_req, params, ctx) => {
             const ownerId = params[idParam];
-            const expected = kind === "task" ? { taskId: ownerId } : { projectId: ownerId };
             const assertAuthorized = () => {
-                if (!isSdkAgentOwnerCurrent(ctx, expected)) {
+                if (!isCallerStillAuthorized(ctx)) {
                     throw new ForbiddenError("Forbidden");
                 }
             };

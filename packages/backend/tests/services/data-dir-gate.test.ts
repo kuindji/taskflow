@@ -1,5 +1,10 @@
 import { expect, it } from "bun:test";
-import { DataDirChangingError, DataDirGate } from "../../src/services/data-dir-gate";
+import { MSG } from "@taskflow/shared";
+import {
+    DataDirChangingError,
+    DataDirGate,
+    isUngatedMessage,
+} from "../../src/services/data-dir-gate";
 import { expectRejects } from "../expect-rejects";
 
 it("refuses new work while closed and admits it again once opened", async () => {
@@ -71,4 +76,9 @@ it("refuses a second close while the first holds the gate", async () => {
         error = caught;
     }
     expect(error).toBeInstanceOf(DataDirChangingError);
+});
+
+it("lets a usage limits read through: it can outlast the wait for running requests", () => {
+    expect(isUngatedMessage(MSG.USAGE_LIMITS_GET)).toBe(true);
+    expect(isUngatedMessage(MSG.TASK_LIST)).toBe(false);
 });
