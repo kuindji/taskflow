@@ -43,7 +43,7 @@ Entries found as `tried` at boot belong to a run that crashed midway. They becom
 
 `SESSION_RESUME` and `POST /api/sessions/:id/resume` try `resumeNow` first. Mobile callers go through the same mobile checks as `resumeSession`.
 
-- [ ] **Step 1: Failing tests** with a fake lifecycle and manager:
+- [x] **Step 1: Failing tests** with a fake lifecycle and manager:
   - order and concurrency limit; a parent's message comes after its held chat has resumed.
   - the entry is `tried` in the file before `resumeSession` is called, and gone once all steps are done.
   - a second resumer on the same file after a "crash" right after the mark: that chat isn't tried and is named in the notification; the waiting ones resume.
@@ -54,6 +54,6 @@ Entries found as `tried` at boot belong to a run that crashed midway. They becom
   - one failure → the others resume, and a connected client gets exactly one `NOTIFICATION_CREATED` naming it. Also when the only failed chat is a Master chat.
   - closed chat → skipped, no notification.
   - `resumeNow` on a waiting chat applies the same message and queue rules, and `start` doesn't try it again. A Resume request sent the moment the server listens, before `start()`, does the same.
-- [ ] **Step 2:** Implement, wire, tests pass.
-- [ ] **Step 3: Real check** in the sandbox with three Claude chats: one idle with a queued message, one in a turn, one never used with a held first prompt. Commit with `force`; the backend exits by itself; start it again. All three come back; the second continues by itself.
-- [ ] **Step 4:** Commit `feat(backend): resume chats after a restart`.
+- [x] **Step 2:** Implement, wire, tests pass.
+- [x] **Step 3: Real check** in the sandbox with three Claude chats: one idle with a queued message, one in a turn, one never used with a held first prompt. Commit with `force`; the backend exits by itself; start it again. All three come back; the second continues by itself.
+- [x] **Step 4:** Commit `feat(backend): resume chats after a restart`.

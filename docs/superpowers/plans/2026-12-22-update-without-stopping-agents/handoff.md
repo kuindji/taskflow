@@ -8,9 +8,10 @@
 - Section 1: done on 2026-12-22, numbers below. No code, so no review.
 - Section 2: done on 2026-12-22, commits `50e55aa6` to `af9e317d`. See "Section 2 as built".
 - Section 3: done on 2026-12-22, commits `c727d386` to `e5761e90`. See "Section 3 as built".
-- Sections 4–7: not started.
+- Section 4: done on 2026-12-23, commits `3b9db35a` to `d39b99ff`. See "Section 4 as built".
+- Sections 5–7: not started.
 
-**Next step:** Section 4.
+**Next step:** Section 5.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -87,6 +88,38 @@ Declined from the review:
 - A commit with another id that arrives while the winning one runs is answered `committed`, because the restart is happening.
 - If a write to the config folder hangs for good, the next restart hangs too until it is cancelled. Nothing else in the app could save then either.
 
+## Section 4 as built
+
+What Section 5 to 7 need to know beyond `04-resumer.md`:
+
+- `restart-resumer.ts` does the work. `index.ts` calls `load()` before the handlers are registered and `start()` once the SIGTERM handler is installed. It doesn't wait for the connectivity check.
+- The limit of 5 is for resuming only. A hand-off doesn't take a slot, so a chat that waits for its held chats, or for a wait to end, holds nobody up.
+- `resumeNow` answers as soon as the chat is live, before its hand-off. If it waited, a Resume during a wait would be a request in progress that never ends. If the chat is already being resumed, it joins that resume.
+- A failure is final only while nothing is paused. A resume that fails while the next restart is being saved gets a new try after it.
+- An agent that ends by itself before its hand-off is reported at once; its session is deleted, as always when an agent ends. "Go to session" then opens only its task.
+- An agent that doesn't answer its message within 30 s no longer holds up the others and the report. It isn't reported: it shows as working. A later failure is only logged.
+- A chat the owner closes is never reported, except in the few milliseconds noted below.
+- `onShutdownRequest()` in the coordinator now pauses the resumer, so an ordinary quit reports nothing.
+- The data folder can't be moved while chats are being resumed or the report isn't saved (`isRunning()`).
+- `startTimeoutMs` in the driver's start context is 60 s for these resumes only. The app's own requests time out after 30 s, so pressing Resume on a very slow chat can show an error although the chat then comes back.
+- `notify.ts` saves and broadcasts a notification. With an `id` it does so once.
+- A notification of a Master chat has an empty `projectId`. The popover shows "Master Workspace", and "Go to session" opens it if it is on the primary machine. The TUI wasn't changed or tested for this.
+- Not checked here: how the window shows chats that come back by themselves. That belongs to the run in Section 7.
+
+Real check on 2026-12-22 with three Claude chats (Haiku) and a forced commit: the backend exited in 0.9 s with no agent left. After the start, all three came back; the list was gone 3.6 s after the process was started. The chat with a queued message still knew the number from its first turn, the never-used chat answered its held first prompt, and the cut-off one got exactly one continue message and finished. It ran before the fixes from the review and wasn't repeated; `tests/restart.test.ts` runs the same way back with a fake agent and passes on the final code.
+
+Declined or accepted from the review:
+
+- If marking one chat as tried can't be saved, chats whose own mark was saved are still resumed. That can't repeat them.
+- A crash of Taskflow in the milliseconds between an agent's own exit and the save of its report loses that report.
+- A chat that is closed in the milliseconds in which its failure is looked up is still named.
+- If the agent refuses a "Send now" while its resumed chat still waits for the hand-off, the hand-off releases the queue anyway and the message goes out then. Nothing was delivered before, so it isn't sent twice.
+
+Tests:
+
+- UI tests must run from the repo root, one file at a time. From `packages/ui` they fail with `Cannot find module 'pen-icons/…'`.
+- `Pi RPC discovery` in `runtime-detector` failed once under heavy load and passed alone.
+
 ## Measured (Section 1, 2026-12-22)
 
 15 Claude chats (Haiku, SDK 0.3.341, one short turn each) in a sandboxed backend. The machine was busy with the owner's builds: load average 145–200 on 12 cores, 41–49% of memory free before each run. So these are times for a loaded machine.
@@ -110,6 +143,7 @@ Declined from the review:
 
 ## Log
 
+- 2026-12-23, Section 4: built and reviewed by Codex (four rounds; what was declined is under "Section 4 as built"). No later section changed.
 - 2026-12-22, Section 3: built and reviewed by Codex (three rounds; what was declined is under "Section 3 as built"). No later section changed.
 - 2026-12-22, Section 2: built and reviewed by Codex (five rounds; what the last one found is under "Accepted"). Changed because of it: `beginStopping()` in step 6 and `unpause()` after a hold in Section 3, the meaning of `paused` in Section 4. Resuming an unused Claude chat was checked with a real one.
 - 2026-12-22, Section 1: measured. Changed because of it: the limit in Section 4, the ACP part of Task 2.3, a Kimi check in 7.2.
