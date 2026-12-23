@@ -624,6 +624,32 @@ describe("a restored queued edit", () => {
         expect(disk.names()).toEqual([]);
     });
 
+    test("leaves an image that no longer fits to the draft when it is saved", async () => {
+        const attached = (count: number) =>
+            Array.from({ length: count }, (_, i) => ({
+                id: `old-${i}`,
+                mimeType: "image/png" as const,
+                sizeBytes: 4,
+                name: `old-${i}.png`,
+            }));
+        const row = { ...queued(), attachments: attached(MEDIA_LIMITS.maxAttachments - 1) };
+        snapshotOf = () => snapshot([row]);
+        await open("local");
+        await act(async () => chats().beginQueuedEdit("local:s1", row));
+        await wait();
+        await paste(png("edit.png"));
+        // Another device took the last place.
+        const full = { ...row, revision: 2, attachments: attached(MEDIA_LIMITS.maxAttachments) };
+        snapshotOf = () => snapshot([full]);
+        await open("local");
+        await pressEnter();
+        expect(savedEdits()).toHaveLength(1);
+        expect(savedEdits()[0]?.attachments).toBeUndefined();
+        expect(chats().queuedEditsBySession).toEqual({});
+        expect(thumbnails()).toBe(1);
+        expect(disk.names()).toEqual(["edit.png"]);
+    });
+
     test("keeps an image that doesn't fit the draft for the next message", async () => {
         await editAndRelaunch("changed");
         composerImages("local:s1").add(

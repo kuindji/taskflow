@@ -363,6 +363,12 @@ export const SdkSessionView = memo(function SdkSessionView({
                         ...(attachments.length > 0 ? { attachments } : {}),
                         ...(options?.promote ? { promote: true } : {}),
                     });
+                    // An image that didn't fit wasn't sent; without the edit it would be deleted.
+                    const saved = useSdkSessionStore.getState().queuedEditsBySession[targetKey];
+                    if (saved?.promptId === promptId && saved.editRevision === editRevision) {
+                        composerImages?.remove(options?.imageIds ?? []);
+                        composerImages?.move(queuedEditImageScope(promptId), DRAFT_IMAGE_SCOPE);
+                    }
                     // Server confirmed this request committed the edit (even if follow-up promote failed).
                     useSdkSessionStore
                         .getState()
@@ -422,7 +428,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                 throw err;
             }
         },
-        [sessionKey, transport, sessionId],
+        [sessionKey, transport, sessionId, composerImages],
     );
 
     const handleBeginQueuedEdit = useCallback(
