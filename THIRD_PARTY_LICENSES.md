@@ -100,6 +100,7 @@ The mobile app shows the t3code, JetBrains Mono, and Rubik entries below, plus t
   - `packages/mobile/modules/taskflow-terminal/ios/TaskflowTerminal.podspec` (from `apps/mobile/modules/t3-terminal/T3TerminalNative.podspec`)
   - `packages/mobile/scripts/fetch-ghostty.ts` (from `apps/mobile/modules/t3-terminal/scripts/vendor-libghostty-vt-ios.sh`)
   - `packages/mobile/src/native/terminal-view.tsx` (adapted from `apps/mobile/src/features/terminal/NativeTerminalSurface.tsx` and `nativeTerminalModule.ts`)
+  - `packages/mobile/src/lib/terminal-input.ts` (from `packages/client-runtime/src/mobileTerminalInput.ts`)
 
 ```text
 MIT License
