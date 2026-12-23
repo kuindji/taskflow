@@ -6,7 +6,14 @@ const created: FakeWindow[] = [];
 
 class FakeWindow {
     private listeners = new Map<string, Listener[]>();
-    webContents = { on: () => undefined, send: () => undefined };
+    private contentListeners = new Map<string, Listener>();
+    webContents = {
+        on: (event: string, listener: Listener) => void this.contentListeners.set(event, listener),
+        send: () => undefined,
+    };
+    emitFromContent(event: string, ...args: unknown[]): void {
+        this.contentListeners.get(event)?.(...args);
+    }
     constructor() {
         created.push(this);
     }
@@ -55,12 +62,14 @@ let requests: { path: string; init?: RequestInit }[];
 let releaseSettings: () => void;
 let backendPort: number | null;
 let settingsBody: string;
+let keyPresses: number;
 
 beforeEach(() => {
     created.length = 0;
     requests = [];
     backendPort = 4100;
     settingsBody = "{}";
+    keyPresses = 0;
     const settingsGate = new Promise<void>((resolve) => {
         releaseSettings = resolve;
     });
@@ -74,7 +83,20 @@ beforeEach(() => {
         getUIDevServerURL: () => "http://localhost:5173",
         getUIPath: () => "/ui/index.html",
         onWindowClosed: () => {},
+        onKeyPress: () => {
+            keyPresses++;
+        },
     });
+});
+
+test("reports key presses, not key releases", async () => {
+    const opening = createWindow();
+    releaseSettings();
+    await opening;
+    created[0]?.emitFromContent("before-input-event", {}, { type: "keyDown" });
+    created[0]?.emitFromContent("before-input-event", {}, { type: "keyUp" });
+    expect(keyPresses).toBe(1);
+    created[0]?.emit("closed");
 });
 
 test("overlapping opens share one window", async () => {

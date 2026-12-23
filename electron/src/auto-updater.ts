@@ -8,6 +8,7 @@ interface AutoUpdaterDeps {
     getMainWindow: () => BrowserWindow | null;
     buildAppMenu: () => void;
     setExitConfirmed: (value: boolean) => void;
+    onInstallFailed: () => void;
 }
 
 let controller: UpdateController;
@@ -40,9 +41,14 @@ function initAutoUpdater(deps: AutoUpdaterDeps): UpdateController {
                 detail: message,
             });
         },
-        onInstallFailed: () => {},
+        onInstallFailed: deps.onInstallFailed,
     });
     return controller;
+}
+
+/** For a quit that relaunches the app: an installer would run into the new instance. */
+function skipInstallOnQuit(): void {
+    if (app.isPackaged) autoUpdater.autoInstallOnAppQuit = false;
 }
 
 async function clearUpdaterCache(): Promise<void> {
@@ -100,4 +106,4 @@ function setupAutoUpdater(): void {
     void controller.check(false);
 }
 
-export { initAutoUpdater, clearUpdaterCache, setupAutoUpdater };
+export { initAutoUpdater, clearUpdaterCache, setupAutoUpdater, skipInstallOnQuit };

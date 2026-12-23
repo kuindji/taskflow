@@ -1,7 +1,27 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { BackendRecord, DesktopUpdateState, MenuEntry, TunnelFailure } from "@taskflow/shared";
+import type {
+    BackendRecord,
+    DesktopUpdateState,
+    ForceRestartOptions,
+    MenuEntry,
+    RestartReason,
+    RestartView,
+    TunnelFailure,
+    UnsavedReport,
+} from "@taskflow/shared";
 import type { Bounds, HostedView } from "./browser-host/tab-host";
 import type { NotificationClickPayload } from "./notification-poller";
+
+/** What covers the page before a restart. A page without it has nothing to lose. */
+let coverPage: (() => Promise<UnsavedReport>) | null = null;
+
+ipcRenderer.on("freeze-window", (_event, id: number) => {
+    const covered = coverPage?.() ?? Promise.resolve({ revision: 0, items: [] });
+    covered
+        .then((report) => ipcRenderer.send("window-frozen", id, report))
+        // Without an answer the restart doesn't go on by itself.
+        .catch((error: unknown) => console.error("[restart] Couldn't cover the page:", error));
+});
 
 contextBridge.exposeInMainWorld("taskflow", {
     browser: {
@@ -204,8 +224,45 @@ contextBridge.exposeInMainWorld("taskflow", {
     retryUpdate: () => {
         ipcRenderer.send("retry-update");
     },
-    quitAndInstallUpdate: () => {
-        ipcRenderer.send("quit-and-install-update");
+    getRestartView: (): Promise<RestartView> => ipcRenderer.invoke("get-restart-view"),
+    onRestartView: (callback: (view: RestartView) => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, view: RestartView) => callback(view);
+        ipcRenderer.on("restart-view", listener);
+        return () => {
+            ipcRenderer.removeListener("restart-view", listener);
+        };
+    },
+    onOpenRestartDialog: (callback: () => void) => {
+        const listener = () => callback();
+        ipcRenderer.on("open-restart-dialog", listener);
+        return () => {
+            ipcRenderer.removeListener("open-restart-dialog", listener);
+        };
+    },
+    beginRestart: (reason: RestartReason) => {
+        ipcRenderer.send("begin-restart", reason);
+    },
+    cancelRestart: () => {
+        ipcRenderer.send("cancel-restart");
+    },
+    forceRestart: (options: ForceRestartOptions) => {
+        ipcRenderer.send("force-restart", options);
+    },
+    setUnsavedWork: (report: UnsavedReport) => {
+        ipcRenderer.send("set-unsaved-work", report);
+    },
+    onFreezeWindow: (handler: () => Promise<UnsavedReport>) => {
+        coverPage = handler;
+        return () => {
+            if (coverPage === handler) coverPage = null;
+        };
+    },
+    onReleaseWindow: (handler: () => void) => {
+        const listener = () => handler();
+        ipcRenderer.on("release-window", listener);
+        return () => {
+            ipcRenderer.removeListener("release-window", listener);
+        };
     },
     onWindowFocusChanged: (callback: (focused: boolean) => void) => {
         const listener = (_event: Electron.IpcRendererEvent, payload: { focused: boolean }) =>

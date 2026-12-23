@@ -541,7 +541,7 @@ export function TaskSidebar() {
                         updateStatus={updateStatus}
                         dialogOpen={updateDialogOpen}
                         onDialogOpenChange={setUpdateDialogOpen}
-                        onInstall={() => window.taskflow?.quitAndInstallUpdate()}
+                        onInstall={() => window.taskflow?.beginRestart("update")}
                         onRetry={() => window.taskflow?.retryUpdate()}
                     />
                 </div>

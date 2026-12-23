@@ -4,7 +4,7 @@ import type { UpdateController } from "./update-controller";
 import { execFile } from "child_process";
 import { writeFile } from "fs/promises";
 import { join } from "path";
-import type { TunnelFailure } from "@taskflow/shared";
+import type { ForceRestartOptions, TunnelFailure } from "@taskflow/shared";
 import { downloadArtifact, isArtifactUrl } from "./artifact-download";
 import { createLastPathTracker } from "./dialog-last-path";
 import { downloadMediaUrl } from "./media-download";
@@ -12,7 +12,9 @@ import { LOCAL_BACKEND_ID, listAttachedBackends } from "./attached-backends";
 import type { BackendRegistry, TunnelManager } from "@taskflow/shared/remote";
 import { backendOrigin } from "./backend-url";
 import type { NotificationClickPayload } from "./notification-poller";
+import type { RestartWait } from "./restart-wait";
 import type { TrayState } from "./tray-manager";
+import { isUnsavedReport, type WindowFreeze } from "./window-freeze";
 
 interface IpcHandlersDeps {
     backendFetch: BackendFetch;
@@ -31,6 +33,8 @@ interface IpcHandlersDeps {
     setWordWrapChecked: (value: boolean) => void;
     setConfirmBeforeExit: (value: boolean) => void;
     updateController: UpdateController;
+    restartWait: RestartWait;
+    windowFreeze: WindowFreeze;
     takePendingNotificationClick: () => NotificationClickPayload | null;
 }
 
@@ -170,9 +174,26 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
     );
 
     ipcMain.handle("get-update-state", () => deps.updateController.getState());
-    ipcMain.on("quit-and-install-update", () => deps.updateController.install());
     ipcMain.on("retry-update", () => {
         void deps.updateController.retry();
+    });
+
+    ipcMain.handle("get-restart-view", () => deps.restartWait.getView());
+    ipcMain.on("begin-restart", (_event, reason: unknown) => {
+        if (reason === "update" || reason === "restart") void deps.restartWait.begin(reason);
+    });
+    ipcMain.on("cancel-restart", () => void deps.restartWait.cancel());
+    ipcMain.on("force-restart", (_event, options: ForceRestartOptions) => {
+        void deps.restartWait.force({
+            confirmedRevision: options.confirmedRevision,
+            withoutList: options.withoutList,
+        });
+    });
+    ipcMain.on("set-unsaved-work", (_event, report: unknown) => {
+        if (isUnsavedReport(report)) deps.restartWait.setUnsaved(report);
+    });
+    ipcMain.on("window-frozen", (_event, id: unknown, report: unknown) => {
+        deps.windowFreeze.answered(id, report);
     });
 
     // One tracker per dialog, so picking a theme file doesn't move where the

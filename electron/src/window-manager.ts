@@ -18,6 +18,7 @@ interface WindowManagerDeps {
     getUIDevServerURL: () => string | undefined;
     getUIPath: () => string;
     onWindowClosed: () => void;
+    onKeyPress: () => void;
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -116,6 +117,10 @@ async function buildWindow(): Promise<void> {
     );
     mainWindow.webContents.on("render-process-gone", () => {
         browserHost.detachAll();
+    });
+
+    mainWindow.webContents.on("before-input-event", (_event, input) => {
+        if (input.type === "keyDown") deps.onKeyPress();
     });
 
     mainWindow.webContents.on("will-attach-webview", (_event, webPreferences) => {
