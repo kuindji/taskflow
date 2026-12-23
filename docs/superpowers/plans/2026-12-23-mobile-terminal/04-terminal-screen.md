@@ -33,7 +33,7 @@ Not ported: write chunking and the paste session. Our socket takes a whole paste
 - Test: `packages/mobile/src/terminal/terminal-controller.test.ts`
 
 **Interfaces:**
-- Consumes: `createTerminalAttachment` (2.1), the messages of 2.1 and 3.3, `SdkTransport`.
+- Consumes: `createTerminalAttachment` (2.1), the messages of 2.1, `SdkTransport`, and `getStatus` / `onStatusChange` of `MobileClient`.
 - Produces:
 
 ```ts
@@ -43,27 +43,40 @@ export interface TerminalController {
     setShown(shown: boolean): void;
     /** What fits on this device, from the native view. */
     setSize(size: TerminalGrid): void;
-    input(data: string, reply: boolean): void;
+    input(data: string): void;
+    /** One paste. Input that comes after it waits for it. */
+    paste(text: string | Promise<string>): void;
+    /** The colours changed: tell the backend. */
+    setColors(colors: ThemeColors): void;
     retry(): void;
     dispose(): void;
 }
 export function createTerminalController(deps: {
     sessionId: string;
-    owner: { taskId: string } | { projectId: string };
     transport: SdkTransport;
-    write(data: string, reset: boolean): Promise<void>;
-    onGrid(grid: TerminalGrid | null): void;
+    connection: { getStatus(): MobileConnectionStatus; onStatusChange(handler: (status: MobileConnectionStatus) => void): () => void };
+    colors: ThemeColors;
+    view: Pick<TerminalViewHandle, "writeOutput" | "setGrid" | "isBracketedPaste">;
     onStatus(status: TerminalStatus): void;
 }): TerminalController;
 ```
 
+Rules:
+
+- Every attach starts with a new `createTerminalAttachment`, so no sequence number of an earlier process or connection is ever compared with a new one. Whatever an earlier attach still has pending is ignored when it settles.
+- There is no fallback to `SESSION_HISTORY` here: live output can't continue on a rendered log. The snapshot covers everything before it and later output is kept, so the only case is a screen that isn't ready yet (a resumed session still loading). Ask again after 1 second, three times, then `failed`.
+
 - [ ] **Step 1: Failing tests** with a fake transport:
-  - Nothing is requested until it is shown and has a size. Then: attach with the size, a snapshot with `scrollback: 2000`, and the first write has `reset: true`.
+  - Nothing is requested until it is shown and has a size. Then: attach with the size and colours, a snapshot with `scrollback: 2000`, and the first write has `reset: true`.
   - `the grid reaches the view before the screen does`.
   - `hiding detaches at once`, before any other request. Showing again attaches and loads a new snapshot.
-  - `a lost connection`: status `reconnecting`, input is dropped, not queued; after `onReconnect` it attaches again, and typing works once the snapshot is in.
-  - A gap in the sequence or a `TERMINAL_RESYNC` reloads the snapshot. With no snapshot it uses `SESSION_HISTORY` with `fit`.
-  - Input keeps its order; `reply` is passed on; replies while loading are dropped.
+  - `a lost connection`: when the connection status leaves `connected` it is `reconnecting` at once and input is dropped, not queued. When it is `connected` again it attaches, and typing works once the snapshot is in. Status and `onReconnect` together cause one attach.
+  - `a wake on the same socket`: hidden and shown again without any status change attaches again. If that request fails because the connection was lost, it waits for `connected`.
+  - A snapshot that arrives after hiding, or after a newer attach, writes nothing.
+  - A gap in the sequence or a `TERMINAL_RESYNC` reloads the snapshot. Three empty snapshots in a row give `failed`.
+  - Input keeps its order.
+  - `a key typed during a paste comes after it`: the text and `isBracketedPaste` are still pending when `x` is typed; the backend gets the paste as one message, then `x`.
+  - `a paste never reaches another terminal`: hiding, losing the connection or the process ending while it is pending drops it and the input behind it.
   - `SESSION_EXITED` writes the exit line, sets `ended` and stops input. A later detach error is ignored.
   - An attach refused as not permitted or unknown gives `unsupported`; any other failure `failed`, and `retry` starts over.
 - [ ] **Step 2:** Implement, commit `feat(mobile): terminal controller`.
@@ -78,21 +91,22 @@ export function createTerminalController(deps: {
 
 **Interfaces — produces:** `loadTerminalFontSize(): Promise<number>`, `saveTerminalFontSize(size: number): Promise<void>`; sizes 8–20, step 1, default 12.
 
-- [ ] **Step 1: Failing tests** with `TerminalView` mocked: opening doesn't raise the keyboard; a tap on the keyboard button does; ctrl stays lit until the next key, then clears; paste asks `isBracketedPaste` and sends one input; "Reconnecting…" shows over the last screen; `unsupported` shows "Update Taskflow on this machine to open terminals here."; `failed` shows the error and "Try again".
+- [ ] **Step 1: Failing tests** with `TerminalView` mocked: opening doesn't raise the keyboard; a tap on the keyboard button does; ctrl stays lit until the next key, then clears; paste, from the key bar, the menu or ⌘V, goes through `paste` of the controller; "Reconnecting…" shows over the last screen; `unsupported` shows "Update Taskflow on this machine to open terminals here."; `failed` shows the error and "Try again".
 - [ ] **Step 2:** Implement.
-  - `shown` = screen focused, not `obscured`, `AppState` not `background`. `inactive` counts as shown.
+  - `shown` = screen focused, not `obscured`, `AppState` not `background`. `inactive` counts as shown. The change to `background` calls `setShown(false)` in the event handler itself, not in an effect, so the detach goes out within the background grace period.
   - The size the view reports while the keyboard animates is ignored; one size is sent when it settles. Use `KeyboardAvoider`.
   - Colours come from the machine's theme and follow it live. The view's area is the space under the header and above the key bar, so no row is hidden.
+  - Pasting reads `isBracketedPaste` from the native view, whose queue has parsed all output written before.
   - The iPad pane uses the same component. A hardware keyboard hides the key bar's own keyboard button.
 - [ ] **Step 3: Simulator check** on iPhone and iPad against a sandbox backend with a desktop window open: type `ls`, run `vim`, scroll, switch tabs, rotate, open Control Center (no resize on the desktop), go Home (desktop widens at once), come back.
 - [ ] **Step 4:** Commit `feat(mobile): open terminals`.
 
 ### Task 4.4: The session menu
 
-**Files:** Modify `packages/mobile/src/session/SessionMenuButton.tsx`, `close-session.ts` (`closeSessionAlertCopy`); test `SessionMenuButton.test.tsx`, `close-session.test.ts`
+**Files:** Modify `packages/mobile/src/session/SessionMenuButton.tsx`, `close-session.ts` (`closeSessionAlertCopy`), `packages/mobile/src/workspace/WorkspacePane.tsx` (it shows the menu for SDK sessions only); test `SessionMenuButton.test.tsx`, `close-session.test.ts`
 
 - [ ] **Step 1: Failing tests:**
-  - A CLI session's menu has Chats (where no panel has them), Smaller text, Larger text, Rename and Close. The size entries are disabled at 8 and 20.
+  - A CLI session's menu has Chats (where no panel has them), Smaller text, Larger text, Rename and Close. The size entries are disabled at 8 and 20. The iPad pane shows the menu for it too.
   - Rename opens a prompt with the current name, and sends the trimmed name; an empty one sends nothing.
   - Close copy. Agent: "This stops Claude. You can restore the chat from Chats for 30 days." Shell: "This stops the shell and anything running in it." Interrupted agent: as SDK chats today. The agent's name is `AGENT_DISPLAY_NAMES[type]`.
 - [ ] **Step 2:** Implement, commit `feat(mobile): terminal session menu`.

@@ -80,10 +80,13 @@ is mounted but not visible.
   current grid. Without a size, the client is attached but doesn't affect the grid.
 - `TERMINAL_DETACH { sessionId }` removes it. A closed socket removes all of that client's
   attachments.
-- `TERMINAL_RESIZE` keeps its shape and now means "this client's size is…".
+- `TERMINAL_RESIZE` stays for older desktops. It sets the size as today while no attached client has
+  one; otherwise it is remembered until they leave. Such a desktop may draw wrong while a phone shows
+  the same terminal.
 - The PTY and headless terminal take the smallest `cols` and the smallest `rows` over all sizes. If
   no client has a size, the last grid stays.
-- `TERMINAL_GRID { sessionId, cols, rows }` is broadcast whenever the grid changes.
+- `TERMINAL_GRID { sessionId, cols, rows, sequence }` is broadcast whenever the grid changes. Output
+  up to `sequence` belongs to the old grid, for the backend and every client.
   `SESSION_SNAPSHOT` also returns the grid it was taken at.
 - A phone that goes silent keeps its size for at most about 35 seconds. It sends a heartbeat every
   15 seconds in the foreground, so silence means it lost signal. Its size returns with its next
@@ -97,7 +100,7 @@ now decides, instead of the last one to resize.
 - A new check allows terminal messages for live or interrupted CLI sessions owned by an active task
   or an existing project. It is separate from `isSessionMobileEligible`, so SDK-only messages still
   refuse CLI sessions.
-- It covers attach, detach, snapshot, history, input and resize, plus resume, rename, close, and
+- It covers attach, detach, snapshot, history and input, plus resume, rename, close, and
   restoring or deleting closed chats for CLI sessions.
 - `TERMINAL_OUTPUT` and `TERMINAL_GRID` go to a phone only for terminals it is attached to. Desktop
   delivery is unchanged.
@@ -110,17 +113,21 @@ now decides, instead of the last one to resize.
 
 ### Backend: replies to terminal queries
 
-Apps ask the terminal questions such as cursor position or colours. Exactly one attached client must
-answer: two answers corrupt the app's input, and none can stall it.
+Apps ask the terminal questions such as cursor position or colours. Exactly one answer must come
+back: two corrupt the app's input, and none can stall it.
 
-- While a phone is attached, the first attached phone answers. Its view is on screen by definition.
-  The desktop can't be relied on: it parses output in animation frames, which are expected to stop
-  when its window is hidden or the Mac is locked.
-- With no phone attached, everything works as today.
-- So both sides have to mark automatic replies apart from typing. The desktop must do this too,
-  because the backend drops desktop and TUI replies while a phone is answering.
-- Replies produced while a snapshot or history is replayed are dropped on the phone.
-- Two desktops answering twice exists today and is out of scope.
+- While a phone is attached, the backend's own headless terminal answers, and answers from clients
+  are dropped. It always runs and is never behind.
+- The desktop can't be relied on: it parses output in animation frames, which are expected to stop
+  when its window is hidden or the Mac is locked. When it wakes up it answers old questions late, so
+  those are dropped too.
+- The phone never answers. A terminal started from the phone can ask before the phone shows it.
+- Colours are the ones the phone draws with; it sends them when it attaches or starts a terminal.
+- The backend recognises answers by their form, so desktop and TUI, older ones included, don't have
+  to mark them.
+- A session no phone has touched works as today, including two desktops answering twice.
+
+(Changed after the plan review. The first version let the phone answer.)
 
 ### Desktop and TUI
 
@@ -191,7 +198,7 @@ Opening a CLI session, on the iPhone screen or in the iPad pane, shows:
   - The backend replays the log at those grids, narrows the result to the phone's width and sends
     that screen, so long lines wrap instead of garbling.
   - Logs from before this change are replayed at 120 columns.
-  - A live session that has to fall back to history uses the same path.
+  - A resumed session starts from the same rendering, so its older output stays readable.
 - A session that ends while open stays on screen with its exit line until the owner leaves it. The
   backend removes it from the list at once, as today.
 - **Chats** can restore and delete closed terminal chats. They are marked "Desktop only" today
@@ -224,7 +231,7 @@ Opening a CLI session, on the iPhone screen or in the iPad pane, shows:
 2. **Our snapshots render correctly in Ghostty.** They come from xterm's serializer. Check Claude
    Code, Codex in full screen, and a shell with coloured output, CJK and emoji.
 3. **Query replies with the Mac locked.** Confirm that an app asking for the cursor position gets
-   exactly one answer with the desktop visible, hidden, and locked.
+   exactly one answer with the desktop visible, hidden, and locked, and none late after unlocking.
 4. **Resizing a busy agent.** Attach and detach the phone while Claude and Codex are printing, and
    check the desktop afterwards.
 
@@ -243,7 +250,6 @@ Opening a CLI session, on the iPhone screen or in the iPad pane, shows:
 
 - Where the attachment service lives, and the exact message and type names.
 - How bracketed-paste state reaches the paste code: from Ghostty's terminal state or the backend.
-- How the desktop and TUI tell automatic replies from typing.
 - Coalescing of quick size changes, and output batching into the native view.
 - Layout details of the key bar, within the app's current style.
 - Arrow keys in application cursor mode, if a tested app needs them.

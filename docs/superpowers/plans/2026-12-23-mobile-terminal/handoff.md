@@ -4,6 +4,7 @@
 
 - Spec approved by the owner on 2026-12-23 (`21495eaf`).
 - Plan written 2026-12-23, base `6369f437`. Not approved yet.
+- Codex reviewed the first draft. The main change since: the backend answers terminal queries while a phone is attached, instead of the phone. The spec says the same now.
 
 **Next step:** the owner approves the plan and picks how it is carried out.
 
@@ -16,10 +17,11 @@ To be set by the owner.
 ## Facts
 
 - **Sizes today:** `TERMINAL_RESIZE` from any client resizes the PTY at once. Desktop panes send `term.cols/rows`, so once xterm draws the shared grid that value is no longer the pane's own size.
-- **Desktop parsing stops when hidden:** `TimeBudgetedWriter` writes in `requestAnimationFrame`, and the main window keeps background throttling. That is why the desktop can't be the one that answers queries.
+- **Desktop parsing stops when hidden:** `TimeBudgetedWriter` writes in `requestAnimationFrame`, and the main window keeps background throttling. That is why the desktop can't be the one that answers queries. When the window comes back it parses the backlog and answers old queries late.
+- **The backend's headless xterm answers queries through `onData`**, which nobody listens to today: cursor, status, device attributes, mode and setting. Not colours. The desktop's xterm answers the same ones plus colours, and neither answers kitty keyboard queries.
 - **Two layers refuse phones:** `ws/mobile-policy.ts`, and `assertMobileChatAccess` and `closeClientSession` in `session-lifecycle.ts`.
 - **Session log lines** are `{ sequence, data }`; readers skip fields they don't know. Reads take the last 256 KB.
 - **`SESSION_CREATE` with type `shell`** needs a `shell` path today. Phones don't send one.
-- **t3code's view** clamps the shared grid to what fits (`VTTerminalViewport.resize`) and already handles wheel reports, DEC 1007 and synchronized output.
+- **t3code's view** clamps the shared grid to what fits (`VTTerminalViewport.resize`), which ours must not, and already handles wheel reports, DEC 1007 and synchronized output.
 - **Dev sandbox:** `TASKFLOW_CONFIG_DIR=<scratch>`, `TASKFLOW_DEV=1`, `TASKFLOW_DEV_PORT=<port>`, `TASKFLOW_PORT_FILE=<scratch>/port.txt`; seed with `packages/mobile/scripts/dev-seed.ts`, pair with `dev-pair.ts`. The UI in a browser needs `VITE_BACKEND_TOKEN` (line 2 of the port file) and `TASKFLOW_UI_ORIGINS` on the backend. Metro started with nohup doesn't hot-reload: relaunch the app after edits.
 - **Devices:** see the owner's global instructions for agent-device. iPhone 15 Pro `00008130-001E1D611ABA001C`, iPad Pro `00008112-001615A90CA3C01E`. A locked phone refuses installs; `install-device.ts --generic` builds without it.

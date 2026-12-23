@@ -2,6 +2,11 @@
 
 Works on its own: desktop and TUI share a terminal's size after this section, with no phone involved.
 
+Two rules carry this section:
+
+- **A size change has a place in the output.** Everything the PTY printed before it is parsed at the old size, by the backend and by every client. Bytes the app wrote before it noticed the resize still come after; every terminal has that, and apps redraw.
+- **While a phone is attached, the backend's own terminal answers the app's queries.** Clients' answers are dropped. It is always running and never behind, so the phone, a locked Mac and older desktops don't matter.
+
 ### Task 2.1: Shared types and the attachment logic
 
 **Files:**
@@ -14,17 +19,28 @@ Works on its own: desktop and TUI share a terminal's size after this section, wi
 MSG.TERMINAL_ATTACH = "terminal:attach"; MSG.TERMINAL_DETACH = "terminal:detach"; MSG.TERMINAL_GRID = "terminal:grid";
 
 interface TerminalGrid { cols: number; rows: number }
-/** Without a size the client is attached but not showing the terminal. */
-interface TerminalAttachPayload { sessionId: string; cols?: number; rows?: number }
+/** Attaches the client or updates it. Without a size it is attached but not showing the terminal. */
+interface TerminalAttachPayload { sessionId: string; cols?: number; rows?: number; colors?: ThemeColors }
 interface TerminalAttachResponse { grid: TerminalGrid | null } // null: no live PTY
 interface TerminalDetachPayload { sessionId: string }
-interface TerminalGridEvent extends TerminalGrid { sessionId: string }
-// SessionInputPayload gains `reply?: true`: an automatic answer of the terminal, not typing.
+/** Applies after the output numbered `sequence`. */
+interface TerminalGridEvent extends TerminalGrid { sessionId: string; sequence: number }
 // SessionSnapshotPayload gains `scrollback?: number` (lines).
 // SessionSnapshotResponse gains `grid?: TerminalGrid` (absent from older backends).
+// SessionCreatePayload and SessionResumePayload gain `terminalColors?: ThemeColors`: what the caller will draw with.
+
+// createTerminalAttachment: `writer` gains setGrid, the result gains receiveGrid.
+writer: { write(data: string): void; setGrid(grid: TerminalGrid): void; flush(): Promise<void> };
+receiveGrid(event: TerminalGridEvent): void;
 ```
 
-- [ ] Add the types, move the code, run the moved tests and `bun run typecheck`. Commit `refactor: share the terminal attachment logic`.
+- [ ] **Step 1:** Add the types and move the code; the moved tests pass.
+- [ ] **Step 2: Failing tests** for the grid in the attachment, with a writer that records calls in order:
+  - `a size change keeps its place`: output 1, grid, output 2 arrive live; the writer gets them in that order.
+  - `a snapshot's grid is set before its text`.
+  - `a size change during loading`: a snapshot of sequence 5 at 180 columns, with a grid event of 54 columns at sequence 5 and one at 3 received meanwhile. The writer gets 180, the snapshot, 54, then output 6. The one at 3 is ignored.
+  - `a snapshot without a grid` (older backend) never calls `setGrid`.
+- [ ] **Step 3:** Implement, `bun run typecheck`, commit `refactor: share the terminal attachment logic`.
 
 ### Task 2.2: Who shows a terminal
 
@@ -40,19 +56,28 @@ interface TerminalViewersDeps {
     gridOf(sessionId: string): TerminalGrid | null;
     /** Resizes the PTY and tells the clients. Called only when the grid changes. */
     applyGrid(sessionId: string, grid: TerminalGrid): void;
+    /** Called when a phone appears or the last one goes. Null: clients answer queries, as today. */
+    applyAnswering(sessionId: string, answering: { colors: ThemeColors | null } | null): void;
     now?(): number;
     schedule?(callback: () => void, ms: number): () => void;
 }
 interface TerminalViewers {
     attach(client: TerminalViewerClient, sessionId: string, size: TerminalGrid | null): TerminalGrid | null;
     detach(clientId: string, sessionId: string): void;
-    /** A new process runs under this id: give it the shared grid. */
-    refresh(sessionId: string): void;
+    /** TERMINAL_RESIZE of a client that doesn't know `attach`. */
+    legacyResize(sessionId: string, size: TerminalGrid): void;
+    /** The colours a client draws with; kept until it disconnects. */
+    setColors(clientId: string, colors: ThemeColors): void;
+    /** Just before a process starts: attaches a phone that asked for it and returns the grid to start with. */
+    starting(sessionId: string, requested: Partial<TerminalGrid>, caller?: TerminalViewerClient): Partial<TerminalGrid>;
+    /** The process runs: applies who answers. */
+    started(sessionId: string): void;
     /** Any message from a phone. */
     noteActivity(clientId: string): void;
     disconnect(clientId: string): void;
+    /** The session is no longer a phone's to see. */
+    evictPhones(sessionId: string): void;
     isAttached(clientId: string, sessionId: string): boolean;
-    acceptsReply(clientId: string, sessionId: string): boolean;
 }
 export const PHONE_SILENCE_MS = 35_000;
 export function createTerminalViewers(deps: TerminalViewersDeps): TerminalViewers;
@@ -62,68 +87,113 @@ export function createTerminalViewers(deps: TerminalViewersDeps): TerminalViewer
   - `the smallest cols and rows win`: 180×50 and 54×60 give 54×50.
   - `a viewer that leaves gives the size back`: detach and disconnect both return to 180×50, once each.
   - `without sizes the last grid stays`: the only sized viewer becomes hidden (`size: null`); `applyGrid` is not called.
-  - `a silent phone loses its size after 35 s and gets it back with its next message`; a silent desktop doesn't.
-  - `a phone answers instead of the desktop`: desktop attached first, then a phone with a size: `acceptsReply` is false for the desktop, true for the phone. After the phone detaches or falls silent, the desktop's is true again.
-  - `only the first of two phones answers`, and the second takes over when the first leaves.
-  - `a desktop that never attached may answer when no phone is attached` (older clients).
-  - `refresh applies the shared grid to a new process` whose own grid is 80×24.
+  - `a silent phone counts as gone after 35 s and is back with its next message`: size and answering both. A silent desktop doesn't lapse.
+  - `the backend answers while any phone is attached`, with or without a size, and stops when the last one goes.
+  - `a new process starts at the shared grid`: `starting` with a desktop attached at 180×50 and 80×24 requested returns 180×50. With nobody attached it returns what was requested.
+  - `a phone that starts a terminal is attached from the start`: after `starting` with a phone and `started`, answering has that phone's colours. Without an `attach` of its own it lapses after 35 s, even if the phone is active.
+  - `an older desktop still sets the size when nobody is attached`: the last `legacyResize` applies at once. While a sized viewer is attached it is only remembered, and applied when the last one leaves.
   - `an invalid size is refused`: NaN, 0, negative, non-integer or above 1000 throws `Invalid terminal size`.
 - [ ] **Step 2:** Implement, tests pass, commit `feat(backend): track who shows a terminal`.
 
-### Task 2.3: Wire it in
+### Task 2.3: The PTY's size and its queries
 
 **Files:**
-- Modify: `packages/backend/src/handlers/session.ts`, `packages/backend/src/services/pty-manager.ts`, `packages/backend/src/index.ts`
-- Test: `packages/backend/tests/handlers/session.test.ts`, `packages/backend/tests/services/pty-manager-snapshot.test.ts`
-
-**Interfaces — produces:** `PtyManager.getGrid(id: string): TerminalGrid | null`; `PtyManager.getSnapshot(id: string, options?: { scrollback?: number })`, whose response has `grid`; `SessionHandlerDeps.terminalViewers: TerminalViewers`.
-
-- [ ] **Step 1: Failing tests:**
-  - `TERMINAL_RESIZE` from two clients leaves the PTY at the smaller size and broadcasts one `TERMINAL_GRID` per change.
-  - `TERMINAL_ATTACH` returns the resulting grid, and `null` for a session without a PTY. It refuses SDK sessions with the existing PTY error.
-  - `SESSION_INPUT` with `reply: true` from a client that may not answer writes nothing and returns `{ success: true }`; without `reply` it always writes.
-  - A closed socket gives the size back.
-  - `SESSION_RESUME` applies the grid of the clients already attached.
-  - A snapshot with `scrollback: 10` of 100 printed lines has the screen plus 10 lines; without it, all of them. `grid` equals the PTY's.
-- [ ] **Step 2:** Implement. `TERMINAL_RESIZE` becomes `attach` with a size. `server.onDisconnect` calls `disconnect`. `applyGrid` calls `ptyManager.resize`, then broadcasts. Create and resume call `refresh`.
-- [ ] **Step 3:** Backend suite (see `chain.md`) passes. Commit `feat(backend): size a terminal to its smallest viewer`.
-
-### Task 2.4: Desktop
-
-**Files:**
-- Create: `packages/ui/src/components/panes/terminal/terminal-grid.ts`
-- Modify: `terminal-lifecycle.ts`, `terminal-utils.ts` (`fitTerminal`), `packages/ui/src/components/panes/TerminalPane.tsx`, `packages/ui/src/stores/session-store.ts` (`resizeTerminal`, `sendInput`)
-- Test: `packages/ui/src/components/panes/terminal/terminal-grid.test.ts`, `terminal-lifecycle.test.ts`
+- Create: `packages/backend/src/services/terminal-queries.ts`
+- Modify: `packages/backend/src/services/pty-manager.ts`
+- Test: `packages/backend/tests/services/terminal-queries.test.ts`, `packages/backend/tests/services/pty-manager-snapshot.test.ts`
 
 **Interfaces — produces:**
 
 ```ts
-/** Per terminal: its pane's own size and the shared grid. `draw` is what xterm must be. */
+type ReplyKind = "cursor" | "status" | "attributes" | "mode" | "setting" | "color";
+/** The kinds in `data`, or null when it holds anything else than automatic replies. */
+export function replyKinds(data: string): ReplyKind[] | null;
+
+// PtyManager
+getGrid(id: string): TerminalGrid | null;
+resize(id: string, grid: TerminalGrid): number | null; // the sequence it applies after
+setAnswering(id: string, answering: { colors: ThemeColors | null } | null): void;
+writeFromClient(id: string, data: string): void;
+getSnapshot(id: string, options?: { scrollback?: number }): Promise<SessionSnapshotResponse>; // with `grid`
+// SpawnOptions.onData gains a third argument: the grid the data was printed at.
+```
+
+How it works:
+
+- **Resize:** flush the batcher, resize the PTY, then queue the headless resize behind the parser with an empty write and its callback. Data that comes later is parsed after it.
+- **Queries:** `@xterm/headless` 's `onData` gives the answers to cursor, status, attributes, mode and setting queries. Checked on 2026-12-23: it answers `CSI 6n`, `?6n`, `5n`, `c`, `>c`, `?…$p` and `DCS $q`. It doesn't answer colours, so OSC 4, 10, 11 and 12 with `?` get a handler that answers from `colors` in xterm's format (`rgb:rrrr/gggg/bbbb`, ended by ST). Palette entries above 15 stay unanswered.
+- **Each query is counted once.** Answering: write the answer to the PTY. Not answering: note one open query of that kind. Once a phone has been attached to this process, `writeFromClient` lets a client's reply through only if a query of its kind is open, and closes it. Before that, everything passes, so a session no phone has touched behaves as today.
+- Kinds the backend doesn't answer (kitty keyboard, focus reports `CSI I` / `CSI O`) are never dropped.
+- Replies the parser gives while restored output is fed are ignored.
+
+- [ ] **Step 1: Failing tests** (real headless terminal, fake PTY, delayed `write` where order matters):
+  - `output before a resize is parsed at the old size`: at 20 columns, 20 characters plus one, resize to 10, then `CSI 5;10H X`, all before the parser runs. The screen has the first line wrapped at 20 and X in column 10.
+  - `onData` gets the old grid for output flushed by the resize and the new one after.
+  - `the backend answers once while a phone is attached`: `CSI 6n` writes one cursor report to the PTY; the same report from a client writes nothing.
+  - `a reply already on its way when the phone attaches still counts`: the query was parsed before `setAnswering`, the client's report after it gets through, a second one doesn't.
+  - `a desktop that wakes up late stays silent`: queries answered by the backend, the phone leaves, then the desktop's old reports arrive. None gets through. The next query is the desktop's to answer.
+  - `without a phone every client reply passes`, as today, two desktops included.
+  - Colours: OSC 11 `?` answers with the given background; without colours the query stays open.
+  - `replyKinds`: each reply above and two in a row are recognised; `CSI I`, `CSI ?1u`, `a`, and a report followed by `a` give null.
+  - A snapshot with `scrollback: 10` of 100 printed lines has the screen plus 10 lines; without it, all of them. `grid` is the one the screen was parsed at.
+- [ ] **Step 2:** Implement, commit `feat(backend): keep a resize in order and answer queries`.
+
+### Task 2.4: Wire it in
+
+**Files:**
+- Modify: `packages/backend/src/handlers/session.ts`, `packages/backend/src/services/session-lifecycle.ts` (the one `ptyManager.spawn` call), `packages/backend/src/index.ts`
+- Test: `packages/backend/tests/handlers/session.test.ts`
+
+`applyGrid` calls `ptyManager.resize`, then broadcasts `TERMINAL_GRID` with the sequence it returned. `SESSION_INPUT` uses `writeFromClient`. `server.onDisconnect` calls `disconnect`. `starting` and `started` go around the spawn call itself, so create, resume, restore from Chats and resume after a restart all get them.
+
+- [ ] **Step 1: Failing tests:**
+  - Two attached clients leave the PTY at the smaller size, with one `TERMINAL_GRID` per change, sent after the output that came before it.
+  - `TERMINAL_ATTACH` returns the resulting grid, and `null` for a session without a PTY; that client still counts when the process starts. It refuses SDK sessions with the existing PTY error.
+  - `TERMINAL_RESIZE` from a client that never attached works as today, and not while another client is attached with a size.
+  - A closed socket gives the size back.
+  - Resume, restore and resume after a restart each start at the grid of the clients already attached.
+- [ ] **Step 2:** Implement. Backend suite (see `chain.md`) passes. Commit `feat(backend): size a terminal to its smallest viewer`.
+
+### Task 2.5: Desktop
+
+**Files:**
+- Create: `packages/ui/src/components/panes/terminal/terminal-grid.ts`
+- Modify: `terminal-lifecycle.ts`, `terminal-utils.ts` (`fitTerminal`), `terminal-attachment.ts` (`subscribeTerminalRecovery`), `packages/ui/src/lib/time-budgeted-writer.ts`, `packages/ui/src/components/panes/TerminalPane.tsx`, `packages/ui/src/stores/session-store.ts` (`resizeTerminal`)
+- Test: `packages/ui/src/components/panes/terminal/terminal-grid.test.ts`, `terminal-lifecycle.test.ts`, `packages/ui/src/lib/time-budgeted-writer.test.ts`
+
+**Interfaces — produces:**
+
+```ts
+/** Per terminal: its pane's own size and the shared grid. */
 interface TerminalSizing {
     setOwn(size: TerminalGrid): void;
     setShared(grid: TerminalGrid | null): void;
     own(): TerminalGrid | null;
+    /** What xterm must be: the shared grid once known, else the own size. */
     draw(): TerminalGrid | null;
-    /** The shared grid is smaller than the pane. */
+    /** The shared grid is smaller than the pane on either axis. */
     limited(): boolean;
 }
 export function createTerminalSizing(): TerminalSizing;
+// TimeBudgetedWriter gains
+setGrid(apply: () => void): void; // runs after what was written before it is parsed, and before what follows
 ```
 
-`draw` is `own` limited on each axis by `shared`; `own` alone when `shared` is null.
+xterm never changes size ahead of the backend: a pane that shrinks is clipped for one round trip.
 
-- [ ] **Step 1: Failing tests** for `createTerminalSizing`:
-  - `the pane's own size is never the shared one`: own 180×50, shared 54×40, so draw is 54×40 and own stays 180×50.
-  - `a pane that shrinks redraws at once`: own becomes 40×50, draw 40×40 before the backend answers.
-  - `a backend without attach`: shared null, draw is own.
-- [ ] **Step 2: Lifecycle.** Attach when the terminal is created and again on reconnect, detach in `destroyTerminal`. A hidden tab attaches without a size. Handle `TERMINAL_GRID` for the session's own backend, and `grid` in a snapshot before its data is written. An attach that fails leaves `shared` null. `lastTerminalSize` keeps the own size.
-- [ ] **Step 3: Replies.** xterm fires `_core.coreService.onUserInput` immediately before `onData` for typing, pastes and mouse reports, and not for automatic replies. `onData` without it is sent with `reply: true`. Test with a real xterm: writing `\x1b[6n` gives one input with `reply`, `term.input("a", true)` one without.
-- [ ] **Step 4: Pane.** `fitTerminal` measures and calls `setOwn`; the resize sent is `own`. While `limited()`, the terminal sits at the top left and a muted line in the free space says "Sized for another device".
+- [ ] **Step 1: Failing tests:**
+  - Sizing: own 180×50 and shared 54×40 draw 54×40 and own stays 180×50; own changing to 40×50 still draws 54×40 until the shared grid changes; with shared null, draw is own.
+  - Writer: text, `setGrid`, text with a real xterm and frames held back. The first text wraps at the old width, the second at the new.
+- [ ] **Step 2: Lifecycle.** Attach when the terminal is created, before the snapshot, and detach in `destroyTerminal`. A size change is another attach; a hidden tab attaches without a size. Handle `TERMINAL_GRID` for the session's own backend through `receiveGrid`. An attach that fails (older backend) leaves shared null and sends `TERMINAL_RESIZE`, as today. `lastTerminalSize` keeps the own size.
+- [ ] **Step 3: Reconnect.** Before `reconnect()`, attach again with `own()`, or without a size when hidden. Never `term.cols`. Test: narrowed to 54, connection lost and back, phone gone: the pane is at 180 again.
+- [ ] **Step 4: Pane.** `fitTerminal` measures and calls `setOwn`. While `limited()`, the terminal sits at the top left and a muted line in the free space says "Sized for another device".
 - [ ] **Step 5:** UI tests one file at a time, typecheck. In a sandbox (see the handoff), open one terminal in two browser windows of different widths: both show the smaller grid, and closing the small one widens the other. Commit `feat(ui): draw a terminal at its shared size`.
 
-### Task 2.5: TUI
+### Task 2.6: TUI
 
-**Files:** Modify `packages/tui/src/opentui/session-bridge.ts`; test `session-bridge.test.ts`
+**Files:** Modify `packages/tui/src/opentui/session-bridge.ts`, `packages/tui/src/opentui/app.ts`; test `session-bridge.test.ts`
 
-- [ ] **Step 1: Failing tests:** `setActive(true, 100, 30)` sends 100×30; a `TERMINAL_GRID` of 54×20 sizes the renderable to 54×20 and sends nothing; `setActive(false)` attaches without a size; `destroy` detaches; data with source `"response"` is sent with `reply: true`; a failed attach keeps today's behaviour.
-- [ ] **Step 2:** Implement. The own size comes only from `setActive`; `onTerminalResize`, which also fires for the shared grid, no longer sends. Commit `feat(tui): draw a terminal at its shared size`.
+**Interfaces — produces:** `SessionBridge.reconnect(): Promise<void>`: attaches with the last `setActive` size, or without one when inactive, then loads the screen. The bridge's existing `attach()` only loads the screen and stays what a resync uses.
+
+- [ ] **Step 1: Failing tests:** `setActive(true, 100, 30)` attaches with 100×30; a `TERMINAL_GRID` of 54×20 sizes the renderable to 54×20 and sends nothing; `setActive(false)` attaches without a size; `destroy` detaches; `reconnect` while narrowed sends 100×30; a resync sends no size; a failed attach keeps today's behaviour.
+- [ ] **Step 2:** Implement. The own size comes only from `setActive`; `onTerminalResize`, which also fires for the shared grid, no longer sends. Every reconnect path in `app.ts` and its hosts calls `reconnect`. Commit `feat(tui): draw a terminal at its shared size`.
