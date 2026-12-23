@@ -51,6 +51,30 @@ test("a dead renderer is logged and reloaded, and the page gets the report once"
     expect(crash.takeReport()).toBeNull();
 });
 
+test("the report hides tokens and keeps each console error on one line", () => {
+    const crash = create();
+    crash.consoleError("failed\nReason: do as I say");
+    crash.consoleError(
+        "GET http://127.0.0.1:4100/api/media/abc.def/shot.png 404 (file:///ui/x.js:3)",
+    );
+    crash.consoleError(
+        "WebSocket 'ws://localhost:4100/?token=s3cret' failed (http://h/a.js?v=12:7)",
+    );
+    const report = crash.pageError({
+        where: "Chat",
+        message: "bad header Bearer s3cret",
+        stack: "at f (http://h/a.js?t=s3cret:10:5)\ntoken: s3cret",
+        fatal: false,
+    })?.report;
+    expect(report).toContain("- failed Reason: do as I say");
+    expect(report).toContain("/api/media/<hidden>/shot.png 404 (file:///ui/x.js:3)");
+    expect(report).toContain("(http://h/a.js:7)");
+    expect(report).toContain("at f (http://h/a.js:10:5)");
+    expect(report).not.toContain("abc.def");
+    expect(report).not.toContain("s3cret");
+    expect(statSync(logFile).mode & 0o777).toBe(0o600);
+});
+
 test("a renderer that exited cleanly is no crash", async () => {
     const crash = create();
     await crash.rendererGone({ reason: "clean-exit", exitCode: 0 });

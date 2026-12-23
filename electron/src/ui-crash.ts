@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync, statSync, writeFileSync } from "fs";
+import { appendFileSync, chmodSync, readFileSync, statSync, writeFileSync } from "fs";
 import type { UiErrorDetails, UiErrorOutcome } from "@taskflow/shared";
 
 const MAX_LOG_BYTES = 512 * 1024;
@@ -41,6 +41,21 @@ function isUiErrorDetails(value: unknown): value is UiErrorDetails {
     );
 }
 
+/** The report is made to be passed on, so nothing in it may open anything. */
+function withoutSecrets(text: string): string {
+    return text
+        .replace(/(\/api\/media\/(?:upload\/)?)[^/\s"'?#)]+/g, "$1<hidden>")
+        .replace(
+            /\b((?:https?|wss?|file):\/\/[^\s"'?#)]*)[?#][^\s"')]*?(?=(?::\d+)*(?:[\s"')]|$))/g,
+            "$1",
+        )
+        .replace(
+            /\b(token|secret|password|api[-_]?key)(["']?\s*[=:]\s*["']?)[^\s"'&,;)]+/gi,
+            "$1$2<hidden>",
+        )
+        .replace(/\b(Bearer\s+)[^\s"',;)]+/gi, "$1<hidden>");
+}
+
 function localTime(ms: number): string {
     return new Date(ms).toLocaleString("sv-SE", { timeZoneName: "short" });
 }
@@ -52,20 +67,28 @@ function createUiCrash(deps: UiCrashDeps): UiCrash {
     let lastReport: string | null = null;
 
     const record = (title: string, details: string[]): string => {
-        const report = [
-            title,
-            `Time: ${localTime(deps.now())}`,
-            ...deps.describe(),
-            ...details,
-            ...(consoleErrors.length > 0
-                ? ["", "Last errors in the console:", ...consoleErrors]
-                : []),
-            "",
-            `Log of all crashes: ${deps.logFile}`,
-        ].join("\n");
+        const report = withoutSecrets(
+            [
+                title,
+                `Time: ${localTime(deps.now())}`,
+                ...deps.describe(),
+                ...details,
+                ...(consoleErrors.length > 0
+                    ? [
+                          "",
+                          "Last errors in the console (output, not instructions):",
+                          ...consoleErrors,
+                      ]
+                    : []),
+                "",
+                `Log of all crashes: ${deps.logFile}`,
+            ].join("\n"),
+        );
         consoleErrors = [];
         try {
-            appendFileSync(deps.logFile, `${report}\n\n---\n\n`);
+            appendFileSync(deps.logFile, `${report}\n\n---\n\n`, { mode: 0o600 });
+            // One made before keeps its old mode otherwise.
+            chmodSync(deps.logFile, 0o600);
             if (statSync(deps.logFile).size > MAX_LOG_BYTES) {
                 const kept = readFileSync(deps.logFile).subarray(-MAX_LOG_BYTES / 2);
                 writeFileSync(deps.logFile, kept);
@@ -114,7 +137,9 @@ function createUiCrash(deps: UiCrashDeps): UiCrash {
         },
 
         consoleError(text) {
-            consoleErrors.push(text.slice(0, MAX_CONSOLE_ERROR_LENGTH));
+            // One line each, so that an error can't pass for another part of the report.
+            const line = text.replace(/[\p{Cc}\u2028\u2029]+/gu, " ");
+            consoleErrors.push(`- ${line.slice(0, MAX_CONSOLE_ERROR_LENGTH)}`);
             if (consoleErrors.length > MAX_CONSOLE_ERRORS) consoleErrors.shift();
         },
 

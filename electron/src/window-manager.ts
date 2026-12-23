@@ -131,8 +131,11 @@ async function buildWindow(): Promise<void> {
         browserHost.detachAll();
         deps.onRendererGone(details);
     });
-    mainWindow.webContents.on("console-message", ({ level, message, sourceId, lineNumber }) => {
-        if (level === "error") deps.onPageError(`${message} (${sourceId}:${lineNumber})`);
+    mainWindow.webContents.on("console-message", (event) => {
+        const { level, message, sourceId, lineNumber, frame } = event;
+        // Frames inside the page show what agents made: their words don't belong in a report.
+        if (level !== "error" || frame !== window.webContents.mainFrame) return;
+        deps.onPageError(`${message} (${sourceId}:${lineNumber})`);
     });
 
     mainWindow.webContents.on("will-attach-webview", (_event, webPreferences) => {

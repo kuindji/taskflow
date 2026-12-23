@@ -10,6 +10,7 @@ class FakeWindow {
     private contentListeners = new Map<string, Listener>();
     webContents = {
         on: (event: string, listener: Listener) => void this.contentListeners.set(event, listener),
+        mainFrame: {},
         send: () => undefined,
         isCrashed: () => this.crashed,
         reload: () => {
@@ -129,17 +130,14 @@ test("reports a dead renderer and the errors in the page's console", async () =>
     releaseSettings();
     await opened;
     const page = created[0];
+    const frame = page.webContents.mainFrame;
+    const error = { level: "error", message: "a", sourceId: "x.js", lineNumber: 3, frame };
+    page.emitFromContent("console-message", error);
+    page.emitFromContent("console-message", { ...error, level: "info" });
     page.emitFromContent("console-message", {
-        level: "error",
-        message: "a",
-        sourceId: "x.js",
-        lineNumber: 3,
-    });
-    page.emitFromContent("console-message", {
-        level: "info",
-        message: "b",
-        sourceId: "x.js",
-        lineNumber: 4,
+        ...error,
+        message: "from an agent's page",
+        frame: {},
     });
     page.emitFromContent("render-process-gone", {}, { reason: "oom", exitCode: 5 });
     expect(pageErrors).toEqual(["a (x.js:3)"]);
