@@ -1,5 +1,6 @@
+import type { RestartCommitResult } from "@taskflow/shared";
 import type { ApiRequestContext, ApiRouter } from "../router";
-import type { RestartCommitResult, RestartCoordinator } from "../../services/restart-coordinator";
+import type { RestartCoordinator } from "../../services/restart-coordinator";
 import { DataDirChangingError } from "../../services/data-dir-gate";
 import { jsonResponse, errorResponse } from "./response-helpers";
 

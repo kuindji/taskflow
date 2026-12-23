@@ -27,3 +27,42 @@ export interface RestartWaitStatus {
     /** Dev servers that are alive and were registered by a live chat. */
     devServers: number;
 }
+
+export type RestartCommitResult =
+    | { outcome: "committed" }
+    | { outcome: "not-ready"; status: RestartWaitStatus }
+    | { outcome: "save-failed"; message: string };
+
+export type RestartReason = "update" | "restart";
+
+/** Something typed in the window that a restart would lose. */
+export interface UnsavedWork {
+    id: string;
+    label: string;
+}
+
+export interface UnsavedReport {
+    /** Grows with every edit, so a confirmation counts only for what the owner saw. */
+    revision: number;
+    items: UnsavedWork[];
+}
+
+/** What the desktop window shows about a restart. */
+export interface RestartView {
+    phase: "idle" | "waiting" | "committing" | "restarting";
+    reason: RestartReason | null;
+    /** The backend's last answer. */
+    status: RestartWaitStatus | null;
+    unsaved: UnsavedReport;
+    /** Unsaved work changed since the owner agreed to lose it. */
+    confirmUnsaved: boolean;
+    backendUnreachable: boolean;
+    error: { kind: "save-failed" | "still-running"; message: string } | null;
+}
+
+export interface ForceRestartOptions {
+    /** The unsaved work the owner agreed to lose. */
+    confirmedRevision: number | null;
+    /** Restart although the chats can't be saved, so none of them comes back by itself. */
+    withoutList: boolean;
+}

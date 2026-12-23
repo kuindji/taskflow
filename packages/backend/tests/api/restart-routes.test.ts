@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import type { RestartWaitStatus } from "@taskflow/shared";
+import type { RestartCommitResult, RestartWaitStatus } from "@taskflow/shared";
 import { ApiRouter } from "../../src/api/router";
 import { registerRestartRoutes } from "../../src/api/routes/restart-routes";
 import { errorResponse } from "../../src/api/routes/response-helpers";
@@ -8,7 +8,6 @@ import {
     DataDirGate,
     isUngatedApiPath,
 } from "../../src/services/data-dir-gate";
-import type { RestartCommitResult } from "../../src/services/restart-coordinator";
 import { Router } from "../../src/ws/router";
 import { createServer } from "../../src/ws/server";
 import { parseUiOrigins } from "../../src/ws/auth";

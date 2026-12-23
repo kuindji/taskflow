@@ -40,6 +40,7 @@ function initAutoUpdater(deps: AutoUpdaterDeps): UpdateController {
                 detail: message,
             });
         },
+        onInstallFailed: () => {},
     });
     return controller;
 }

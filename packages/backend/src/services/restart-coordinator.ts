@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import type {
     RestartBlocker,
+    RestartCommitResult,
     RestartWaitStatus,
     SessionOwnerRef,
     SessionRef,
@@ -14,11 +15,6 @@ import type {
 } from "./restart-resume-file";
 import type { SchedulerService } from "./scheduler-service";
 import type { ChatActivity, SdkSessionManager } from "./sdk/sdk-session-manager";
-
-type RestartCommitResult =
-    | { outcome: "committed" }
-    | { outcome: "not-ready"; status: RestartWaitStatus }
-    | { outcome: "save-failed"; message: string };
 
 interface RestartCommitOptions {
     /** Cut off what is still running. */
@@ -572,4 +568,4 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
 }
 
 export { createRestartCoordinator };
-export type { RestartCommitResult, RestartCoordinator, RestartResumerControl };
+export type { RestartCoordinator, RestartResumerControl };
