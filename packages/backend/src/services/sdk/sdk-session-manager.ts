@@ -5470,11 +5470,13 @@ export class SdkSessionManager {
     /**
      * One change in the chat's queue: written first, shown second, so a crash can't leave a card
      * that disagrees with its answer. `compute` runs right before the write and may throw; it
-     * also decides whether the chat still has to be live.
+     * also decides whether the chat still has to be live. `then` runs right after it and may ask
+     * for one more change, before anything else in the queue: a closing chat waits for both.
      */
     private writeSecretRequest(
         session: LiveSdkSession,
         compute: () => SdkSecretRequestItem | null,
+        then?: (written: SdkSecretRequestItem) => SdkSecretRequestItem | null,
     ): Promise<SdkSecretRequestItem | null> {
         const { sessionId } = session;
         session.pendingSecretChanges += 1;
@@ -5488,35 +5490,46 @@ export class SdkSessionManager {
                 }
                 const next = compute();
                 if (!next) return null;
-                try {
-                    await this.appendSecretRequest(session, next);
-                } catch (error) {
-                    const before = session.unsettledSecretRequests.get(next.id)?.delivery;
-                    // What became of an answer is a fact, and a Stop must count: they apply in
-                    // memory even so. After a crash the older record says nothing wrong.
-                    const applies =
-                        before === "sending" ||
-                        (before === "queued" && next.delivery === "unconfirmed");
-                    if (!applies) throw error;
-                    void this.deps.sessionQueue
-                        .run(sessionId, async () => {
-                            const newest = this.secretRequestOf(session, next.id);
-                            if (newest) await this.appendSecretRequest(session, newest);
-                        })
-                        .catch((retryError: unknown) => {
-                            console.error(
-                                `[sdk] Failed to save a key request of ${sessionId}:`,
-                                retryError,
-                            );
-                        });
-                }
-                this.showSecretRequest(session, next);
-                return next;
+                await this.saveSecretRequest(session, next);
+                const last = then?.(next);
+                if (!last) return next;
+                await this.saveSecretRequest(session, last);
+                return last;
             })
             .finally(() => {
                 session.pendingSecretChanges -= 1;
                 if (session.pendingSecretChanges === 0) this.scheduleQueueDrain(session);
             });
+    }
+
+    /** The caller holds the chat's queue. */
+    private async saveSecretRequest(
+        session: LiveSdkSession,
+        next: SdkSecretRequestItem,
+    ): Promise<void> {
+        const { sessionId } = session;
+        try {
+            await this.appendSecretRequest(session, next);
+        } catch (error) {
+            const before = session.unsettledSecretRequests.get(next.id)?.delivery;
+            // What became of an answer is a fact, and a Stop must count: they apply in memory
+            // even so. After a crash the older record says nothing wrong.
+            const applies =
+                before === "sending" || (before === "queued" && next.delivery === "unconfirmed");
+            if (!applies) throw error;
+            void this.deps.sessionQueue
+                .run(sessionId, async () => {
+                    const newest = this.secretRequestOf(session, next.id);
+                    if (newest) await this.appendSecretRequest(session, newest);
+                })
+                .catch((retryError: unknown) => {
+                    console.error(
+                        `[sdk] Failed to save a key request of ${sessionId}:`,
+                        retryError,
+                    );
+                });
+        }
+        this.showSecretRequest(session, next);
     }
 
     /** Moves an answer on, if it is where the caller thinks. Also works while the chat closes. */
@@ -5567,7 +5580,9 @@ export class SdkSessionManager {
         void this.sendSecretAnswer(session, request, session.stopGeneration)
             .catch(async (error: unknown) => {
                 console.error(`[sdk] Failed to send an answer of ${session.sessionId}:`, error);
-                // Left in line, it would be tried again at once and without end.
+                // Left in line, it would be tried again at once and without end. A closed chat
+                // tries nothing: there it waits for the resume.
+                if (session.closed) return;
                 await this.moveSecretAnswer(session, request.id, "queued", "unconfirmed").catch(
                     () => undefined,
                 );
@@ -5587,31 +5602,45 @@ export class SdkSessionManager {
         if (files && (await this.deps.secretRequests?.filesExist(files)) === false) {
             await this.writeSecretRequest(session, () => {
                 const current = this.secretRequestOf(session, id);
-                if (current?.delivery !== "queued") return null;
+                if (session.closed || current?.delivery !== "queued") return null;
                 const { files: _files, delivery: _delivery, ...asked } = current;
                 return { ...asked, status: "pending" };
             });
             return;
         }
-        const request = await this.moveSecretAnswer(session, id, "queued", "sending");
-        if (!request) return;
+        let sending: Promise<void> | undefined;
+        const mayStart = () =>
+            !session.closed &&
+            !this.closingSessionIds.has(session.sessionId) &&
+            !this.sendingHeld &&
+            session.activeTurnId === null &&
+            session.pendingRequests.size === 0;
+        await this.writeSecretRequest(
+            session,
+            () => {
+                const current = this.secretRequestOf(session, id);
+                return current?.delivery === "queued" && mayStart()
+                    ? { ...current, delivery: "sending" }
+                    : null;
+            },
+            // In the same step of the queue as the write, so that nothing gets in between.
+            (request) => {
+                if (session.stoppingCount > 0 || session.stopGeneration !== stopGeneration) {
+                    return { ...request, delivery: "unconfirmed" };
+                }
+                if (!mayStart()) return { ...request, delivery: "queued" };
+                sending = this.handOverSecretAnswer(session, request);
+                return null;
+            },
+        );
+        await sending;
+    }
 
-        // No `await` from here until the driver call.
-        if (session.stoppingCount > 0 || session.stopGeneration !== stopGeneration) {
-            await this.moveSecretAnswer(session, id, "sending", "unconfirmed");
-            return;
-        }
-        if (
-            session.closed ||
-            this.closingSessionIds.has(session.sessionId) ||
-            this.sendingHeld ||
-            session.activeTurnId !== null ||
-            session.pendingRequests.size > 0
-        ) {
-            await this.moveSecretAnswer(session, id, "sending", "queued");
-            return;
-        }
-        const answer: SecretAnswerInFlight = { requestId: id, turnId: null };
+    private async handOverSecretAnswer(
+        session: LiveSdkSession,
+        request: SdkSecretRequestItem,
+    ): Promise<void> {
+        const answer: SecretAnswerInFlight = { requestId: request.id, turnId: null };
         session.secretAnswerInFlight = answer;
         try {
             await session.handle.sendPrompt(secretAnswerMessage(request));
@@ -6030,8 +6059,8 @@ export class SdkSessionManager {
             // Settle any in-flight queue checkpoint writes before the final sessionQueue barrier.
             await session.queueMutationChain.catch(() => undefined);
 
-            // Drain any pending `.sdk.jsonl` writes queued for this session. An answer that wasn't
-            // sent after all is put back in line only once the write before it is done.
+            // Drain any pending `.sdk.jsonl` writes queued for this session, and what a failed
+            // hand-over of an answer adds meanwhile.
             do {
                 await this.deps.sessionQueue.run(sessionId, async () => {});
             } while (session.pendingSecretChanges > 0);

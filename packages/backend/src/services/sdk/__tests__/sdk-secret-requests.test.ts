@@ -887,6 +887,73 @@ describe("a late answer", () => {
         expect((await readLines("s")).at(-1)).toContain('"delivery":"queued"');
     });
 
+    test("a shutdown keeps it for later even if the exit handler forgets the chat's owner", async () => {
+        const chat = await idleWithCard();
+        const gate = deferred();
+        const write = onWrite('"delivery":"sending"', () => gate.promise);
+        await save();
+        await Bun.sleep(5);
+        // What `onExit` does during a shutdown: right behind the write that is under way.
+        void queue.run("s", async () => {
+            owners.delete("s");
+        });
+        const stopping = manager.stopSession("s");
+        await Bun.sleep(5);
+        gate.resolve();
+        await stopping;
+        await settle();
+        write.restore();
+        expect(chat.texts()).toEqual([]);
+        expect((await readLines("s")).at(-1)).toContain('"delivery":"queued"');
+    });
+
+    test("a chat isn't stopped before its unsent answer is back in line", async () => {
+        const chat = await idleWithCard();
+        const gate = deferred();
+        const sending = onWrite('"delivery":"sending"', () => gate.promise);
+        await save();
+        await Bun.sleep(5);
+        let backInLine = false;
+        const queued = onWrite('"delivery":"queued"', async () => {
+            await Bun.sleep(20);
+            backInLine = true;
+        });
+        const stopping = manager.stopSession("s");
+        await Bun.sleep(5);
+        gate.resolve();
+        await stopping;
+        expect(backInLine).toBe(true);
+        queued.restore();
+        sending.restore();
+        expect(chat.texts()).toEqual([]);
+    });
+
+    test.each([true, false])(
+        "a file check that ends after the chat was stopped changes nothing (files there: %p)",
+        async (found) => {
+            const chat = await idleWithCard();
+            const check = deferred();
+            filesExist = async () => {
+                await check.promise;
+                return found;
+            };
+            await save();
+            await Bun.sleep(5);
+            await manager.stopSession("s");
+            const before = await readLines("s");
+            check.resolve();
+            await settle();
+            expect(await readLines("s")).toEqual(before);
+            expect(before.at(-1)).toContain('"delivery":"queued"');
+            expect(chat.texts()).toEqual([]);
+
+            filesExist = async () => true;
+            const resumed = agent(await resumeFromDisk("s"));
+            await settle();
+            expect(resumed.texts()).toHaveLength(1);
+        },
+    );
+
     test("a result that comes after the chat was resumed doesn't touch it", async () => {
         const chat = await idleWithCard();
         const reply = deferred();
