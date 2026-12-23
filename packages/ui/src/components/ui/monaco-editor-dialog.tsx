@@ -10,6 +10,8 @@ interface MonacoEditorDialogProps {
     onOpenChange: (open: boolean) => void;
     value: string;
     onClose: (value: string) => void;
+    /** Every edit, before `onClose` hands the text over. */
+    onEdit?: (value: string) => void;
     title?: string;
 }
 
@@ -18,10 +20,12 @@ function MonacoEditorDialog({
     onOpenChange,
     value,
     onClose,
+    onEdit,
     title = "Edit",
 }: MonacoEditorDialogProps) {
     const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
     const valueRef = useRef(value);
+    const onEditRef = useRef(onEdit);
     // What the editor opened with. Closing an untouched editor must not write
     // this back over a newer value that arrived while it was open.
     const openedValueRef = useRef(value);
@@ -37,6 +41,10 @@ function MonacoEditorDialog({
     useEffect(() => {
         valueRef.current = value;
     }, [value]);
+
+    useEffect(() => {
+        onEditRef.current = onEdit;
+    }, [onEdit]);
 
     useEffect(() => {
         fontFamilyRef.current = fontFamily;
@@ -80,6 +88,7 @@ function MonacoEditorDialog({
             overviewRulerBorder: false,
         });
 
+        editor.onDidChangeModelContent(() => onEditRef.current?.(editor.getValue()));
         editorRef.current = editor;
         editor.focus();
     }, []);

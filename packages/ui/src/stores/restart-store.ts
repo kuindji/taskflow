@@ -6,6 +6,8 @@ interface RestartState {
     /** What main last said about the restart. */
     view: RestartView;
     dialogOpen: boolean;
+    /** The page is covered although main hasn't said yet that it restarts. */
+    frozen: boolean;
     /** The owner is asked whether the unsaved work may be lost. */
     asking: boolean;
     /** The restart that is asked about goes on without the list of chats. */
@@ -38,6 +40,7 @@ export const useRestartStore = create<RestartState>((set, get) => {
     return {
         view: IDLE,
         dialogOpen: false,
+        frozen: false,
         asking: false,
         withoutList: false,
         setDialogOpen(dialogOpen) {
@@ -74,8 +77,8 @@ function receive(view: RestartView): void {
     });
 }
 
-export function isCovered({ view }: RestartState): boolean {
-    return view.phase === "committing" || view.phase === "restarting";
+export function isCovered({ view, frozen }: RestartState): boolean {
+    return frozen || view.phase === "committing" || view.phase === "restarting";
 }
 
 useRestartStore.subscribe((state, before) => {

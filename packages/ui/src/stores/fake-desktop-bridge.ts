@@ -52,9 +52,11 @@ export const bridge: Pick<
     | "onBackendSeen"
     | "onRemoteResume"
     | "sendTrayState"
+    | "setUnsavedWork"
 > = {
     // Session state reports the tray on import; the bootstrap's flow store pulls it in.
     sendTrayState: () => {},
+    setUnsavedWork: () => {},
     refreshBackendToken: (id) => {
         main.refreshed.push(id);
         return main.refreshBackendToken(id);

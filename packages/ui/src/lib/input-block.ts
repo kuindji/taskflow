@@ -40,7 +40,7 @@ function returnFocusToCover(target: HTMLElement): void {
     else target.blur();
 }
 
-function onEvent(event: Event): void {
+function stopInput(event: Event): void {
     if (!blocked) return;
     event.stopImmediatePropagation();
     const cover = event.target instanceof Element ? event.target.closest(COVER_SELECTOR) : null;
@@ -57,7 +57,7 @@ function onEvent(event: Event): void {
 }
 
 for (const type of BLOCKED_EVENTS) {
-    window.addEventListener(type, onEvent, { capture: true, passive: false });
+    window.addEventListener(type, stopInput, { capture: true, passive: false });
 }
 
 export function blockInput(): void {

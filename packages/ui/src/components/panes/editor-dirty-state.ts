@@ -1,4 +1,5 @@
 import type * as monaco from "monaco-editor";
+import { setUnsavedWork, unsavedId } from "@/lib/unsaved-work";
 import { registerBackendReset } from "@/stores/store-reset";
 
 /**
@@ -49,6 +50,7 @@ function notifyDiskNotices(): void {
 const pendingLines: PerMachine<number> = new Map();
 
 registerBackendReset("editor-dirty-state", (backendId) => {
+    for (const filePath of dirtyFilePathsOn(backendId)) reportUnsaved(backendId, filePath, false);
     dirtyModels.delete(backendId);
     diskBaselines.delete(backendId);
     if (diskNotices.delete(backendId)) notifyDiskNotices();
@@ -69,12 +71,21 @@ function isEditorDirty(backendId: string, filePath: string): boolean {
     return dirtyModels.get(backendId)?.get(filePath) ?? false;
 }
 
+/** An unsaved file on any machine holds a restart. */
+function reportUnsaved(backendId: string, filePath: string, dirty: boolean): void {
+    const id = unsavedId({ kind: "file", backendId, filePath });
+    setUnsavedWork(id, dirty ? (filePath.split(/[\\/]/).pop() ?? filePath) : null);
+}
+
+/** Dirty on every edit, clean once the text is on disk again. */
 function setEditorDirty(backendId: string, filePath: string, dirty: boolean): void {
     machineMap(dirtyModels, backendId).set(filePath, dirty);
+    reportUnsaved(backendId, filePath, dirty);
 }
 
 function clearEditorDirty(backendId: string, filePath: string): void {
     dirtyModels.get(backendId)?.delete(filePath);
+    reportUnsaved(backendId, filePath, false);
 }
 
 function getDiskBaseline(backendId: string, filePath: string): string | undefined {

@@ -10,6 +10,7 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog";
 import { openSession } from "@/lib/open-session";
+import { openUnsavedWork } from "@/lib/open-unsaved-work";
 import { cn } from "@/lib/utils";
 import { LOCAL_BACKEND_ID } from "@/stores/backend-store";
 import { useRestartStore } from "@/stores/restart-store";
@@ -86,6 +87,7 @@ function restartRows({ status, unsaved }: RestartView): RestartRow[] {
             key: `unsaved:${id}`,
             label,
             state: "unsaved changes",
+            open: () => openUnsavedWork(id),
         })),
     ];
 }

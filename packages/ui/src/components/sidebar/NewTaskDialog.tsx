@@ -29,6 +29,7 @@ import { AgentOptionsPanel } from "@/components/workspace/AgentOptionsPanel";
 import { useAgentAvailability, isAgentAvailable } from "@/hooks/useAgentAvailability";
 import type { DroppedTask } from "@/lib/dropped-task";
 import { activeProjects, selectableProjectId } from "@/lib/project-visibility";
+import { setUnsavedWork, unsavedId } from "@/lib/unsaved-work";
 import { settingsFor } from "@/stores/settings-store";
 
 export interface NewTaskSubmission {
@@ -56,6 +57,8 @@ interface NewTaskDialogProps {
     /** Settles once the task exists; a rejection keeps the dialog open with its form. */
     onSubmit: (data: NewTaskSubmission) => Promise<void>;
 }
+
+const UNSAVED_ID = unsavedId({ kind: "new-task" });
 
 /**
  * The options with their account dropped unless the machine knows it: an
@@ -94,6 +97,7 @@ export function NewTaskDialog({
     const [title, setTitle] = useState("");
     const [worktree, setWorktree] = useState(true);
     const [initCommand, setInitCommand] = useState("");
+    const [expandedDescription, setExpandedDescription] = useState<string | null>(null);
     const [startWith, setStartWith] = useState("none");
     const [agentOptions, setAgentOptions] = useState<AgentLaunchOptions | undefined>(undefined);
     const [startWithFlowId, setStartWithFlowId] = useState("");
@@ -134,6 +138,14 @@ export function NewTaskDialog({
         wasOpen.current = open;
     }, [open, prefill, defaultSelection]);
 
+    // The text is only here, so a restart would lose it. Runs on every edit.
+    useEffect(() => {
+        const texts = [title, description, initCommand, expandedDescription ?? ""];
+        const hasText = open && texts.some((text) => text.trim() !== "");
+        setUnsavedWork(UNSAVED_ID, hasText ? "New task" : null);
+    }, [open, title, description, initCommand, expandedDescription]);
+    useEffect(() => () => setUnsavedWork(UNSAVED_ID, null), []);
+
     // The machine the task will run on: its installed agents are the ones on offer.
     const agents = useAgentAvailability(
         projects.find((project) => project.id === projectId)?.backendId ?? null,
@@ -156,6 +168,7 @@ export function NewTaskDialog({
         setTitle("");
         setWorktree(true);
         setInitCommand("");
+        setExpandedDescription(null);
         setStartWith("none");
         setAgentOptions(undefined);
         setStartWithFlowId("");
@@ -316,6 +329,7 @@ export function NewTaskDialog({
                             onChange={(e) => setDescription(e.target.value)}
                             className="max-h-40 min-h-20"
                             dialogTitle="Task Description"
+                            onExpandedEdit={setExpandedDescription}
                         />
                     </div>
 

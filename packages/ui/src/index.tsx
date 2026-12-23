@@ -2,11 +2,17 @@
 import "@/lib/input-block";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { startUnsavedInputs } from "@/lib/unsaved-inputs";
+import { sendUnsavedWork } from "@/lib/unsaved-work";
+import { startWindowFreeze } from "@/lib/window-freeze";
 import { startRestartSync } from "@/stores/restart-store";
 import "./styles/global.css";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("Root element not found");
+startUnsavedInputs();
+sendUnsavedWork();
+startWindowFreeze();
 startRestartSync();
 const root = createRoot(container);
 root.render(<App />);

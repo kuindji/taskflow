@@ -8,10 +8,23 @@ import { useUIStore } from "@/stores/ui-store";
 interface ExpandableTextareaProps extends React.ComponentProps<"textarea"> {
     dialogTitle?: string;
     showInfoButton?: boolean;
+    /** The text in the expanded editor, which `onChange` gets only once it closes; then null. */
+    onExpandedEdit?: (value: string | null) => void;
 }
 
 const ExpandableTextarea = React.forwardRef<HTMLTextAreaElement, ExpandableTextareaProps>(
-    ({ className, dialogTitle, onChange, showInfoButton = true, value, ...props }, ref) => {
+    (
+        {
+            className,
+            dialogTitle,
+            onChange,
+            showInfoButton = true,
+            onExpandedEdit,
+            value,
+            ...props
+        },
+        ref,
+    ) => {
         const [editorOpen, setEditorOpen] = useState(false);
         const openAgentOperationsHelp = useUIStore((s) => s.openAgentOperationsHelp);
 
@@ -25,6 +38,14 @@ const ExpandableTextarea = React.forwardRef<HTMLTextAreaElement, ExpandableTexta
                 }
             },
             [onChange],
+        );
+
+        const handleEditorOpenChange = useCallback(
+            (open: boolean) => {
+                setEditorOpen(open);
+                if (!open) onExpandedEdit?.(null);
+            },
+            [onExpandedEdit],
         );
 
         return (
@@ -58,9 +79,10 @@ const ExpandableTextarea = React.forwardRef<HTMLTextAreaElement, ExpandableTexta
                 </div>
                 <MonacoEditorDialog
                     open={editorOpen}
-                    onOpenChange={setEditorOpen}
+                    onOpenChange={handleEditorOpenChange}
                     value={typeof value === "string" ? value : ""}
                     onClose={handleEditorClose}
+                    onEdit={onExpandedEdit}
                     title={dialogTitle}
                 />
             </>

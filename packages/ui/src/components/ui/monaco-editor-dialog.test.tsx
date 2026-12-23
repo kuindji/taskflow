@@ -10,6 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
  */
 
 let editorText = "";
+let changeContent: () => void = () => {};
 await mock.module("monaco-editor", () => ({
     editor: {
         defineTheme: () => {},
@@ -19,6 +20,9 @@ await mock.module("monaco-editor", () => ({
                 getValue: () => editorText,
                 focus: () => {},
                 dispose: () => {},
+                onDidChangeModelContent: (listener: () => void) => {
+                    changeContent = listener;
+                },
             };
         },
     },
@@ -29,6 +33,7 @@ const { MonacoEditorDialog } = await import("./monaco-editor-dialog");
 let container: HTMLDivElement;
 let root: Root;
 let closed: string[];
+let edits: string[];
 
 function render(value: string, open: boolean) {
     act(() => {
@@ -38,6 +43,7 @@ function render(value: string, open: boolean) {
                 onOpenChange={() => {}}
                 value={value}
                 onClose={(next) => closed.push(next)}
+                onEdit={(next) => edits.push(next)}
             />,
         );
     });
@@ -59,6 +65,7 @@ beforeEach(() => {
     document.body.appendChild(container);
     root = createRoot(container);
     closed = [];
+    edits = [];
     editorText = "";
 });
 
@@ -78,6 +85,9 @@ test("closing untouched after the value changed reports nothing", () => {
 test("closing after an edit reports the edited text", () => {
     render("Original description", true);
     editorText = "User edit";
+    changeContent();
+    expect(edits).toEqual(["User edit"]);
+    expect(closed).toEqual([]);
     clickClose();
     expect(closed).toEqual(["User edit"]);
 });
