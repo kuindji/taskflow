@@ -109,7 +109,8 @@ function noticeText(heading: string): string {
 
 /**
  * Native libraries linked into the binary that no npm manifest lists: React Native's prebuilt
- * ReactNativeDependencies framework, Hermes, and expo-camera's ZXingObjC. Their notices live in
+ * ReactNativeDependencies framework, Hermes, expo-camera's ZXingObjC, and the terminal's
+ * libghostty-vt with what is linked into it. Their notices live in
  * THIRD_PARTY_LICENSES.md under "Native libraries in the iOS app".
  */
 const NATIVE_LIBRARIES: { name: string; version: string; license: string }[] = [
@@ -128,6 +129,10 @@ const NATIVE_LIBRARIES: { name: string; version: string; license: string }[] = [
     { name: "dtoa (in Hermes)", version: "native", license: "dtoa" },
     { name: "fast_float", version: "8.0.0", license: "MIT" },
     { name: "ZXingObjC", version: "native", license: "Apache-2.0" },
+    { name: "Ghostty (libghostty-vt)", version: "1.0.2", license: "MIT" },
+    { name: "simdutf (in libghostty-vt)", version: "native", license: "MIT" },
+    { name: "Highway (in libghostty-vt)", version: "native", license: "BSD-3-Clause" },
+    { name: "Wuffs (in libghostty-vt)", version: "native", license: "MIT" },
 ];
 
 /** The leading C block comment of a vendored source file, without the comment markers. */

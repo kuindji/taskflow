@@ -5,7 +5,7 @@
     "main": "./index.ts",
     "scripts": {
         "dev": "bunx expo start --dev-client",
-        "ios:sim": "APP_VARIANT=development bunx expo prebuild --platform ios --no-install && APP_VARIANT=development bunx expo run:ios",
+        "ios:sim": "bun scripts/fetch-ghostty.ts && APP_VARIANT=development bunx expo prebuild --platform ios --no-install && APP_VARIANT=development bunx expo run:ios",
         "ios:device": "bun scripts/install-device.ts",
         "ios:testflight": "bun scripts/testflight.ts",
         "typecheck": "tsc --noEmit"

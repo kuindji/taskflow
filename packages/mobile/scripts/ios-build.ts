@@ -1,6 +1,8 @@
 // Shared steps for the device install and the TestFlight upload scripts.
 import { join } from "node:path";
 
+import { fetchGhostty } from "./fetch-ghostty";
+
 export const TEAM_ID = "9SX8S58CA8";
 export const SCHEME = "Taskflow";
 export const root = join(import.meta.dir, "..");
@@ -20,8 +22,9 @@ export async function run(cmd: string[], env: Record<string, string | undefined>
     if (code !== 0) throw new Error(`${cmd[0]} exited with ${code}`);
 }
 
-// Regenerates the native project for the variant and installs pods.
+// Downloads what the pods link, regenerates the native project for the variant, installs pods.
 export async function prepareNative(env: Record<string, string | undefined>): Promise<void> {
+    await fetchGhostty();
     await run(["bunx", "expo", "prebuild", "--platform", "ios", "--no-install"], env);
     await run(["pod", "install", "--project-directory=ios"], env);
 }

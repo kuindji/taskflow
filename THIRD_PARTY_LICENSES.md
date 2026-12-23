@@ -94,6 +94,12 @@ The mobile app shows the t3code, JetBrains Mono, and Rubik entries below, plus t
   - `packages/backend/src/services/usage-limits/antigravity-reader.ts` (adapted from `apps/server/src/provider/antigravityUsageLimits.ts`)
   - `packages/mobile/modules/taskflow-tab-bar/ios/TaskflowTabBarView.swift` (adapted from `apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift`)
   - `packages/mobile/modules/taskflow-tab-bar/ios/TaskflowTabBarModule.swift` (the tab bar's view definition, from `apps/mobile/modules/t3-native-controls/ios/T3NativeControlsModule.swift`)
+- **Commit:** `9b5a8d8c6ef00f06512358235f32dc091738a057` (the terminal view)
+- **Ported files:**
+  - `packages/mobile/modules/taskflow-terminal/ios/TaskflowTerminalView.swift`, `TaskflowTerminalModule.swift`, `VTTerminalViewport.swift` and `TerminalTextSelectionViewController.swift` (from `apps/mobile/modules/t3-terminal/ios/`)
+  - `packages/mobile/modules/taskflow-terminal/ios/TaskflowTerminal.podspec` (from `apps/mobile/modules/t3-terminal/T3TerminalNative.podspec`)
+  - `packages/mobile/scripts/fetch-ghostty.ts` (from `apps/mobile/modules/t3-terminal/scripts/vendor-libghostty-vt-ios.sh`)
+  - `packages/mobile/src/native/terminal-view.tsx` (adapted from `apps/mobile/src/features/terminal/NativeTerminalSurface.tsx` and `nativeTerminalModule.ts`)
 
 ```text
 MIT License
@@ -275,7 +281,7 @@ Copyright (c) 2025 Software Mansion
 
 ## Native libraries in the iOS app
 
-The iOS app links native libraries no npm manifest lists. React Native's build links its prebuilt `ReactNativeDependencies` framework (glog, double-conversion, SocketRocket, folly, fmt, boost, fast_float) and the Hermes engine, and expo-camera links ZXingObjC. So `gen-licenses.ts` reads the notices below. The texts come from the headers in `ios/Pods/ReactNativeDependencies/Headers`, Hermes's pod LICENSE, and SocketRocket's upstream LICENSE. fast_float (8.0.0, MIT, Apache-2.0 or BSL-1.0 at the user's choice) ships no license header in the framework; its MIT notice is below.
+The iOS app links native libraries no npm manifest lists. React Native's build links its prebuilt `ReactNativeDependencies` framework (glog, double-conversion, SocketRocket, folly, fmt, boost, fast_float) and the Hermes engine, expo-camera links ZXingObjC, and the terminal module links libghostty-vt. So `gen-licenses.ts` reads the notices below. The texts come from the headers in `ios/Pods/ReactNativeDependencies/Headers`, Hermes's pod LICENSE, SocketRocket's upstream LICENSE, and the upstream licences of Ghostty, simdutf, Highway and Wuffs. fast_float (8.0.0, MIT, Apache-2.0 or BSL-1.0 at the user's choice) ships no license header in the framework; its MIT notice is below.
 
 ### glog
 
@@ -1230,6 +1236,124 @@ Apache License
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+```
+
+### Ghostty (libghostty-vt)
+
+Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors. MIT. Version 1.0.2, commit `573c4a21e02311ae87844af26b6a7a179f82858e`. The terminal engine of the `taskflow-terminal` module, linked from the official `ghostty-vt.xcframework`, which `packages/mobile/scripts/fetch-ghostty.ts` downloads.
+
+```text
+MIT License
+
+Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### simdutf (in libghostty-vt)
+
+Copyright 2021 The simdutf authors. MIT, or Apache-2.0 at the user's choice. Linked into `libghostty-vt`.
+
+```text
+Copyright 2021 The simdutf authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### Highway (in libghostty-vt)
+
+Copyright (c) The Highway Project Authors. BSD-3-Clause, or Apache-2.0 at the user's choice. Linked into `libghostty-vt`.
+
+```text
+Copyright (c) The Highway Project Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+1.  Redistributions of source code must retain the above copyright notice, this
+    list of conditions and the following disclaimer.
+
+2.  Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+
+3.  Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived from
+    this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Wuffs (in libghostty-vt)
+
+Copyright 2023 The Wuffs Authors. MIT, or Apache-2.0 at the user's choice. Linked into `libghostty-vt`.
+
+```text
+Copyright 2023 The Wuffs Authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ```
 
 ### remend

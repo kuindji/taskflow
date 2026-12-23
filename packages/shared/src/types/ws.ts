@@ -257,10 +257,14 @@ export interface TerminalResyncEvent {
     sessionIds: string[];
 }
 
-export interface TerminalResizePayload {
-    sessionId: string;
+/** A terminal's size in character cells. */
+export interface TerminalGrid {
     cols: number;
     rows: number;
+}
+
+export interface TerminalResizePayload extends TerminalGrid {
+    sessionId: string;
 }
 
 /**
