@@ -15,6 +15,11 @@ final class TaskflowTabBarView: ExpoView, UITabBarDelegate {
   private let tabBar = MainTabBar()
 
   var tabs: [TaskflowTab] = [] { didSet { if tabs != oldValue { updateItems() } } }
+  /// Counts by tab id. Apart from `tabs`, whose change rebuilds the items and with them the
+  /// selection highlight.
+  var badges: [String: Int] = [:] { didSet { if badges != oldValue { updateBadges() } } }
+  var badgeColor: UIColor = .systemRed { didSet { updateBadges() } }
+  var badgeTextColor: UIColor = .white { didSet { updateBadges() } }
   var selectedTab = "" { didSet { updateSelection() } }
   var tint: UIColor = .systemBlue { didSet { tabBar.tintColor = tint } }
   var dark = false { didSet { overrideUserInterfaceStyle = dark ? .dark : .light } }
@@ -47,6 +52,18 @@ final class TaskflowTabBarView: ExpoView, UITabBarDelegate {
       return item
     }
     updateSelection()
+    updateBadges()
+  }
+
+  private func updateBadges() {
+    for (tab, item) in zip(tabs, tabBar.items ?? []) {
+      let count = badges[tab.id] ?? 0
+      item.badgeColor = badgeColor
+      for state in [UIControl.State.normal, .selected] {
+        item.setBadgeTextAttributes([.foregroundColor: badgeTextColor], for: state)
+      }
+      item.badgeValue = count > 99 ? "99+" : count > 0 ? String(count) : nil
+    }
   }
 
   private func updateSelection() {
