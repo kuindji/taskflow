@@ -11,11 +11,11 @@
 - **Section 2 (tasks 2.1–2.4): done 2026-12-22.** Commits `c416647a` late id search, `ac1db618` Claude hook, `f8521272` first message, `3ffa4e5a` names, and the review fixes `0616639d`, `a9ffdddc`, `e7694083`, `3154068a`, `c202c692`, `1faea6d5`, `aa79c86b`, `3935302c`, `5a4ba816`, `88884eb8`. Chats get names; nothing in the UI changed.
 - 2 was reviewed eight times (9, 7, 7, 6, 5, 5, 5, 3 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `88884eb8`, was not reviewed again: include it in the review of 3. The owner said to go on with 3 (2026-12-22).
 - **Section 3 (tasks 3.1–3.3): done 2026-12-23.** Commits `478fe1d7`, `95dc8b18` tab names, `d8054271` Chats panel, `bb99d657` Reopen Closed Chat, `5e9e53d9`, `8ccd1021` activation, and the review fixes `d7258bd3`, `0ff53cfc`, `3fb0b553`, `d6121d7c`, `75214324`, `c4dea931`, `b625c7a0`, `1ad4ef2d`, `e8be50cd`, `1dae8a40`. History works on the desktop.
-- 3 was reviewed eight times (3, 4, 4, 3, 3, 3, 3, 3 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `1dae8a40`, was not reviewed again: include it in the review of 4. **Stopped here for the owner to say go on.**
+- 3 was reviewed eight times (3, 4, 4, 3, 3, 3, 3, 3 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `1dae8a40`, was not reviewed again: include it in the review of 4. The owner said to go on with 4 (2026-12-23).
 - Sections 4 and 5: not started.
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained Taskflow sessions. See `chain.md`.
 
-**Next step:** Section 4, once the owner says go on. Its gate is open: TSK-32/33 is in `main` (`6518a245`). `main` (`64b2a0ba`) is not in this branch yet; a trial merge on 2026-12-23 conflicted only in `packages/backend/tests/fake-sdk.ts` and `packages/ui/src/lib/test-ws-server.ts`. Then 5.
+**Next step:** Section 4. Its gate is open: TSK-32/33 is in `main` (`6518a245`). `main` (`64b2a0ba`) is not in this branch yet; a trial merge on 2026-12-23 conflicted only in `packages/backend/tests/fake-sdk.ts` and `packages/ui/src/lib/test-ws-server.ts`. Then 5.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
