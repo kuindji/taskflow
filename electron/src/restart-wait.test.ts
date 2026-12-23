@@ -854,6 +854,25 @@ describe("cancelling", () => {
         expect(current).not.toBe(f.sent("commit")[0]?.waitId);
     });
 
+    test("a commit that won goes on at once, without the answer about the other one", async () => {
+        const f = setup();
+        f.reply("commit", "hang");
+        f.reply("cancel", "hang");
+        void f.wait.begin("update");
+        await f.settle();
+        const first = f.sent("commit")[0]?.waitId;
+        void f.wait.cancel();
+        await f.advance(2_500);
+        void f.wait.force(FORCE);
+        await f.advance(2_500);
+        f.replies.cancel = ({ waitId }) =>
+            waitId === first ? { body: { outcome: "committed" } } : "hang";
+        const allowed = f.wait.allowQuit();
+        await f.settle();
+        expect(f.events).toEqual(["freeze", "stop", "install"]);
+        expect(await allowed).toBe(false);
+    });
+
     test("every ended wait is cancelled, also when a newer one was cancelled first", async () => {
         const f = setup();
         await f.waitForChat();

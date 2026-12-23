@@ -176,17 +176,19 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
     }
 
     /** The ended waits come first: the backend refuses a commit while it holds another one. */
-    async function tellEndedWaits(): Promise<"told" | "no-answer" | "committed"> {
-        const outcomes = await Promise.all(
-            endedWaitIds.map(async (id) => {
+    function tellEndedWaits(): Promise<"told" | "no-answer" | "committed"> {
+        return new Promise((resolve) => {
+            const asked = endedWaitIds.map(async (id) => {
                 const answer = await askToCancel(id);
                 if (answer) endedWaitIds = endedWaitIds.filter((other) => other !== id);
-                return answer?.outcome;
-            }),
-        );
-        if (outcomes.includes("committed")) return "committed";
-        if (outcomes.includes(undefined)) return "no-answer";
-        return "told";
+                // Settles it, whatever the others say.
+                if (answer?.outcome === "committed") resolve("committed");
+                return answer !== null;
+            });
+            void Promise.all(asked).then((answered) => {
+                resolve(answered.every(Boolean) ? "told" : "no-answer");
+            });
+        });
     }
 
     // --- Waiting ---
