@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { MSG } from "@taskflow/shared";
+import { CLOSED_CHATS_OUTDATED, MSG } from "@taskflow/shared";
 import type {
     ClosedChat,
     ClosedChatRestoreResponse,
@@ -12,7 +12,7 @@ import { notifyBackendReady } from "@/lib/backend-ready";
 import type { Scoped } from "@/lib/backend-scope";
 import { closeConnection, openConnection } from "@/lib/connection-registry";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
-import { CLOSED_CHATS_OUTDATED, useClosedChatStore } from "./closed-chat-store";
+import { useClosedChatStore } from "./closed-chat-store";
 import { useMarkdownInputStore } from "./markdown-input-store";
 import { useProjectStore } from "./project-store";
 import { forgetSession, noteSessionBackend } from "./session-activity";

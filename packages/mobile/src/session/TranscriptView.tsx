@@ -13,6 +13,8 @@ import { TYPE } from "../ui/type";
 export function TranscriptBar(props: {
     label: string;
     resumeAvailable: boolean;
+    /** Why a restore could not continue the chat. */
+    reason?: string;
     resuming: boolean;
     error: string | null;
     onResume: () => void;
@@ -34,12 +36,11 @@ export function TranscriptBar(props: {
                 ]}>
                 <View style={styles.row}>
                     <PenIcon name="warning" color={theme.warning} size={18} />
-                    <AppText
-                        weight="medium"
-                        style={[styles.text, { color: theme.cardForeground }]}>
-                        {props.resumeAvailable
-                            ? "This session was interrupted."
-                            : `${props.label} stopped when the backend restarted and cannot be resumed.`}
+                    <AppText weight="medium" style={[styles.text, { color: theme.cardForeground }]}>
+                        {props.reason ??
+                            (props.resumeAvailable
+                                ? "This session was interrupted."
+                                : `${props.label} stopped when the backend restarted and cannot be resumed.`)}
                     </AppText>
                 </View>
                 <View style={styles.actions}>

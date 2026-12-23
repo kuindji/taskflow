@@ -32,8 +32,8 @@ function desktopSdkTransport(backendId: string): SdkTransport {
 
 function createTransport(backendId: string): SdkTransport {
     return {
-        sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
-            return sendRequest<TRes>(backendId, type, payload);
+        sendRequest<TRes>(type: string, payload: unknown, timeoutMs?: number): Promise<TRes> {
+            return sendRequest<TRes>(backendId, type, payload, timeoutMs);
         },
         subscribeEvents(handler: (event: WsEvent) => void): () => void {
             const offs = SDK_STREAM_EVENT_TYPES.map((type) =>

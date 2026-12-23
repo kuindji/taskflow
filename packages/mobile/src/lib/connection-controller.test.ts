@@ -59,7 +59,12 @@ class FakeClient implements ConnectionClient {
     logoutConfirms = true;
     sent: string[] = [];
     /** Every request with its payload, and whether `close()` had already run. */
-    requests: Array<{ type: string; payload: unknown; afterClose: boolean }> = [];
+    requests: Array<{
+        type: string;
+        payload: unknown;
+        afterClose: boolean;
+        timeoutMs?: number;
+    }> = [];
     /** Replies by request type; others get `{}`. */
     replies = new Map<string, (payload: unknown) => unknown>();
     private statusHandlers = new Set<(s: MobileConnectionStatus) => void>();
@@ -90,9 +95,9 @@ class FakeClient implements ConnectionClient {
         this.statusHandlers.add(listener);
         return () => this.statusHandlers.delete(listener);
     }
-    sendRequest<TRes>(type: string, payload?: unknown): Promise<TRes> {
+    sendRequest<TRes>(type: string, payload?: unknown, timeoutMs?: number): Promise<TRes> {
         this.sent.push(type);
-        this.requests.push({ type, payload, afterClose: this.closed });
+        this.requests.push({ type, payload, afterClose: this.closed, timeoutMs });
         const reply = this.replies.get(type);
         return Promise.resolve((reply ? reply(payload) : {}) as TRes);
     }
@@ -460,8 +465,9 @@ describe("connection controller: protocol", () => {
         h.clients[0]?.open();
         h.handshakes[0]?.resolve(OK);
         await flush();
-        await scope.transport.sendRequest("x", {});
+        await scope.transport.sendRequest("x", {}, 120_000);
         expect(h.clients[0]?.sent).toEqual(["x"]);
+        expect(h.clients[0]?.requests[0]?.timeoutMs).toBe(120_000);
 
         h.clients[0]?.setStatus("reconnecting");
         h.clients[0]?.reopen();

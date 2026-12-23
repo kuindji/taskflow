@@ -7,7 +7,7 @@ export function mobileBackendId(machineId: string): string {
 }
 
 /**
- * Drops a closed session's transcript, loaded output, and draft; they cannot come back. Returns
+ * Drops a closed session's transcript, loaded output, and draft: a restore loads the chat again. Returns
  * the exited session's id (null for any other event), for the caller's own per-session state.
  */
 export function forgetExitedSdkSession(event: WsEvent, backendId: string): string | null {

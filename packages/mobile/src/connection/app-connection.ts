@@ -30,6 +30,7 @@ import { loadLastMachineId, saveLastMachineId } from "../native/preferences";
 import { loadSavedMachines, saveSavedMachines } from "../native/secure-store";
 import { createNativeWebSocket } from "../native/websocket";
 import { attachmentDrafts } from "../session/attachment-drafts-store";
+import { forgetSessionState } from "../session/forget-session-state";
 import { fullscreenHtmlRender } from "../session/html-render/fullscreen-render-store";
 import { sessionUi } from "../session/session-ui-store";
 
@@ -192,9 +193,7 @@ export function createAppConnection(): AppConnection {
                 store.applyEvent(event);
                 const exited = forgetExitedSdkSession(event, scope.backendId);
                 if (exited !== null) {
-                    const exitedKey = makeSdkSessionKey(scope.backendId, exited);
-                    attachmentDrafts.disposeSession(exitedKey);
-                    fullscreenHtmlRender.closeForSession(exitedKey);
+                    forgetSessionState(makeSdkSessionKey(scope.backendId, exited));
                 }
                 if (restored) void store.refreshTasks(scope.transport);
                 if (event.type === MSG.SETTINGS_UPDATED) onSettingsUpdated(scope);

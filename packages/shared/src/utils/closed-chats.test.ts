@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import type { ClosedChat } from "../types/closed-chat";
-import { closedTime, filterClosedChats, groupClosedChats } from "./closed-chats";
+import {
+    closedTime,
+    filterClosedChats,
+    groupClosedChats,
+    isClosedChatsOutdated,
+} from "./closed-chats";
 
 /** Local time, like the owner's clock. */
 const at = (day: number, hour: number, minute = 0): Date => new Date(2026, 11, day, hour, minute);
@@ -70,5 +75,19 @@ describe("closedTime", () => {
     it("is local, 24-hour", () => {
         expect(closedTime(chat("a", at(22, 17, 5)))).toBe("17:05");
         expect(closedTime(chat("b", at(22, 0, 0)))).toBe("00:00");
+    });
+});
+
+describe("isClosedChatsOutdated", () => {
+    it("knows both answers of a machine without chat history, and no other", () => {
+        expect(
+            [
+                "No handler for message type: closed-chat:list",
+                'Message type "closed-chat:list" is not permitted for mobile',
+                "No handler for message type: closed-chat:restore",
+                "Mobile session has been revoked",
+            ].map((message) => isClosedChatsOutdated(new Error(message))),
+        ).toEqual([true, true, false, false]);
+        expect(isClosedChatsOutdated("No handler for message type: closed-chat:list")).toBe(false);
     });
 });

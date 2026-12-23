@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { closedTime, filterClosedChats, groupClosedChats } from "@taskflow/shared";
+import { useToday } from "@taskflow/session-ui/core";
+import {
+    CLOSED_CHATS_EMPTY,
+    CLOSED_CHATS_OUTDATED,
+    closedTime,
+    filterClosedChats,
+    groupClosedChats,
+} from "@taskflow/shared";
 import type { ClosedChat } from "@taskflow/shared";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
@@ -18,7 +25,7 @@ import { usePanelActivation } from "@/hooks/usePanelActivation";
 import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
 import { cn } from "@/lib/utils";
 import { useBackendStore } from "@/stores/backend-store";
-import { CLOSED_CHATS_OUTDATED, useClosedChatStore } from "@/stores/closed-chat-store";
+import { useClosedChatStore } from "@/stores/closed-chat-store";
 import { confirm } from "@/stores/dialog-store";
 import { useUIStore } from "@/stores/ui-store";
 
@@ -129,17 +136,6 @@ function ChatRow({ workspaceKey, chat }: ChatRowProps) {
     );
 }
 
-/** The current local day, also after midnight. */
-function useToday(): Date {
-    const [today, setToday] = useState(() => new Date());
-    useEffect(() => {
-        const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-        const timer = setTimeout(() => setToday(new Date()), tomorrow.getTime() - today.getTime());
-        return () => clearTimeout(timer);
-    }, [today]);
-    return today;
-}
-
 /** The closed chats of one task or project. Keyed by it, so the filter starts empty. */
 function ClosedChatList({ workspaceKey }: { workspaceKey: string }) {
     const [query, setQuery] = useState("");
@@ -240,9 +236,7 @@ function ClosedChatList({ workspaceKey }: { workspaceKey: string }) {
                     </div>
                 </>
             ) : (
-                slice.status === "ready" && (
-                    <PanelNote>Chats you close appear here for 30 days.</PanelNote>
-                )
+                slice.status === "ready" && <PanelNote>{CLOSED_CHATS_EMPTY}</PanelNote>
             )}
         </div>
     );

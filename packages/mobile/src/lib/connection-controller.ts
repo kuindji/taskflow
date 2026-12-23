@@ -425,9 +425,9 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         const reconnectHandlers = new Set<() => void>();
         const isCurrent = () => generation === gen && live?.generation === gen;
         const transport: SdkTransport = {
-            sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+            sendRequest<TRes>(type: string, payload: unknown, timeoutMs?: number): Promise<TRes> {
                 if (!isCurrent() || !l.gateOpen) return Promise.reject(new Error(NOT_READY));
-                return client.sendRequest<TRes>(type, payload);
+                return client.sendRequest<TRes>(type, payload, timeoutMs);
             },
             subscribeEvents(handler) {
                 return client.subscribeEvents((event) => {

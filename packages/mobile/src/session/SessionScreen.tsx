@@ -11,6 +11,7 @@ import { StyleSheet, View } from "react-native";
 import { useConnection } from "../connection/useConnection";
 import { useSocketStatus } from "../connection/useSocketStatus";
 import { findSessionContext } from "../lib/session-lookup";
+import { useIsRestoring } from "../chats/restore-chat";
 import { resolveSessionView, sessionErrorText, shouldReloadTranscript } from "../lib/session-view";
 import { isChatCurrent } from "../lib/session-visit";
 import type { PillModel } from "../lib/sidebar-model";
@@ -231,6 +232,8 @@ export function SessionScreen(props: {
     }, []);
 
     const [resuming, setResuming] = useState(false);
+    // A restored chat is in its task's list before its agent runs.
+    const restoring = useIsRestoring(sessionId);
     const [resumeError, setResumeError] = useState<string | null>(null);
 
     // One hold per session key, shared by every mounted view of it.
@@ -382,7 +385,8 @@ export function SessionScreen(props: {
                             <TranscriptBar
                                 label={ref?.label ?? "This session"}
                                 resumeAvailable={Boolean(ref?.nativeSessionId)}
-                                resuming={resuming}
+                                reason={ref?.restoreError}
+                                resuming={resuming || restoring}
                                 error={resumeError}
                                 onResume={() => void resume()}
                                 onClose={() => close()}

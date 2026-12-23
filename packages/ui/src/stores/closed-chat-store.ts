@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { useSdkSessionStore } from "@taskflow/session-ui";
-import { MSG } from "@taskflow/shared";
+import { CLOSED_CHATS_OUTDATED, isClosedChatsOutdated, MSG } from "@taskflow/shared";
 import type {
     ClosedChat,
     ClosedChatDeletePayload,
@@ -28,9 +28,6 @@ import { registerBackendReset } from "./store-reset";
 import { useTaskStore } from "./task-store";
 import { useUIStore } from "./ui-store";
 
-export const CLOSED_CHATS_OUTDATED = "Update Taskflow on this machine to see closed chats.";
-/** How a backend from before chat history answers the list request. */
-const UNKNOWN_REQUEST = `No handler for message type: ${MSG.CLOSED_CHAT_LIST}`;
 /** How long a restored chat's tab may take to arrive. */
 const TAB_WAIT_MS = 10_000;
 /** The machine answers once the agent runs, whose start has several steps of up to 20 seconds. */
@@ -130,7 +127,7 @@ async function load(workspaceKey: string): Promise<ClosedChat[]> {
         }
         return chats;
     } catch (error) {
-        const outdated = messageOf(error) === UNKNOWN_REQUEST;
+        const outdated = isClosedChatsOutdated(error);
         const message = outdated ? CLOSED_CHATS_OUTDATED : messageOf(error);
         if (latestRequest.get(workspaceKey) === request) {
             setSlice(workspaceKey, {

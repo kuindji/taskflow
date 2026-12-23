@@ -33,6 +33,13 @@ export {
 } from "./pairing";
 export { checkMobileProtocol, type MobileProtocolVerdict } from "./protocol";
 export {
+    createClosedChatsLoader,
+    deleteClosedChat,
+    restoreClosedChat,
+    type ClosedChatOwner,
+    type ClosedChatsSnapshot,
+} from "./closed-chats";
+export {
     createTaskLaunchFlow,
     type TaskLaunchFlow,
     type TaskLaunchFlowState,

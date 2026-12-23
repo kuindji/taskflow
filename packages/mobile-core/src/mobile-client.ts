@@ -225,7 +225,7 @@ export class MobileClient implements SdkTransport {
         return confirmed;
     }
 
-    sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+    sendRequest<TRes>(type: string, payload: unknown, timeoutMs?: number): Promise<TRes> {
         const ws = this.ws;
         // While a long wake is being probed (or its probe was dropped by a background) the open
         // socket is still the live one: requests go out on it and fail with "connection lost"
@@ -234,13 +234,14 @@ export class MobileClient implements SdkTransport {
         if (!ws || ws.readyState !== WS_OPEN || !usable) {
             return Promise.reject(new Error("Not connected to Taskflow"));
         }
-        return this.requestOn<TRes>(ws, type, payload);
+        return this.requestOn<TRes>(ws, type, payload, timeoutMs);
     }
 
     private requestOn<TRes>(
         ws: MobileWebSocketLike,
         type: string,
         payload: unknown,
+        timeoutMs = this.requestTimeoutMs,
     ): Promise<TRes> {
         const correlationId = `m-${this.nextCorrelationId++}`;
         const request: WsRequest = { correlationId, type, payload };
@@ -250,7 +251,7 @@ export class MobileClient implements SdkTransport {
                 if (this.pendingRequests.delete(correlationId)) {
                     reject(new Error(`Request timed out: ${type}`));
                 }
-            }, this.requestTimeoutMs);
+            }, timeoutMs);
 
             this.pendingRequests.set(correlationId, {
                 resolve: (value) => resolve(value as TRes),

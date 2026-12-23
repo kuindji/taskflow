@@ -8,7 +8,8 @@ import type {
 } from "@taskflow/shared";
 
 export interface SdkTransport {
-    sendRequest<TRes>(type: string, payload: unknown): Promise<TRes>;
+    /** `timeoutMs`: for a request that may take longer than the host's usual limit. */
+    sendRequest<TRes>(type: string, payload: unknown, timeoutMs?: number): Promise<TRes>;
     subscribeEvents(handler: (event: WsEvent) => void): () => void;
     onReconnect?(handler: () => void): () => void;
 }

@@ -42,6 +42,10 @@ export const sessionUi = {
     clearAll(): void {
         useStore.setState({ byKey: {} });
     },
+    /** Forgets one session's state: a closed chat that is restored has the same id. */
+    clear(sessionKey: string): void {
+        useStore.setState(({ byKey: { [sessionKey]: _, ...byKey } }) => ({ byKey }));
+    },
     updateDrafts(
         sessionKey: string,
         requestId: string,

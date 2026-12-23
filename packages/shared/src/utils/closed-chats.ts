@@ -1,4 +1,19 @@
 import type { ClosedChat } from "../types/closed-chat";
+import { MSG } from "../constants";
+
+const CLOSED_CHATS_EMPTY = "Chats you close appear here for 30 days.";
+const CLOSED_CHATS_OUTDATED = "Update Taskflow on this machine to see closed chats.";
+
+/** How a machine from before chat history answers the list request, to a computer and to a phone. */
+const OUTDATED_ANSWERS = [
+    `No handler for message type: ${MSG.CLOSED_CHAT_LIST}`,
+    `Message type "${MSG.CLOSED_CHAT_LIST}" is not permitted for mobile`,
+];
+
+/** Whether the list request failed because the machine's Taskflow has no chat history yet. */
+function isClosedChatsOutdated(error: unknown): boolean {
+    return error instanceof Error && OUTDATED_ANSWERS.includes(error.message);
+}
 
 interface ClosedChatGroup {
     title: string;
@@ -37,4 +52,11 @@ function closedTime(chat: ClosedChat): string {
         .join(":");
 }
 
-export { closedTime, filterClosedChats, groupClosedChats };
+export {
+    CLOSED_CHATS_EMPTY,
+    CLOSED_CHATS_OUTDATED,
+    closedTime,
+    filterClosedChats,
+    groupClosedChats,
+    isClosedChatsOutdated,
+};

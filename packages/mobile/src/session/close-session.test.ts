@@ -33,11 +33,11 @@ describe("close-session", () => {
     test("formats alert copy for live and interrupted sessions", () => {
         expect(closeSessionAlertCopy("Claude", false)).toEqual({
             title: "Close Claude?",
-            message: "This stops the agent and removes the transcript from this machine.",
+            message: "This stops the agent. You can restore the chat from Chats for 30 days.",
         });
         expect(closeSessionAlertCopy("  ", true)).toEqual({
             title: "Close this session?",
-            message: "The transcript is removed from this machine.",
+            message: "You can restore it from Chats for 30 days.",
         });
     });
 

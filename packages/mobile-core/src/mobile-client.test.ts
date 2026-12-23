@@ -329,6 +329,27 @@ describe("MobileClient", () => {
         expect(scheduler.pendingDelays).toContain(1000);
     });
 
+    test("a request can bring its own time limit", async () => {
+        const { client, sockets, scheduler } = setup({ requestTimeoutMs: 30_000 });
+        client.connect();
+        sockets[0].emitOpen();
+        const outcomes: string[] = [];
+        const note = (request: Promise<unknown>) =>
+            void request.catch((error: unknown) => outcomes.push(String(error)));
+        note(client.sendRequest("slow", {}, 120_000));
+        note(client.sendRequest("usual", {}));
+
+        expect(scheduler.runByDelay(30_000)).toBe(true);
+        await flushMicrotasks();
+        expect(outcomes).toEqual(["Error: Request timed out: usual"]);
+        expect(scheduler.runByDelay(120_000)).toBe(true);
+        await flushMicrotasks();
+        expect(outcomes).toEqual([
+            "Error: Request timed out: usual",
+            "Error: Request timed out: slow",
+        ]);
+    });
+
     test("retires a stalled socket at the heartbeat deadline even when close() never fires onclose", async () => {
         const sockets: FakeWebSocket[] = [];
         const { client, scheduler } = setup({

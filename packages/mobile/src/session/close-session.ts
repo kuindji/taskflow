@@ -27,8 +27,8 @@ export function closeSessionAlertCopy(
     const trimmed = label.trim();
     const title = `Close ${trimmed || "this session"}?`;
     const message = interrupted
-        ? "The transcript is removed from this machine."
-        : "This stops the agent and removes the transcript from this machine.";
+        ? "You can restore it from Chats for 30 days."
+        : "This stops the agent. You can restore the chat from Chats for 30 days.";
     return { title, message };
 }
 
