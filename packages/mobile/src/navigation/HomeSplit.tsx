@@ -32,7 +32,6 @@ import type { LaunchRequest } from "../lib/launch-retry";
 import type { SavedMachine } from "../lib/machines";
 import { partitionNewSessionAgents } from "../lib/new-session-agents";
 import {
-    buildSidebar,
     countHiddenProjects,
     findWorkspace,
     getSelectableProjects,
@@ -49,6 +48,7 @@ import { getCachedSidebarWidth, loadSidebarWidth, saveSidebarWidth } from "../na
 import { NewSessionSheet, type InitialFailedLaunch } from "../session/NewSessionSheet";
 import { NewTaskSheet } from "../sidebar/NewTaskSheet";
 import { SidebarScreen } from "../sidebar/SidebarScreen";
+import { useSidebarSections } from "../sidebar/useSidebarSections";
 import { useTheme } from "../theme/useTheme";
 import { DropdownHost } from "../ui/Dropdown";
 import { WorkspacePane } from "../workspace/WorkspacePane";
@@ -177,13 +177,8 @@ export function HomeSplit(props: {
 
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
-    const archivedTasks = useMobileStore((s) => s.archivedTasks);
     const agents = useMobileStore((s) => s.agents);
     const settings = useMobileStore((s) => s.settings);
-    const changeStats = useMobileStore((s) => s.changeStats);
-    const sessionStatuses = useMobileStore((s) => s.sessionStatuses);
-    const pendingCountsBySession = useMobileStore((s) => s.pendingCountsBySession);
-    const pendingKindBySession = useMobileStore((s) => s.pendingKindBySession);
 
     const [showArchivedProjects, setShowArchivedProjects] = useState(false);
 
@@ -196,29 +191,7 @@ export function HomeSplit(props: {
         [projects, tasks],
     );
 
-    const sections = useMemo(
-        () =>
-            buildSidebar({
-                projects,
-                tasks,
-                archivedTasks,
-                changeStats,
-                sessionStatuses,
-                pendingCountsBySession,
-                pendingKindBySession,
-                showArchivedProjects,
-            }),
-        [
-            projects,
-            tasks,
-            archivedTasks,
-            changeStats,
-            sessionStatuses,
-            pendingCountsBySession,
-            pendingKindBySession,
-            showArchivedProjects,
-        ],
-    );
+    const sections = useSidebarSections(showArchivedProjects);
 
     const [selection, dispatch] = useReducer(reduceSelection, INITIAL_WORKSPACE_SELECTION);
     /** The chats panel stays open when another task is selected, and shows that task's chats. */

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { ChangeStats, Project, SessionRef, Task } from "@taskflow/shared";
+import type { ChangeStats } from "@taskflow/shared";
 
+import { makeProject, makeSession, makeTask } from "./sidebar-test-fixtures";
 import {
     buildArchivedList,
     buildSidebar,
@@ -17,43 +18,6 @@ import {
     type GitBadgeModel,
     type PillModel,
 } from "./sidebar-model";
-
-function makeProject(overrides: Partial<Project> & { id: string; name: string }): Project {
-    return {
-        path: `/src/${overrides.id}`,
-        sessions: [],
-        attributes: [],
-        createdAt: "2026-12-16T00:00:00Z",
-        ...overrides,
-    };
-}
-
-function makeTask(
-    overrides: Partial<Task> & { id: string; projectId: string; title: string },
-): Task {
-    return {
-        description: "",
-        notes: "",
-        worktree: { enabled: false, path: null, branch: null, pr: null },
-        sessions: [],
-        attributes: [],
-        createdAt: "2026-12-16T10:00:00Z",
-        status: "active",
-        archivedAt: null,
-        pinned: false,
-        ...overrides,
-    };
-}
-
-function makeSession(
-    overrides: Partial<SessionRef> & { id: string; type: SessionRef["type"] },
-): SessionRef {
-    return {
-        label: overrides.type,
-        createdAt: "2026-12-16T10:00:00Z",
-        ...overrides,
-    };
-}
 
 function makeStats(overrides: Partial<ChangeStats> = {}): ChangeStats {
     return {
@@ -203,6 +167,8 @@ describe("buildSidebar", () => {
             "s-cli-att": "approval" as const,
             "s-int": "plan" as const,
         },
+        pendingSinceBySession: { "s-sdk-q": "2026-12-23T10:00:00.000Z" },
+        sessionOutcomes: {},
     };
 
     test("excludes subtasks and archived tasks, keeps backend order, places pinned separator once", () => {
@@ -257,6 +223,7 @@ describe("buildSidebar", () => {
             status: "input",
             pending: 2,
             pendingKind: "question",
+            attention: { reason: "question", since: "2026-12-23T10:00:00.000Z" },
         });
 
         expect(t1Pills[1]).toEqual({
@@ -268,6 +235,7 @@ describe("buildSidebar", () => {
             status: "attention",
             pending: 0,
             pendingKind: null,
+            attention: null,
         });
 
         const t2Pill = sections[0].tasks[1].pills[0];
@@ -275,6 +243,7 @@ describe("buildSidebar", () => {
         expect(t2Pill.status).toBe("idle");
         expect(t2Pill.pending).toBe(0);
         expect(t2Pill.pendingKind).toBeNull();
+        expect(t2Pill.attention).toBeNull();
     });
 
     test("populates git badge numbers and handles failed worktree and archived-subtask recovery", () => {
@@ -382,6 +351,8 @@ describe("buildSidebar", () => {
                 sessionStatuses,
                 pendingCountsBySession: {},
                 pendingKindBySession: {},
+                pendingSinceBySession: {},
+                sessionOutcomes: {},
             })[0].aggregate;
 
         expect(run({})).toBe("idle");
@@ -446,6 +417,7 @@ describe("sessionRowLabel", () => {
         status: "idle",
         pending: 0,
         pendingKind: null,
+        attention: null,
         ...overrides,
     });
 
@@ -526,6 +498,8 @@ describe("SDK input status", () => {
             sessionStatuses: statuses,
             pendingCountsBySession: counts,
             pendingKindBySession: kinds,
+            pendingSinceBySession: {},
+            sessionOutcomes: {},
         })[0];
 
     test("an SDK pill with attention and pending 1 is input, labelled by its kind", () => {
@@ -593,6 +567,8 @@ describe("getSelectableProjects", () => {
             sessionStatuses: {},
             pendingCountsBySession: {},
             pendingKindBySession: {},
+            pendingSinceBySession: {},
+            sessionOutcomes: {},
             showArchivedProjects: true,
         });
         expect(withArchived.map((s) => s.projectId)).toEqual(["p1", "p2", "p3", "p4"]);
@@ -626,6 +602,8 @@ describe("workspaceAccessibilityLabel", () => {
             sessionStatuses: { s1: "attention", s2: "working" },
             pendingCountsBySession: { s1: 1 },
             pendingKindBySession: { s1: "approval" },
+            pendingSinceBySession: {},
+            sessionOutcomes: {},
         });
         expect(workspaceAccessibilityLabel(sections[0].tasks[0])).toBe(
             "Fix auth, worktree setup failed, codex, needs approval, shell, terminal",
@@ -650,6 +628,7 @@ describe("tabAccessibilityLabel", () => {
                 status: "attention",
                 pending: 2,
                 pendingKind: "approval",
+                attention: { reason: "approval", since: null },
             }),
         ).toBe("codex Review, needs approval, 2 pending");
         expect(
@@ -662,6 +641,7 @@ describe("tabAccessibilityLabel", () => {
                 status: "working",
                 pending: 0,
                 pendingKind: null,
+                attention: null,
             }),
         ).toBe("shell zsh, terminal");
     });
@@ -678,6 +658,7 @@ describe("cliActivityLabel", () => {
             status,
             pending: 0,
             pendingKind,
+            attention: null,
         });
 
     test("shows the live activity the row tag hides", () => {
@@ -702,6 +683,7 @@ describe("cliCardText", () => {
                 status: "idle",
                 pending: 0,
                 pendingKind: null,
+                attention: null,
             },
             "Studio",
             "Fix login",

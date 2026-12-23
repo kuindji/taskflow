@@ -146,6 +146,7 @@ describe("reduceSelection", () => {
                 status: "working",
                 pending: 0,
                 pendingKind: null,
+                attention: null,
             },
         ]);
         const sections: ProjectSection[] = [
@@ -186,6 +187,7 @@ describe("activeTabFor", () => {
         status: "working" as const,
         pending: 0,
         pendingKind: null,
+        attention: null,
     };
     const attentionPill = {
         sessionId: "s2",
@@ -196,6 +198,7 @@ describe("activeTabFor", () => {
         status: "attention" as const,
         pending: 1,
         pendingKind: "approval" as const,
+        attention: null,
     };
 
     test("uses stored tab if present, else first attention pill, else first pill, else null", () => {
@@ -231,6 +234,7 @@ describe("activeTabFor with input", () => {
         status,
         pending: status === "input" ? 1 : 0,
         pendingKind: null,
+        attention: null,
     });
 
     test("an input pill wins over an earlier attention pill", () => {

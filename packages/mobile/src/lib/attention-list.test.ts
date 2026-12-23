@@ -1,0 +1,203 @@
+import { describe, expect, test } from "bun:test";
+import type { SdkPendingAttentionKind, UnseenOutcome } from "@taskflow/shared";
+
+import { attentionPlaceholder, attentionRowLabel, buildAttentionList } from "./attention-list";
+import { buildSidebar } from "./sidebar-model";
+import { makeProject, makeSession, makeTask } from "./sidebar-test-fixtures";
+
+const T1 = "2026-12-23T10:00:00.000Z";
+const T2 = "2026-12-23T11:00:00.000Z";
+
+const chat = (id: string, label = id) => makeSession({ id, type: "claude", mode: "sdk", label });
+
+/** The list for these workspaces; `asked` have an open request, `done` an unseen finished turn. */
+function list(
+    from: Partial<Pick<Parameters<typeof buildSidebar>[0], "projects" | "tasks">>,
+    waiting: {
+        asked?: Record<string, { kind?: SdkPendingAttentionKind; since?: string }>;
+        done?: Record<string, UnseenOutcome>;
+        statuses?: Record<string, "attention">;
+    },
+) {
+    const { asked = {}, done = {}, statuses = {} } = waiting;
+    const input: Parameters<typeof buildSidebar>[0] = {
+        projects: [makeProject({ id: "p1", name: "Taskflow" })],
+        tasks: [],
+        archivedTasks: [],
+        changeStats: {},
+        sessionStatuses: { ...statuses },
+        sessionOutcomes: done,
+        pendingCountsBySession: {},
+        pendingKindBySession: {},
+        pendingSinceBySession: {},
+        ...from,
+    };
+    for (const id of [...Object.keys(asked), ...Object.keys(done)]) {
+        input.sessionStatuses[id] = "attention";
+    }
+    for (const [id, { kind, since }] of Object.entries(asked)) {
+        input.pendingCountsBySession[id] = 1;
+        if (kind) input.pendingKindBySession[id] = kind;
+        if (since) input.pendingSinceBySession[id] = since;
+    }
+    return buildAttentionList(buildSidebar(input));
+}
+
+describe("buildAttentionList", () => {
+    test("a project's chat and a task's chat say where they are", () => {
+        const rows = list(
+            {
+                projects: [
+                    makeProject({ id: "p1", name: "Taskflow", sessions: [chat("in-project")] }),
+                ],
+                tasks: [
+                    makeTask({
+                        id: "t1",
+                        projectId: "p1",
+                        title: "Auth cleanup",
+                        sessions: [chat("in-task")],
+                    }),
+                ],
+            },
+            {
+                asked: { "in-task": { kind: "approval", since: T1 } },
+                done: { "in-project": { id: "o1", at: T2 } },
+            },
+        );
+        expect(
+            rows.map(({ sessionId, workspaceId, place, attention, pill }) => [
+                sessionId,
+                workspaceId,
+                place,
+                attention,
+                pill.sessionId,
+            ]),
+        ).toEqual([
+            [
+                "in-task",
+                "t1",
+                "Taskflow / Auth cleanup",
+                { reason: "approval", since: T1 },
+                "in-task",
+            ],
+            [
+                "in-project",
+                "project:p1",
+                "Taskflow",
+                { reason: "finished", since: T2 },
+                "in-project",
+            ],
+        ]);
+    });
+
+    test("CLI sessions, subtasks' chats and interrupted chats aren't listed", () => {
+        const rows = list(
+            {
+                tasks: [
+                    makeTask({
+                        id: "t1",
+                        projectId: "p1",
+                        title: "Parent",
+                        sessions: [
+                            makeSession({ id: "cli", type: "claude", label: "cli" }),
+                            { ...chat("interrupted"), state: "interrupted" },
+                        ],
+                    }),
+                    makeTask({
+                        id: "t2",
+                        projectId: "p1",
+                        parentId: "t1",
+                        title: "Sub",
+                        sessions: [chat("in-subtask")],
+                    }),
+                ],
+            },
+            {
+                asked: { interrupted: { kind: "plan", since: T1 } },
+                done: { "in-subtask": { id: "o1", at: T1 } },
+                statuses: { cli: "attention" },
+            },
+        );
+        expect(rows).toEqual([]);
+    });
+
+    test("a waiting chat in a hidden project is listed", () => {
+        const rows = list(
+            {
+                projects: [
+                    makeProject({ id: "p1", name: "Old", hidden: true, sessions: [chat("a")] }),
+                ],
+            },
+            { done: { a: { id: "o1", at: T1 } } },
+        );
+        expect(rows.map((row) => row.place)).toEqual(["Old"]);
+    });
+
+    test("open requests first, newest first, without a time last", () => {
+        const ids = ["done-old", "done-new", "asked-untimed", "asked-old", "asked-new"];
+        const rows = list(
+            {
+                projects: [
+                    makeProject({
+                        id: "p1",
+                        name: "Taskflow",
+                        sessions: ids.map((id) => chat(id)),
+                    }),
+                ],
+            },
+            {
+                asked: {
+                    "asked-untimed": {},
+                    "asked-old": { kind: "plan", since: T1 },
+                    "asked-new": { kind: "question", since: T2 },
+                },
+                done: { "done-old": { id: "o1", at: T1 }, "done-new": { id: "o2", at: T2 } },
+            },
+        );
+        expect(rows.map((row) => row.sessionId)).toEqual([
+            "asked-new",
+            "asked-old",
+            "asked-untimed",
+            "done-new",
+            "done-old",
+        ]);
+    });
+});
+
+test("attentionPlaceholder", () => {
+    const unreachable = "Can't reach this machine.";
+    // kind, ready, loaded, failed
+    expect(attentionPlaceholder("unreachable", false, true, false)).toBe(unreachable);
+    expect(attentionPlaceholder("revoked", false, true, false)).toBe(unreachable);
+    expect(attentionPlaceholder("connected", false, true, false)).toBe("Reconnecting…");
+    expect(attentionPlaceholder("connected", false, true, true)).toBe("Reconnecting…");
+    expect(attentionPlaceholder("connected", true, true, true)).toBeNull();
+    expect(attentionPlaceholder("connected", true, false, true)).toBeNull();
+    expect(attentionPlaceholder("connecting", false, false, false)).toBe("Connecting…");
+    expect(attentionPlaceholder("connected", true, false, false)).toBe("Connecting…");
+    expect(attentionPlaceholder("connected", true, true, false)).toBe(
+        "Nothing needs you right now.",
+    );
+});
+
+test("attentionRowLabel", () => {
+    const label = (since?: string) => {
+        const [row] = list(
+            {
+                tasks: [
+                    makeTask({
+                        id: "t1",
+                        projectId: "p1",
+                        title: "Auth cleanup",
+                        sessions: [chat("a", "Fix login redirect")],
+                    }),
+                ],
+            },
+            { asked: { a: { kind: "approval", since } } },
+        );
+        if (!row) throw new Error("no row");
+        return attentionRowLabel(row, new Date("2026-12-23T10:12:30.000Z"));
+    };
+    expect(label(T1)).toBe("Fix login redirect, needs approval, Taskflow / Auth cleanup, 12m");
+    expect(label()).toBe("Fix login redirect, needs approval, Taskflow / Auth cleanup");
+});

@@ -348,6 +348,7 @@ export function SessionScreen(props: {
                 status,
                 pending: 0,
                 pendingKind: null,
+                attention: null,
             };
             body = (
                 <CliSessionCard

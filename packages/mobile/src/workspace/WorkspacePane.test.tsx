@@ -58,6 +58,7 @@ const workspace: WorkspaceModel = {
             status: "working",
             pending: 0,
             pendingKind: null,
+            attention: null,
         },
     ],
 } as unknown as WorkspaceModel;

@@ -1,18 +1,19 @@
 import type { ClosedChatOwner, MobileStoreState } from "@taskflow/mobile-core";
 import {
     aggregateDisplayStatus,
+    attentionOf,
     attentionReasonText,
     displaySessionStatus,
     getFailedWorktreeRecovery,
     getWorktreeState,
     sortTasksByCreatedAtDesc,
+    type Attention,
     type ChangeStats,
     type DisplaySessionStatus,
     type FailedWorktreeRecovery,
     type Project,
     type SdkPendingAttentionKind,
     type SessionRef,
-    type SessionStatus,
     type Task,
 } from "@taskflow/shared";
 
@@ -30,6 +31,8 @@ export interface PillModel {
     status: PillStatus;
     pending: number;
     pendingKind: SdkPendingAttentionKind | null;
+    /** Why the chat waits on the owner; null when it doesn't, and for CLI. */
+    attention: Attention | null;
 }
 
 export interface GitBadgeModel {
@@ -82,24 +85,29 @@ export interface ProjectSection {
     tasks: WorkspaceModel[];
 }
 
-type SidebarInput = Pick<
+type PillInput = Pick<
     MobileStoreState,
-    | "projects"
-    | "tasks"
-    | "archivedTasks"
-    | "changeStats"
     | "sessionStatuses"
+    | "sessionOutcomes"
     | "pendingCountsBySession"
     | "pendingKindBySession"
-> & {
-    showArchivedProjects?: boolean;
-};
+    | "pendingSinceBySession"
+>;
+
+type SidebarInput = PillInput &
+    Pick<MobileStoreState, "projects" | "tasks" | "archivedTasks" | "changeStats"> & {
+        showArchivedProjects?: boolean;
+    };
 
 function buildPills(
     sessions: readonly SessionRef[],
-    sessionStatuses: Record<string, SessionStatus>,
-    pendingCountsBySession: Record<string, number>,
-    pendingKindBySession: Record<string, SdkPendingAttentionKind>,
+    {
+        sessionStatuses,
+        sessionOutcomes,
+        pendingCountsBySession,
+        pendingKindBySession,
+        pendingSinceBySession,
+    }: PillInput,
 ): PillModel[] {
     return sessions.map((session) => {
         const mode: "sdk" | "cli" = session.mode === "sdk" ? "sdk" : "cli";
@@ -121,6 +129,13 @@ function buildPills(
             status,
             pending,
             pendingKind,
+            attention: attentionOf(session, {
+                status: sessionStatuses[session.id],
+                pendingCount: pending,
+                pendingKind,
+                pendingSince: pendingSinceBySession[session.id] ?? null,
+                outcome: sessionOutcomes[session.id],
+            }),
         };
     });
 }
@@ -197,16 +212,7 @@ export function countHiddenProjects(projects: readonly Project[], tasks: readonl
 }
 
 export function buildSidebar(input: SidebarInput): ProjectSection[] {
-    const {
-        projects,
-        tasks,
-        archivedTasks,
-        changeStats,
-        sessionStatuses,
-        pendingCountsBySession,
-        pendingKindBySession,
-        showArchivedProjects = false,
-    } = input;
+    const { projects, tasks, archivedTasks, changeStats, showArchivedProjects = false } = input;
 
     const topLevelActiveByProject = new Map<string, Task[]>();
     const failedSubtasksByParent = new Map<string, Task[]>();
@@ -240,12 +246,7 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
         const rawProjectTasks = topLevelActiveByProject.get(project.id) ?? [];
         const sortedTasks = sortTasksByCreatedAtDesc(rawProjectTasks);
         const projectStats = changeStats[project.id] ?? null;
-        const projectPills = buildPills(
-            project.sessions,
-            sessionStatuses,
-            pendingCountsBySession,
-            pendingKindBySession,
-        );
+        const projectPills = buildPills(project.sessions, input);
         const projectGit = buildProjectGitBadge(projectStats);
         const projectWorkspace: WorkspaceModel = {
             id: `${PROJECT_WORKSPACE_PREFIX}${project.id}`,
@@ -277,12 +278,7 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
                 description,
                 git: buildTaskGitBadge(task, stats),
                 recovery: getFailedWorktreeRecovery(task, [task], failedSubtasks),
-                pills: buildPills(
-                    task.sessions,
-                    sessionStatuses,
-                    pendingCountsBySession,
-                    pendingKindBySession,
-                ),
+                pills: buildPills(task.sessions, input),
                 pinnedSeparatorBefore: prev?.pinned === true && !task.pinned,
             };
         });
