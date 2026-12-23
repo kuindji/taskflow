@@ -286,11 +286,11 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             throw new Error("PTY operations are not supported on SDK sessions");
         }
         if (ptyManager.has(sessionId)) {
-            ptyManager.resize(sessionId, cols, rows);
+            ptyManager.resize(sessionId, { cols, rows });
             return { success: true };
         }
         await assertNotSdkForPtyOp(sessionId);
-        ptyManager.resize(sessionId, cols, rows);
+        ptyManager.resize(sessionId, { cols, rows });
         return { success: true };
     });
 
