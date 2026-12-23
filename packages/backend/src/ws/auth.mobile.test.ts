@@ -1223,10 +1223,10 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
             mode: "sdk",
         });
         expect((await listMaster()).map((ref) => ref.id)).toEqual([sessionId]);
-        const announced = mobile.events.filter((e) => e.type === MSG.MASTER_SESSIONS_LIST).at(-1);
-        expect(
-            (announced?.payload as MasterSessionsListResponse).sessions.map((ref) => ref.id),
-        ).toEqual([sessionId]);
+        const announced = mobile.events
+            .filter((e) => e.type === MSG.MASTER_SESSIONS_LIST)
+            .map((e) => (e.payload as MasterSessionsListResponse).sessions.map((ref) => ref.id));
+        expect(announced.at(-1)).toEqual([sessionId]);
 
         const { callbacks, handle } = h.driver.last();
         await mobile.request(MSG.SDK_SESSION_SUBSCRIBE, { sessionId });
@@ -2315,14 +2315,6 @@ describe("SDK status, unseen outcomes and visits", () => {
             .filter((e) => e.type === MSG.SESSION_STATUS)
             .map((e) => e.payload as SessionStatusEvent)
             .filter((p) => p.sessionId === sessionId);
-    }
-
-    function pendingCounts(events: WsEvent[], sessionId: string): number[] {
-        return events
-            .filter((e) => e.type === MSG.SDK_PENDING_REQUESTS_CHANGED)
-            .map((e) => e.payload as { sessionId: string; count: number })
-            .filter((p) => p.sessionId === sessionId)
-            .map((p) => p.count);
     }
 
     async function startSdk(
