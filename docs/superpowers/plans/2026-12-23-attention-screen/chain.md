@@ -1,9 +1,9 @@
 # Chain protocol: attention screen
 
-The owner approved the plan on 2026-12-23: Claude implements, "Neon" reviews, one section per fresh Taskflow session.
+The owner approved the plan on 2026-12-23: Claude implements, Neon reviews, one section per fresh Taskflow session.
 
 - **Implementer:** Claude Opus. The session writes the code itself.
-- **Reviewer:** "Neon". Which model or tool that is isn't known yet: nothing on this machine has that name. Don't use another reviewer in its place. Ask the owner, then write the command here.
+- **Reviewer:** Neon, Antigravity's model (owner, 2026-12-23), run through Taskflow so that the owner's Antigravity defaults apply. Don't pass a model, effort or mode. Not Sol.
 - **Where:** this worktree, branch `task/implement-the-attention-screen`. Never `cd` to the main checkout. Never use bare `git stash`.
 
 ## Every session
@@ -21,8 +21,19 @@ The owner approved the plan on 2026-12-23: Claude implements, "Neon" reviews, on
      --prompt "Continue TSK-65. Follow docs/superpowers/plans/2026-12-23-attention-screen/chain.md: read handoff.md and do only the section under Next step."
    ```
 
+## Review
+
+Make a `mktemp -d` folder with `section.diff` (`git diff <last reviewed commit>..HEAD -- packages scripts electron`) and `prompt.md`. The prompt names the diff, the spec, the section file and the Global Constraints, says that settled decisions are not up for debate, forbids edits, commits, network calls and other agents, and asks for the report in `report.tmp`, renamed to `report.md` when complete.
+
+```bash
+taskflow-cli agent run antigravity --label "Attention · review S<N>" \
+  --prompt "Read $ART/prompt.md and do exactly what it says."
+```
+
+Wait for `report.md` in a background command, not in the foreground. Its defaults allow edits, so check `git status` and `git log` afterwards. Then `taskflow-cli session close <id>`.
+
 ## Gates: stop and tell the owner
 
-- The reviewer isn't known or can't run.
+- The reviewer can't run.
 - Something needs a spec change, or a check fails for reasons outside the section.
 - End of Section 4: the owner tries it.

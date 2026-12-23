@@ -1,6 +1,6 @@
 # Handoff: Attention screen (TSK-65)
 
-**Status:** plan approved by the owner 2026-12-23. Section 1 implemented (f9dd94e5, 43d1af52, ad9dc99a), not reviewed yet. **Next step:** review Section 1, once the owner has said who "Neon" is (see `chain.md`), then Section 2.
+**Status:** plan approved by the owner 2026-12-23. Section 1 implemented (f9dd94e5, 43d1af52, ad9dc99a), not reviewed yet. **Next step:** review Section 1 (`263befd7..ad9dc99a`) as in `chain.md`, then Section 2.
 
 Read the plan index, then only your section's file, then the parts of the spec it covers. Line numbers drift; go by names.
 
