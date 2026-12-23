@@ -68,9 +68,16 @@ function createDevServerService(deps: DevServerServiceDeps): DevServerService {
 
         async listRunningPids(sessionIds) {
             const running = new Map<string, number[]>();
-            for (const { pid, registeredAt, sessionId } of await store.list()) {
-                if (!sessionId || !sessionIds.has(sessionId)) continue;
-                if (!(await isRunning(pid, registeredAt))) continue;
+            const servers = await Promise.all(
+                (await store.list()).map(async ({ pid, registeredAt, sessionId }) =>
+                    sessionId && sessionIds.has(sessionId) && (await isRunning(pid, registeredAt))
+                        ? { pid, sessionId }
+                        : null,
+                ),
+            );
+            for (const server of servers) {
+                if (!server) continue;
+                const { pid, sessionId } = server;
                 running.set(sessionId, [...(running.get(sessionId) ?? []), pid]);
             }
             return running;

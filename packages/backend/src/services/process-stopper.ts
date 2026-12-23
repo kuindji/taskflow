@@ -287,6 +287,8 @@ function defaultProcessOps(): ProcessOps {
 
 /** Long enough for repeated questions, too short for a pid to come round again. */
 const CONFIRMED_FOR_MS = 10_000;
+/** A restart asks this every second and gives up on an answer after two. */
+const LOOK_UP_LIMIT_MS = 500;
 
 type RegisteredProcessCheck = (pid: number, registeredAt: string) => Promise<boolean>;
 
@@ -301,6 +303,27 @@ function createRegisteredProcessCheck(
 ): RegisteredProcessCheck {
     /** When each process was last recognized by its start time. */
     const confirmed = new Map<string, number>();
+    const lookUps = new Map<string, Promise<number | null | undefined>>();
+
+    /** Undefined when it can't be read, or not in time. */
+    async function readStart(key: string, pid: number): Promise<number | null | undefined> {
+        let lookUp = lookUps.get(key);
+        if (!lookUp) {
+            lookUp = ops
+                .startTime(pid)
+                .catch(() => undefined)
+                .finally(() => lookUps.delete(key));
+            lookUps.set(key, lookUp);
+        }
+        const limit = Promise.withResolvers<undefined>();
+        const timer = setTimeout(() => limit.resolve(undefined), LOOK_UP_LIMIT_MS);
+        try {
+            return await Promise.race([lookUp, limit.promise]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
     return async (pid, registeredAt) => {
         const key = `${pid}:${registeredAt}`;
         if (!processExists(pid, kill)) {
@@ -310,7 +333,7 @@ function createRegisteredProcessCheck(
         const confirmedAt = confirmed.get(key);
         if (confirmedAt !== undefined && now() - confirmedAt < CONFIRMED_FOR_MS) return true;
         confirmed.delete(key);
-        const started = await ops.startTime(pid).catch(() => undefined);
+        const started = await readStart(key, pid);
         // It exists, and nothing says that it is another process.
         if (started === undefined) return true;
         if (started === null || started > Math.floor(Date.parse(registeredAt) / 1000)) return false;

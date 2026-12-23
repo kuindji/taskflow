@@ -1637,6 +1637,29 @@ describe("createRegisteredProcessCheck", () => {
         expect(await isRunning(7, registeredAt)).toBe(false);
     });
 
+    it("doesn't wait for a slow look-up, and asks for it only once at a time", async () => {
+        const { promise, resolve } = Promise.withResolvers<number>();
+        let reads = 0;
+        const isRunning = createRegisteredProcessCheck(
+            {
+                startTime: () => {
+                    reads += 1;
+                    return promise;
+                },
+            },
+            () => {},
+        );
+        const begun = Date.now();
+        expect(await Promise.all([isRunning(7, registeredAt), isRunning(7, registeredAt)])).toEqual(
+            [true, true],
+        );
+        expect(await isRunning(7, registeredAt)).toBe(true);
+        expect(Date.now() - begun).toBeLessThan(1_900);
+        expect(reads).toBe(1);
+        resolve(registeredSec + 60);
+        expect(await isRunning(7, registeredAt)).toBe(false);
+    });
+
     it("notices after a while that the pid went to another process", async () => {
         let started = registeredSec;
         let now = 1_000;
