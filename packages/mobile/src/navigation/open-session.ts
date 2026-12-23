@@ -3,7 +3,9 @@ import {
     type NavigationAction,
     type NavigationState,
 } from "@react-navigation/native";
+import { useMobileStore } from "@taskflow/mobile-core";
 
+import { findSessionContext } from "../lib/session-lookup";
 import { sessionOpenAction, stackBelowRestored } from "../lib/session-nav";
 
 /** A screen's `navigation` or the container's ref: both open sessions in the root stack. */
@@ -45,8 +47,17 @@ export function openRestoredSession(navigation: RootNavigator, sessionId: string
     );
 }
 
-/** Takes one screen out of the stack: Back when it is on top, else without a change on screen. */
-export function leaveRoute(navigation: RootNavigator, routeKey: string): void {
+/**
+ * Takes a closed chat's screen out of the stack: Back when it is on top, else without a change on
+ * screen. Stays when the chat has been restored meanwhile.
+ */
+export function leaveClosedSession(
+    navigation: RootNavigator,
+    routeKey: string,
+    sessionId: string,
+): void {
+    const { projects, tasks } = useMobileStore.getState();
+    if (findSessionContext(projects, tasks, sessionId)) return;
     const state = navigation.getState();
     if (!state) return;
     const routes = keepRoutes(state.routes.filter((route) => route.key !== routeKey));

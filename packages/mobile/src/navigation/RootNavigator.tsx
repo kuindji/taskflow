@@ -30,7 +30,7 @@ import { TYPE } from "../ui/type";
 import { ChatsRoute } from "./ChatsRoute";
 import { HomeSplit } from "./HomeSplit";
 import { HomeTabs } from "./HomeTabs";
-import { leaveRoute, openSession } from "./open-session";
+import { leaveClosedSession, openSession } from "./open-session";
 import { pendingPairLink } from "./pending-pair-link";
 import { workspaceTarget } from "./workspace-target";
 import type { RootScreenProps, RootStackParamList } from "./types";
@@ -159,7 +159,7 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
     }, [regular, isFocused, workspaceId, sessionId, requestId, navigation]);
 
     // The chat can go while its Chats screen is on top.
-    const leave = () => leaveRoute(navigation, route.key);
+    const leave = () => leaveClosedSession(navigation, route.key, sessionId);
 
     const subtitle = context ? (
         <View style={styles.subtitleRow}>
