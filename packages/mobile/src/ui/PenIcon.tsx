@@ -35,7 +35,7 @@ export interface PenIconProps {
     turn?: PenIconTurn;
 }
 
-/** One hand-drawn BearingKind Pen icon tinted with `color`. */
+/** One Pen icon tinted with `color`. */
 export function PenIcon({ name, color, size, turn }: PenIconProps): ReactElement {
     // Omit `transform` when `turn` is undefined: RN 0.88's processTransform crashes
     // if an explicit `transform: undefined` reaches native layout after a turned render.
