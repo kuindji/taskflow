@@ -135,7 +135,6 @@ export const SdkSessionView = memo(function SdkSessionView({
 }: SdkSessionViewProps) {
     const sessionKey = makeSdkSessionKey(backendId, sessionId);
     const activeSessionKeyRef = useRef(sessionKey);
-    const savingEditRef = useRef<{ sessionKey: string; promptId: string } | null>(null);
     const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
     const [actionError, setActionError] = useState<string | null>(null);
     const [lostEditNotice, setLostEditNotice] = useState<string | null>(null);
@@ -196,10 +195,11 @@ export const SdkSessionView = memo(function SdkSessionView({
     // If the queued message being edited starts or is removed externally, exit edit mode
     // without touching the user's normal draft, and offer to copy any unsaved edits.
     useEffect(() => {
-        if (!queuedEdit || !queueKnown) return;
+        // What our own save does to the row is no news.
+        if (!queuedEdit || !queueKnown || queuedEdit.saved?.open) return;
         const row = queuedPrompts.find((p) => p.id === queuedEdit.promptId);
         const store = useSdkSessionStore.getState();
-        const lostSave = queuedEdit.saved?.open === false ? queuedEdit.saved : null;
+        const lostSave = queuedEdit.saved;
         if (row) {
             const changed = row.revision !== queuedEdit.promptRevision;
             if (lostSave && changed && row.text === lostSave.text) {
@@ -211,7 +211,6 @@ export const SdkSessionView = memo(function SdkSessionView({
                 else store.reconcileQueuedEdit(sessionKey, row);
                 return;
             }
-            if (!queuedEdit.restored) return;
             store.confirmRestoredEdit(sessionKey);
             if (!changed) return;
             // Otherwise every save would be refused.
@@ -228,19 +227,15 @@ export const SdkSessionView = memo(function SdkSessionView({
                 return;
             }
         }
+        const keepImages = () =>
+            composerImages?.move(queuedEditImageScope(queuedEdit.promptId), DRAFT_IMAGE_SCOPE);
         // It went out while the app was closed; nobody saw it go.
         if (queuedEdit.restored) {
-            composerImages?.move(queuedEditImageScope(queuedEdit.promptId), DRAFT_IMAGE_SCOPE);
+            keepImages();
             store.moveQueuedEditToDraft(sessionKey);
             return;
         }
-        // Suppress the lost-edit warning when our own Save / Save-and-Send removed the row.
-        if (
-            savingEditRef.current?.sessionKey === sessionKey &&
-            savingEditRef.current.promptId === queuedEdit.promptId
-        ) {
-            return;
-        }
+        keepImages();
         store.cancelQueuedEdit(sessionKey);
         if (queuedEdit.text !== queuedEdit.originalText && queuedEdit.text.trim().length > 0) {
             setLostEditNotice(queuedEdit.text);
@@ -356,7 +351,6 @@ export const SdkSessionView = memo(function SdkSessionView({
             setActionError(null);
             if (activeEdit) {
                 const { promptId, promptRevision, editRevision, existingAttachments } = activeEdit;
-                savingEditRef.current = { sessionKey: targetKey, promptId };
                 let outcome: SdkSubmitOutcome = "taken";
                 store.beginEditSave(targetKey, text, options?.imageIds ?? []);
                 try {
@@ -398,34 +392,13 @@ export const SdkSessionView = memo(function SdkSessionView({
                     }
                 } catch (err) {
                     outcome = outcomeOf(err);
-                    const currentState = useSdkSessionStore.getState();
-                    const livePrompt = currentState.sessions[targetKey]?.queuedPrompts.find(
-                        (p) => p.id === promptId,
-                    );
-                    if (!livePrompt) {
-                        currentState.clearQueuedEditIfMatch(targetKey, promptId, editRevision);
-                        if (
-                            activeSessionKeyRef.current === targetKey &&
-                            text !== activeEdit.originalText &&
-                            text.trim().length > 0
-                        ) {
-                            setLostEditNotice(text);
-                        }
-                    }
-                    // When `livePrompt` still exists, the server rejected before committing
-                    // (e.g. revision conflict from another client): keep the user's draft intact.
+                    // The edit stays. The effect above ends it when its message is gone.
                     if (activeSessionKeyRef.current === targetKey) {
                         setActionError(err instanceof Error ? err.message : String(err));
                     }
                     throw err;
                 } finally {
                     store.endEditSave(targetKey, promptId, outcome);
-                    if (
-                        savingEditRef.current?.sessionKey === targetKey &&
-                        savingEditRef.current.promptId === promptId
-                    ) {
-                        savingEditRef.current = null;
-                    }
                 }
                 return;
             }

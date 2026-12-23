@@ -8,6 +8,8 @@ import {
     type RestartView,
     type SdkQueuedPrompt,
     type SdkSessionPromptPayload,
+    type SdkSessionQueueChangedEvent,
+    type SdkSessionQueueEditPayload,
     type SdkSessionSnapshot,
 } from "@taskflow/shared";
 import { queuedEditImageScope, useSdkSessionStore } from "@taskflow/session-ui";
@@ -213,6 +215,23 @@ function prompts(id: string): SdkSessionPromptPayload[] {
     return (servers.get(id)?.received ?? [])
         .filter(({ type }) => type === MSG.SDK_SESSION_PROMPT)
         .map(({ payload }) => payload as SdkSessionPromptPayload);
+}
+
+function savedEdits(): SdkSessionQueueEditPayload[] {
+    return (servers.get("local")?.received ?? [])
+        .filter(({ type }) => type === MSG.SDK_SESSION_QUEUE_EDIT)
+        .map(({ payload }) => payload as SdkSessionQueueEditPayload);
+}
+
+function queueChanged(queuedPrompts: SdkQueuedPrompt[]): void {
+    const event: SdkSessionQueueChangedEvent = {
+        sessionId: "s1",
+        generation: "gen-1",
+        revision: 2,
+        queueHeld: false,
+        queuedPrompts,
+    };
+    servers.get("local")?.broadcast(MSG.SDK_SESSION_QUEUE_CHANGED, event);
 }
 
 beforeAll(async () => {
@@ -484,12 +503,7 @@ describe("a restored queued edit", () => {
         expect(input().value).toBe("mine");
         expect(document.body.textContent).toContain("This queued message was changed elsewhere.");
         await pressEnter();
-        expect(
-            servers
-                .get("local")
-                ?.received.filter(({ type }) => type === MSG.SDK_SESSION_QUEUE_EDIT)
-                .map(({ payload }) => payload),
-        ).toMatchObject([{ text: "mine", expectedRevision: 2 }]);
+        expect(savedEdits()).toMatchObject([{ text: "mine", expectedRevision: 2 }]);
     });
 
     test("takes no image while a save from before is open", async () => {
@@ -563,18 +577,51 @@ describe("a restored queued edit", () => {
         saveAnswer = () => new Error("The message was changed");
         await pressEnter();
         // Another device had changed only its attachments.
-        servers.get("local")?.broadcast(MSG.SDK_SESSION_QUEUE_CHANGED, {
-            sessionId: "s1",
-            generation: "gen-1",
-            revision: 2,
-            queueHeld: false,
-            queuedPrompts: [{ ...queued(), revision: 2 }],
-        });
+        queueChanged([{ ...queued(), revision: 2 }]);
         await wait();
         expect(chats().sessions["local:s1"]?.queuedPrompts[0]?.revision).toBe(2);
         expect(chats().queuedEditsBySession["local:s1"]?.promptId).toBe("p1");
         expect(thumbnails()).toBe(1);
         expect(disk.names()).toEqual(["edit.png"]);
+        saveAnswer = () => ({ success: true });
+        await pressEnter();
+        expect(savedEdits().map(({ expectedRevision }) => expectedRevision)).toEqual([1, 2]);
+        expect(chats().queuedEditsBySession).toEqual({});
+        expect(disk.names()).toEqual([]);
+    });
+
+    test("leaves its new image to the draft when the message goes out meanwhile", async () => {
+        snapshotOf = () => snapshot([queued()]);
+        await open("local");
+        await act(async () => chats().beginQueuedEdit("local:s1", queued()));
+        await wait();
+        await paste(png("edit.png"));
+        queueChanged([]);
+        await wait();
+        expect(chats().queuedEditsBySession).toEqual({});
+        expect(input().value).toBe("");
+        expect(thumbnails()).toBe(1);
+        expect(disk.names()).toEqual(["edit.png"]);
+    });
+
+    test("leaves nothing to the draft when its own save sends the message", async () => {
+        const { promise, resolve } = Promise.withResolvers<unknown>();
+        saveAnswer = () => promise;
+        snapshotOf = () => snapshot([queued()]);
+        await open("local");
+        await act(async () => chats().beginQueuedEdit("local:s1", queued()));
+        await wait();
+        await paste(png("edit.png"));
+        await pressEnter();
+        // Also in a view opened meanwhile.
+        await open("local");
+        queueChanged([]);
+        await wait();
+        resolve({ success: true });
+        await wait();
+        expect(chats().queuedEditsBySession).toEqual({});
+        expect(thumbnails()).toBe(0);
+        expect(disk.names()).toEqual([]);
     });
 
     test("keeps an image that doesn't fit the draft for the next message", async () => {
