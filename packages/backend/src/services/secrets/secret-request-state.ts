@@ -22,10 +22,10 @@ export function secretRequestRecord(item: SdkSecretRequestItem): string {
 }
 
 /** The request a transcript line saves, or null for any other line. */
-export function readSecretRequestRecord(line: string): SdkSecretRequestItem | null {
+export function readSecretRequestRecord(line: string | Buffer): SdkSecretRequestItem | null {
     if (!line.includes('"secret_request"')) return null;
     try {
-        const { event } = JSON.parse(line) as { event?: SdkStreamEvent };
+        const { event } = JSON.parse(line.toString()) as { event?: SdkStreamEvent };
         if (event?.type !== "item.upsert" || event.item.kind !== "secret_request") return null;
         return event.item;
     } catch {

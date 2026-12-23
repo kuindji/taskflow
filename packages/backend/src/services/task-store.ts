@@ -41,6 +41,7 @@ import {
     writeFileAtomic,
     writeJsonAtomic,
 } from "./write-file-atomic";
+import { isUnsettledSecretRequest, readSecretRequestRecord } from "./secrets/secret-request-state";
 
 /** How much of a session log getSessionHistory reads back, from the end. */
 const SESSION_HISTORY_TAIL_BYTES = 256 * 1024;
@@ -1600,6 +1601,14 @@ export class TaskStore {
             }
         }
 
+        // A key request that isn't settled is kept whole: its card or its answer would be lost.
+        const discardedSecretRequestLines = new Map<string, Buffer>();
+        const lastRetainedSecretRequestIndex = new Map<string, number>();
+        retainedLines.forEach((line, i) => {
+            const request = readSecretRequestRecord(line);
+            if (request) lastRetainedSecretRequestIndex.set(request.id, i);
+        });
+
         const addUsageRecords = (
             base: Record<string, unknown> | undefined,
             delta: Record<string, unknown>,
@@ -1632,6 +1641,15 @@ export class TaskStore {
                     }
                 } catch {
                     // Ignore malformed discarded lines
+                }
+                return;
+            }
+            const request = readSecretRequestRecord(rawLine);
+            if (request) {
+                if (isUnsettledSecretRequest(request)) {
+                    discardedSecretRequestLines.set(request.id, rawLine);
+                } else {
+                    discardedSecretRequestLines.delete(request.id);
                 }
                 return;
             }
@@ -1841,6 +1859,10 @@ export class TaskStore {
             const pinnedTurnIds = new Set<string>();
             if (lastRetainedQueueCheckpointIndex < tailStart && discardedQueueCheckpointLine) {
                 pinned.push(discardedQueueCheckpointLine);
+            }
+            for (const [requestId, line] of discardedSecretRequestLines) {
+                const retainedAt = lastRetainedSecretRequestIndex.get(requestId) ?? -1;
+                if (retainedAt < tailStart) pinned.push(line);
             }
             if (
                 ((discardedConfig && discardedConfig.size > 0) ||

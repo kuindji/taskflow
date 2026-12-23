@@ -1322,6 +1322,106 @@ describe("SdkSessionManager", () => {
                 htmlRender,
             });
     });
+    test("compaction keeps every key request that isn't settled, whole", () => {
+        const now = "2026-12-23T10:00:00.000Z";
+        const upsert = (item: object) =>
+            JSON.stringify({ v: 1, timestamp: now, event: { type: "item.upsert", item } });
+        const request = (id: string, state: object) =>
+            upsert({
+                id,
+                turnId: "t1",
+                createdAt: now,
+                kind: "secret_request",
+                label: "TEST_KEY",
+                reason: "why ".repeat(50),
+                ...state,
+            });
+        const answer = (delivery: string) => ({
+            status: "saved",
+            files: { value: "/tmp/made-up/file" },
+            delivery,
+        });
+        const filler = (count: number, prefix: string) =>
+            Array.from({ length: count }, (_, i) =>
+                upsert({
+                    id: `${prefix}${i}`,
+                    turnId: "t1",
+                    createdAt: now,
+                    kind: "assistant_message",
+                    text: "a".repeat(400),
+                    streaming: false,
+                }),
+            );
+        const kept = {
+            queued: request("queued", answer("queued")),
+            pending: request("pending", { status: "pending" }),
+            sending: request("sending", answer("sending")),
+            unconfirmed: request("unconfirmed", answer("unconfirmed")),
+        };
+        const settledLater = request("later", answer("sent"));
+        const lines = [
+            request("queued", { status: "pending" }),
+            ...Object.values(kept),
+            request("later", { status: "pending" }),
+            request("settled", { status: "pending" }),
+            request("settled", answer("sent")),
+            ...filler(40, "old"),
+            ...filler(20, "new"),
+            settledLater,
+        ];
+        const keepBytes = 12_000;
+        const compacted = TaskStore.compactSdkLogBuffer(
+            Buffer.from(lines.join("\n") + "\n"),
+            keepBytes,
+        );
+        expect(compacted.byteLength).toBeLessThanOrEqual(keepBytes);
+        const requests = compacted
+            .toString("utf-8")
+            .split("\n")
+            .filter((line) => line.includes('"secret_request"'));
+        expect(requests).toEqual([...Object.values(kept), settledLater]);
+    });
+
+    test("compaction keeps a key request whose line only the pinned state pushes out", () => {
+        const now = "2026-12-23T10:00:00.000Z";
+        const upsert = (item: object) =>
+            JSON.stringify({ v: 1, timestamp: now, event: { type: "item.upsert", item } });
+        const request = upsert({
+            id: "r1",
+            turnId: "t1",
+            createdAt: now,
+            kind: "secret_request",
+            label: "TEST_KEY",
+            reason: "For the test.",
+            status: "pending",
+        });
+        const message = (i: number) =>
+            upsert({
+                id: `m${i}`,
+                turnId: "t1",
+                createdAt: now,
+                kind: "assistant_message",
+                text: "a".repeat(200),
+                streaming: false,
+            });
+        const config = JSON.stringify({
+            v: 1,
+            timestamp: now,
+            event: { type: "session.config", config: { model: "m".repeat(200) } },
+        });
+        const kept = [request, ...Array.from({ length: 6 }, (_, i) => message(i))];
+        // Exactly what fits without the pinned config.
+        const keepBytes = Buffer.byteLength(kept.join("\n") + "\n");
+        const compacted = TaskStore.compactSdkLogBuffer(
+            Buffer.from([config, message(99), ...kept].join("\n") + "\n"),
+            keepBytes,
+        );
+        const lines = compacted.toString("utf-8").split("\n").filter(Boolean);
+        expect(compacted.byteLength).toBeLessThanOrEqual(keepBytes);
+        expect(lines.some((line) => line.includes('"session.config"'))).toBe(true);
+        expect(lines.filter((line) => line === request)).toHaveLength(1);
+    });
+
     test("invalid htmlRender is excluded from compaction metadata", () => {
         const line = (event: unknown) =>
             JSON.stringify({ v: 1, event, timestamp: "2026-12-18T10:00:00Z" });
