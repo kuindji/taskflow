@@ -548,6 +548,10 @@ function budgetItemFields(item: SdkTurnItem, fieldCap: number): SdkTurnItem {
                 ...(codeRes !== undefined ? { code: codeRes.value } : {}),
             };
         }
+        // Bounded where they are made: `parseSecretRequestDetails` limits the details.
+        case "secret_request":
+        case "secret_answer":
+            return { ...item };
     }
 }
 

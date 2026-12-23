@@ -3030,7 +3030,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     const existing = toolItemsById.get(toolUseId);
                     const createdAt = existing?.createdAt ?? now;
                     const preservedStatus: SdkItemStatus =
-                        existing && existing.kind !== "proposed_plan" && "status" in existing
+                        existing &&
+                        existing.kind !== "proposed_plan" &&
+                        existing.kind !== "secret_request" &&
+                        "status" in existing
                             ? existing.status
                             : "running";
                     let nextItem = buildToolItem(

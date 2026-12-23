@@ -1,6 +1,7 @@
 import type { SdkHtmlRender } from "./html-render";
 import type { SdkPendingAttentionKind } from "../utils/pending-kind";
 import type { SdkImageAttachment, SdkOutputImage } from "./media";
+import type { SdkSecretAnswerItem, SdkSecretRequestItem } from "./secret-request";
 import type { SessionStatus } from "./task";
 
 export type SdkTurnStatus = "running" | "completed" | "interrupted" | "failed";
@@ -16,7 +17,7 @@ export interface SdkFileSearchMatch {
     preview?: string;
 }
 
-interface SdkTurnItemBase {
+export interface SdkTurnItemBase {
     id: string;
     turnId: string;
     createdAt: string;
@@ -141,7 +142,9 @@ export type SdkTurnItem =
     | SdkToolCallItem
     | SdkProposedPlanItem
     | SdkTodoListItem
-    | SdkErrorItem;
+    | SdkErrorItem
+    | SdkSecretRequestItem
+    | SdkSecretAnswerItem;
 
 export type SdkApprovalDecision = "allow_once" | "allow_session" | "allow_always" | "deny";
 
@@ -278,6 +281,8 @@ export interface SdkSessionSnapshot {
     turns: SdkTurnSummary[];
     items: SdkTurnItem[];
     pendingRequests: SdkPendingRequest[];
+    /** Requests for a key that need the owner (`isOpenSecretRequest`); absent when there are none. */
+    openSecretRequests?: SdkSecretRequestItem[];
     hasMoreHistory: boolean;
     historyCursor?: string;
     usage?: SdkUsageTotals;

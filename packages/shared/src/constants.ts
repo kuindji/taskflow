@@ -164,6 +164,7 @@ export const MSG = {
     /** The client is showing the session: mark its unseen outcome seen. */
     SDK_SESSION_VISIT: "sdk-session:visit",
     SDK_SESSION_RESPOND_REQUEST: "sdk-session:respond-request",
+    SDK_SESSION_ANSWER_SECRET: "sdk-session:answer-secret",
     SDK_SESSION_SET_CONFIG: "sdk-session:set-config",
     SDK_SESSION_ITEM_DETAIL: "sdk-session:item-detail",
     /** The commands and skills a live session's agent can run right now. */
