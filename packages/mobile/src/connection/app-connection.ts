@@ -32,6 +32,7 @@ import { createNativeWebSocket } from "../native/websocket";
 import { attachmentDrafts } from "../session/attachment-drafts-store";
 import { forgetSessionState } from "../session/forget-session-state";
 import { fullscreenHtmlRender } from "../session/html-render/fullscreen-render-store";
+import { createSecretSweeper } from "../session/secret-sweeper";
 import { sessionUi } from "../session/session-ui-store";
 
 const EXCHANGE_DEADLINE_MS = 15_000;
@@ -185,6 +186,15 @@ export function createAppConnection(): AppConnection {
         },
         attach: (scope) => {
             update({ scope });
+            const secretSweeper = createSecretSweeper({
+                backendId: scope.backendId,
+                isConnected: () => scope.isCurrent() && scope.client.getStatus() === "connected",
+                schedule,
+            });
+            // Every load, also the one after a reconnect: chats may have changed meanwhile.
+            const offLoaded = useMobileStore.subscribe((state, previous) => {
+                if (previous.loading && !state.loading) secretSweeper.request();
+            });
             const offEvents = scope.transport.subscribeEvents((event) => {
                 if (!scope.isCurrent()) return;
                 const store = useMobileStore.getState();
@@ -197,6 +207,7 @@ export function createAppConnection(): AppConnection {
                 }
                 if (restored) void store.refreshTasks(scope.transport);
                 if (event.type === MSG.SETTINGS_UPDATED) onSettingsUpdated(scope);
+                if (event.type === MSG.SDK_PENDING_REQUESTS_CHANGED) secretSweeper.request();
             });
             // The raw client reports a new socket as it opens, before any of its events; the
             // gated transport reports it after the handshake, when events may already be in.
@@ -211,6 +222,8 @@ export function createAppConnection(): AppConnection {
                 // Teardown runs this first, while the transport is still current: the discards go out
                 // on the open client.
                 attachmentDrafts.disposeAll();
+                secretSweeper.dispose();
+                offLoaded();
                 offEvents();
                 offSocketReopened();
                 offReconnect();

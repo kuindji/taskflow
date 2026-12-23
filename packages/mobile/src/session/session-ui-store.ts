@@ -110,6 +110,12 @@ export const sessionUi = {
     prune(sessionKey: string, pendingIds: readonly string[]): void {
         update(sessionKey, (ui) => pruneRequestState(ui, pendingIds));
     },
+    /** The sessions that have something typed into a key request's card. */
+    keysWithSecrets(): string[] {
+        return Object.entries(useStore.getState().byKey).flatMap(([key, ui]) =>
+            Object.keys(ui.secrets).length > 0 ? [key] : [],
+        );
+    },
     pruneSecrets(sessionKey: string, openKeys: readonly string[]): void {
         update(sessionKey, (ui) => pruneSecrets(ui, openKeys));
     },
