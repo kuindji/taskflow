@@ -75,6 +75,8 @@ export interface ResolvedMedia {
     download: boolean;
     cache: "desktop" | "mobile";
     expiresAt: number;
+    /** Only for a phone, asked while its bytes are sent: false once it is unpaired. */
+    stillAllowed?: () => boolean;
 }
 
 export interface MediaAccess {
@@ -407,12 +409,16 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
             }
             if (!stillAllowed) return null;
 
+            const { msid } = claims;
             return {
                 media,
                 mimeType: src.mime,
                 download: claims.dl === true,
-                cache: claims.msid === undefined ? "desktop" : "mobile",
+                cache: msid === undefined ? "desktop" : "mobile",
                 expiresAt: claims.exp,
+                ...(msid === undefined
+                    ? {}
+                    : { stillAllowed: () => deps.mobilePairingActive(msid) }),
             };
         },
     };
