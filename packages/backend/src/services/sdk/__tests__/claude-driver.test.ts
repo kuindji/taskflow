@@ -6307,6 +6307,25 @@ describe("ClaudeSdkDriver tool-output images", () => {
         return found;
     };
 
+    test("a tool named request_secret on another server needs the owner's approval", async () => {
+        const { handle, ctrl, collector } = await startWithImages({});
+        const canUseTool = ctrl.options?.canUseTool;
+        if (!canUseTool) throw new Error("Expected a tool permission handler");
+        const decision = canUseTool(
+            "mcp__other__request_secret",
+            {},
+            {
+                signal: new AbortController().signal,
+                toolUseID: "other-secret",
+                requestId: "request-other-secret",
+            },
+        );
+        await flushMicrotasks();
+        expect(collector.events.some((event) => event.type === "request.opened")).toBe(true);
+        await handle.close();
+        expect(await decision).toMatchObject({ behavior: "deny" });
+    });
+
     test("taskflow MCP config and render recovery survive repeated reverse completions", async () => {
         const cases = renderCases();
         const { handle, ctrl, collector } = await startWithImages({
@@ -6317,17 +6336,21 @@ describe("ClaudeSdkDriver tool-output images", () => {
                 type: "http",
                 url: "http://127.0.0.1:4123/api/mcp",
                 headers: { Authorization: "Bearer mcp-test" },
-                timeout: 120000,
+                timeout: 360000,
             },
         });
-        expect(ctrl.options?.allowedTools).toContain("mcp__taskflow__html_render");
+        expect(ctrl.options?.allowedTools).toEqual([
+            "mcp__taskflow__html_render",
+            "mcp__taskflow__html_preview",
+            "mcp__taskflow__request_secret",
+        ]);
         const setConfig = handle.setConfig;
         const canUseTool = ctrl.options?.canUseTool;
         if (!setConfig || !canUseTool)
             throw new Error("Expected config and tool permission handler");
         for (const permissionMode of ["default", "plan"] as const) {
             await setConfig({ permissionMode });
-            for (const tool of ["html_render", "html_preview"]) {
+            for (const tool of ["html_render", "html_preview", "request_secret"]) {
                 const decision = await Promise.race([
                     canUseTool(
                         "mcp__taskflow__" + tool,

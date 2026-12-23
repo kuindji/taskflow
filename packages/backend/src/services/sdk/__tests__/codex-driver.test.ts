@@ -601,7 +601,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
                 "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
                 "mcp_servers.taskflow.url": "http://127.0.0.1:4123/api/mcp",
                 "mcp_servers.taskflow.http_headers": { Authorization: "Bearer mcp-test" },
-                "mcp_servers.taskflow.tool_timeout_sec": 120,
+                "mcp_servers.taskflow.tool_timeout_sec": 360,
             },
         });
         expect(h.spawnOptions.argv.join(" ")).not.toContain("scoped-sdk-agent-token");
@@ -1133,7 +1133,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
                 "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
                 "mcp_servers.taskflow.url": "http://127.0.0.1:4123/api/mcp",
                 "mcp_servers.taskflow.http_headers": { Authorization: "Bearer mcp-test" },
-                "mcp_servers.taskflow.tool_timeout_sec": 120,
+                "mcp_servers.taskflow.tool_timeout_sec": 360,
             },
         });
 
@@ -1196,7 +1196,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
                 "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
                 "mcp_servers.taskflow.url": "http://127.0.0.1:4123/api/mcp",
                 "mcp_servers.taskflow.http_headers": { Authorization: "Bearer mcp-test" },
-                "mcp_servers.taskflow.tool_timeout_sec": 120,
+                "mcp_servers.taskflow.tool_timeout_sec": 360,
             },
         });
         expect(requestParams(h, "turn/start")).toEqual({
@@ -3723,7 +3723,7 @@ describe("CodexAppServerDriver tool-output images", () => {
     test("render recovery survives reverse and repeated completed notifications", async () => {
         const cases = renderCases();
         const { cb, handle, h } = await startWithMedia({ htmlRenders: cases.htmlRenders });
-        for (const tool of ["html_render", "html_preview"]) {
+        for (const tool of ["html_render", "html_preview", "request_secret"]) {
             h.sendServerRequest(tool, "mcpServer/elicitation/request", {
                 serverName: "taskflow",
                 mode: "form",
@@ -3739,14 +3739,16 @@ describe("CodexAppServerDriver tool-output images", () => {
                 result: { action: "accept", content: { decision: "approve" } },
             });
         }
-        h.sendServerRequest("other", "mcpServer/elicitation/request", {
-            serverName: "other",
-            mode: "form",
-            _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "html_render" },
-            requestedSchema: {},
-        });
-        await Bun.sleep(0);
-        expect(h.serverRequestReplies.at(-1)).toMatchObject({ kind: "error", code: -32601 });
+        for (const tool of ["html_render", "request_secret"]) {
+            h.sendServerRequest(`other-${tool}`, "mcpServer/elicitation/request", {
+                serverName: "other",
+                mode: "form",
+                _meta: { codex_approval_kind: "mcp_tool_call", tool_name: tool },
+                requestedSchema: {},
+            });
+            await Bun.sleep(0);
+            expect(h.serverRequestReplies.at(-1)).toMatchObject({ kind: "error", code: -32601 });
+        }
         await checkRenderUpserts(
             cases,
             async (id, input, output, failed) => {

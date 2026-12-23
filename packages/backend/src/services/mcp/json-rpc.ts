@@ -46,6 +46,8 @@ interface JsonRpcRequest {
     params: Record<string, unknown>;
 }
 const KEEP_ALIVE_MS = 15_000;
+/** The limit agents get for a call: longer than any of the tools takes by itself. */
+export const MCP_CALL_LIMIT_MS = 360_000;
 function record(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }

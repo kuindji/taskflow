@@ -64,6 +64,7 @@ export * from "./utils/auto-compact";
 export * from "./utils/pairing";
 export * from "./utils/pending-kind";
 export * from "./utils/secret-request";
+export * from "./utils/taskflow-tools";
 export * from "./utils/display-status";
 export * from "./types/html-render";
 export * from "./utils/html-render";

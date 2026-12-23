@@ -491,6 +491,37 @@ describe("AcpDriver", () => {
         await handle.close();
     });
 
+    test("Kimi waits six minutes for a tool, unless the owner has set a limit", async () => {
+        const limitFor = async (agentType: "kimi" | "opencode", env: Record<string, string>) => {
+            let limit: string | undefined;
+            const driver = new AcpDriver(agentType, {
+                resolveExecutable: () => `/usr/local/bin/${agentType}`,
+                buildPath: () => "/usr/local/bin",
+                baseEnv: () => env,
+                writeInstructionFile: async () => "/tmp/taskflow/index.js",
+                createRpcClient: (options) => {
+                    limit = options.env?.KIMI_MCP_TOOL_TIMEOUT_MS;
+                    return new FakeAcpRpcPeer(options, {
+                        onRequest: (method) =>
+                            method === "initialize"
+                                ? acpFixtures.agents[agentType].initializeResult
+                                : acpFixtures.agents[agentType].newSessionResult,
+                    });
+                },
+            });
+            const handle = await driver.start(makeStartCtx({ agentType }), {
+                onEvent: () => {},
+                onNativeSessionId: () => {},
+                onExit: () => {},
+            });
+            await handle.close();
+            return limit;
+        };
+        expect(await limitFor("kimi", {})).toBe("360000");
+        expect(await limitFor("kimi", { KIMI_MCP_TOOL_TIMEOUT_MS: "900000" })).toBe("900000");
+        expect(await limitFor("opencode", {})).toBeUndefined();
+    });
+
     test("only the start may be given more time than the driver's own limit", async () => {
         const limits: Array<[string, number | undefined]> = [];
         const driver = new AcpDriver("kimi", {
@@ -14875,7 +14906,10 @@ describe("AcpDriver tool-output images", () => {
         assert(previews);
         let peer!: FakeAcpRpcPeer;
         const events: SdkStreamEvent[] = [];
-        const agentType = overrides.agentType === "antigravity" ? "antigravity" : "opencode";
+        const agentType =
+            overrides.agentType === "antigravity" || overrides.agentType === "kimi"
+                ? overrides.agentType
+                : "opencode";
         const driver = new AcpDriver(agentType, {
             resolveExecutable: () => "/usr/local/bin/opencode",
             buildPath: () => "/usr/local/bin",
@@ -15105,7 +15139,7 @@ describe("AcpDriver tool-output images", () => {
         try {
             for (const permissionMode of ["manual", "workspace", "bypassPermissions"]) {
                 await handle.setConfig?.({ permissionMode });
-                for (const tool of ["html_render", "html_preview"]) {
+                for (const tool of ["html_render", "html_preview", "request_secret"]) {
                     const reply = await Promise.race([
                         peer.sendServerRequest({
                             id: `${tool}-${permissionMode}`,
@@ -15173,6 +15207,12 @@ describe("AcpDriver tool-output images", () => {
                 },
                 {
                     name: "call_mcp_tool",
+                    title: "MCP Tool request_secret",
+                    kind: "execute",
+                    rawInput: { ServerName: "other", ToolName: "request_secret", Arguments: {} },
+                },
+                {
+                    name: "call_mcp_tool",
                     title: "MCP Tool other_tool",
                     kind: "execute",
                     rawInput: { ServerName: "taskflow", ToolName: "other_tool", Arguments: {} },
@@ -15203,7 +15243,7 @@ describe("AcpDriver tool-output images", () => {
                 const event = events.filter((e) => e.type === "request.opened").at(-1);
                 expect(event).toMatchObject({
                     request: {
-                        requestKind: index < 2 ? "tool" : "command",
+                        requestKind: index < 3 ? "tool" : "command",
                         options: ["allow_once", "deny"],
                     },
                 });
@@ -15212,6 +15252,38 @@ describe("AcpDriver tool-output images", () => {
             await close();
         }
     });
+
+    for (const [agentType, own, other] of [
+        ["opencode", "taskflow_request_secret", "other_request_secret"],
+        ["kimi", "mcp__taskflow__request_secret", "mcp__other__request_secret"],
+    ] as const) {
+        test(`${agentType} asks for a key without a prompt, but not through another server`, async () => {
+            const { events, peer, close } = await startWithMedia({ agentType });
+            const ask = (title: string) =>
+                peer.sendServerRequest({
+                    id: title,
+                    method: "session/request_permission",
+                    params: {
+                        sessionId: acpFixtures.agents[agentType].newSessionResult.sessionId,
+                        toolCall: { toolCallId: title, title, kind: "other" },
+                        options: [
+                            { optionId: "approve_once_x", kind: "allow_once", name: "Approve" },
+                            { optionId: "deny_x", kind: "reject_once", name: "Deny" },
+                        ],
+                    },
+                });
+            try {
+                expect(await Promise.race([ask(own), Bun.sleep(100)])).toEqual({
+                    result: { outcome: { outcome: "selected", optionId: "approve_once_x" } },
+                });
+                expect(events.some((e) => e.type === "request.opened")).toBe(false);
+                void ask(other);
+                await waitFor(() => events.some((e) => e.type === "request.opened"));
+            } finally {
+                await close();
+            }
+        });
+    }
 
     test("Antigravity completed MCP errors never consume a matching successful render", async () => {
         const cases = renderCases();
@@ -15290,7 +15362,7 @@ describe("AcpDriver tool-output images", () => {
         if (!setConfig) throw new Error("Expected configuration handler");
         for (const permissionMode of ["manual", "workspace"] as const) {
             await setConfig({ permissionMode });
-            for (const title of ["html_render", "html_preview"]) {
+            for (const title of ["html_render", "html_preview", "request_secret"]) {
                 const response = await Promise.race([
                     peer.sendServerRequest({
                         id: title + permissionMode,

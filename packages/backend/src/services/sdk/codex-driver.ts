@@ -1,12 +1,14 @@
 import { readToolMetadata } from "../html-render/tool-metadata";
 // Ported from t3code (MIT): apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts at 6e8a3394 (MCP wiring and render attachment).
-import { acceptHtmlToolElicitation } from "./codex-mcp-elicitation";
+import { acceptOwnToolElicitation } from "./codex-mcp-elicitation";
 import {
     HTML_RENDER_MCP_SERVER,
     isHtmlRenderToolName,
+    isOwnToolName,
     isHtmlPreviewToolName,
 } from "@taskflow/shared";
 import { resolveToolHtmlRender } from "../html-render/tool-render";
+import { MCP_CALL_LIMIT_MS } from "../mcp/json-rpc";
 import type { SdkHtmlRender } from "@taskflow/shared";
 import { CODEX_AUTO_COMPACT_CONFIG_KEY } from "../codex-options";
 import { randomUUID } from "crypto";
@@ -3280,11 +3282,10 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         params.serverName === HTML_RENDER_MCP_SERVER &&
                         meta.codex_approval_kind === "mcp_tool_call" &&
                         typeof meta.tool_name === "string" &&
-                        (isHtmlRenderToolName(meta.tool_name) ||
-                            isHtmlPreviewToolName(meta.tool_name))
+                        isOwnToolName(meta.tool_name)
                     ) {
                         void responder
-                            .respond(acceptHtmlToolElicitation(params))
+                            .respond(acceptOwnToolElicitation(params))
                             .catch(() => undefined);
                     } else
                         void responder
@@ -3401,7 +3402,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 [`mcp_servers.${HTML_RENDER_MCP_SERVER}.http_headers`]: {
                     Authorization: ctx.mcp.authorization,
                 },
-                [`mcp_servers.${HTML_RENDER_MCP_SERVER}.tool_timeout_sec`]: 120,
+                [`mcp_servers.${HTML_RENDER_MCP_SERVER}.tool_timeout_sec`]:
+                    MCP_CALL_LIMIT_MS / 1000,
                 ...(ctx.autoCompactTokens !== undefined
                     ? { [CODEX_AUTO_COMPACT_CONFIG_KEY]: ctx.autoCompactTokens }
                     : {}),
