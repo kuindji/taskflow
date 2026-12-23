@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { attentionReasonText, shortElapsed } from "@taskflow/shared";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
@@ -116,7 +116,13 @@ function AttentionList({ rows, onOpened }: { rows: AttentionRow[]; onOpened: () 
 /** The chats that wait on the owner, next to the notifications bell. */
 export function AttentionButton() {
     const [open, setOpen] = useState(false);
+    const openedChat = useRef(false);
     const rows = useAttentionRows();
+
+    const handleOpened = () => {
+        openedChat.current = true;
+        setOpen(false);
+    };
 
     // Stays while open, so the last chat leaving the list doesn't pull the popup's anchor away.
     if (rows.length === 0 && !open) return null;
@@ -139,11 +145,21 @@ export function AttentionButton() {
                     )}
                 </Button>
             </PopoverTrigger>
-            <PopoverContent side="right" align="end" sideOffset={8} className="w-80 p-0">
+            <PopoverContent
+                side="right"
+                align="end"
+                sideOffset={8}
+                className="w-80 p-0"
+                onCloseAutoFocus={(event) => {
+                    // Focus on the button opens its tooltip, and an overlay keeps the opened chat
+                    // from being marked as seen.
+                    if (openedChat.current) event.preventDefault();
+                    openedChat.current = false;
+                }}>
                 <div className="border-border border-b px-3 py-2">
                     <span className="text-sm font-medium">Attention</span>
                 </div>
-                <AttentionList rows={rows} onOpened={() => setOpen(false)} />
+                <AttentionList rows={rows} onOpened={handleOpened} />
             </PopoverContent>
         </Popover>
     );

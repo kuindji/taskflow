@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import type { Project, SessionRef, Task } from "@taskflow/shared";
 import type { Scoped } from "@/lib/backend-scope";
 import { setPrimary } from "@/lib/connection-registry";
+import { overlayRects } from "@/lib/overlay-registry";
 import { useBackendStore } from "@/stores/backend-store";
 import { useProjectStore } from "@/stores/project-store";
 import { createSessionTab } from "@/stores/session-helpers";
@@ -157,6 +158,31 @@ test("a click on a row shows that chat and closes the popup", async () => {
     expect(popup()).toBeNull();
     // Opening a chat answers nothing.
     expect(button()?.textContent).toBe("1");
+});
+
+test("the button's tooltip doesn't cover the chat that was opened", async () => {
+    seed();
+    await render();
+    await click(button());
+    await click(rows()[0]);
+    // Radix gives the focus back in a timer; an open tooltip is an overlay and holds the visit.
+    await act(async () => Bun.sleep(50));
+    expect(document.activeElement).not.toBe(button());
+    expect(overlayRects()).toEqual([]);
+});
+
+test("closing the popup without opening a chat gives the focus back to the button", async () => {
+    seed();
+    await render();
+    await click(button());
+    await click(rows()[0]);
+    await act(async () => Bun.sleep(50));
+
+    await click(button());
+    await click(button());
+    await act(async () => Bun.sleep(50));
+    expect(popup()).toBeNull();
+    expect(document.activeElement).toBe(button());
 });
 
 test("the last chat dealt with while the popup is open leaves it open and empty", async () => {
