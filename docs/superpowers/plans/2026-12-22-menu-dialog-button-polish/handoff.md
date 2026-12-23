@@ -6,9 +6,10 @@
 - Owner on 2026-12-22: after the plan is written and reviewed, go straight to implementation without asking. Claude implements, Sol reviews, chained in Taskflow.
 - Plan review by Sol. Round 1: 10 findings, all confirmed. Round 2: 7, all confirmed. Most came from keeping closed Radix content mounted for the fade, so that approach was dropped for an inert copy (Section 1, Task 1). Round 3: 6 P2, all details of the copy, all fixed in the plan. No round 4: Section 1 gets Sol's review on the real code. Left as a follow-up: the media and approval menus in `session-ui` never register as overlays, so a browser view beside them can cover them. True before this work too.
 - Section 1: done. Commits `4072b4b2`..`0bdcf496`. Five review rounds by Sol, 10 findings. Eight were handled: seven fixed, plus one whose cause was wrong but whose colours were improved anyway. The two from round 5 were judged minor by Claude and left, see Known minor issues. 467 tests in 72 files passed before the last two fixes; after them, the tests of the changed parts, type check and lint. Nothing has been looked at in the running app yet: that is Section 4.
-- Sections 2–4: not started.
+- Section 2: done. Commits `7dcf68b1`..`e654ce6e`. Two review rounds by Sol, 6 findings, all confirmed and fixed. The last fix only put one icon back to its old colour, so there was no third round. Not looked at in the running app: that is Section 4. All 190 test files in `ui` and `session-ui`, type check and lint pass.
+- Sections 3–4: not started.
 
-**Next step:** Section 2.
+**Next step:** Section 3.
 
 ## Facts
 
@@ -27,7 +28,12 @@
   - Write opening motion as `data-[state=open]:animate-in`, not plain `animate-in`: Radix Presence keeps a closing surface mounted if it sees its animation change. This applies to dialogs and backdrops too.
   - `text-ansi-comment` is only readable (4.5:1) on plain card and background. On `foreground/8` it drops to about 4.1 in some themes, so muted text on a highlighted row or a secondary button must turn `foreground`.
   - The fading copy has no `data-slot` and no `data-state`. Its content still matches `[role=menuitem]` and the like for 90ms.
-- Run tests from the repo root. From `packages/ui` the DOM preload is missing and everything fails. `MarkdownPane.edit.test.tsx` once failed in teardown (`Backend local was detached`) under parallel load, and passes alone.
+- From Section 2, ready for 3:
+  - `Button` sizes left: `default` 28px, `sm` 26px, `xs` 22px, `icon`, `icon-sm`, `icon-xs`, `icon-2xs`. `Input` and `SelectTrigger` have only `default` and `xs`. `buttonVariants` is no longer exported.
+  - `AlertDialogAction` takes `variant="destructive"`. Radix joins a child's classes with the button's without merging, so colour classes on it don't reliably win.
+  - `--muted-foreground` drops to 1.7:1 in some themes, and the raw `--destructive` to 2.7:1. On anything restyled use `text-ansi-comment` and `text-destructive-text`. In Deus `--muted` equals `--foreground`, so never put foreground text or icons on `bg-muted`. `text-destructive-text` isn't corrected for `bg-muted` either: the revert icon in `ChangesPane` keeps the raw red for that reason.
+  - Buttons in a row with fields are `default` size (28px), footers `sm`.
+- Run tests from the repo root, one process per file. The whole set takes about 45 seconds: `git ls-files 'packages/ui/src/*.test.ts*' 'packages/session-ui/src/*.test.ts*' | xargs -P 5 -n 1 bun test`. From `packages/ui` the DOM preload is missing and everything fails. `MarkdownPane.edit.test.tsx` once failed in teardown (`Backend local was detached`) under parallel load, and passes alone.
 - For Section 4, to look at in the app: a clicked row loses its highlight as the fade starts, because the copy can't hold focus. If it looks like a flicker, highlight with `data-highlighted:` instead of `focus:`.
 
 ## Deviations in Section 1
@@ -37,6 +43,16 @@
 - A picker rendered inside a dialog (`PopoverContent container`) leaves its copy inside the dialog while the dialog stays, and in the body above the dialog's copy when both close.
 - Sidebar popovers (notifications, dev servers): muted details moved to `text-ansi-comment`. Their text sizes are untouched.
 - Added `menuLabel`, `menuSubTrigger`, `popoverRow` and `popoverRowSelected` to the shared strings. Picker rows got a focus ring, and the pickers' "Loading" and "No matches" lines are 12px too.
+
+## Deviations in Section 2
+
+- No button without a `variant` had to change: each is the one main action where it sits.
+- Font and model pickers share `pickerTrigger` (`components/settings/picker-styles.ts`), with the fields' fill and padding, because they sit in the same rows.
+- Settings rows with only a switch went from 32 to 28px, like the rows with fields.
+- Labels in the task info panel and the archived task view stay as they were: the same style heads rows there that aren't fields.
+- Buttons beside fields grew to 28px in Manage Machines, agent accounts and the flow input dialog.
+- Select and picker chevrons lost their 50% opacity, which put them near 2:1. Muted and red text on buttons moved to the corrected colours. The delete icon in the schedule form hovers in a red tint.
+- `SimPane.tsx` was never formatted with `bun fmt`. Left so, to keep the diff small.
 
 ## Known minor issues, left on purpose
 
