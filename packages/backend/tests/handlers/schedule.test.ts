@@ -146,4 +146,9 @@ it("WS stores a schedule's session mode, or none, and refuses an unknown one", a
     expect((await update({ name: "Renamed" })).sessionMode).toBe("sdk");
     await expectRejects(update({ sessionMode: "bogus" }), "session mode");
     expect((await update({ sessionMode: null })).sessionMode).toBeUndefined();
+
+    // A client that predates modes turns it into a shell, and later back.
+    await update({ sessionMode: "sdk" });
+    expect((await update({ agentType: "shell" })).sessionMode).toBeUndefined();
+    expect((await update({ agentType: "claude" })).sessionMode).toBeUndefined();
 });

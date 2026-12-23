@@ -11,12 +11,13 @@
 // SessionRef: a chat Taskflow runs in the background. Never shown while open; gone from the history entry.
 internal?: true;
 // SdkSessionManager. Set by beginSessionLaunch({ internal: true }), so it holds while starting,
-// live and closing; lifecycle forgets it after the chat is retired.
+// live and closing; lifecycle forgets it after the chat is retired, or when its launch failed.
 isInternal(sessionId: string): boolean;
 // What the scheduler's spawnSession returns: `start` sends the prompt.
-interface SpawnResult { sessionId: string; isShell: boolean; start?: () => void }
+// Only for a run that became a chat. A rejection ends the run with that error.
+interface SpawnResult { sessionId: string; isShell: boolean; start?: () => Promise<void> }
 // SessionLifecycle: the first prompt of an internal chat, which createSession doesn't send.
-startInternalChat(sessionId: string, prompt: string): void;
+startInternalChat(sessionId: string, prompt: string): Promise<void>;
 // SessionLifecycle, called once at start-up before the server listens
 retireStaleInternalChats(): Promise<void>;
 ```
@@ -37,6 +38,7 @@ retireStaleInternalChats(): Promise<void>;
 
 - [ ] Tests:
   - The prompt goes out only after the run is stored and its timeout set: with a delayed schedule write, a completion right after the prompt still ends the run without an error.
+  - A prompt the chat refuses (an empty one) ends the run at once with that error, and closes the chat.
   - A restart hold that begins during the condition check or while the agent starts doesn't stop the prompt; a shutdown does.
   - Through the real `/api/schedules/complete` route, the chat is not closed before the response is sent.
   - A chat without a turn is deleted, not kept, like any other empty chat; the schedule shows why.
@@ -46,5 +48,5 @@ retireStaleInternalChats(): Promise<void>;
   - `retireStaleInternalChats` moves an internal ref of an earlier boot into history and leaves other instances' refs alone.
   - Restoring that chat gives an ordinary visible one.
   - A schedule without a mode still runs as CLI under an SDK default, and an SDK action gives its schedule an SDK run.
-- [ ] Implement. `closedChatEntry` strips `internal`. `execute` calls `result.start` after recording the run and arming the timeout. In the manager, one method replaces the reads of `sendingHeld` for a session: `isHeld(session) = this.stopping || (this.sendingHeld && !this.isInternal(session.sessionId))`. `handleComplete` closes last, with `self: true`. `SchedulerDeps` gets `track`, used for the timeout's `finishRun`. The scheduler's `spawnSession` in `index.ts` spreads `savedModeLaunch(sessionMode, sessionType)`. `retireStaleInternalChats` runs `retireQueued` for each such ref, after closed-chat and move repair and before `restartResumer.load()`.
+- [ ] Implement. `closedChatEntry` strips `internal`. `execute` calls `result.start` after recording the run and arming the timeout. In the manager, one method replaces the reads of `sendingHeld` for a session: `isHeld(session) = this.stopping || (this.sendingHeld && !this.isInternal(session.sessionId))`. `handleComplete` closes last, with `self: true`. `SchedulerDeps` gets `track`, used for the timeout's `finishRun`, the early-exit replay and a failed `start`. `finishRun` closes once. The scheduler's `spawnSession` in `index.ts` spreads `savedModeLaunch(sessionMode, sessionType)`. `retireStaleInternalChats` runs `retireQueued` for each such ref, after closed-chat and move repair and before `restartResumer.load()`.
 - [ ] Run the new file and the scheduler tests (`rg -l SchedulerService packages/backend -g '*.test.ts'`). Commit.

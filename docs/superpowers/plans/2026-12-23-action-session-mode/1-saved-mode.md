@@ -42,10 +42,10 @@ for (const saved of ["sdk", "default"] as const) {
   - `saveAction` without the field keeps the stored one; with a value it replaces it; to `shell` removes it. `saveFlow` does the same for inline steps, matched by entry ID. An older action save followed by a run is still SDK.
   - A name-only `PATCH` keeps the mode.
   - `FLOW_ACTION_SAVE` and `POST /api/flow-actions` reject an unknown mode.
-  - WS `SCHEDULE_CREATE`/`SCHEDULE_UPDATE` keep the field; `null` in an update removes it.
+  - WS `SCHEDULE_CREATE`/`SCHEDULE_UPDATE` keep the field; `null` in an update removes it. An update to `agentType: "shell"` removes it too, over HTTP and WS.
   - `assertValidFlowDefinition` rejects an inline step with an unknown `sessionMode`.
   - `POST /api/flow-actions/:id/run`: an SDK action gives a session with `mode: "sdk"`; an action without a mode gives CLI under an SDK machine default; `"default"` follows it.
-  - `createSession({ type: "antigravity", mode: "sdk", cliFallback: true })` gives CLI with Remote Control on, in the options or in the machine's settings; without `cliFallback` it fails as today. The WS create passes `cliFallback` on and has it in the launch fingerprint.
+  - `createSession({ type: "antigravity", mode: "sdk", cliFallback: true })` gives CLI with Remote Control on, in the options or in the machine's settings; without `cliFallback` it fails as today. The WS create passes `cliFallback` on and has it in the launch fingerprint. A phone's `cliFallback` is ignored: phones only get chats.
 - [ ] Implement. Keeping the stored mode happens inside the store's mutation. `ActionDefinitionPatch` includes `sessionMode`. The run route spreads `savedModeLaunch(action.sessionMode, action.sessionType)` into `createSession`. `ScheduleLaunch` gets `sessionMode: SavedSessionMode | undefined`, the action's when there is one, else the schedule's; section 3 uses it.
 - [ ] Run the three test files. Commit.
 

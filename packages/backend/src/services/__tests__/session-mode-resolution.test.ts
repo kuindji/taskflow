@@ -106,6 +106,17 @@ describe("default session mode resolution", () => {
         );
     });
 
+    test("a phone never gets a terminal through the CLI fallback", async () => {
+        h.activeMobileSessions.add("phone-1");
+        await h.settingsStore.update({ antigravity: { remoteControl: true } });
+        const created = (await h.router.handle(
+            MSG.SESSION_CREATE,
+            { taskId, type: "antigravity", mode: "sdk", cliFallback: true },
+            { clientId: "c1", principal: "mobile", mobileSessionId: "phone-1" },
+        )) as SessionCreateResponse;
+        expect(created.mode).toBe("sdk");
+    });
+
     test("internal callers without a WS request stay CLI under an SDK default", async () => {
         await h.settingsStore.update({ general: { defaultSessionMode: "sdk" } });
         const sessionId = await h.lifecycle.createSession({ owner: { taskId }, type: "claude" });

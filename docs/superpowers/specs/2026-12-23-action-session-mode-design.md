@@ -41,7 +41,8 @@ the chat could not go into history.
   are. The editors and `schedule create` / `action create` write `"default"` for new items.
 - A mode the agent can't do (Pi has no SDK) runs as CLI instead of failing.
 - A hidden run that asks for approval waits unseen until its timeout, exactly like a CLI run does.
-- If Taskflow stops during a hidden run, the chat goes into closed chats at the next start, and
+- If Taskflow stops during a hidden run, the chat goes into closed chats at the next start (unless
+  nothing was sent yet), and
   the schedule shows "Previous run did not complete", as today.
 - A scheduled chat restored from history is an ordinary, visible chat.
 - The phone skips the New session sheet when only one agent is in the toolbar. In a workspace

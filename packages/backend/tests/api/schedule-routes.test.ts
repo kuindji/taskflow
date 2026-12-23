@@ -153,6 +153,11 @@ it("HTTP stores a schedule's session mode and refuses an unknown one", async () 
     expect((await patch({ sessionMode: "bogus" })).status).toBe(400);
     expect((await store.getById("s1"))?.sessionMode).toBe("sdk");
     expect((await updated({ sessionMode: null })).sessionMode).toBeUndefined();
+
+    // A client that predates modes turns it into a shell, and later back.
+    await updated({ sessionMode: "sdk" });
+    expect((await updated({ agentType: "shell" })).sessionMode).toBeUndefined();
+    expect((await updated({ agentType: "claude" })).sessionMode).toBeUndefined();
 });
 it("HTTP POST stores the session mode it is given, or none", async () => {
     const create = async (extra: Record<string, unknown>) => {

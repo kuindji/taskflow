@@ -24,11 +24,11 @@ cliFallback?: true;
 ## Task 4.2: launching
 
 - [ ] Tests: `resolveActionLaunch` gives `"cli"` for an action without a mode, `"sdk"` for SDK, `undefined` for `"default"`, and `"cli"` when an SDK action is started with Pi. Another agent or other options from the submenu keep the saved mode. In the TUI, through the real `SessionController`, the request has the same modes, and New Session still sends `"cli"`; a chat it starts is listed as `[sdk]` and isn't attached as a terminal.
-- [ ] Implement: `Workspace.handleRunAction` and `useRunMenu.onRunAction` pass `launch.mode`; both "CLI flag configs" comments go. `SessionController.create` stops overwriting the mode; `workspace.ts` sends `"cli"` for New Session. Agent commands and `CommitDialog` keep `"cli"`.
+- [ ] Implement: `Workspace.handleRunAction` and `useRunMenu.onRunAction` pass `launch.mode` and `launch.cliFallback`, and the session store's create sends both (test the WebSocket payload from both places); both "CLI flag configs" comments go. `SessionController.create` stops overwriting the mode; `workspace.ts` sends `"cli"` for New Session. Agent commands and `CommitDialog` keep `"cli"`.
 - [ ] Run, commit.
 
 ## Task 4.3: the TUI's record editor
 
 - [ ] Tests in `records.test.ts`: an action, an inline flow step and a schedule with `sessionMode: sdk` survive serialize and parse; an unknown value is refused with the list of values; a new record has `default`; an old record is shown and saved without the key.
-- [ ] Implement in `parseActionDraft`, `parseInlineAction`, `parseScheduleDraft`, the serializers, the new-record templates and `schedulePayload`. Add `# sessionMode: cli, sdk, default` to `ENUM_COMMENTS`. Removing the key from an existing record sends `"cli"`, because a missing field keeps the stored mode.
+- [ ] Implement in `parseActionDraft`, `parseInlineAction`, `parseScheduleDraft`, the serializers, the new-record templates and `schedulePayload`. Add `# sessionMode: cli, sdk, default` to `ENUM_COMMENTS`. Removing the key from a record that had a mode sends `"cli"`, because a missing field keeps the stored mode; a record that never had one is saved without it.
 - [ ] Run, commit.

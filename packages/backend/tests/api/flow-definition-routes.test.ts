@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { ActionDefinition, AgentAvailability, FlowDefinition } from "@taskflow/shared";
-import { ApiRouter } from "../../src/api/router";
+import { ApiRouter, type ApiRequestContext } from "../../src/api/router";
 import { registerFlowRoutes } from "../../src/api/routes/flow-routes";
 import { FlowStore } from "../../src/services/flow-store";
 import type { CreateSessionOpts } from "../../src/services/session-lifecycle";
@@ -43,13 +43,19 @@ describe("flow and action definition routes", () => {
         updatedAt: CREATED,
     };
 
-    async function call(method: string, path: string, body?: unknown): Promise<Response> {
+    async function call(
+        method: string,
+        path: string,
+        body?: unknown,
+        ctx?: ApiRequestContext,
+    ): Promise<Response> {
         const res = await apiRouter.handle(
             new Request(`http://localhost${path}`, {
                 method,
                 body: body === undefined ? undefined : JSON.stringify(body),
                 headers: body === undefined ? undefined : { "Content-Type": "application/json" },
             }),
+            ctx,
         );
         if (!res) throw new Error(`No route matched ${method} ${path}`);
         return res;
@@ -184,6 +190,16 @@ describe("flow and action definition routes", () => {
             await flowStore.saveAction({ ...action, sessionMode: "sdk" });
             const res = await call("POST", "/api/flow-actions", { ...action, name: "Renamed" });
             expect(await res.json()).toMatchObject({ name: "Renamed", sessionMode: "sdk" });
+        });
+
+        it("links a chat an SDK chat starts to that chat, so its phones can be revoked", async () => {
+            Object.assign(agents[0], { available: true, path: "agent", version: "1" });
+            const run = (ctx?: ApiRequestContext) =>
+                call("POST", "/api/flow-actions/a1/run", { projectId: "p1" }, ctx);
+            await run({ principal: "sdk-agent", sessionId: "parent", owner: { projectId: "p1" } });
+            expect(launches.at(-1)?.startedBySessionId).toBe("parent");
+            await run();
+            expect(launches.at(-1)?.startedBySessionId).toBeUndefined();
         });
 
         it("runs an action in its saved mode", async () => {

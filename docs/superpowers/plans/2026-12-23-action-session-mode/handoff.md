@@ -1,6 +1,6 @@
 # Handoff
 
-**State (2026-12-23):** spec approved in chat, plan written and corrected after a first Codex review, no code yet. Branch `task/combined-tsk-62-and-tsk-55-tasks`, worktree of the same name. Tasks: TSK-62 (sections 1 to 4), TSK-55 (section 5), both in progress in TaskTray.
+**State (2026-12-23):** spec approved in chat, plan written and corrected after two Codex reviews, section 1 built. Branch `task/combined-tsk-62-and-tsk-55-tasks`, worktree of the same name. Tasks: TSK-62 (sections 1 to 4), TSK-55 (section 5), both in progress in TaskTray.
 
 ## Gotchas
 
@@ -18,6 +18,8 @@
 - `taskflow-cli notify` from a hidden run still notifies.
 - The schedule list still names the running session.
 - A scheduled run still brings an archived project back.
+- A client on this machine that knows a hidden run's id can still open it, like a hidden terminal.
+- A hidden chat that ends before anything was sent leaves no history entry, like any other unused chat.
 
 ## Final checks
 

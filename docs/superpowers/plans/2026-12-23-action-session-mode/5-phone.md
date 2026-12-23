@@ -31,7 +31,7 @@ function actionLaunch(action: RunnableAction): Pick<LaunchRequest, "agentType" |
 ## Task 5.2: the sheet
 
 - [ ] Tests: `partitionNewSessionAgents(installed, settings, hasActions)` returns `autoLaunchAgent: null` when there are actions. A failed action keeps its whole request and launch id, also when the list refreshes meanwhile. An answer that comes after a switch to another machine changes nothing.
-- [ ] Before it takes the one-agent shortcut, `HomeSplit` awaits `refreshActions`, for at most 1 s; then it goes by the last known list.
+- [ ] Before it takes the one-agent shortcut, `HomeSplit` awaits `refreshActions`, for at most 1 s. It takes the shortcut only when the list is known to be empty or the backend refused it; otherwise it opens the sheet.
 - [ ] Implement. Under the agents, the sheet has an "Actions" label and one row per action: agent icon, name, one line of the prompt. A tap starts it at once and shows "Starting…" in that row; the rest is disabled meanwhile. A failure shows in the existing error card and "Try again" repeats that action with the same launch id. `refreshActions` runs when the sheet opens. No label when there are no actions.
 - [ ] Check in the simulator against a sandbox backend, iPhone and iPad widths: start an action, see its chat open with the prompt sent; then lose the reply after the backend accepted the launch (cut the connection, same backend process), "Try again": still one chat. Shut the simulator down afterwards.
 - [ ] Commit.

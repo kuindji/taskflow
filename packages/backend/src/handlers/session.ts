@@ -204,7 +204,8 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
                 type,
                 mode,
                 useDefaultSessionMode: true,
-                cliFallback,
+                // A phone can only show a chat, so there it fails instead.
+                cliFallback: ctx?.principal === "mobile" ? undefined : cliFallback,
                 label,
                 prompt,
                 shell,

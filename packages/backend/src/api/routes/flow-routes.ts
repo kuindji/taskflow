@@ -10,6 +10,7 @@ import type {
 import type { FlowRunner } from "../../services/flow-runner";
 import type { ScheduleStore } from "../../services/schedule-store";
 import { availableAgentTypes } from "../../services/runtime-detector";
+import { ForbiddenError } from "../../services/errors";
 import { getActionInUseError } from "../../services/action-usage";
 import { savedModeError } from "../../services/saved-mode-storage";
 import {
@@ -414,7 +415,7 @@ function registerFlowRoutes(deps: FlowRouteDeps): void {
 
     // ── Run standalone action ───────────────────────────────────────
 
-    apiRouter.register("POST", "/api/flow-actions/:id/run", async (req, params) => {
+    apiRouter.register("POST", "/api/flow-actions/:id/run", async (req, params, ctx) => {
         let body: Record<string, unknown>;
         try {
             body = (await req.json()) as Record<string, unknown>;
@@ -465,6 +466,7 @@ function registerFlowRoutes(deps: FlowRouteDeps): void {
                 typeof taskId === "string" ? { taskId } : { projectId: projectId as string };
             const sessionId = await sessionLifecycle.createSession({
                 owner,
+                startedBySessionId: ctx?.principal === "sdk-agent" ? ctx.sessionId : undefined,
                 type: action.sessionType,
                 prompt: typeof prompt === "string" ? prompt : action.prompt,
                 label: typeof label === "string" ? label : action.name,
@@ -474,6 +476,7 @@ function registerFlowRoutes(deps: FlowRouteDeps): void {
 
             return jsonResponse({ sessionId, actionId: action.id }, 201);
         } catch (err) {
+            if (err instanceof ForbiddenError) return errorResponse(err.message, 403);
             const message = err instanceof Error ? err.message : "Unknown error";
             console.error("[api] POST /api/flow-actions/:id/run failed:", err);
             return errorResponse(message, 500);
