@@ -1,86 +1,61 @@
-import { supportsSdkMode, type AppSettings, type SdkAgentType } from "@taskflow/shared";
+import { getInstalledSdkAgents } from "@taskflow/mobile-core";
+import {
+    ALL_AGENT_TYPES,
+    type AgentAvailability,
+    type AgentType,
+    type AppSettings,
+} from "@taskflow/shared";
 
 interface NewSessionAgentPartition {
-    /** Installed SDK agents shown directly in the dialog (desktop toolbar favorites). */
-    readonly primary: readonly SdkAgentType[];
-    /** Remaining installed SDK agents hidden behind the "More" toggle. */
-    readonly more: readonly SdkAgentType[];
+    /** Agents shown directly in the dialog (desktop toolbar favorites). */
+    readonly primary: readonly AgentType[];
+    /** Remaining agents hidden behind the "More" toggle. */
+    readonly more: readonly AgentType[];
     /** Default pre-selected agent from `primary` (null if `primary` is empty). */
-    readonly defaultAgent: SdkAgentType | null;
-    /** Default agent across all installed SDK agents (used when expanding "More"). */
-    readonly fallbackAgent: SdkAgentType | null;
-    /** When exactly one SDK agent is installed, skip the dialog and launch it directly. */
-    readonly autoLaunchAgent: SdkAgentType | null;
+    readonly defaultAgent: AgentType | null;
+    /** Default agent across all of them (used when expanding "More"). */
+    readonly fallbackAgent: AgentType | null;
+}
+
+/** The installed agents this app can start. Without terminals, only those with a chat. */
+export function getStartableAgents(
+    agents: readonly AgentAvailability[],
+    terminalsSupported: boolean,
+): AgentType[] {
+    if (!terminalsSupported) return getInstalledSdkAgents(agents);
+    return ALL_AGENT_TYPES.filter((type) =>
+        agents.some((agent) => agent.type === type && agent.available),
+    );
 }
 
 /**
- * Splits installed SDK agents into toolbar favorites (`primary`) and hidden (`more`) agents,
+ * Splits installed agents into toolbar favorites (`primary`) and hidden (`more`) agents,
  * following desktop's `settings.general.favoriteAgents` setting.
  *
- * When exactly one SDK agent is installed, `autoLaunchAgent` is set so callers skip the picker.
- * When `favoriteAgents` is explicitly empty (or contains no installed SDK agents) while two or
- * more SDK agents are installed, `primary` stays empty and every installed agent stays under
- * `more` rather than exposing them all.
+ * A lone installed agent is always `primary`. When `favoriteAgents` is explicitly empty (or
+ * contains no installed agent) while two or more are installed, `primary` stays empty and every
+ * installed agent stays under `more` rather than exposing them all.
  */
 export function partitionNewSessionAgents(
-    installed: readonly SdkAgentType[],
+    installed: readonly AgentType[],
     settings: Pick<AppSettings, "general"> | null | undefined,
 ): NewSessionAgentPartition {
-    if (installed.length === 0) {
-        return {
-            primary: [],
-            more: [],
-            defaultAgent: null,
-            fallbackAgent: null,
-            autoLaunchAgent: null,
-        };
-    }
-
     const configured = settings?.general.defaultAgent;
-    const configuredSdk =
-        configured && supportsSdkMode(configured) && installed.includes(configured)
-            ? configured
-            : null;
-    const fallbackAgent = configuredSdk ?? installed[0] ?? null;
-
-    if (installed.length === 1) {
-        const only = installed[0];
-        return {
-            primary: [only],
-            more: [],
-            defaultAgent: only,
-            fallbackAgent: only,
-            autoLaunchAgent: only,
-        };
-    }
+    const configuredAgent = configured && installed.includes(configured) ? configured : null;
+    const fallbackAgent = configuredAgent ?? installed[0] ?? null;
 
     const favoriteAgents = settings?.general.favoriteAgents;
-    let primary: SdkAgentType[];
-    let more: SdkAgentType[];
-    if (Array.isArray(favoriteAgents)) {
-        const installedSet = new Set<SdkAgentType>(installed);
-        const seen = new Set<SdkAgentType>();
-        primary = [];
-        for (const agent of favoriteAgents) {
-            if (supportsSdkMode(agent) && installedSet.has(agent) && !seen.has(agent)) {
-                seen.add(agent);
-                primary.push(agent);
-            }
-        }
-        more = installed.filter((agent) => !seen.has(agent));
-    } else {
-        primary = [...installed];
-        more = [];
-    }
-
-    const defaultAgent =
-        configuredSdk && primary.includes(configuredSdk) ? configuredSdk : (primary[0] ?? null);
-
+    const primary =
+        installed.length > 1 && Array.isArray(favoriteAgents)
+            ? [...new Set(favoriteAgents)].filter((agent) => installed.includes(agent))
+            : [...installed];
     return {
         primary,
-        more,
-        defaultAgent,
+        more: installed.filter((agent) => !primary.includes(agent)),
+        defaultAgent:
+            configuredAgent && primary.includes(configuredAgent)
+                ? configuredAgent
+                : (primary[0] ?? null),
         fallbackAgent,
-        autoLaunchAgent: null,
     };
 }

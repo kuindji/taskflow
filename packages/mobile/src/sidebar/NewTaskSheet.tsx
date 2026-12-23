@@ -73,8 +73,6 @@ export function NewTaskSheet(props: {
     open: boolean;
     defaultProjectId?: string;
     onClose: () => void;
-    /** Fires after the native iOS sheet dismissal animation completes. */
-    onDismiss?: () => void;
     onOpened: (taskId: string, sessionId?: string) => void;
 }): ReactElement {
     const theme = useTheme();
@@ -269,7 +267,6 @@ export function NewTaskSheet(props: {
             visible={props.open}
             animationType="slide"
             presentationStyle="pageSheet"
-            onDismiss={props.onDismiss}
             onRequestClose={handleClose}>
             <SafeAreaView style={[styles.sheet, { backgroundColor: theme.background }]}>
                 <DropdownHost style={styles.flex}>

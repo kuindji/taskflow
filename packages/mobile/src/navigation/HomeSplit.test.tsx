@@ -223,4 +223,15 @@ describe("HomeSplit", () => {
         await act(async () => shown.session?.onGone?.());
         expect(shown.session?.sessionId).toBe("a");
     });
+
+    test("New session opens the sheet also with one agent installed", async () => {
+        await act(async () => {
+            useMobileStore.setState({
+                agents: [{ type: "claude", available: true }] as never,
+            });
+        });
+        await act(async () => shown.newSession());
+        expect(shown.sheetWorkspace?.id).toBe("project:p1");
+        expect(sent).toEqual([]);
+    });
 });

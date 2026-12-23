@@ -10,7 +10,12 @@ export {
     type MobileWebSocketLike,
 } from "./mobile-client";
 export { useMobileStore, type MobileStoreState } from "./mobile-store";
-export { launchSdkSession, newLaunchId } from "./session-launch";
+export {
+    launchSession,
+    newLaunchId,
+    type LaunchRequest,
+    type LaunchTarget,
+} from "./session-launch";
 export { forgetEndedSdkSession, mobileBackendId } from "./sdk-session-cache";
 export {
     ANTIGRAVITY_MODE_LABELS,

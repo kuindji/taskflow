@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { AgentType, AppSettings, SdkAgentType } from "@taskflow/shared";
+import type { AgentAvailability, AgentType, AppSettings } from "@taskflow/shared";
 
-import { partitionNewSessionAgents } from "./new-session-agents";
+import { getStartableAgents, partitionNewSessionAgents } from "./new-session-agents";
 
 function settingsWith(
     defaultAgent: AgentType,
@@ -20,39 +20,53 @@ function settingsWith(
     };
 }
 
+describe("getStartableAgents", () => {
+    const agent = (type: AgentType, available = true): AgentAvailability => ({
+        type,
+        available,
+        path: "",
+        version: "",
+    });
+    const agents = [agent("pi"), agent("codex"), agent("kimi", false), agent("claude")];
+
+    test("every installed agent can be a terminal", () => {
+        expect(getStartableAgents(agents, true)).toEqual(["claude", "codex", "pi"]);
+    });
+    test("without terminals only those with a chat are left", () => {
+        expect(getStartableAgents(agents, false)).toEqual(["claude", "codex"]);
+    });
+});
+
 describe("partitionNewSessionAgents", () => {
-    test("returns empty partition when no SDK agent is installed", () => {
+    test("returns empty partition when no agent is installed", () => {
         expect(partitionNewSessionAgents([], settingsWith("claude", ["claude"]))).toEqual({
             primary: [],
             more: [],
             defaultAgent: null,
             fallbackAgent: null,
-            autoLaunchAgent: null,
         });
     });
 
-    test("auto-launches the lone installed SDK agent regardless of toolbar favorites", () => {
+    test("shows the lone installed agent regardless of toolbar favorites", () => {
         expect(partitionNewSessionAgents(["codex"], settingsWith("claude", []))).toEqual({
             primary: ["codex"],
             more: [],
             defaultAgent: "codex",
             fallbackAgent: "codex",
-            autoLaunchAgent: "codex",
         });
     });
 
     test("splits installed agents into toolbar favorites (in desktop order) and hidden others", () => {
-        const installed: SdkAgentType[] = ["claude", "codex", "opencode", "kimi"];
+        const installed: AgentType[] = ["claude", "codex", "opencode", "pi", "kimi"];
         const result = partitionNewSessionAgents(
             installed,
-            settingsWith("codex", ["codex", "pi", "claude", "codex"]),
+            settingsWith("codex", ["codex", "pi", "antigravity", "claude", "codex"]),
         );
         expect(result).toEqual({
-            primary: ["codex", "claude"],
+            primary: ["codex", "pi", "claude"],
             more: ["opencode", "kimi"],
             defaultAgent: "codex",
             fallbackAgent: "codex",
-            autoLaunchAgent: null,
         });
     });
 
@@ -65,10 +79,9 @@ describe("partitionNewSessionAgents", () => {
         expect(result.more).toEqual(["opencode"]);
         expect(result.defaultAgent).toBe("claude");
         expect(result.fallbackAgent).toBe("opencode");
-        expect(result.autoLaunchAgent).toBeNull();
     });
 
-    test("keeps primary empty when desktop unchecked all installed SDK toolbar agents", () => {
+    test("keeps primary empty when desktop unchecked all installed toolbar agents", () => {
         const result = partitionNewSessionAgents(
             ["claude", "codex"],
             settingsWith("claude", ["pi"]),
@@ -78,7 +91,6 @@ describe("partitionNewSessionAgents", () => {
             more: ["claude", "codex"],
             defaultAgent: null,
             fallbackAgent: "claude",
-            autoLaunchAgent: null,
         });
     });
 
@@ -89,7 +101,6 @@ describe("partitionNewSessionAgents", () => {
             more: [],
             defaultAgent: "claude",
             fallbackAgent: "claude",
-            autoLaunchAgent: null,
         });
     });
 });
