@@ -3,7 +3,7 @@
 The owner approved the plan on 2026-12-23: Claude implements, Neon reviews, one section per fresh Taskflow session.
 
 - **Implementer:** Claude Opus. The session writes the code itself.
-- **Reviewer:** Neon, Antigravity's model (owner, 2026-12-23), run through Taskflow so that the owner's Antigravity defaults apply. Don't pass a model, effort or mode. Not Sol.
+- **Reviewer:** Neon, Antigravity's model (owner, 2026-12-23), with the owner's Antigravity defaults from Taskflow. Run it in the background from your own session, not as a Taskflow session: the owner doesn't want a tab for it. Not Sol.
 - **Where:** this worktree, branch `task/implement-the-attention-screen`. Never `cd` to the main checkout. Never use bare `git stash`.
 
 ## Every session
@@ -23,14 +23,15 @@ The owner approved the plan on 2026-12-23: Claude implements, Neon reviews, one 
 
 ## Review
 
-Make a `mktemp -d` folder with `section.diff` (`git diff <last reviewed commit>..HEAD -- packages scripts electron`) and `prompt.md`. The prompt names the diff, the spec, the section file and the Global Constraints, says that settled decisions are not up for debate, forbids edits, commits, network calls and other agents, and asks for the report in `report.tmp`, renamed to `report.md` when complete.
+Make a `mktemp -d` folder (`$ART`) with `section.diff` (`git diff <last reviewed commit>..HEAD -- packages scripts electron`) and `prompt.md`. The prompt names the diff, the spec, the section file and the Global Constraints, says that settled decisions are not up for debate, forbids edits, commits, network calls and other agents, and asks for the report as the answer. Run this as a background command:
 
 ```bash
-taskflow-cli agent run antigravity --label "Attention · review S<N>" \
-  --prompt "Read $ART/prompt.md and do exactly what it says."
+read -r MODEL EFFORT MODE < <(python3 -I -c 'import json,pathlib; a=json.loads((pathlib.Path.home()/".config/taskflow/settings.json").read_text())["antigravity"]; print(a["defaultModel"],a["defaultEffort"],a["mode"])')
+agy --model "$MODEL" --effort "$EFFORT" --mode "$MODE" --dangerously-skip-permissions --add-dir "$ART" \
+  -p "Read $ART/prompt.md and do exactly what it says." > "$ART/report.md" 2> "$ART/log" < /dev/null
 ```
 
-Wait for `report.md` in a background command, not in the foreground. Its defaults allow edits, so check `git status` and `git log` afterwards. Then `taskflow-cli session close <id>`.
+An empty report means the run failed. These defaults allow edits, so check `git status` and `git log` afterwards.
 
 ## Gates: stop and tell the owner
 
