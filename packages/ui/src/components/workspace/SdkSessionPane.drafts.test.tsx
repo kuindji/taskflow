@@ -656,6 +656,26 @@ describe("a restored queued edit", () => {
         expect(disk.names()).toEqual(["edit.png"]);
     });
 
+    test("keeps the removal of an image whose save never arrived", async () => {
+        const row = { ...queued(), attachments: [image("old-1"), image("old-2")] };
+        saveAnswer = () => new Promise(() => {});
+        snapshotOf = () => snapshot([row]);
+        await open("local");
+        await act(async () => {
+            chats().beginQueuedEdit("local:s1", row);
+            chats().removeQueuedEditAttachment("local:s1", "old-1");
+        });
+        await wait();
+        await pressEnter();
+        expect(savedEdits()).toMatchObject([{ keepAttachmentIds: ["old-2"] }]);
+        await relaunch();
+        snapshotOf = () => snapshot([{ ...row, revision: 2 }]);
+        await open("local");
+        const edit = chats().queuedEditsBySession["local:s1"];
+        expect(edit?.promptRevision).toBe(2);
+        expect(edit?.existingAttachments.map(({ id }) => id)).toEqual(["old-2"]);
+    });
+
     test.each(["is still queued", "has gone out"])(
         "keeps a new image whose save never arrived when the message %s with its old text",
         async (now) => {
@@ -709,7 +729,17 @@ describe("a restored queued edit", () => {
             await relaunch();
             snapshotOf = () =>
                 now === "has gone out"
-                    ? { ...snapshot(), items: [...before, said("u-2", "changed")] }
+                    ? {
+                          ...snapshot(),
+                          items: [
+                              ...before,
+                              said(
+                                  "u-2",
+                                  "changed",
+                                  full.attachments.map(({ id }) => id),
+                              ),
+                          ],
+                      }
                     : { ...snapshot([{ ...full, revision: 3, text: "changed" }]), items: before };
             await open("local");
             expect(chats().queuedEditsBySession).toEqual({});

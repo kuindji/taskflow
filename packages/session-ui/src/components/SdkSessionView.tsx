@@ -68,7 +68,9 @@ function isSameMessage(
     sent: SdkSentMessage,
 ): boolean {
     return (
-        text === sent.text && sent.attachmentIds.every((id) => attachments.some((a) => a.id === id))
+        text === sent.text &&
+        attachments.length === sent.attachmentIds.length &&
+        sent.attachmentIds.every((id) => attachments.some((a) => a.id === id))
     );
 }
 
@@ -368,7 +370,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                 store.beginEditSave(targetKey, {
                     text,
                     imageIds: options?.imageIds ?? [],
-                    attachmentIds: attachments,
+                    attachmentIds: [...existingAttachments.map((a) => a.id), ...attachments],
                 });
                 try {
                     const res = await store.editQueuedPrompt(transport, {

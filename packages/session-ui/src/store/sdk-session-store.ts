@@ -65,7 +65,7 @@ export interface SdkSentMessage {
     text: string;
     /** The stored images sent with it. */
     imageIds: string[];
-    /** The same images, as the backend knows them. */
+    /** All the images the message then has, as the backend knows them. */
     attachmentIds: string[];
     /** The chat's last item when it was sent. */
     afterItemId: string | null;
