@@ -7,8 +7,9 @@
 - Section 1 done on 2026-12-23: `c9a6f2be` (types and helpers), `942448ee` (private files), `cdf29438` (file views and search), `2b36940a` (review fixes). Neon: round 1 had 5 problems worth fixing, round 2 was clean.
 - Section 2 done on 2026-12-23: `f3d7d89a` (requests in the chat), `f00ff54d` (trimmed transcripts keep open ones), `802a963a` (late answers), `095fb675` and `d75a8378` (review fixes). Neon: rounds 1 and 2 had 3 problems, all about a chat that closes while an answer is on its way; round 3 was clean.
 - Section 3 done on 2026-12-23: `8ef0409e` (service), `069ffc0f` (long calls over MCP), `3526c882` (`request_secret`), `ccc30138` (all agents), `4e7e74c7` and `274136d7` (review fixes). Neon: round 1 had 2 problems (one already found and fixed here), round 2 had 1, round 3 was clean.
+- Section 4 done on 2026-12-23: `45597f91` (store), `bd528643` (card), `b7593bc2` (rows). Neon: round 1 was clean.
 
-**Next step:** Section 4. Last reviewed commit: `274136d7`.
+**Next step:** Section 5. Last reviewed commit: `b7593bc2`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -48,6 +49,21 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 - A call cancelled by a notification still gets a reply on its stream; the hand-over counts as `dropped`.
 - Checked: one stream held for 330 s directly and one through the bridge, at the same time, both answered. That was with a test tool on the real server, not with a real agent. The real `index.ts` in a sandbox: starts, routes an answer to the service, deletes old files, exits cleanly.
 - `createSdkSessionHarness` takes `secretRequests`; `secret-tool.test.ts` shows the whole path with a real server and socket.
+
+## From Section 4
+
+- For the phone, in `session-ui/src/requests/secret-requests.ts` (no DOM in it): `typedSecret`, `secretSaveReply` (null while Save must stay off), `secretRequestOutcome(item, readOnly)` (null: no row) and `secretAnswerRow(item)`. Export from `core.ts` what the phone uses; nothing is exported yet. A row is `<label> · <outcome>`.
+- The card's fixed texts ("Agent access for 24h", its note, "This may not have reached the agent.") are in `SdkSecretRequestCard.tsx`. Move them next to the helpers when the phone needs them.
+- `SdkSessionState.openSecretRequests` is required, so test fixtures that build a session need it. It is there for read-only chats, too; the view hides the cards.
+- Cards are keyed by id and status. A pending card whose answer turns out unconfirmed starts fresh, so the typed key and an old error are gone.
+- Different from the plan: in a read-only transcript `sending` reads like `unconfirmed` (`may not have reached the agent`), because nobody is on the way any more. In a live chat an unconfirmed answer has only its card, no row.
+- An error is shown above the buttons. Below them it was out of view in a narrow pane.
+- `secret_request` items are skipped when deciding which agent texts are intermediate; `secret_answer` counts as the owner's message.
+- Typed text on desktop lives in the card and is lost when the chat's view goes away. The phone keeps it outside the row (5.1).
+- Seen in a browser with a real Claude chat (Haiku) in a sandbox: single and three-field card, reveal with caret and selection kept, Enter saves, refusal, rows, dark and light, 380 px. Both answers reached the agent within the wait. The typed values were only in `secrets/`. Unconfirmed cards and the queued row were put into the store by hand.
+- The sandbox: `bun src/index.ts` with `TASKFLOW_DEV=1`, `TASKFLOW_CONFIG_DIR`, `TASKFLOW_PORT_FILE`, `TASKFLOW_UI_ORIGINS`, and the session's own `TASKFLOW_*` variables unset. Chrome with `--headless=new`, its own profile and a debugging port doesn't come to the front.
+- `grep` in this shell honours `.gitignore`, so it skips `secrets/`. Use `/usr/bin/grep` for leak checks.
+- Known failing before this section, too: `SdkSessionPane.drafts.test.tsx > an image the message can't take is refused and not kept`.
 
 ## Facts
 
