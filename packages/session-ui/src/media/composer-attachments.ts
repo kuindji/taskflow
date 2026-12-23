@@ -24,7 +24,7 @@ export interface ComposerAttachmentTarget {
     origin: string;
 }
 
-export interface ComposerImage {
+interface ComposerImage {
     id: string;
     file: File;
 }

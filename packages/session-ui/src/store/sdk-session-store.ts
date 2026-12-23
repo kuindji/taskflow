@@ -96,7 +96,7 @@ export interface SdkStoredDrafts {
     submitted: Record<string, SdkSubmittedDraft>;
 }
 
-export type SdkStoredQueuedEdit = Omit<SdkQueuedEditDraft, "editRevision" | "restored">;
+type SdkStoredQueuedEdit = Omit<SdkQueuedEditDraft, "editRevision" | "restored">;
 
 export interface SdkSendPromptOptions {
     mode?: SdkPromptFollowUpMode;

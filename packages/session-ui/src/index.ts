@@ -39,8 +39,4 @@ export {
 export { SdkTimeline, type SdkTimelineProps } from "./components/SdkTimeline";
 export { SdkComposer, type SdkComposerProps, type SdkConfigPatch } from "./components/SdkComposer";
 export { SdkSessionView, type SdkSessionViewProps } from "./components/SdkSessionView";
-export {
-    queuedEditImageScope,
-    type ComposerImage,
-    type ComposerImageStore,
-} from "./media/composer-attachments";
+export { queuedEditImageScope, type ComposerImageStore } from "./media/composer-attachments";

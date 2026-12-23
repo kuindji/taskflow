@@ -36,7 +36,7 @@ export type RestartCommitResult =
 export type RestartReason = "update" | "restart";
 
 /** Something typed in the window that a restart would lose. */
-export interface UnsavedWork {
+interface UnsavedWork {
     id: string;
     label: string;
 }
