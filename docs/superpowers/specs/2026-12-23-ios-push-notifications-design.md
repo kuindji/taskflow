@@ -98,12 +98,13 @@ NOTIFICATIONS
 
 - Text: "Claude needs approval in Work on TSK-60". Today's banner says "claude in Work on TSK-60
   needs approval"; it changes to match (my call). The text never contains the command, the
-  question or any chat content, because it passes through Apple.
+  question or any chat content, because it passes through Apple. A task without a title is
+  called "an untitled task", not by its description as in the sidebar.
 - A chat has at most one notification on the phone; a newer one replaces it (my call).
 - A tap opens the chat, switching to its machine first if the phone was on another one.
-- While the app is open, the machine it is connected to shows only the in-app banner. Alerts from
-  other paired machines still show as system notifications (my call: they would be lost
-  otherwise).
+- While the app is open, an alert the in-app banner already showed doesn't show again. One it
+  missed, such as from another paired machine or during a reconnect, still shows as a system
+  notification (my call: it would be lost otherwise).
 
 ## How it works
 
@@ -154,8 +155,8 @@ For each registered phone: the chat's own value, else the phone's switch; then t
 - Nothing is sent while Mobile Access is off, and an outcome restored after a backend restart is
   not sent again.
 - Only chats the phone is allowed to see. Subtask chats are excluded, as in the banner today.
-- Sending never blocks or fails the chat. A failed send is retried once if Apple asks for it
-  or the network failed; then it is logged and shown in the phone's status line.
+- Sending never blocks or fails the chat. A failed send is retried once if Apple allows it
+  or the network failed, and only if the alert is still wanted; then it is logged and shown in the phone's status line.
 - An alert expires after an hour if the phone can't be reached (my call).
 - When Apple says a token is no longer valid, it is dropped until the phone registers again.
 

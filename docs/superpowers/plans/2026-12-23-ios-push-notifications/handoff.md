@@ -1,0 +1,28 @@
+# Handoff
+
+## Status
+
+- Spec approved by the owner on 2026-12-23.
+- Plan written on 2026-12-23. Codex review round 1: 1 P1, 10 P2, 3 P3, all confirmed and fixed. Declined: refusing `action run` from an agent whose token was revoked meanwhile (the setting grants nothing; that route's access rules aren't part of this work). Round 2: no P1, 6 P2, 2 P3; all fixed except one accepted limit: a chat moved into a subtask or switched off within milliseconds of a send may still notify once, because closing that gap would mean holding the chat's queue while sending.  Round 3: no P1, 3 P2, all fixed; not reviewed again.
+- No code yet.
+
+**Next step:** the owner's approval of the plan and choice of how to run it.
+
+Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
+
+## Read first
+
+The plan index, then only your section's file, then the parts of the spec it covers.
+
+## Facts
+
+- Checked on 2026-12-23: Bun 1.5.0 reaches `api.sandbox.push.apple.com` with `node:http2` (`403 MissingProviderToken` for a dummy request). Not yet checked in a compiled binary (Task 2.2).
+- `startedBySessionId` is kept in memory only and carries phone permissions with it. Don't reuse it for the setting.
+- A resumed session gets a new `SessionRef` in two places in `session-lifecycle.ts` (SDK and CLI); `keepChanges` merges what changed meanwhile.
+- The phone's token is `<pairing id>.<secret>`. The id isn't secret; the backend calls it `mobileSessionId`.
+- `bun.lock` had an unrelated version line changed before this work.
+- `bun run lint` checks nothing inside a worktree. Use a copy of the config: `grep -v '"\*\*/.worktrees/' .oxlintrc.json > .oxlintrc.tmp.json; bunx oxlint -c .oxlintrc.tmp.json <paths>; rm .oxlintrc.tmp.json`.
+- `mock.module` leaks between test files: run React component tests one file at a time.
+- Sandboxed dev backend: `TASKFLOW_CONFIG_DIR` + `TASKFLOW_PORT_FILE`, `packages/mobile/scripts/dev-seed.ts`, `dev-pair.ts`. A bare `TASKFLOW_DEV` shares the owner's real data.
+- Desktop UI in a browser: `VITE_BACKEND_TOKEN` (line 2 of the port file) and `TASKFLOW_UI_ORIGINS=http://localhost:<port>` on the backend.
+- Never bring an app to the front while testing. Keep devices muted. One simulator at a time, shut down afterwards.
