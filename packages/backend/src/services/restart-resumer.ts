@@ -80,8 +80,6 @@ interface ListedChat {
     /** From here on it is an ordinary live chat. */
     handedOff: boolean;
     finished: boolean;
-    /** The owner is told that it didn't come back. */
-    reported: boolean;
     settled: ReturnType<typeof Promise.withResolvers<undefined>>;
 }
 
@@ -176,10 +174,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
     function finish(chat: ListedChat, report?: RestartReport): void {
         if (chat.finished) return;
         chat.finished = true;
-        if (report) {
-            chat.reported = true;
-            reports.push(report);
-        }
+        if (report) reports.push(report);
         chat.settled.resolve(undefined);
     }
 
@@ -206,9 +201,12 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
     async function fail(chat: ListedChat): Promise<void> {
         const { sessionId } = chat.entry;
         const closing = chats.isClosing(sessionId);
-        if (!closing && !chat.handedOff) await whenUnpaused();
-        // After the wait, in which the owner may have closed it.
-        const found = await lookUp(sessionId);
+        let found: Awaited<ReturnType<typeof lookUp>>;
+        do {
+            if (!closing && !chat.handedOff) await whenUnpaused();
+            // After the wait, in which the owner may have closed it.
+            found = await lookUp(sessionId);
+        } while (paused && !closing && !chat.handedOff);
         if (found) noteSession(chat, found);
         // An agent that ends by itself after the hand-off takes its session along, too.
         const closed = closing || chats.isClosing(sessionId) || (found === null && !chat.handedOff);
@@ -281,18 +279,17 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
         const onHold: string[] = [];
         for (const sessionId of heldChats) {
             const found = await sessions.findSession(sessionId);
-            if (!found) {
-                // Closed by the owner, or its agent ended by itself.
-                const chat = listed.get(sessionId);
-                if (chat?.reported) failed.push(chat.entry.label);
-                continue;
+            const activity = chats.listActivity().find((chat) => chat.sessionId === sessionId);
+            const report = reports.find(
+                (r) => r.sessionId === sessionId && r.kind === "not-resumed",
+            );
+            if (found?.session.state === "live" && activity) {
+                // As it is now: the owner may have released or stopped it since the hand-off.
+                (activity.queueHeld ? onHold : running).push(found.session.label);
+            } else if (found?.session.state === "interrupted" || report) {
+                failed.push(found?.session.label ?? report?.label ?? "");
             }
-            // As it is now: the owner may have released or stopped it since the hand-off.
-            const isOnHold = chats
-                .listActivity()
-                .find((chat) => chat.sessionId === sessionId)?.queueHeld;
-            const group = found.session.state !== "live" ? failed : isOnHold ? onHold : running;
-            group.push(found.session.label);
+            // Otherwise the owner has closed it.
         }
         const parts = [
             running.length > 0 && `The chats you started are running now: ${running.join(", ")}.`,
@@ -396,7 +393,6 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                         resumeEnded: false,
                         handedOff: false,
                         finished: false,
-                        reported: false,
                         settled: Promise.withResolvers(),
                     });
                     continue;

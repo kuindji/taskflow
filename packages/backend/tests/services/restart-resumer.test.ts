@@ -50,9 +50,10 @@ let mobileRefused: boolean;
 let notifyFails: boolean;
 /** Holds up the look-ups of a chat. */
 let onLookUp: Map<string, () => Promise<void>>;
-/** Ends an agent by itself, which takes its session along. */
-let endAgent: (id: string) => void;
+let onExit: Map<string, () => void>;
 let lastBoot: RestartResumer | undefined;
+/** Their agent has ended, but the saved session is still there. */
+let ended: Set<string>;
 let errorLog: ReturnType<typeof spyOn<Console, "error">>;
 
 function addChat(
@@ -129,11 +130,7 @@ async function boot(): Promise<RestartResumer> {
                 await onResume.get(id)?.();
                 setState(id, "live");
                 queueHeld.add(id);
-                const exited = args[4]?.onSessionExited;
-                endAgent = (ended) => {
-                    found.delete(ended);
-                    exited?.(ended, 1);
-                };
+                onExit.set(id, () => args[4]?.onSessionExited?.(id, 1));
                 log.push(`live ${id}`);
                 return id;
             },
@@ -142,20 +139,22 @@ async function boot(): Promise<RestartResumer> {
             isClosing: (id) => closing.has(id),
             restoreStartedBy: (id, by) => startedBy.set(id, by),
             listActivity: () =>
-                [...found.keys()].map((sessionId): ChatActivity => ({
-                    sessionId,
-                    state: null,
-                    since: null,
-                    turnActive: false,
-                    sendUnconfirmed: false,
-                    hasTurns: true,
-                    queueHeld: queueHeld.has(sessionId),
-                    queued: false,
-                    unread: false,
-                    stopped: false,
-                    turnFailed: false,
-                    background: { commands: 0, other: 0 },
-                })),
+                [...found.keys()]
+                    .filter((id) => !ended.has(id))
+                    .map((sessionId): ChatActivity => ({
+                        sessionId,
+                        state: null,
+                        since: null,
+                        turnActive: false,
+                        sendUnconfirmed: false,
+                        hasTurns: true,
+                        queueHeld: queueHeld.has(sessionId),
+                        queued: false,
+                        unread: false,
+                        stopped: false,
+                        turnFailed: false,
+                        background: { commands: 0, other: 0 },
+                    })),
             continueAfterRestart: async (id, { mayHandOff, ...opts }) => {
                 await onHandOff.get(id)?.();
                 if (found.get(id)?.session.state !== "live") {
@@ -192,6 +191,12 @@ async function until(condition: () => boolean): Promise<void> {
     }
 }
 
+/** Ends an agent by itself, which takes its session along. */
+function endAgent(id: string): void {
+    found.delete(id);
+    onExit.get(id)?.();
+}
+
 /** What the coordinator saves when the next restart wins. */
 async function commitNext(resumer: RestartResumer): Promise<void> {
     await saveList(
@@ -214,6 +219,8 @@ beforeEach(async () => {
     queueHeld = new Set();
     sendingHeld = false;
     onResume = new Map();
+    ended = new Set();
+    onExit = new Map();
     onHandOff = new Map();
     onSend = new Map();
     resumeArgs = [];
@@ -368,6 +375,34 @@ describe("chats that started others", () => {
         expect(handOffs.at(-1)?.message).toBe(
             "Taskflow has restarted. The chats you started are running now: Chat first, Chat second. These didn't start: Chat ended. Waiting for the owner: Chat stopped.",
         );
+    });
+
+    it("tells the parent about a child whose agent has just ended, also after another restart", async () => {
+        addChat("parent");
+        addChat("child");
+        await saveList([entry("parent", { heldChats: ["child"] }), entry("child")]);
+        sendingHeld = true;
+        const resumer = await boot();
+        const done = resumer.start();
+        await until(() => log.includes("live child") && log.includes("live parent"));
+        await Bun.sleep(5);
+        const saved = found.get("child");
+        endAgent("child");
+        if (saved) found.set("child", saved);
+        ended.add("child");
+        await commitNext(resumer);
+        sendingHeld = false;
+        resumer.unpause();
+        await done;
+        const message = "Taskflow has restarted. These didn't start: Chat child.";
+        expect(handOffs).toMatchObject([{ id: "parent", message }]);
+
+        found.delete("child");
+        await (await boot()).start();
+        expect(handOffs).toMatchObject([
+            { id: "parent", message },
+            { id: "parent", message },
+        ]);
     });
 
     it("adds it to the continue message, and leaves it out when they were all closed", async () => {
@@ -728,6 +763,28 @@ describe("a second planned restart", () => {
         await (await boot()).start();
         expect(handedOff()).toEqual(["a"]);
         expect(await messages()).toEqual(["Check whether the last message arrived in: Chat a."]);
+    });
+
+    it("carries over a chat whose failure was still being looked up", async () => {
+        addChat("a");
+        const reading = deferred();
+        let looking = false;
+        onResume.set("a", () => {
+            onLookUp.set("a", () => {
+                looking = true;
+                return reading.promise;
+            });
+            throw new Error("no");
+        });
+        await saveList([entry("a")]);
+        const resumer = await boot();
+        void resumer.start();
+        await until(() => looking);
+        await resumer.pause();
+        reading.resolve();
+        await Bun.sleep(5);
+        expect(resumer.unfinishedEntries()).toHaveLength(1);
+        expect(resumer.openReports()).toEqual([]);
     });
 
     it("starts no agent once it is paused, also when the chat was being looked up", async () => {
