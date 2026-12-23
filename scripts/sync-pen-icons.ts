@@ -2,7 +2,8 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { mkdir } from "node:fs/promises";
 import { PEN_ICON_MANIFEST } from "./pen-icons/manifest";
-import { MOBILE_PEN_ICON_MANIFEST } from "./pen-icons/mobile-manifest";
+import { MOBILE_PEN_ICON_MANIFEST, MOBILE_PLUGIN_ICONS } from "./pen-icons/mobile-manifest";
+import { openPluginDrawings, type PluginIconName } from "./pen-icons/plugin-drawings";
 import {
     mobilePenSourcesModule,
     penSourcesModule,
@@ -39,6 +40,8 @@ for (let index = 0; index < args.length; index++) {
 async function syncOne(opts: {
     label: string;
     manifest: readonly { name: string; folder: "" | "journal" | "taskflow" }[];
+    /** Drawn here instead of read from BearingKind. */
+    pluginIcons: readonly PluginIconName[];
     transform: (svg: string, id: string) => string;
     emit: (entries: readonly { name: string; source: string }[]) => string;
     output: string;
@@ -50,6 +53,14 @@ async function syncOne(opts: {
         const file = Bun.file(path);
         if (!(await file.exists())) throw new Error(`Missing Pen icon: ${path}`);
         entries.push({ name, source: opts.transform(await file.text(), name) });
+    }
+    if (opts.pluginIcons.length > 0) {
+        const { draw } = await openPluginDrawings();
+        for (const name of opts.pluginIcons) {
+            const body = (await draw(name))(`bst-${name}`);
+            const svg = `<svg viewBox="0 0 24 24" fill="none">${body}</svg>`;
+            entries.push({ name, source: opts.transform(svg, name) });
+        }
     }
 
     const generated = opts.emit(entries);
@@ -73,6 +84,7 @@ if (target === "desktop" || target === "all") {
     await syncOne({
         label: "Desktop",
         manifest: PEN_ICON_MANIFEST,
+        pluginIcons: [],
         transform: svgInner,
         emit: penSourcesModule,
         output: resolve(
@@ -87,6 +99,7 @@ if (target === "mobile" || target === "all") {
     await syncOne({
         label: "Mobile",
         manifest: MOBILE_PEN_ICON_MANIFEST,
+        pluginIcons: MOBILE_PLUGIN_ICONS,
         transform: svgMobile,
         emit: mobilePenSourcesModule,
         output: resolve(import.meta.dir, "../packages/mobile/src/ui/pen-icons.generated.ts"),

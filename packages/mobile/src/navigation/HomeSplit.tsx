@@ -21,6 +21,8 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { useConnection } from "../connection/useConnection";
 import {
+    chatsEntry,
+    chatsPanelMode,
     clampSidebarWidth,
     DEFAULT_SIDEBAR_WIDTH,
     isRegularWidth,
@@ -34,6 +36,7 @@ import {
     countHiddenProjects,
     findWorkspace,
     getSelectableProjects,
+    workspaceOwner,
     type WorkspaceModel,
 } from "../lib/sidebar-model";
 import {
@@ -131,6 +134,7 @@ export function HomeSplit(props: {
     const insets = useSafeAreaInsets();
     const tabBarClearance = useTabBarClearance();
     const regular = isRegularWidth(width);
+    const chatsWayIn = chatsEntry(width);
     const { transport, refreshArchived, setTaskWorkspaceOpen } = useConnection();
 
     const [preferredSidebarWidth, setPreferredSidebarWidth] = useState<number>(
@@ -213,6 +217,8 @@ export function HomeSplit(props: {
     );
 
     const [selection, dispatch] = useReducer(reduceSelection, INITIAL_WORKSPACE_SELECTION);
+    /** The chats panel stays open when another task is selected, and shows that task's chats. */
+    const [chatsOpen, setChatsOpen] = useState(false);
     const [newTaskOpen, setNewTaskOpen] = useState(false);
     const [newTaskPresented, setNewTaskPresented] = useState(false);
     const [newSessionWorkspace, setNewSessionWorkspace] = useState<WorkspaceModel | null>(null);
@@ -402,10 +408,7 @@ export function HomeSplit(props: {
             if (autoLaunchAgent !== null && transport) {
                 const originTransport = transport;
                 const request: LaunchRequest = {
-                    owner:
-                        workspace.kind === "project"
-                            ? { projectId: workspace.projectId }
-                            : { taskId: workspace.taskId ?? workspace.id },
+                    owner: workspaceOwner(workspace),
                     agentType: autoLaunchAgent,
                 };
                 const launchId = newLaunchId();
@@ -470,6 +473,12 @@ export function HomeSplit(props: {
         },
         [newSessionWorkspace, openCreatedSession],
     );
+
+    const handleChatRestored = useCallback((workspaceId: string, sessionId: string) => {
+        setPaneFocus(null);
+        // Its workspace may not be the selected one any more: then the tab waits there.
+        dispatch({ type: "select-tab", workspaceId, sessionId });
+    }, []);
 
     const handleTaskOpened = useCallback(
         (taskId: string, sessionId?: string) => {
@@ -621,6 +630,18 @@ export function HomeSplit(props: {
                                             if (selectedEntry)
                                                 handleNewSession(selectedEntry.workspace);
                                         }}
+                                        chats={
+                                            chatsWayIn === "panel"
+                                                ? {
+                                                      open: chatsOpen,
+                                                      mode: chatsPanelMode(
+                                                          splitAvailableWidth - sidebarWidth,
+                                                      ),
+                                                      onOpenChange: setChatsOpen,
+                                                      onRestored: handleChatRestored,
+                                                  }
+                                                : null
+                                        }
                                     />
                                 ) : null}
                             </View>

@@ -12,7 +12,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useConnection } from "../connection/useConnection";
 import { launchIdFor, type LaunchRequest } from "../lib/launch-retry";
 import { partitionNewSessionAgents } from "../lib/new-session-agents";
-import type { WorkspaceModel } from "../lib/sidebar-model";
+import { workspaceOwner, type WorkspaceModel } from "../lib/sidebar-model";
 import { workspaceTarget } from "../navigation/workspace-target";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
@@ -117,10 +117,7 @@ export function NewSessionSheet(props: {
         const { workspace } = props;
         if (!workspace || !transport || agent === null || creating) return;
         const request: LaunchRequest = {
-            owner:
-                workspace.kind === "project"
-                    ? { projectId: workspace.projectId }
-                    : { taskId: workspace.taskId ?? workspace.id },
+            owner: workspaceOwner(workspace),
             agentType: agent,
         };
         const launchId = launchIdFor(request, lastFailed.current, newLaunchId);

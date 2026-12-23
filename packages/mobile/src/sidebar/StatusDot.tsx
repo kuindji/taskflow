@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactElement } from "react";
-import { AccessibilityInfo, Animated, StyleSheet } from "react-native";
+import { Animated, StyleSheet } from "react-native";
 
 import type { PillStatus } from "../lib/sidebar-model";
+import { useReduceMotion } from "../native/use-reduce-motion";
 import { useTheme } from "../theme/useTheme";
 
 /**
@@ -20,19 +21,7 @@ export function StatusDot(props: {
     const theme = useTheme();
     const size = props.size ?? 8;
     const [opacity] = useState(() => new Animated.Value(1));
-    const [reduceMotion, setReduceMotion] = useState(false);
-
-    useEffect(() => {
-        let active = true;
-        void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
-            if (active) setReduceMotion(enabled);
-        });
-        const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduceMotion);
-        return () => {
-            active = false;
-            sub.remove();
-        };
-    }, []);
+    const reduceMotion = useReduceMotion();
 
     const pulses =
         !reduceMotion && (props.status === "attention" || props.status === "initializing");

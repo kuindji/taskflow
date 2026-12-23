@@ -121,6 +121,7 @@ function ChatRow(props: {
  */
 export function ClosedChatList(props: {
     owner: ClosedChatOwner;
+    /** 0 until the header is measured. */
     topInset: number;
     /** The chat is open again. Also called when the list has gone since. */
     onRestored: (sessionId: string) => void;
@@ -222,12 +223,16 @@ export function ClosedChatList(props: {
                 ? CLOSED_CHATS_EMPTY
                 : null;
 
+    // Padding that grows later would leave the list scrolled down by it, with its first rows hidden.
+    if (props.topInset === 0) return <View style={styles.list} />;
+
     return (
         <LegendList
             data={items}
             extraData={errors}
             keyExtractor={(item) => item.key}
             renderItem={renderItem}
+            keyboardShouldPersistTaps="handled"
             estimatedItemSize={64}
             style={styles.list}
             contentContainerStyle={{

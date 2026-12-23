@@ -3,7 +3,8 @@ import { useEffect, useState, type ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
-import type { WorkspaceModel } from "../lib/sidebar-model";
+import { ChatsPanel } from "../chats/ChatsPanel";
+import { workspaceOwner, type WorkspaceModel } from "../lib/sidebar-model";
 import { confirmAndCloseSession } from "../session/close-session";
 import { SessionMenuButton } from "../session/SessionMenuButton";
 import { SessionScreen } from "../session/SessionScreen";
@@ -12,6 +13,7 @@ import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { GradientEdgeHeader } from "../ui/Chrome";
 import { EnsureDropdownHost } from "../ui/Dropdown";
+import { GlassIconButton } from "../ui/GlassSurface";
 import { TYPE } from "../ui/type";
 import { TabBar } from "./TabBar";
 import { WorkspaceHeader } from "./WorkspaceHeader";
@@ -28,13 +30,20 @@ export function WorkspacePane(props: {
     focusRequestId: string | null;
     onSelectTab: (sessionId: string) => void;
     onNewSession: () => void;
+    /** The panel with the workspace's closed chats; null where they open from somewhere else. */
+    chats: {
+        open: boolean;
+        mode: "beside" | "over";
+        onOpenChange: (open: boolean) => void;
+        onRestored: (workspaceId: string, sessionId: string) => void;
+    } | null;
     /** A sheet covers the pane. */
     obscured: boolean;
 }): ReactElement {
     const theme = useTheme();
     const { transport } = useConnection();
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
-    const { workspace } = props;
+    const { workspace, chats } = props;
     const [paneHeaderHeight, setPaneHeaderHeight] = useState(0);
 
     useEffect(() => {
@@ -54,64 +63,87 @@ export function WorkspacePane(props: {
     const activePill = workspace.pills.find((pill) => pill.sessionId === props.activeSessionId);
 
     return (
-        <EnsureDropdownHost style={[styles.pane, { backgroundColor: theme.background }]}>
-            {activePill ? (
-                <SessionScreen
-                    key={activePill.sessionId}
-                    sessionId={activePill.sessionId}
-                    focusRequestId={props.focusRequestId}
-                    obscured={props.obscured}
-                    topInset={paneHeaderHeight}
-                    topInsetReady={paneHeaderHeight > 0}
-                />
-            ) : (
-                <View style={styles.pane} />
-            )}
-            <GradientEdgeHeader onMeasuredHeight={setPaneHeaderHeight}>
-                <WorkspaceHeader
-                    workspace={workspace}
-                    projectName={props.projectName}
-                    right={
-                        activePill?.mode === "sdk" ? (
-                            <SessionMenuButton
-                                key={activePill.sessionId}
-                                sessionId={activePill.sessionId}
+        <View style={styles.row}>
+            <EnsureDropdownHost style={[styles.pane, { backgroundColor: theme.background }]}>
+                {activePill ? (
+                    <SessionScreen
+                        key={activePill.sessionId}
+                        sessionId={activePill.sessionId}
+                        focusRequestId={props.focusRequestId}
+                        obscured={props.obscured}
+                        topInset={paneHeaderHeight}
+                        topInsetReady={paneHeaderHeight > 0}
+                    />
+                ) : (
+                    <View style={styles.pane} />
+                )}
+                <GradientEdgeHeader onMeasuredHeight={setPaneHeaderHeight}>
+                    <WorkspaceHeader
+                        workspace={workspace}
+                        projectName={props.projectName}
+                        right={
+                            <>
+                                {chats ? (
+                                    <GlassIconButton
+                                        icon="chats"
+                                        color={chats.open ? theme.accent : undefined}
+                                        accessibilityLabel="Chats"
+                                        accessibilityExpanded={chats.open}
+                                        onPress={() => chats.onOpenChange(!chats.open)}
+                                    />
+                                ) : null}
+                                {activePill?.mode === "sdk" ? (
+                                    <SessionMenuButton
+                                        key={activePill.sessionId}
+                                        sessionId={activePill.sessionId}
+                                    />
+                                ) : null}
+                            </>
+                        }
+                    />
+                    {workspace.recovery ? (
+                        <View style={styles.recoveryWrap}>
+                            <FailedWorktreeRecoveryBox
+                                key={workspace.recovery.rootTaskId}
+                                recovery={workspace.recovery}
                             />
-                        ) : undefined
-                    }
+                        </View>
+                    ) : null}
+                    <TabBar
+                        pills={workspace.pills}
+                        activeSessionId={props.activeSessionId}
+                        onSelectTab={props.onSelectTab}
+                        onCloseTab={
+                            transport
+                                ? (pill) =>
+                                      confirmAndCloseSession({
+                                          transport,
+                                          sessionId: pill.sessionId,
+                                          label: pill.label || pill.type,
+                                          interrupted: pill.state === "interrupted",
+                                          refreshTasks,
+                                      })
+                                : undefined
+                        }
+                        onNewSession={props.onNewSession}
+                    />
+                </GradientEdgeHeader>
+            </EnsureDropdownHost>
+            {chats?.open ? (
+                <ChatsPanel
+                    workspaceId={workspace.id}
+                    owner={workspaceOwner(workspace)}
+                    mode={chats.mode}
+                    onRestored={(sessionId) => chats.onRestored(workspace.id, sessionId)}
+                    onClose={() => chats.onOpenChange(false)}
                 />
-                {workspace.recovery ? (
-                    <View style={styles.recoveryWrap}>
-                        <FailedWorktreeRecoveryBox
-                            key={workspace.recovery.rootTaskId}
-                            recovery={workspace.recovery}
-                        />
-                    </View>
-                ) : null}
-                <TabBar
-                    pills={workspace.pills}
-                    activeSessionId={props.activeSessionId}
-                    onSelectTab={props.onSelectTab}
-                    onCloseTab={
-                        transport
-                            ? (pill) =>
-                                  confirmAndCloseSession({
-                                      transport,
-                                      sessionId: pill.sessionId,
-                                      label: pill.label || pill.type,
-                                      interrupted: pill.state === "interrupted",
-                                      refreshTasks,
-                                  })
-                            : undefined
-                    }
-                    onNewSession={props.onNewSession}
-                />
-            </GradientEdgeHeader>
-        </EnsureDropdownHost>
+            ) : null}
+        </View>
     );
 }
 
 const styles = StyleSheet.create({
+    row: { flex: 1, flexDirection: "row" },
     pane: { flex: 1, minWidth: 0 },
     recoveryWrap: { paddingHorizontal: 16, paddingBottom: 10 },
     empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },

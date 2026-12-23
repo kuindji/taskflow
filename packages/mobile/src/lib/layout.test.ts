@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+    chatsEntry,
+    chatsPanelMode,
     clampSidebarWidth,
     DEFAULT_SIDEBAR_WIDTH,
     isRegularWidth,
@@ -32,5 +34,15 @@ describe("layout", () => {
         expect(clampSidebarWidth(440, 768)).toBe(768 - MIN_WORKSPACE_PANE_WIDTH);
         expect(clampSidebarWidth(410.4, 1024)).toBe(410);
         expect(clampSidebarWidth(Number.NaN, 1024)).toBe(DEFAULT_SIDEBAR_WIDTH);
+    });
+
+    test("puts the chats panel beside the chat only while the chat keeps its room", () => {
+        expect(chatsPanelMode(679)).toBe("over");
+        expect(chatsPanelMode(680)).toBe("beside");
+    });
+
+    test("closed chats have one way in at every width", () => {
+        expect(chatsEntry(699)).toBe("rows-and-menu");
+        expect(chatsEntry(700)).toBe("panel");
     });
 });

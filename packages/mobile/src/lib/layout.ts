@@ -3,9 +3,23 @@ export const DEFAULT_SIDEBAR_WIDTH = 360;
 export const MIN_SIDEBAR_WIDTH = 260;
 export const MAX_SIDEBAR_WIDTH = 520;
 export const MIN_WORKSPACE_PANE_WIDTH = 380;
+export const CHATS_PANEL_WIDTH = 300;
 
 export function isRegularWidth(windowWidth: number): boolean {
     return windowWidth >= REGULAR_WIDTH_MIN;
+}
+
+/**
+ * Where closed chats open from: a panel in the workspace pane, or, without that pane, the sidebar
+ * rows and a chat's menu.
+ */
+export function chatsEntry(windowWidth: number): "panel" | "rows-and-menu" {
+    return isRegularWidth(windowWidth) ? "panel" : "rows-and-menu";
+}
+
+/** Whether the chats panel fits next to the chat in a pane this wide, or covers part of it. */
+export function chatsPanelMode(paneWidth: number): "beside" | "over" {
+    return paneWidth - CHATS_PANEL_WIDTH >= MIN_WORKSPACE_PANE_WIDTH ? "beside" : "over";
 }
 
 /** Valid sidebar width bounds for a given split container width, preserving workspace room. */

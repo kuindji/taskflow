@@ -1,4 +1,4 @@
-import type { MobileStoreState } from "@taskflow/mobile-core";
+import type { ClosedChatOwner, MobileStoreState } from "@taskflow/mobile-core";
 import {
     aggregateDisplayStatus,
     displaySessionStatus,
@@ -62,6 +62,13 @@ export interface WorkspaceModel {
     recovery: FailedWorktreeRecovery | null;
     pills: PillModel[];
     pinnedSeparatorBefore: boolean;
+}
+
+/** The task or project a workspace's sessions belong to. */
+export function workspaceOwner(workspace: WorkspaceModel): ClosedChatOwner {
+    return workspace.kind === "project"
+        ? { projectId: workspace.projectId }
+        : { taskId: workspace.taskId ?? workspace.id };
 }
 
 export interface ProjectSection {

@@ -1,3 +1,4 @@
+import { shortTabLabel } from "@taskflow/shared";
 import type { ReactElement } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
@@ -57,8 +58,8 @@ export function TabBar(props: {
                             />
                             <AppText
                                 weight={selected ? "semibold" : "medium"}
-                                style={[styles.tabType, { color: labelColor }]}>
-                                {pill.type}
+                                style={[styles.tabLabel, { color: labelColor }]}>
+                                {shortTabLabel(pill.label || pill.type)}
                             </AppText>
                             <View
                                 style={[
@@ -143,7 +144,7 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "center",
     },
-    tabType: { fontSize: 13.5, lineHeight: 18 },
+    tabLabel: { fontSize: 13.5, lineHeight: 18 },
     modeTag: {
         paddingHorizontal: 5,
         height: 15,

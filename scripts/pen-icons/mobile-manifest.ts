@@ -1,7 +1,12 @@
+import type { PluginIconName } from "./plugin-drawings";
+
 export interface PenIconEntry {
     name: string;
     folder: "" | "journal" | "taskflow";
 }
+
+/** Icons BearingKind doesn't have, drawn from Lucide as pen-icons/vite draws them for the UI. */
+export const MOBILE_PLUGIN_ICONS: readonly PluginIconName[] = ["chats"];
 
 export const MOBILE_PEN_ICON_MANIFEST: readonly PenIconEntry[] = [
     // Root ("")

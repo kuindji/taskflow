@@ -4,14 +4,8 @@
 // Run: bun scripts/pen-icons-compare.ts [--from <bearingkind-main>] [--out <file>]
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-// pen-icons is a dependency of the UI package, not of the workspace root
-import {
-    drawIcon,
-    drawRequestFor,
-    reprefixIds,
-} from "../packages/ui/node_modules/pen-icons/dist/index.js";
-import { loadConfig, openPack } from "../packages/ui/node_modules/pen-icons/dist/node.js";
 import { PLUGIN_ICONS } from "../packages/ui/src/components/pen-icons/plugin-icons";
+import { openPluginDrawings, type PluginIconName } from "./pen-icons/plugin-drawings";
 import { svgInner } from "./pen-icons/transform";
 
 let from = process.env.BEARINGKIND_ROOT ?? join(homedir(), "Projects/BearingKind/main");
@@ -39,18 +33,9 @@ const BANDS = [
 ] as const;
 const FOLDERS = ["taskflow", "journal", ""] as const;
 
-const uiDir = resolve(import.meta.dir, "../packages/ui");
-const loaded = await loadConfig(uiDir);
-const { config, baseDir } = loaded;
-const customDir = config.customDir;
-const packs = {
-    lucide: await openPack("lucide", { baseDir }),
-    custom: await openPack(
-        "custom",
-        customDir === undefined ? { baseDir } : { baseDir, customDir },
-    ),
-};
+const { config, draw } = await openPluginDrawings();
 
+/** Empty for an icon that was never synced from BearingKind. */
 async function todaysDrawing(name: string): Promise<string> {
     for (const folder of FOLDERS) {
         const file = Bun.file(
@@ -58,18 +43,16 @@ async function todaysDrawing(name: string): Promise<string> {
         );
         if (await file.exists()) return svgInner(await file.text(), name);
     }
-    throw new Error(`No BearingKind drawing named ${name} under ${from}`);
+    return "";
 }
 
 const svg = (body: string, size: number) =>
     `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none">${body}</svg>`;
 
 const rows: string[] = [];
-for (const [name, [pack, icon]] of Object.entries(PLUGIN_ICONS)) {
-    const source = await packs[pack].read(icon);
-    const drawn = drawIcon(drawRequestFor(config, pack, icon, source));
-    const drawing = drawn.drawings.at(-1);
-    if (drawing === undefined) throw new Error(`No drawing for ${pack}/${icon}`);
+for (const name of Object.keys(PLUGIN_ICONS) as PluginIconName[]) {
+    const [pack, icon] = PLUGIN_ICONS[name];
+    const drawing = await draw(name);
     const today = await todaysDrawing(name);
     const cells = BANDS.map((band) => {
         const pair = (body: (id: string) => string) =>
@@ -77,7 +60,7 @@ for (const [name, [pack, icon]] of Object.entries(PLUGIN_ICONS)) {
         const big = (body: (id: string) => string, what: string) =>
             svg(body(`${name}-${band.name}-${what}-48`), 48);
         const todays = (id: string) => today.replaceAll("__PEN__", `t-${id}`);
-        const plugin = (id: string) => reprefixIds(drawing.body, drawing.idPrefix, `p-${id}`);
+        const plugin = (id: string) => drawing(`p-${id}`);
         return `<td class="band" style="background:${band.background};color:${band.ink}">
 <div class="pair"><span class="tag">today</span>${pair(todays)}${big(todays, "t")}</div>
 <div class="pair"><span class="tag">plugin</span>${pair(plugin)}${big(plugin, "p")}</div></td>`;
