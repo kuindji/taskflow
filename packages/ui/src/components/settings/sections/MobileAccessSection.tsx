@@ -13,6 +13,7 @@ import {
     sendRequest as registrySendRequest,
 } from "@/lib/connection-registry";
 import { buildQrSvgData } from "@/lib/qr-svg";
+import { useLastValue } from "@/hooks/useLastValue";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
@@ -83,6 +84,7 @@ export function MobileAccessSection({
     const [portDraft, setPortDraft] = useState(String(settings.tailscalePort));
     const [portError, setPortError] = useState<string | null>(null);
     const [pairing, setPairing] = useState<MobilePairCreateResponse | null>(null);
+    const shownPairing = useLastValue(pairing);
     const [pairingBusy, setPairingBusy] = useState(false);
     const [pairError, setPairError] = useState<string | null>(null);
     const [revokeError, setRevokeError] = useState<string | null>(null);
@@ -238,12 +240,13 @@ export function MobileAccessSection({
     }, [backendId, refreshDevices, transport]);
 
     const qrData = useMemo(
-        () => (pairing ? buildQrSvgData(pairing.url, { level: "M", marginSize: 2 }) : null),
-        [pairing],
+        () =>
+            shownPairing ? buildQrSvgData(shownPairing.url, { level: "M", marginSize: 2 }) : null,
+        [shownPairing],
     );
 
-    const pairingRemainingMs = pairing ? Date.parse(pairing.expiresAt) - tickNow : 0;
-    const pairingExpired = pairing !== null && pairingRemainingMs <= 0;
+    const pairingRemainingMs = shownPairing ? Date.parse(shownPairing.expiresAt) - tickNow : 0;
+    const pairingExpired = shownPairing !== null && pairingRemainingMs <= 0;
     const isActive = status?.state === "active";
 
     return (
@@ -422,7 +425,7 @@ export function MobileAccessSection({
                         </DialogDescription>
                     </DialogHeader>
 
-                    {pairing && qrData && (
+                    {shownPairing && qrData && (
                         <div className="flex flex-col items-center gap-3 py-2">
                             <div className="rounded-lg border bg-white p-3">
                                 <svg
@@ -456,19 +459,19 @@ export function MobileAccessSection({
                             <dl className="grid w-full grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-xs">
                                 <dt className="text-ansi-comment">Address</dt>
                                 <dd className="min-w-0 text-right font-mono break-all">
-                                    {pairingHost(pairing.url) ?? "—"}
+                                    {pairingHost(shownPairing.url) ?? "—"}
                                 </dd>
                                 <dt className="text-ansi-comment">Code</dt>
                                 <dd className="text-right font-mono text-[15px] font-medium tracking-wider">
-                                    {`${pairing.code.slice(0, 4)}-${pairing.code.slice(4)}`}
+                                    {`${shownPairing.code.slice(0, 4)}-${shownPairing.code.slice(4)}`}
                                 </dd>
                             </dl>
 
                             <div className="border-foreground/11 bg-background flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5">
                                 <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
-                                    {pairing.url}
+                                    {shownPairing.url}
                                 </span>
-                                <CopyButton value={pairing.url} tooltip="Copy pairing link" />
+                                <CopyButton value={shownPairing.url} tooltip="Copy pairing link" />
                             </div>
                         </div>
                     )}

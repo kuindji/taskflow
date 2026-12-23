@@ -19,6 +19,7 @@ import {
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { getTaskWorkspaceKey, getProjectWorkspaceKey } from "@/hooks/useActiveWorkspace";
+import { useLastValue } from "@/hooks/useLastValue";
 
 interface FlowPanelProps {
     ownerId: string;
@@ -32,6 +33,7 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
     const flows = useFlowStore((s) => s.flows);
     const actions = useFlowStore((s) => s.actions);
     const [rerunConfirm, setRerunConfirm] = useState<{ index: number; name: string } | null>(null);
+    const shownRerun = useLastValue(rerunConfirm);
 
     const handlePause = useCallback(() => {
         if (!run) return;
@@ -338,7 +340,7 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
                     <AlertDialogHeader>
                         <AlertDialogTitle>Re-run action?</AlertDialogTitle>
                         <AlertDialogDescription>
-                            Re-run action &quot;{rerunConfirm?.name}&quot;? This will reset all
+                            Re-run action &quot;{shownRerun?.name}&quot;? This will reset all
                             subsequent actions.
                         </AlertDialogDescription>
                     </AlertDialogHeader>

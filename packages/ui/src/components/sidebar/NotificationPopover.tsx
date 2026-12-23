@@ -15,6 +15,7 @@ import {
 } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
+import { useLastValue } from "@/hooks/useLastValue";
 import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/relative-time";
 
@@ -43,6 +44,7 @@ function NotificationPopover({
         () => notifications.find((n) => n.id === selectedNotificationId) ?? null,
         [notifications, selectedNotificationId],
     );
+    const shownNotification = useLastValue(selectedNotification);
 
     const sorted = [...notifications].sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
@@ -168,19 +170,19 @@ function NotificationPopover({
                 <DialogContent className="flex max-h-[80vh] flex-col sm:max-w-md">
                     <DialogHeader>
                         <DialogTitle>
-                            {selectedNotification ? getProjectName(selectedNotification) : ""}
+                            {shownNotification ? getProjectName(shownNotification) : ""}
                         </DialogTitle>
                         <DialogDescription className="sr-only">
                             Notification details
                         </DialogDescription>
                     </DialogHeader>
                     <p className="text-foreground min-h-0 flex-1 overflow-y-auto text-xs whitespace-pre-wrap">
-                        {selectedNotification ? selectedNotification.message : ""}
+                        {shownNotification?.message}
                     </p>
                     <DialogFooter className="sm:justify-between">
                         <span className="text-ansi-comment text-xs">
-                            {selectedNotification
-                                ? formatRelativeTime(selectedNotification.createdAt)
+                            {shownNotification
+                                ? formatRelativeTime(shownNotification.createdAt)
                                 : ""}
                         </span>
                         <div className="flex gap-2">

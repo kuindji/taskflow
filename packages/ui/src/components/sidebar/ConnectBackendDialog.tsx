@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { SyntheticEvent } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,17 +30,16 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
-    function handleOpenChange(next: boolean): void {
-        if (!next) {
-            setHost("");
-            setPort("");
-            setToken("");
-            setUser("");
-            setSshPort("");
-            setError(null);
-        }
-        onOpenChange(next);
-    }
+    // Not in the close handler: the dialog fades out with what it showed last.
+    useEffect(() => {
+        if (open) return;
+        setHost("");
+        setPort("");
+        setToken("");
+        setUser("");
+        setSshPort("");
+        setError(null);
+    }, [open]);
 
     async function handleSubmit(event: SyntheticEvent<HTMLFormElement>): Promise<void> {
         event.preventDefault();
@@ -65,7 +64,7 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
             // `attach` reports progress on the machine's row, so the row must
             // exist first; a patch to a missing row is dropped.
             await refresh();
-            handleOpenChange(false);
+            onOpenChange(false);
             // Failures land on the row: its sidebar section says why, and a
             // host-key failure opens the trust dialog from the machines menu.
             void attach(record.id);
@@ -77,7 +76,7 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
     }
 
     return (
-        <Dialog open={open} onOpenChange={handleOpenChange}>
+        <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="sm:max-w-md">
                 <form className="flex flex-col gap-3" onSubmit={(e) => void handleSubmit(e)}>
                     <DialogHeader>
@@ -149,7 +148,7 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
                             type="button"
                             variant="secondary"
                             size="sm"
-                            onClick={() => handleOpenChange(false)}>
+                            onClick={() => onOpenChange(false)}>
                             Cancel
                         </Button>
                         <Button type="submit" size="sm" disabled={busy || host.trim().length === 0}>

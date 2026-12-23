@@ -175,18 +175,16 @@ function ManageBackendsDialog({ open, onOpenChange }: ManageBackendsDialogProps)
     // Saves and removals come back as `backends-changed`, as does a first
     // handshake renaming a record onto its uid.
     useEffect(() => {
-        if (!open) return;
+        if (!open) {
+            setError(null);
+            return;
+        }
         load();
         return window.taskflow?.onBackendsChanged(load);
     }, [open, load]);
 
     return (
-        <Dialog
-            open={open}
-            onOpenChange={(next) => {
-                if (!next) setError(null);
-                onOpenChange(next);
-            }}>
+        <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="sm:max-w-2xl">
                 <DialogHeader>
                     <DialogTitle>Manage backends</DialogTitle>

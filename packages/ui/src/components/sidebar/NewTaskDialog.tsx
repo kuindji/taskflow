@@ -27,6 +27,7 @@ import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { AgentOptionsPanel } from "@/components/workspace/AgentOptionsPanel";
 import { useAgentAvailability, isAgentAvailable } from "@/hooks/useAgentAvailability";
+import { useLastValue } from "@/hooks/useLastValue";
 import type { DroppedTask } from "@/lib/dropped-task";
 import { activeProjects, selectableProjectId } from "@/lib/project-visibility";
 import { settingsFor } from "@/stores/settings-store";
@@ -84,7 +85,8 @@ export function NewTaskDialog({
     prefill,
     onSubmit,
 }: NewTaskDialogProps) {
-    const isSubtask = !!parentId;
+    // The owner forgets the parent along with closing, and the form fades out as it was.
+    const isSubtask = useLastValue(open ? !!parentId : null) ?? !!parentId;
     const defaultSelection = isSubtask
         ? defaultProjectId
         : selectableProjectId(projects, defaultProjectId);
@@ -102,6 +104,18 @@ export function NewTaskDialog({
     const [submitError, setSubmitError] = useState<string | null>(null);
     const submission = useRef(0);
     const descriptionRef = useRef<HTMLTextAreaElement>(null);
+
+    const resetForm = useCallback(() => {
+        setDescription("");
+        setTitle("");
+        setWorktree(true);
+        setInitCommand("");
+        setStartWith("none");
+        setAgentOptions(undefined);
+        setStartWithFlowId("");
+        setAgentOptionsOpen(false);
+        setSubmitError(null);
+    }, []);
 
     // Seeded on the false -> true edge only, and never afterwards.
     //
@@ -130,9 +144,11 @@ export function NewTaskDialog({
             // reply must not close or clear the next draft.
             submission.current += 1;
             setSubmitting(false);
+            // Not in the close handler: the dialog fades out with what it showed last.
+            resetForm();
         }
         wasOpen.current = open;
-    }, [open, prefill, defaultSelection]);
+    }, [open, prefill, defaultSelection, resetForm]);
 
     // The machine the task will run on: its installed agents are the ones on offer.
     const agents = useAgentAvailability(
@@ -150,18 +166,6 @@ export function NewTaskDialog({
             projects.find((project) => project.id === targetProjectId)?.defaultInitCommand ?? "",
         [projects],
     );
-
-    const resetForm = useCallback(() => {
-        setDescription("");
-        setTitle("");
-        setWorktree(true);
-        setInitCommand("");
-        setStartWith("none");
-        setAgentOptions(undefined);
-        setStartWithFlowId("");
-        setAgentOptionsOpen(false);
-        setSubmitError(null);
-    }, []);
 
     const handleProjectChange = useCallback(
         (nextProjectId: string) => {
@@ -188,7 +192,6 @@ export function NewTaskDialog({
 
     const handleOpenChange = useCallback(
         (nextOpen: boolean) => {
-            if (!nextOpen) resetForm();
             if (nextOpen) {
                 const nextProjectId = defaultSelection ?? "";
                 setProjectId(nextProjectId);
@@ -196,7 +199,7 @@ export function NewTaskDialog({
             }
             onOpenChange(nextOpen);
         },
-        [defaultSelection, onOpenChange, resetForm],
+        [defaultSelection, onOpenChange],
     );
 
     const flows = useMemo(() => flowsFor(projectId), [flowsFor, projectId]);
@@ -243,7 +246,6 @@ export function NewTaskDialog({
         }
         if (current !== submission.current) return;
         setSubmitting(false);
-        resetForm();
         onOpenChange(false);
     }, [
         canSubmit,
@@ -258,7 +260,6 @@ export function NewTaskDialog({
         flowId,
         initCommand,
         onSubmit,
-        resetForm,
         onOpenChange,
     ]);
 

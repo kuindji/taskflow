@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
 import { AgentAccountSelect } from "@/components/shared/AgentAccountSelect";
 import { useLocalOnlyHint } from "@/hooks/useIsLocalBackend";
+import { useLastValue } from "@/hooks/useLastValue";
 
 interface AgentAccountsSectionProps {
     backendId?: string | null;
@@ -78,6 +79,7 @@ function AgentAccountsSection({
 }: AgentAccountsSectionProps) {
     const [drafts, setDrafts] = useState<AgentAccount[]>(accounts);
     const [pendingDelete, setPendingDelete] = useState<AgentAccount | null>(null);
+    const shownDelete = useLastValue(pendingDelete);
     const [error, setError] = useState<string | null>(null);
 
     // Every save (including one from another settings section) republishes the
@@ -326,7 +328,7 @@ function AgentAccountsSection({
                     if (!open) setPendingDelete(null);
                 }}
                 onConfirm={handleConfirmDelete}
-                title={`Delete account "${pendingDelete?.name ?? ""}"?`}
+                title={`Delete account "${shownDelete?.name ?? ""}"?`}
                 description="Projects, actions and schedules that use this account will fail to launch until you pick another one."
             />
         </div>

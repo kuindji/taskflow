@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import {
     Dialog,
     DialogContent,
@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { usePrimaryBackend } from "@/hooks/usePrimaryBackend";
 import { useLocalOnlyHint } from "@/hooks/useIsLocalBackend";
+import { useLastValue } from "@/hooks/useLastValue";
 
 interface NewProjectDialogProps {
     open: boolean;
@@ -27,17 +28,13 @@ export function NewProjectDialog({ open, onOpenChange, onSubmit, error }: NewPro
     // A new project is added to primary; the picker lists this machine's folders.
     const localOnlyHint = useLocalOnlyHint(usePrimaryBackend());
 
-    const resetForm = useCallback(() => {
-        setPath("");
-    }, []);
+    // The owner clears the error along with closing.
+    const shownError = useLastValue(open ? (error ?? "") : null);
 
-    const handleOpenChange = useCallback(
-        (nextOpen: boolean) => {
-            if (!nextOpen) resetForm();
-            onOpenChange(nextOpen);
-        },
-        [onOpenChange, resetForm],
-    );
+    // Not in the close handler: the dialog fades out with what it showed last.
+    useEffect(() => {
+        if (!open) setPath("");
+    }, [open]);
 
     const canSubmit = path.trim() !== "";
 
@@ -63,7 +60,7 @@ export function NewProjectDialog({ open, onOpenChange, onSubmit, error }: NewPro
     );
 
     return (
-        <Dialog open={open} onOpenChange={handleOpenChange}>
+        <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="sm:max-w-md" onKeyDown={handleKeyDown}>
                 <DialogHeader>
                     <DialogTitle>Add Project</DialogTitle>
@@ -96,11 +93,11 @@ export function NewProjectDialog({ open, onOpenChange, onSubmit, error }: NewPro
                         )}
                     </div>
 
-                    {error && <p className="text-destructive-text text-xs">{error}</p>}
+                    {shownError && <p className="text-destructive-text text-xs">{shownError}</p>}
                 </div>
 
                 <DialogFooter>
-                    <Button variant="secondary" size="sm" onClick={() => handleOpenChange(false)}>
+                    <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
                     <Button size="sm" onClick={handleSubmit} disabled={!canSubmit}>

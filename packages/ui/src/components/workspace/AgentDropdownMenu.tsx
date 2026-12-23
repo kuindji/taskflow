@@ -38,6 +38,7 @@ import { AgentOptionsSubItem } from "@/components/shared/AgentOptionsSubItem";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useConnectivity } from "@/hooks/useConnectivity";
+import { useLastValue } from "@/hooks/useLastValue";
 import {
     getShellDisplayName,
     getShellNameFromPath,
@@ -95,6 +96,7 @@ function AgentDropdownMenu({
     const [shells, setShells] = useState<ShellInfo[]>([]);
     const [systemShellPath, setSystemShellPath] = useState<string | null>(null);
     const [runOptionsAgent, setRunOptionsAgent] = useState<AgentType | null>(null);
+    const shownOptionsAgent = useLastValue(runOptionsAgent);
     // Agents and shells are the workspace machine's: that is where the tab runs.
     const backendId = useWorkspaceBackend();
     const { scope, project } = useActiveWorkspace();
@@ -333,11 +335,11 @@ function AgentDropdownMenu({
                 backendId={backendId ?? undefined}
                 open={runOptionsAgent !== null}
                 title={
-                    runOptionsAgent
-                        ? `Run ${AGENT_DISPLAY_NAMES[runOptionsAgent]} with options`
+                    shownOptionsAgent
+                        ? `Run ${AGENT_DISPLAY_NAMES[shownOptionsAgent]} with options`
                         : "Run agent with options"
                 }
-                agentType={runOptionsAgent}
+                agentType={shownOptionsAgent}
                 onOpenChange={(open) => {
                     if (!open) setRunOptionsAgent(null);
                 }}

@@ -48,17 +48,13 @@ function MonacoEditorDialog({
             if (!nextOpen && editorRef.current) {
                 const edited = editorRef.current.getValue();
                 if (edited !== openedValueRef.current) onClose(edited);
-                editorRef.current.dispose();
-                editorRef.current = null;
             }
             onOpenChange(nextOpen);
         },
         [onClose, onOpenChange],
     );
 
-    const containerCallbackRef = useCallback((node: HTMLDivElement | null) => {
-        if (!node) return;
-
+    const containerCallbackRef = useCallback((node: HTMLDivElement) => {
         openedValueRef.current = valueRef.current;
         const editor = monaco.editor.create(node, {
             value: valueRef.current,
@@ -82,6 +78,12 @@ function MonacoEditorDialog({
 
         editorRef.current = editor;
         editor.focus();
+        // Not in the close handler: disposing empties the editor, and the dialog fades out with
+        // what it showed last.
+        return () => {
+            editorRef.current = null;
+            editor.dispose();
+        };
     }, []);
 
     return (

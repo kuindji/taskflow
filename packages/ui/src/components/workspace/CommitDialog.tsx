@@ -158,14 +158,6 @@ export function CommitDialogBody({
         setPushPending(false);
     }, []);
 
-    const handleOpenChange = useCallback(
-        (nextOpen: boolean) => {
-            if (!nextOpen) resetForm();
-            onOpenChange(nextOpen);
-        },
-        [onOpenChange, resetForm],
-    );
-
     // Status and lookup belong to this open dialog and machine only.
     useEffect(() => {
         const attempt = ++generation.current;
@@ -175,7 +167,11 @@ export function CommitDialogBody({
         setHasChanges(null);
         setAhead(null);
         setUnpublished(false);
-        if (!open) return;
+        // Not in the close handler: the dialog fades out with what it showed last.
+        if (!open) {
+            resetForm();
+            return;
+        }
         let active = true;
         void request<GitStatusResponse>(MSG.GIT_STATUS, { path: repoPath }).then(
             async (res) => {
@@ -225,7 +221,7 @@ export function CommitDialogBody({
         return () => {
             active = false;
         };
-    }, [open, repoPath, backendId, request, checkPr, retry]);
+    }, [open, repoPath, backendId, request, checkPr, retry, resetForm]);
 
     const handlePushChange = useCallback((checked: boolean) => {
         setPush(checked);
@@ -276,7 +272,7 @@ export function CommitDialogBody({
                     title,
                     taskId,
                 });
-                handleOpenChange(false);
+                onOpenChange(false);
                 return;
             }
 
@@ -291,7 +287,7 @@ export function CommitDialogBody({
                 setPushPending(false);
                 // The landed commit's message, else the branch name or a generic title
                 if (createPr) await requestAfter(message.trim() || branch || "update");
-                handleOpenChange(false);
+                onOpenChange(false);
                 return;
             }
 
@@ -328,7 +324,7 @@ export function CommitDialogBody({
                     undefined,
                     "cli",
                 );
-                handleOpenChange(false);
+                onOpenChange(false);
                 return;
             }
 
@@ -364,7 +360,7 @@ export function CommitDialogBody({
 
             if (createPr) await requestAfter(commitResult.message);
 
-            handleOpenChange(false);
+            onOpenChange(false);
         } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
             if (pushLeft) return;
@@ -409,7 +405,7 @@ export function CommitDialogBody({
         taskId,
         sessionOwner,
         createSession,
-        handleOpenChange,
+        onOpenChange,
     ]);
 
     const handleKeyDown = useCallback(
@@ -432,7 +428,7 @@ export function CommitDialogBody({
     const dialogTitle = prOnly ? labels.title : pushOnly ? "Push" : "Commit & Push";
 
     return (
-        <Dialog open={open} onOpenChange={handleOpenChange}>
+        <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="sm:max-w-md" onKeyDown={handleKeyDown}>
                 <DialogHeader>
                     <DialogTitle>{dialogTitle}</DialogTitle>
@@ -564,7 +560,7 @@ export function CommitDialogBody({
                 </div>
 
                 <DialogFooter>
-                    <Button variant="secondary" size="sm" onClick={() => handleOpenChange(false)}>
+                    <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
                     <Button
