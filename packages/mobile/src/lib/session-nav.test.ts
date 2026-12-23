@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SdkPendingRequest } from "@taskflow/shared";
 
-import { requestToFocus, sessionOpenAction } from "./session-nav";
+import { requestToFocus, stackBelowRestored, sessionOpenAction } from "./session-nav";
 
 const request = (requestId: string): SdkPendingRequest => ({
     requestId,
@@ -52,5 +52,20 @@ describe("requestToFocus", () => {
     });
     test("is the id when it is pending", () => {
         expect(requestToFocus("r2", [request("r1"), request("r2")])).toBe("r2");
+    });
+});
+
+describe("stackBelowRestored", () => {
+    const home = { name: "Home" };
+    const chats = { name: "Chats" };
+    const session = (sessionId: string) => ({ name: "Session", sessionId });
+
+    test("the chat replaces the list, so Back returns to where the list was opened", () => {
+        expect(stackBelowRestored([home, chats], "A")).toEqual([home]);
+        expect(stackBelowRestored([home, session("A"), chats], "B")).toEqual([home, session("A")]);
+    });
+
+    test("the restored chat is not in the stack a second time", () => {
+        expect(stackBelowRestored([home, session("A"), chats], "A")).toEqual([home]);
     });
 });

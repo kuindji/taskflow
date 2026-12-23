@@ -12,6 +12,8 @@ import { RADIUS, SIDEBAR_RAIL } from "../ui/tokens";
 import { AgentPill } from "./AgentPill";
 import { ExpandedWorkspace } from "./ExpandedWorkspace";
 import { GitBadge } from "./GitBadge";
+import { swipeAccessibility } from "./swipe-context";
+import { SwipeRow } from "./SwipeRow";
 
 /**
  * Task card mirroring desktop `TaskCard`:
@@ -24,9 +26,11 @@ export function TaskCard(props: {
     onPress: () => void;
     onOpenSession: (pill: PillModel) => void;
     onNewSession: () => void;
+    /** Opens the task's closed chats from a swipe; not set where a panel has them. */
+    onChats?: () => void;
 }): ReactElement {
     const theme = useTheme();
-    const { workspace, expanded, selected } = props;
+    const { workspace, expanded, selected, onChats } = props;
     const active = expanded || selected;
     const showDescription =
         workspace.description.length > 0 && workspace.description !== workspace.title;
@@ -43,43 +47,51 @@ export function TaskCard(props: {
                     expanded ? styles.cardExpanded : styles.cardCollapsed,
                     active && { backgroundColor: theme.selected },
                 ]}>
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={workspaceAccessibilityLabel(workspace)}
-                    accessibilityState={{ expanded, selected }}
-                    hitSlop={{ top: 5, bottom: expanded ? 0 : 6, left: 12, right: 12 }}
-                    onPress={props.onPress}>
-                    <AppText
-                        weight="medium"
-                        numberOfLines={2}
-                        style={[
-                            styles.title,
-                            { color: active ? theme.selectedForeground : theme.foreground },
-                        ]}>
-                        {workspace.title}
-                    </AppText>
-                    {showDescription ? (
+                <SwipeRow
+                    actionLabel="Chats"
+                    enabled={onChats !== undefined}
+                    onAction={() => onChats?.()}>
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={workspaceAccessibilityLabel(workspace)}
+                        accessibilityState={{ expanded, selected }}
+                        {...swipeAccessibility("Chats", onChats)}
+                        onPress={props.onPress}
+                        style={[styles.head, !expanded && styles.headCollapsed]}>
                         <AppText
-                            numberOfLines={1}
-                            style={[styles.description, { color: theme.mutedForeground }]}>
-                            {workspace.description}
+                            weight="medium"
+                            numberOfLines={2}
+                            style={[
+                                styles.title,
+                                { color: active ? theme.selectedForeground : theme.foreground },
+                            ]}>
+                            {workspace.title}
                         </AppText>
-                    ) : null}
-                    {hasPills ? (
-                        <View style={styles.pills}>
-                            {workspace.git ? <GitBadge git={workspace.git} /> : null}
-                            {workspace.pills.map((pill) => (
-                                <AgentPill key={pill.sessionId} pill={pill} />
-                            ))}
-                        </View>
-                    ) : null}
-                </Pressable>
+                        {showDescription ? (
+                            <AppText
+                                numberOfLines={1}
+                                style={[styles.description, { color: theme.mutedForeground }]}>
+                                {workspace.description}
+                            </AppText>
+                        ) : null}
+                        {hasPills ? (
+                            <View style={styles.pills}>
+                                {workspace.git ? <GitBadge git={workspace.git} /> : null}
+                                {workspace.pills.map((pill) => (
+                                    <AgentPill key={pill.sessionId} pill={pill} />
+                                ))}
+                            </View>
+                        ) : null}
+                    </Pressable>
+                </SwipeRow>
                 {expanded ? (
-                    <ExpandedWorkspace
-                        workspace={workspace}
-                        onOpenSession={props.onOpenSession}
-                        onNewSession={props.onNewSession}
-                    />
+                    <View style={styles.expandedBody}>
+                        <ExpandedWorkspace
+                            workspace={workspace}
+                            onOpenSession={props.onOpenSession}
+                            onNewSession={props.onNewSession}
+                        />
+                    </View>
                 ) : null}
             </View>
         </View>
@@ -98,9 +110,16 @@ const styles = StyleSheet.create({
         marginLeft: SIDEBAR_RAIL.taskInset,
         marginRight: SIDEBAR_RAIL.blockInset,
         marginBottom: 2,
+    },
+    head: {
         paddingLeft: SIDEBAR_RAIL.taskPadLeft,
         paddingRight: 12,
         paddingTop: 5,
+    },
+    headCollapsed: { paddingBottom: 6 },
+    expandedBody: {
+        paddingLeft: SIDEBAR_RAIL.taskPadLeft,
+        paddingRight: 12,
         paddingBottom: 6,
     },
     cardCollapsed: { borderRadius: 14 },

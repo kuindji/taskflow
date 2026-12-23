@@ -7,6 +7,7 @@ import { UnreachableNotice } from "../connection/UnreachableNotice";
 import { useConnection } from "../connection/useConnection";
 import { useSocketUp } from "../connection/useSocketUp";
 import type { SavedMachine } from "../lib/machines";
+import { createSwipeGroup } from "../lib/swipe-row";
 import type { PillModel, PillStatus, ProjectSection, WorkspaceModel } from "../lib/sidebar-model";
 import type { WorkspaceSelection } from "../lib/workspace-selection";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
@@ -22,6 +23,7 @@ import { RADIUS, SPACING, TAB_HEADER } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ProjectRow } from "./ProjectRow";
 import { StatusDot } from "./StatusDot";
+import { SwipeGroupContext } from "./swipe-context";
 import { TaskCard } from "./TaskCard";
 
 type SidebarMenuAction = "new-task" | "archived-tasks" | "toggle-archived-projects";
@@ -66,6 +68,10 @@ export function SidebarScreen(props: {
     onPressWorkspace: (workspace: WorkspaceModel) => void;
     onOpenSession: (workspace: WorkspaceModel, pill: PillModel) => void;
     onNewSession: (workspace: WorkspaceModel) => void;
+    /** Rows then reveal their closed chats on a swipe; not set where a panel has them. */
+    onChats?: (workspace: WorkspaceModel) => void;
+    /** False while another tab or screen covers it. */
+    shown: boolean;
 }): ReactElement {
     const theme = useTheme();
     const { state, controller, transport, refreshArchived, reloadData } = useConnection();
@@ -73,6 +79,12 @@ export function SidebarScreen(props: {
     const initialLoaded = useMobileStore((s) => s.initialLoaded);
     const loadError = useMobileStore((s) => s.loadError);
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
+
+    const [swipeGroup] = useState(createSwipeGroup);
+    const { shown } = props;
+    useEffect(() => {
+        if (!shown) swipeGroup.close();
+    }, [shown, swipeGroup]);
 
     const [refreshing, setRefreshing] = useState(false);
     const [headerHeight, setHeaderHeight] = useState(0);
@@ -191,6 +203,7 @@ export function SidebarScreen(props: {
 
     const renderItem = useCallback(
         ({ item }: { item: SidebarItem }): ReactElement => {
+            const { onChats } = props;
             if (item.kind === "project") {
                 return (
                     <View style={isUnreachable ? styles.offline : undefined}>
@@ -205,6 +218,7 @@ export function SidebarScreen(props: {
                                 props.onOpenSession(item.section.workspace, pill)
                             }
                             onNewSession={() => props.onNewSession(item.section.workspace)}
+                            onChats={onChats && (() => onChats(item.section.workspace))}
                         />
                     </View>
                 );
@@ -219,6 +233,7 @@ export function SidebarScreen(props: {
                             onPress={() => props.onPressWorkspace(item.workspace)}
                             onOpenSession={(pill) => props.onOpenSession(item.workspace, pill)}
                             onNewSession={() => props.onNewSession(item.workspace)}
+                            onChats={onChats && (() => onChats(item.workspace))}
                         />
                     </View>
                 );
@@ -322,76 +337,88 @@ export function SidebarScreen(props: {
 
     return (
         <EnsureDropdownHost style={[styles.screen, { backgroundColor: theme.background }]}>
-            <AmbientGlow />
-            <LegendList
-                ref={listRef}
-                data={rows}
-                extraData={isUnreachable}
-                keyExtractor={(item) => item.key}
-                renderItem={renderItem}
-                estimatedItemSize={64}
-                ListHeaderComponent={listHeader}
-                contentContainerStyle={{
-                    paddingTop: headerHeight,
-                    paddingBottom: tabBarClearance + SPACING.xl,
-                }}
-                showsVerticalScrollIndicator={false}
-                refreshControl={
-                    <RefreshControl
-                        refreshing={refreshing}
-                        onRefresh={() => void handleRefresh()}
-                        progressViewOffset={headerHeight}
-                        tintColor={theme.mutedForeground}
+            <SwipeGroupContext.Provider value={swipeGroup}>
+                <View onTouchStart={swipeGroup.touched} style={styles.fill}>
+                    <AmbientGlow />
+                    <LegendList
+                        ref={listRef}
+                        data={rows}
+                        extraData={isUnreachable}
+                        keyExtractor={(item) => item.key}
+                        renderItem={renderItem}
+                        estimatedItemSize={64}
+                        ListHeaderComponent={listHeader}
+                        contentContainerStyle={{
+                            paddingTop: headerHeight,
+                            paddingBottom: tabBarClearance + SPACING.xl,
+                        }}
+                        showsVerticalScrollIndicator={false}
+                        onScrollBeginDrag={swipeGroup.close}
+                        refreshControl={
+                            <RefreshControl
+                                refreshing={refreshing}
+                                onRefresh={() => void handleRefresh()}
+                                progressViewOffset={headerHeight}
+                                tintColor={theme.mutedForeground}
+                            />
+                        }
                     />
-                }
-            />
-            <GradientEdgeHeader onMeasuredHeight={setHeaderHeight}>
-                <View style={TAB_HEADER.row}>
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Open settings"
-                        onPress={props.onSettings}
-                        style={({ pressed }) => [styles.machineBtn, pressed && styles.pressed]}>
-                        <View style={styles.titleRow}>
-                            <AppText
-                                weight="semibold"
-                                numberOfLines={1}
-                                style={[TAB_HEADER.title, { color: theme.foreground }]}>
-                                {props.machine.label}
-                            </AppText>
-                            <PenIcon
-                                name="chevron"
-                                color={theme.mutedForeground}
-                                size={14}
-                                turn="down"
+                    <GradientEdgeHeader onMeasuredHeight={setHeaderHeight}>
+                        <View style={TAB_HEADER.row}>
+                            <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Open settings"
+                                onPress={props.onSettings}
+                                style={({ pressed }) => [
+                                    styles.machineBtn,
+                                    pressed && styles.pressed,
+                                ]}>
+                                <View style={styles.titleRow}>
+                                    <AppText
+                                        weight="semibold"
+                                        numberOfLines={1}
+                                        style={[TAB_HEADER.title, { color: theme.foreground }]}>
+                                        {props.machine.label}
+                                    </AppText>
+                                    <PenIcon
+                                        name="chevron"
+                                        color={theme.mutedForeground}
+                                        size={14}
+                                        turn="down"
+                                    />
+                                </View>
+                                <View style={styles.lineRow}>
+                                    <StatusDot
+                                        status={connectionDotStatus}
+                                        interrupted={isUnreachable}
+                                        size={7}
+                                    />
+                                    <AppText
+                                        numberOfLines={1}
+                                        style={[
+                                            TAB_HEADER.subtitle,
+                                            { color: theme.mutedForeground },
+                                        ]}>
+                                        {connectionLine}
+                                    </AppText>
+                                </View>
+                            </Pressable>
+                            <GlassMenuButton
+                                accessibilityLabel="More actions"
+                                options={menuOptions}
+                                onSelect={handleMenuSelect}
                             />
                         </View>
-                        <View style={styles.lineRow}>
-                            <StatusDot
-                                status={connectionDotStatus}
-                                interrupted={isUnreachable}
-                                size={7}
-                            />
-                            <AppText
-                                numberOfLines={1}
-                                style={[TAB_HEADER.subtitle, { color: theme.mutedForeground }]}>
-                                {connectionLine}
-                            </AppText>
-                        </View>
-                    </Pressable>
-                    <GlassMenuButton
-                        accessibilityLabel="More actions"
-                        options={menuOptions}
-                        onSelect={handleMenuSelect}
-                    />
+                    </GradientEdgeHeader>
                 </View>
-            </GradientEdgeHeader>
+            </SwipeGroupContext.Provider>
         </EnsureDropdownHost>
     );
 }
 
 const styles = StyleSheet.create({
     screen: { flex: 1 },
+    fill: { flex: 1 },
     machineBtn: { flex: 1, minWidth: 0 },
     titleRow: {
         flexDirection: "row",

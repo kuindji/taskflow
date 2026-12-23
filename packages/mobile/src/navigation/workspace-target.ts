@@ -1,4 +1,4 @@
-/** A workspace (and optionally one of its sessions) that an alert tap asked the sidebar to show. */
+/** A workspace (and optionally one of its sessions) that a screen on top asks the sidebar to show. */
 export interface WorkspaceTarget {
     /** False when the tap opened a session screen itself: the sidebar only closes its sheets. */
     reveal: boolean;
@@ -7,6 +7,8 @@ export interface WorkspaceTarget {
     sessionId: string | null;
     /** The request card to scroll to, while it's pending. */
     requestId: string | null;
+    /** Opens the workspace's closed chats, on two panes. */
+    chats?: boolean;
 }
 
 let pending: WorkspaceTarget | null = null;

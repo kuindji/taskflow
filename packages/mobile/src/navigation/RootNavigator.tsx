@@ -1,16 +1,19 @@
+import { useIsFocused } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { useMobileStore } from "@taskflow/mobile-core";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { ChatsScreen } from "../chats/ChatsScreen";
 import { IncompatibleScreen } from "../connection/IncompatibleScreen";
 import { PairScreen } from "../connection/PairScreen";
 import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
 import { homeChrome, startsConnection, type HomeTab } from "../lib/home-tabs";
-import { isRegularWidth } from "../lib/layout";
+import { chatsEntry, isRegularWidth } from "../lib/layout";
 import { findSessionContext } from "../lib/session-lookup";
+import { PROJECT_WORKSPACE_PREFIX, workspaceOwner } from "../lib/sidebar-model";
 import { LimitsScreen } from "../limits/LimitsScreen";
 import { SessionMenuButton } from "../session/SessionMenuButton";
 import { SessionScreen } from "../session/SessionScreen";
@@ -27,7 +30,7 @@ import { agentPenIconName } from "../ui/pen-icon-names";
 import { TYPE } from "../ui/type";
 import { HomeSplit } from "./HomeSplit";
 import { HomeTabs } from "./HomeTabs";
-import { openSession } from "./open-session";
+import { leaveRoute, openRestoredSession, openSession } from "./open-session";
 import { pendingPairLink } from "./pending-pair-link";
 import { workspaceTarget } from "./workspace-target";
 import type { RootScreenProps, RootStackParamList } from "./types";
@@ -107,6 +110,13 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
             onSettings={openSettings}
             onArchived={() => navigation.navigate("Archived")}
             onOpenSession={(sessionId) => openSession(navigation, sessionId)}
+            onChats={(workspace) =>
+                navigation.navigate("Chats", {
+                    owner: workspaceOwner(workspace),
+                    title: workspace.title,
+                })
+            }
+            projectsShown={selected === "projects"}
         />
     );
 }
@@ -132,10 +142,13 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
     );
     // A regular width shows sessions in the split's pane: when the window widens (Split View,
     // rotation), hand this chat to the pane, with its tab selected, and leave the stack.
-    const regular = isRegularWidth(useWindowDimensions().width);
+    const { width } = useWindowDimensions();
+    const regular = isRegularWidth(width);
     const workspaceId = context?.workspaceId ?? null;
+    const isFocused = useIsFocused();
     useEffect(() => {
-        if (!regular || workspaceId === null) return;
+        // The screen on top hands over for the whole stack.
+        if (!regular || !isFocused || workspaceId === null) return;
         workspaceTarget.post({
             workspaceId,
             sessionId,
@@ -143,7 +156,10 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
             reveal: true,
         });
         navigation.popToTop();
-    }, [regular, workspaceId, sessionId, requestId, navigation]);
+    }, [regular, isFocused, workspaceId, sessionId, requestId, navigation]);
+
+    // The chat can go while its Chats screen is on top.
+    const leave = () => leaveRoute(navigation, route.key);
 
     const subtitle = context ? (
         <View style={styles.subtitleRow}>
@@ -175,7 +191,7 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
                     focusRequestId={requestId ?? null}
                     topInset={headerHeight}
                     topInsetReady={headerHeight > 0}
-                    onGone={() => navigation.goBack()}
+                    onGone={leave}
                 />
                 <NavBar
                     floating
@@ -188,9 +204,16 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
                             key={sessionId}
                             sessionId={sessionId}
                             dismissKey={blurNonce}
-                            onClosed={() => {
-                                if (navigation.canGoBack()) navigation.goBack();
-                            }}
+                            onChats={
+                                context && chatsEntry(width) === "rows-and-menu"
+                                    ? () =>
+                                          navigation.navigate("Chats", {
+                                              owner: context.owner,
+                                              title: context.workspaceTitle,
+                                          })
+                                    : undefined
+                            }
+                            onClosed={leave}
                         />
                     }
                 />
@@ -246,13 +269,49 @@ function ArchivedRoute({ navigation }: RootScreenProps<"Archived">): ReactElemen
     return <ArchivedScreen onBack={() => navigation.goBack()} />;
 }
 
-/** Native stack: Home (the main tabs, beside the chat pane on two panes), Session, Pair, Archived, Licenses. */
+function ChatsRoute({ navigation, route }: RootScreenProps<"Chats">): ReactElement {
+    const { owner, title } = route.params;
+    const workspaceId =
+        "taskId" in owner ? owner.taskId : `${PROJECT_WORKSPACE_PREFIX}${owner.projectId}`;
+    // Two panes have a panel for this: when the window widens, open it there, beside the chat this
+    // screen was opened from.
+    const isPanel = chatsEntry(useWindowDimensions().width) === "panel";
+    useEffect(() => {
+        if (!isPanel) return;
+        const below = navigation.getState().routes.at(-2);
+        workspaceTarget.post({
+            workspaceId,
+            sessionId:
+                below?.name === "Session" && below.params && "sessionId" in below.params
+                    ? below.params.sessionId
+                    : null,
+            requestId: null,
+            reveal: true,
+            chats: true,
+        });
+        navigation.popToTop();
+    }, [isPanel, workspaceId, navigation]);
+    return (
+        <ChatsScreen
+            owner={owner}
+            title={title}
+            onBack={() => navigation.goBack()}
+            onRestored={(sessionId) => {
+                // Whoever has moved on meanwhile stays where they are.
+                if (navigation.isFocused()) openRestoredSession(navigation, sessionId);
+            }}
+        />
+    );
+}
+
+/** Native stack: Home (the main tabs, beside the chat pane on two panes), Session, Chats, Pair, Archived, Licenses. */
 export function RootNavigator(): ReactElement {
     return (
         <Stack.Navigator screenOptions={{ headerShown: false }}>
             <Stack.Screen name="Home" component={HomeRoute} />
             <Stack.Screen name="Session" component={SessionRoute} />
             <Stack.Screen name="Pair" component={PairRoute} />
+            <Stack.Screen name="Chats" component={ChatsRoute} />
             <Stack.Screen name="Archived" component={ArchivedRoute} />
             <Stack.Screen name="Licenses" component={LicensesRoute} />
             <Stack.Screen name="License" component={LicenseRoute} />

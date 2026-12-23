@@ -127,6 +127,10 @@ export function HomeSplit(props: {
     onSettings: () => void;
     onArchived: () => void;
     onOpenSession: (sessionId: string) => void;
+    /** Opens a workspace's closed chats as a screen, on one pane. */
+    onChats: (workspace: WorkspaceModel) => void;
+    /** The projects are the main tab in front. */
+    projectsShown: boolean;
 }): ReactElement {
     const theme = useTheme();
     const isFocused = useIsFocused();
@@ -345,8 +349,9 @@ export function HomeSplit(props: {
         });
     }, [pinnedWorkspaceId, activeSessionId]);
 
-    // An alert tap: show its workspace (expanded on the iPhone, selected with its tab on two
-    // panes). The iPhone opens a session itself through `openSession`.
+    // An alert tap, or a screen this width shows as part of the pane: show its workspace (expanded
+    // on the iPhone, selected with its tab on two panes). The iPhone opens a session itself through
+    // `openSession`.
     const targetVersion = useSyncExternalStore(workspaceTarget.subscribe, workspaceTarget.version);
     useEffect(() => {
         const target = workspaceTarget.take();
@@ -366,6 +371,7 @@ export function HomeSplit(props: {
             return;
         }
         dispatch({ type: "select", workspaceId: workspace.id });
+        if (target.chats) setChatsOpen(true);
         if (target.sessionId === null) return;
         dispatch({ type: "select-tab", workspaceId: workspace.id, sessionId: target.sessionId });
         setPaneFocus(
@@ -526,6 +532,8 @@ export function HomeSplit(props: {
             onPressWorkspace={handlePressWorkspace}
             onOpenSession={(_workspace, pill) => props.onOpenSession(pill.sessionId)}
             onNewSession={handleNewSession}
+            onChats={chatsWayIn === "rows-and-menu" ? props.onChats : undefined}
+            shown={isFocused && props.projectsShown}
         />
     );
 

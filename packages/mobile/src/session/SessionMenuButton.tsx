@@ -21,21 +21,24 @@ import { SessionOptionsSheet, type MobileConfigPatch } from "./SessionOptionsShe
 import { sessionUi, useSessionUi } from "./session-ui-store";
 import { refreshStopClock, useSessionStopMode } from "./use-session-stop-mode";
 
-type SessionMenuAction = "options" | "close" | `stop:${string}`;
+type SessionMenuAction = "chats" | "options" | "close" | `stop:${string}`;
 
 /**
- * Header `…` action menu for an SDK session: Session options, Stop / Force stop while a turn is
+ * Header `…` action menu for an SDK session: Chats (where no panel has them), Session options, Stop / Force stop while a turn is
  * running, and Close session. Shared by the iPhone `NavBar` and iPad `WorkspaceHeader`.
  */
 export function SessionMenuButton(props: {
     sessionId: string;
     /** Changing value dismisses an open menu (e.g. route blur or tab switch). */
     dismissKey?: string | number;
+    /** Opens the closed chats of the session's task or project. */
+    onChats?: () => void;
     /** Called after the session closes (iPhone pops back; iPad omits it). */
     onClosed?: () => void;
 }): ReactElement | null {
     const theme = useTheme();
-    const { sessionId } = props;
+    const { sessionId, onChats } = props;
+    const hasChats = onChats !== undefined;
     const { backendId, transport } = useConnection();
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
@@ -114,6 +117,7 @@ export function SessionMenuButton(props: {
     const options = useMemo<DropdownOption<SessionMenuAction>[]>(() => {
         if (!transport || ref?.mode !== "sdk") return [];
         const list: DropdownOption<SessionMenuAction>[] = [];
+        if (hasChats) list.push({ value: "chats", label: "Chats", icon: "chats" });
         if (canControlLive) {
             list.push({
                 value: "options",
@@ -142,6 +146,7 @@ export function SessionMenuButton(props: {
     }, [
         transport,
         ref?.mode,
+        hasChats,
         canControlLive,
         planActive,
         stopLabel,
@@ -228,6 +233,10 @@ export function SessionMenuButton(props: {
 
     const handleSelect = useCallback(
         (action: SessionMenuAction) => {
+            if (action === "chats") {
+                onChats?.();
+                return;
+            }
             if (action === "options") {
                 if (!canControlLive) return;
                 Keyboard.dismiss();
@@ -250,7 +259,16 @@ export function SessionMenuButton(props: {
                 });
             }
         },
-        [canControlLive, pressStop, transport, ref, sessionId, refreshTasks, props.onClosed],
+        [
+            onChats,
+            canControlLive,
+            pressStop,
+            transport,
+            ref,
+            sessionId,
+            refreshTasks,
+            props.onClosed,
+        ],
     );
 
     if (!transport || ref?.mode !== "sdk") return null;

@@ -15,6 +15,19 @@ export function sessionOpenAction(stack: readonly StackRoute[], target: string):
     return top?.name === "Session" && top.sessionId === target ? "none" : "reset";
 }
 
+/**
+ * What stays under a chat restored from the Chats screen on top of `stack`. The chat replaces that
+ * screen, and an older screen of the same chat goes, so Back never leads to it again.
+ */
+export function stackBelowRestored<Route extends StackRoute>(
+    stack: readonly Route[],
+    sessionId: string,
+): Route[] {
+    return stack
+        .slice(0, -1)
+        .filter((route) => route.name !== "Session" || route.sessionId !== sessionId);
+}
+
 /** The request id to scroll to, only while it is still pending. */
 export function requestToFocus(
     requestId: string | null,

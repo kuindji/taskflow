@@ -15,6 +15,8 @@ import { AgentPill } from "./AgentPill";
 import { ExpandedWorkspace } from "./ExpandedWorkspace";
 import { GitBadge } from "./GitBadge";
 import { StatusDot } from "./StatusDot";
+import { swipeAccessibility } from "./swipe-context";
+import { SwipeRow } from "./SwipeRow";
 
 /**
  * Project row mirroring desktop `ProjectGroup`:
@@ -30,9 +32,11 @@ export function ProjectRow(props: {
     onPressWorkspace: () => void;
     onOpenSession: (pill: PillModel) => void;
     onNewSession: () => void;
+    /** Opens the project's closed chats from a swipe; not set where a panel has them. */
+    onChats?: () => void;
 }): ReactElement {
     const theme = useTheme();
-    const { section, folded, expanded, selected } = props;
+    const { section, folded, expanded, selected, onChats } = props;
     const active = expanded || selected;
     const hasProjectPills = section.workspace.pills.length > 0;
     const hasAnyPills = hasProjectPills || section.tasks.some((t) => t.pills.length > 0);
@@ -40,72 +44,79 @@ export function ProjectRow(props: {
 
     return (
         <View style={[styles.card, active && { backgroundColor: theme.selected }]}>
-            <View style={styles.head}>
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                        folded ? `Show ${section.name} tasks` : `Hide ${section.name} tasks`
-                    }
-                    accessibilityState={{ expanded: !folded }}
-                    hitSlop={hasProjectPills ? { top: 6, bottom: 6 } : { top: 5, bottom: 5 }}
-                    onPress={props.onToggleFold}
-                    style={[styles.chevronBtn, hasProjectPills && styles.chevronBtnWithPills]}>
-                    <PenIcon
-                        name="chevron"
-                        color={active ? theme.selectedForeground : theme.foreground}
-                        size={13}
-                        turn={folded ? undefined : "down"}
-                    />
-                    {folded && hasAnyPills ? (
-                        <View style={styles.foldedDot}>
-                            <StatusDot status={section.aggregate} size={7} />
-                        </View>
-                    ) : null}
-                </Pressable>
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={projectAccessibilityLabel(section, folded)}
-                    accessibilityState={{ expanded, selected }}
-                    hitSlop={hasProjectPills ? { top: 6, bottom: 2 } : { top: 5, bottom: 5 }}
-                    onPress={props.onPressWorkspace}
-                    style={[styles.hit, hasProjectPills && styles.hitWithPills]}>
-                    <View style={styles.line}>
-                        <AppText
-                            weight="semibold"
-                            numberOfLines={1}
-                            style={[
-                                styles.name,
-                                { color: active ? theme.selectedForeground : theme.foreground },
-                            ]}>
-                            {section.name}
-                        </AppText>
-                        {section.branch ? (
-                            <AppText
-                                mono
-                                numberOfLines={1}
-                                style={[styles.branch, { color: theme.mutedForeground }]}>
-                                ({section.branch})
-                            </AppText>
-                        ) : null}
-                        {showProjectGit && section.workspace.git ? (
-                            <View style={styles.gitWrap}>
-                                <GitBadge variant="project" git={section.workspace.git} />
+            <SwipeRow
+                actionLabel="Chats"
+                enabled={onChats !== undefined}
+                onAction={() => onChats?.()}>
+                <View style={styles.head}>
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                            folded ? `Show ${section.name} tasks` : `Hide ${section.name} tasks`
+                        }
+                        accessibilityState={{ expanded: !folded }}
+                        hitSlop={hasProjectPills ? { top: 6, bottom: 6 } : { top: 5, bottom: 5 }}
+                        onPress={props.onToggleFold}
+                        style={[styles.chevronBtn, hasProjectPills && styles.chevronBtnWithPills]}>
+                        <PenIcon
+                            name="chevron"
+                            color={active ? theme.selectedForeground : theme.foreground}
+                            size={13}
+                            turn={folded ? undefined : "down"}
+                        />
+                        {folded && hasAnyPills ? (
+                            <View style={styles.foldedDot}>
+                                <StatusDot status={section.aggregate} size={7} />
                             </View>
                         ) : null}
-                    </View>
-                </Pressable>
-            </View>
-            {section.workspace.pills.length > 0 ? (
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={projectAccessibilityLabel(section, folded)}
-                    onPress={props.onPressWorkspace}
-                    style={styles.pills}>
-                    {section.workspace.pills.map((pill) => (
-                        <AgentPill key={pill.sessionId} pill={pill} />
-                    ))}
-                </Pressable>
-            ) : null}
+                    </Pressable>
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={projectAccessibilityLabel(section, folded)}
+                        accessibilityState={{ expanded, selected }}
+                        {...swipeAccessibility("Chats", onChats)}
+                        hitSlop={hasProjectPills ? { top: 6, bottom: 2 } : { top: 5, bottom: 5 }}
+                        onPress={props.onPressWorkspace}
+                        style={[styles.hit, hasProjectPills && styles.hitWithPills]}>
+                        <View style={styles.line}>
+                            <AppText
+                                weight="semibold"
+                                numberOfLines={1}
+                                style={[
+                                    styles.name,
+                                    { color: active ? theme.selectedForeground : theme.foreground },
+                                ]}>
+                                {section.name}
+                            </AppText>
+                            {section.branch ? (
+                                <AppText
+                                    mono
+                                    numberOfLines={1}
+                                    style={[styles.branch, { color: theme.mutedForeground }]}>
+                                    ({section.branch})
+                                </AppText>
+                            ) : null}
+                            {showProjectGit && section.workspace.git ? (
+                                <View style={styles.gitWrap}>
+                                    <GitBadge variant="project" git={section.workspace.git} />
+                                </View>
+                            ) : null}
+                        </View>
+                    </Pressable>
+                </View>
+                {section.workspace.pills.length > 0 ? (
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={projectAccessibilityLabel(section, folded)}
+                        {...swipeAccessibility("Chats", onChats)}
+                        onPress={props.onPressWorkspace}
+                        style={styles.pills}>
+                        {section.workspace.pills.map((pill) => (
+                            <AgentPill key={pill.sessionId} pill={pill} />
+                        ))}
+                    </Pressable>
+                ) : null}
+            </SwipeRow>
             {expanded ? (
                 <View style={styles.expandedBody}>
                     <ExpandedWorkspace

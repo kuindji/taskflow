@@ -167,7 +167,7 @@ afterEach(() => {
     sessionUi.clearAll();
 });
 
-async function mountMenu(sessionId: string) {
+async function mountMenu(sessionId: string, onChats?: () => void) {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -180,7 +180,7 @@ async function mountMenu(sessionId: string) {
             <ConnectionContext.Provider value={connection}>
                 <ThemeProvider theme={theme}>
                     <DropdownHost>
-                        <SessionMenuButton sessionId={sessionId} />
+                        <SessionMenuButton sessionId={sessionId} onChats={onChats} />
                     </DropdownHost>
                 </ThemeProvider>
             </ConnectionContext.Provider>,
@@ -328,5 +328,41 @@ describe("SessionMenuButton", () => {
         });
         const cliMount = await mountMenu("s-cli");
         expect(cliMount.container.querySelector('button[aria-label="Session actions"]')).toBeNull();
+    });
+
+    test("offers Chats first, only where the host can open them", async () => {
+        mockTransport = {
+            sendRequest: async <TRes,>() => ({}) as TRes,
+            subscribeEvents: () => () => {},
+        };
+        seedProject({
+            id: "s-chats",
+            type: "claude",
+            mode: "sdk",
+            state: "interrupted",
+            label: "Claude",
+        });
+        const labels = (container: HTMLElement) =>
+            Array.from(container.querySelectorAll("button"))
+                .map((button) => button.getAttribute("aria-label"))
+                .filter((label) => label === "Chats" || label === "Close session");
+
+        const pane = await mountMenu("s-chats");
+        await openMenu(pane.container);
+        expect(labels(pane.container)).toEqual(["Close session"]);
+
+        let opened = 0;
+        const phone = await mountMenu("s-chats", () => {
+            opened += 1;
+        });
+        await openMenu(phone.container);
+        expect(labels(phone.container)).toEqual(["Chats", "Close session"]);
+        await act(async () => {
+            phone.container
+                .querySelector('button[aria-label="Chats"]')
+                ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            await Promise.resolve();
+        });
+        expect(opened).toBe(1);
     });
 });
