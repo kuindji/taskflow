@@ -314,6 +314,8 @@ function makeConnection(themeCss: CssVariables): ConnectionContextValue {
         setTaskWorkspaceOpen: () => {},
         setEventTap: () => {},
         readyEpoch: 1,
+        terminalsSupported: false,
+        platform: "darwin",
         media: {
             origin: "https://machine.ts.net",
             readSupported: true,

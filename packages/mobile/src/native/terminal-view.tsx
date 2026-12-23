@@ -30,6 +30,7 @@ export interface TerminalViewHandle {
     /** The terminal's real size. Takes its place between writes. */
     setGrid(grid: TerminalGrid): Promise<void>;
     resetInput(): Promise<void>;
+    dismissKeyboard(): Promise<void>;
     /** DEC mode 2004, read when a paste happens. */
     isBracketedPaste(): Promise<boolean>;
 }
@@ -47,6 +48,8 @@ interface TerminalViewProps {
     onPaste(text: string): void;
     /** What fits on this device, whatever the grid is. */
     onSize(grid: TerminalGrid): void;
+    /** Whether a hardware keyboard is connected: once at first, then on every change. */
+    onHardwareKeyboard?(connected: boolean): void;
     style?: StyleProp<ViewStyle>;
 }
 
@@ -54,17 +57,24 @@ interface NativeTerminalHandle {
     writeOutput(data: string, reset: boolean): Promise<void>;
     setGrid(cols: number, rows: number): Promise<void>;
     resetInput(): Promise<void>;
+    dismissKeyboard(): Promise<void>;
     isBracketedPaste(): Promise<boolean>;
 }
 
 interface NativeTerminalProps
-    extends ViewProps, Omit<TerminalViewProps, "ref" | "onInput" | "onPaste" | "onSize" | "style"> {
+    extends
+        ViewProps,
+        Omit<
+            TerminalViewProps,
+            "ref" | "onInput" | "onPaste" | "onSize" | "onHardwareKeyboard" | "style"
+        > {
     ref: Ref<NativeTerminalHandle>;
     fontFamily: string;
     onReady: () => void;
     onInput: (event: NativeSyntheticEvent<{ data: string }>) => void;
     onPaste: (event: NativeSyntheticEvent<{ text: string }>) => void;
     onSize: (event: NativeSyntheticEvent<TerminalGrid>) => void;
+    onHardwareKeyboard: (event: NativeSyntheticEvent<{ connected: boolean }>) => void;
 }
 
 const NativeView = requireNativeView<NativeTerminalProps>("TaskflowTerminal");
@@ -83,7 +93,7 @@ function createMountGate(): MountGate {
 }
 
 function TerminalSurface(props: TerminalViewProps): ReactElement {
-    const { ref, onInput, onPaste, onSize, ...rest } = props;
+    const { ref, onInput, onPaste, onSize, onHardwareKeyboard, ...rest } = props;
     const native = useRef<NativeTerminalHandle>(null);
     // Expo retries a call to a view that isn't registered yet, which would let later calls
     // overtake it. So calls wait here for the view to be mounted, in order.
@@ -102,6 +112,7 @@ function TerminalSurface(props: TerminalViewProps): ReactElement {
             writeOutput: (data, reset) => call((view) => view.writeOutput(data, reset)),
             setGrid: ({ cols, rows }) => call((view) => view.setGrid(cols, rows)),
             resetInput: () => call((view) => view.resetInput()),
+            dismissKeyboard: () => call((view) => view.dismissKeyboard()),
             isBracketedPaste: () => call((view) => view.isBracketedPaste()),
         };
     }, [gate]);
@@ -115,6 +126,7 @@ function TerminalSurface(props: TerminalViewProps): ReactElement {
             onInput={({ nativeEvent }) => onInput(nativeEvent.data)}
             onPaste={({ nativeEvent }) => onPaste(nativeEvent.text)}
             onSize={({ nativeEvent }) => onSize({ cols: nativeEvent.cols, rows: nativeEvent.rows })}
+            onHardwareKeyboard={({ nativeEvent }) => onHardwareKeyboard?.(nativeEvent.connected)}
         />
     );
 }

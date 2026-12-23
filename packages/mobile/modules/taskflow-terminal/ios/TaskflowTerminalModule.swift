@@ -22,7 +22,7 @@ public final class TaskflowTerminalModule: Module {
     Name("TaskflowTerminal")
 
     View(TaskflowTerminalView.self) {
-      Events("onReady", "onInput", "onPaste", "onSize")
+      Events("onReady", "onInput", "onPaste", "onSize", "onHardwareKeyboard")
 
       // All of them run on the main thread, in the order JavaScript called them.
       AsyncFunction("writeOutput") {
@@ -37,6 +37,10 @@ public final class TaskflowTerminalModule: Module {
 
       AsyncFunction("resetInput") { (view: TaskflowTerminalView) in
         view.resetInputField()
+      }
+
+      AsyncFunction("dismissKeyboard") { (view: TaskflowTerminalView) in
+        view.dismissKeyboard()
       }
 
       AsyncFunction("isBracketedPaste") { (view: TaskflowTerminalView) -> Bool in

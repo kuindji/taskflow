@@ -28,15 +28,7 @@ import {
     type ComponentRef,
     type ReactElement,
 } from "react";
-import {
-    Dimensions,
-    Keyboard,
-    Platform,
-    Pressable,
-    StyleSheet,
-    TextInput,
-    View,
-} from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
@@ -44,6 +36,7 @@ import { prepareComposerImage } from "../lib/composer-images";
 import { attachPhotos, canSendComposer, errorMessage, sendComposer } from "../lib/composer-state";
 import { composerImageDeps } from "../native/composer-image-deps";
 import { localFileHolds } from "../native/local-file-holds-store";
+import { useKeyboardVisible } from "../native/use-keyboard-visible";
 import { StatusDot } from "../sidebar/StatusDot";
 import { FONT_SANS } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
@@ -62,24 +55,6 @@ const LINE_HEIGHT = 22;
 const NO_DRAFTS: AttachmentDraft[] = [];
 const noSubscription = () => () => {};
 const notPreparing = () => false;
-
-function useKeyboardVisible(): boolean {
-    const [visible, setVisible] = useState(false);
-    useEffect(() => {
-        // The iPad's own hide key can report another "show" whose frame is below the window.
-        const show = Keyboard.addListener("keyboardWillShow", (event) =>
-            setVisible(event.endCoordinates.screenY < Dimensions.get("window").height),
-        );
-        const hide = Keyboard.addListener("keyboardWillHide", () => setVisible(false));
-        const hidden = Keyboard.addListener("keyboardDidHide", () => setVisible(false));
-        return () => {
-            show.remove();
-            hide.remove();
-            hidden.remove();
-        };
-    }, []);
-    return visible;
-}
 
 /** Message draft, optional photo picker, and send/resume button. Session options, stop, and close live in the header `…` menu. */
 export function Composer(props: {

@@ -3,11 +3,8 @@ import { useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import {
-    TerminalView,
-    type TerminalViewHandle,
-    type TerminalViewTheme,
-} from "../native/terminal-view";
+import { TerminalView, type TerminalViewHandle } from "../native/terminal-view";
+import { terminalViewTheme } from "../terminal/terminal-view-theme";
 import { FONT_CODE } from "../theme/fonts";
 import { useTheme } from "../theme/useTheme";
 import fixtures from "./terminal-fixtures.json";
@@ -76,32 +73,7 @@ export function TerminalProbe(): ReactElement {
     const [log, setLog] = useState<string[]>([]);
     const [fixture, setFixture] = useState<FixtureName>("shell");
 
-    const colors = useMemo<TerminalViewTheme>(
-        () => ({
-            background: theme.background,
-            foreground: theme.foreground,
-            cursor: theme.foreground,
-            palette: [
-                theme.ansi.black,
-                theme.ansi.red,
-                theme.ansi.green,
-                theme.ansi.yellow,
-                theme.ansi.blue,
-                theme.ansi.magenta,
-                theme.ansi.cyan,
-                theme.ansi.white,
-                theme.ansi.brightBlack,
-                theme.ansi.brightRed,
-                theme.ansi.brightGreen,
-                theme.ansi.brightYellow,
-                theme.ansi.brightBlue,
-                theme.ansi.brightMagenta,
-                theme.ansi.brightCyan,
-                theme.ansi.brightWhite,
-            ],
-        }),
-        [theme],
-    );
+    const colors = useMemo(() => terminalViewTheme(theme.terminal), [theme]);
 
     const note = (line: string): void => {
         setLog((current) => [line, ...current].slice(0, LOG_LINES));

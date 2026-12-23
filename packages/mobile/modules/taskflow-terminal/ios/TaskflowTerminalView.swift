@@ -4,6 +4,7 @@
 
 import ExpoModulesCore
 import Foundation
+import GameController
 import UIKit
 
 /// While a text field is first responder, iPadOS may consume presses before pressesBegan.
@@ -217,6 +218,7 @@ public final class TaskflowTerminalView: ExpoView, UITextFieldDelegate, UIEditMe
   let onInput = EventDispatcher()
   let onPaste = EventDispatcher()
   let onSize = EventDispatcher()
+  let onHardwareKeyboard = EventDispatcher()
 
   var terminalKey: String = "" {
     didSet { accessibilityIdentifier = "terminal-\(terminalKey)" }
@@ -363,6 +365,18 @@ public final class TaskflowTerminalView: ExpoView, UITextFieldDelegate, UIEditMe
     guard window != nil, !isReady else { return }
     isReady = true
     onReady()
+    for name in [Notification.Name.GCKeyboardDidConnect, .GCKeyboardDidDisconnect] {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(reportHardwareKeyboard), name: name, object: nil)
+    }
+    reportHardwareKeyboard()
+  }
+
+  @objc
+  private func reportHardwareKeyboard() {
+    DispatchQueue.main.async { [weak self] in
+      self?.onHardwareKeyboard(["connected": GCKeyboard.coalesced != nil])
+    }
   }
 
   // The space-bar trackpad can move the caret; typing before the sentinel would send it to the PTY.
@@ -524,6 +538,11 @@ public final class TaskflowTerminalView: ExpoView, UITextFieldDelegate, UIEditMe
 
   public override func paste(_ sender: Any?) {
     emitPaste()
+  }
+
+  /// React Native's `Keyboard.dismiss()` only knows its own text inputs.
+  func dismissKeyboard() {
+    inputField.resignFirstResponder()
   }
 
   var isBracketedPaste: Bool {

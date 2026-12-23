@@ -14,16 +14,12 @@ import { findSessionContext } from "../lib/session-lookup";
 import { useIsRestoring } from "../chats/restore-chat";
 import { resolveSessionView, sessionErrorText, shouldReloadTranscript } from "../lib/session-view";
 import { isChatCurrent } from "../lib/session-visit";
-import type { PillModel } from "../lib/sidebar-model";
 import { sessionHold } from "../lib/subscription-plan";
+import { TerminalScreen } from "../terminal/TerminalScreen";
 import { useTheme } from "../theme/useTheme";
-import { AppText } from "../ui/AppText";
-import { Button } from "../ui/Button";
 import { BottomGradientSkirt } from "../ui/Chrome";
-import { RADIUS } from "../ui/tokens";
-import { TYPE } from "../ui/type";
+import { Banner } from "./Banner";
 import { ChatFeed } from "./ChatFeed";
-import { CliSessionCard } from "./CliSessionCard";
 import { confirmAndCloseSession } from "./close-session";
 import { Composer } from "./Composer";
 import { KeyboardAvoider } from "./KeyboardAvoider";
@@ -65,35 +61,6 @@ function subscribeLive(
 
 function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
-}
-
-function Banner(props: {
-    text: string;
-    tone: "error" | "info";
-    onDismiss?: () => void;
-    onRetry?: () => void;
-}): ReactElement {
-    const theme = useTheme();
-    const textColor = props.tone === "error" ? theme.destructiveTintForeground : theme.foreground;
-    return (
-        <View
-            accessibilityRole="alert"
-            style={[
-                styles.banner,
-                {
-                    backgroundColor:
-                        props.tone === "error" ? theme.destructiveTint : theme.infoTint,
-                },
-            ]}>
-            <AppText style={[styles.bannerText, { color: textColor }]}>{props.text}</AppText>
-            {props.onRetry ? (
-                <Button size="sm" variant="subtle" label="Try again" onPress={props.onRetry} />
-            ) : null}
-            {props.onDismiss ? (
-                <Button size="sm" label="Dismiss" variant="ghost" onPress={props.onDismiss} />
-            ) : null}
-        </View>
-    );
 }
 
 /** The live chat or read-only transcript of one SDK session, with its banners and composer. */
@@ -174,7 +141,7 @@ function SessionConversation(props: {
 }
 
 /**
- * Routes one session to its view: chat, interrupted transcript, starting, CLI card or gone. Used by
+ * Routes one session to its view: chat, interrupted transcript, starting, terminal or gone. Used by
  * the stack route and by the iPad pane; the subscription is shared through the app's hold registry.
  */
 export function SessionScreen(props: {
@@ -212,7 +179,6 @@ export function SessionScreen(props: {
     const holdKind = sessionHold(view).kind;
     const agentType: SdkAgentType | undefined =
         ref && supportsSdkMode(ref.type) ? ref.type : undefined;
-    const machineLabel = "machine" in state ? state.machine.label : "this machine";
     const socketStatus = useSocketStatus();
     const reconnecting =
         state.kind === "unreachable" ||
@@ -315,13 +281,11 @@ export function SessionScreen(props: {
     };
 
     const close = (onConfirm?: () => void) => {
-        if (!transport) return;
+        if (!transport || !ref) return;
         setResumeError(null);
         confirmAndCloseSession({
             transport,
-            sessionId,
-            label: ref?.label ?? "",
-            interrupted: ref?.state === "interrupted",
+            session: ref,
             refreshTasks,
             onConfirm,
             onClosed: props.onGone,
@@ -338,27 +302,17 @@ export function SessionScreen(props: {
         case "gone":
             body = <SessionGone onGone={props.onGone} topInset={topInset} />;
             break;
-        case "cli": {
-            const pill: PillModel = {
-                sessionId,
-                type: ref?.type ?? "shell",
-                label: ref?.label ?? "",
-                mode: "cli",
-                state: ref?.state ?? "live",
-                status,
-                pending: 0,
-                pendingKind: null,
-            };
+        case "cli":
             body = (
-                <CliSessionCard
-                    pill={pill}
-                    machineLabel={machineLabel}
-                    workspaceTitle={context?.workspaceTitle ?? ""}
+                <TerminalScreen
+                    sessionId={sessionId}
+                    transport={transport}
+                    obscured={props.obscured ?? false}
                     topInset={topInset}
+                    topInsetReady={topInsetReady}
                 />
             );
             break;
-        }
         case "starting":
             body = (
                 <StartingView text={`Starting ${ref?.type ?? "session"}…`} topInset={topInset} />
@@ -425,14 +379,4 @@ const styles = StyleSheet.create({
     // Shrinks to the room below a floating header, so the composer's `/` menu gives way there.
     // Without a menu, what doesn't fit goes over the top, never under the keyboard.
     bottomDock: { flexShrink: 1, justifyContent: "flex-end", position: "relative", zIndex: 2 },
-    banner: {
-        marginHorizontal: 12,
-        marginBottom: 8,
-        padding: 12,
-        borderRadius: RADIUS.md,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-    },
-    bannerText: { flex: 1, fontSize: TYPE.caption, lineHeight: 18 },
 });

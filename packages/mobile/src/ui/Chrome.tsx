@@ -13,7 +13,8 @@ import { useTheme } from "../theme/useTheme";
 
 /** Height of the upward gradient fade painted directly above in-flow bottom docks. */
 export const BOTTOM_SKIRT_HEIGHT = 28;
-const HEADER_FADE_TAIL = 22;
+/** How far a floating header fades out below its measured height. */
+export const HEADER_FADE_TAIL = 22;
 
 function sanitizeSvgId(raw: string): string {
     return raw.replace(/[^a-zA-Z0-9_-]/g, "");

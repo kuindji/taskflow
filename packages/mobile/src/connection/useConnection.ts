@@ -26,6 +26,10 @@ export interface ConnectionContextValue {
     readyEpoch: number;
     /** Chat media facts from the last accepted handshake; null until then. */
     media: SdkSessionMedia | null;
+    /** This app can open terminals on the machine; false until the first accepted handshake. */
+    terminalsSupported: boolean;
+    /** The machine's `process.platform`, from the last accepted handshake. */
+    platform: string;
     /** Resolved CSS variables of the connected machine's theme, including machine overrides. */
     themeCss: CssVariables;
     /** Bumped on every machine switch, remove or revoke: key the navigator on it. */

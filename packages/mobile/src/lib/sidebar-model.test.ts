@@ -7,8 +7,6 @@ import {
     countHiddenProjects,
     getSelectableProjects,
     PROJECT_WORKSPACE_PREFIX,
-    cliActivityLabel,
-    cliCardText,
     projectAccessibilityLabel,
     projectGitBadgeMode,
     sessionRowLabel,
@@ -540,11 +538,10 @@ describe("SDK input status", () => {
         expect(sessionRowLabel(pill)).toEqual({ text: "your turn", tone: "muted" });
     });
 
-    test("a CLI pill with attention is unchanged, and so is its activity label", () => {
+    test("a CLI pill with attention is unchanged", () => {
         const pill = input({ s2: "attention" }, { s2: 1 }).tasks[0].pills[1];
         expect(pill.status).toBe("attention");
         expect(pill.pending).toBe(0);
-        expect(cliActivityLabel(pill)).toEqual({ text: "your turn", tone: "muted" });
     });
 
     test("older backend: a store fed without outcomes still derives input from the count", () => {
@@ -664,69 +661,6 @@ describe("tabAccessibilityLabel", () => {
                 pendingKind: null,
             }),
         ).toBe("shell zsh, terminal");
-    });
-});
-
-describe("cliActivityLabel", () => {
-    const cli = (status: PillModel["status"], pendingKind: PillModel["pendingKind"] = null) =>
-        cliActivityLabel({
-            sessionId: "s1",
-            type: "shell",
-            label: "build",
-            mode: "cli",
-            state: "live",
-            status,
-            pending: 0,
-            pendingKind,
-        });
-
-    test("shows the live activity the row tag hides", () => {
-        expect(cli("working").text).toBe("working");
-        expect(cli("idle").text).toBe("idle");
-        expect(cli("attention").text).toBe("your turn");
-    });
-    test("a CLI session waiting on a request keeps the warning tone", () => {
-        expect(cli("attention", "approval")).toEqual({ text: "needs approval", tone: "warning" });
-    });
-});
-
-describe("cliCardText", () => {
-    const card = (state: PillModel["state"]) =>
-        cliCardText(
-            {
-                sessionId: "s1",
-                type: "codex",
-                label: "codex",
-                mode: "cli",
-                state,
-                status: "idle",
-                pending: 0,
-                pendingKind: null,
-            },
-            "Studio",
-            "Fix login",
-        );
-
-    test("a live session runs in a terminal and shows its activity", () => {
-        expect(card("live")).toEqual({
-            heading: "Running in a terminal on Studio",
-            body: "codex runs in a terminal tab on Studio, so this app can only show its status. Open Fix login on the Mac to type into it.",
-            status: { text: "idle", tone: "muted" },
-        });
-    });
-    test("an interrupted session is stopped, not running, and points to resuming on the Mac", () => {
-        expect(card("interrupted")).toEqual({
-            heading: "Stopped",
-            body: "codex's terminal closed when Taskflow on Studio restarted. Open Fix login on the Mac to resume it.",
-            status: null,
-        });
-    });
-    test("a resuming session says so", () => {
-        expect(card("resuming")).toEqual({
-            heading: "Resuming on Studio",
-            body: "codex is starting again in a terminal tab on Studio.",
-            status: null,
-        });
     });
 });
 

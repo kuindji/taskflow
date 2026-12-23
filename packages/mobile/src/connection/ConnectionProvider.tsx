@@ -25,6 +25,10 @@ export function ConnectionProvider(props: { children: ReactNode }): ReactElement
     const machines = useSyncExternalStore(controller.subscribe, controller.getMachines);
     const readyEpoch = useSyncExternalStore(controller.subscribe, controller.getReadyEpoch);
     const media = useSyncExternalStore(controller.subscribe, controller.getMedia);
+    const { platform, terminalsSupported } = useSyncExternalStore(
+        controller.subscribe,
+        controller.getMachineFacts,
+    );
     const snapshot = useSyncExternalStore(app.subscribe, app.getSnapshot);
 
     useEffect(() => {
@@ -53,6 +57,8 @@ export function ConnectionProvider(props: { children: ReactNode }): ReactElement
             resetKey: snapshot.resetKey,
             readyEpoch,
             media,
+            terminalsSupported,
+            platform,
             themeCss,
         }),
         [
@@ -64,6 +70,8 @@ export function ConnectionProvider(props: { children: ReactNode }): ReactElement
             app,
             readyEpoch,
             media,
+            terminalsSupported,
+            platform,
             themeCss,
         ],
     );

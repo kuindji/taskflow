@@ -1315,6 +1315,32 @@ describe("connection controller: remove", () => {
     });
 });
 
+describe("connection controller: machine facts", () => {
+    test("come with an accepted handshake and go with the machine", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getMachineFacts()).toEqual({ platform: "", terminalsSupported: false });
+        h.handshakes[0]?.resolve({ ...OK, os: "darwin", terminals: { version: 1 } });
+        await flush();
+        const facts = c.getMachineFacts();
+        expect(facts).toEqual({ platform: "darwin", terminalsSupported: true });
+
+        h.clients[0]?.setStatus("reconnecting");
+        h.clients[0]?.reopen();
+        await flush();
+        expect(c.getMachineFacts()).toBe(facts);
+        await c.switchTo("b");
+        expect(c.getMachineFacts()).toEqual({ platform: "", terminalsSupported: false });
+        h.clients[1]?.open();
+        h.handshakes[2]?.resolve(OK);
+        await flush();
+        expect(c.getMachineFacts().terminalsSupported).toBe(false);
+    });
+});
+
 describe("connection controller: media", () => {
     const WITH_MEDIA = { ...OK, media: { version: 1, attachments: true } } as SystemInfo;
 

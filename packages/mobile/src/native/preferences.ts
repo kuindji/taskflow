@@ -1,7 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+import { clampTerminalFontSize, DEFAULT_TERMINAL_FONT_SIZE } from "../terminal/terminal-font-size";
+
 const LAST_MACHINE_KEY = "taskflow.lastMachineId";
 const SIDEBAR_WIDTH_KEY = "taskflow.sidebarWidth";
+const TERMINAL_FONT_SIZE_KEY = "taskflow.terminalFontSize";
 const ALERTS_ENABLED_KEY = "taskflow.alertsEnabled";
 
 let cachedSidebarWidth: number | null = null;
@@ -46,6 +49,16 @@ export async function saveSidebarWidth(width: number): Promise<void> {
     } catch {
         // Ignore storage errors so resizing stays responsive.
     }
+}
+
+/** `DEFAULT_TERMINAL_FONT_SIZE` unless this device stored another one. */
+export async function loadTerminalFontSize(): Promise<number> {
+    const raw = await AsyncStorage.getItem(TERMINAL_FONT_SIZE_KEY);
+    return raw === null ? DEFAULT_TERMINAL_FONT_SIZE : clampTerminalFontSize(Number(raw));
+}
+
+export async function saveTerminalFontSize(size: number): Promise<void> {
+    await AsyncStorage.setItem(TERMINAL_FONT_SIZE_KEY, String(size));
 }
 
 /** Null when this device never changed it. */
