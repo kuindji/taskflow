@@ -470,6 +470,18 @@ describe("restore", () => {
         await until(() => tabIds().length === 2);
     });
 
+    it("closes a chat once, however often it is asked to", async () => {
+        openChat("a");
+        const { closeTab } = useSessionStore.getState();
+        await Promise.all([closeTab(KEY, "a"), closeTab(KEY, "a")]);
+        expect(sentTo(MSG.SESSION_CLOSE)).toHaveLength(1);
+        expect(tabIds()).toEqual([]);
+        await store().restoreLast(KEY);
+        await until(() => tabIds().includes("a"));
+        await useSessionStore.getState().closeTab(KEY, "a");
+        expect(sentTo(MSG.SESSION_CLOSE)).toHaveLength(2);
+    });
+
     it("opens a new tab for a chat that another client restores during its close", async () => {
         openChat("a");
         const projects = gate();

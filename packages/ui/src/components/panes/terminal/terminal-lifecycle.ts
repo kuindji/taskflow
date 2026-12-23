@@ -314,8 +314,13 @@ function destroyTerminal(sessionId: string): void {
     cached.term.dispose();
 }
 
-/** Schedule terminal destruction after a grace period. */
+/** Schedule terminal destruction after a grace period, for a tab that moves to another pane. */
 function scheduleDetach(sessionId: string): void {
+    // Without a tab it is closed. A restored chat has the same id, but runs a new process.
+    if (!findSessionTab(sessionId)) {
+        destroyTerminal(sessionId);
+        return;
+    }
     if (pendingDetaches.has(sessionId)) return;
     const timer = setTimeout(() => {
         pendingDetaches.delete(sessionId);

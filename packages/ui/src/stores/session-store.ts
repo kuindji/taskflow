@@ -136,6 +136,9 @@ export function sessionBackend(sessionId: string): string | null {
     return null;
 }
 
+/** Closes that still run, so that a second one of the same session joins the first. */
+const closingSessions = new Map<string, Promise<void>>();
+
 /** Renames without an answer yet, with the last name the machine is known to have. */
 const runningRenames = new Map<string, { savedLabel: string; count: number }>();
 
@@ -399,6 +402,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     },
     closeTab(workspaceKey, tabId) {
         const tab = (get().tabsByWorkspace[workspaceKey] ?? []).find((entry) => entry.id === tabId);
+        const running = tab?.sessionId ? closingSessions.get(tab.sessionId) : undefined;
+        if (running) return running;
         const close = async (): Promise<void> => {
             if (tab?.browserTabId) {
                 const backendId = workspaceBackendId(workspaceKey);
@@ -454,7 +459,13 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             // go, because its terminal can't follow the new process.
             void refetchRecords(backendId, { tasks: true, projects: true });
         });
-        if (tab?.sessionId) noteRunningClose(workspaceKey, tab.sessionId, closing);
+        if (tab?.sessionId) {
+            const { sessionId } = tab;
+            closingSessions.set(sessionId, closing);
+            const forget = () => closingSessions.delete(sessionId);
+            closing.then(forget, forget);
+            noteRunningClose(workspaceKey, sessionId, closing);
+        }
         return closing;
     },
     setActiveTab(workspaceKey, tabId) {
@@ -730,16 +741,18 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                 await sendRequest(sessionBackendId, MSG.SESSION_RENAME, payload);
                 renames.savedLabel = newLabel;
             } catch (error) {
-                set((s) => ({
-                    tabsByWorkspace: {
-                        ...s.tabsByWorkspace,
-                        [workspaceKey]: (s.tabsByWorkspace[workspaceKey] ?? []).map((t) =>
-                            t.id === tabId && t.label === newLabel
-                                ? { ...t, label: renames.savedLabel }
-                                : t,
-                        ),
-                    },
-                }));
+                // It may be in the other pane by now.
+                const found = findSessionTab(sessionId);
+                if (found?.tab.label === newLabel) {
+                    set((s) => ({
+                        tabsByWorkspace: {
+                            ...s.tabsByWorkspace,
+                            [found.workspaceKey]: s.tabsByWorkspace[found.workspaceKey].map((t) =>
+                                t.id === found.tab.id ? { ...t, label: renames.savedLabel } : t,
+                            ),
+                        },
+                    }));
+                }
                 throw error;
             } finally {
                 if (--renames.count === 0) runningRenames.delete(sessionId);

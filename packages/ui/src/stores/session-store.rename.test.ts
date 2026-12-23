@@ -57,6 +57,16 @@ test("a name that can't be saved is taken back, and the failure is reported", as
     expect(label()).toBe("Claude");
 });
 
+test("a name that can't be saved is taken back in the pane the tab was moved to", async () => {
+    open("claude", "Claude");
+    server.stop();
+    const renaming = useSessionStore.getState().renameTab("task:t1", "s1", "Mine");
+    useSessionStore.getState().moveTabToPane("task:t1", "task:t1:right", "s1");
+    await renaming.catch(() => {});
+    const { tabsByWorkspace } = useSessionStore.getState();
+    expect(tabsByWorkspace["task:t1:right"]?.map((tab) => tab.label)).toEqual(["Claude"]);
+});
+
 test("two names that can't be saved give way to the saved one, not to each other", async () => {
     open("claude", "Claude");
     server.stop();

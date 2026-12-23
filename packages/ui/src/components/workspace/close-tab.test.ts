@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { setPrimary } from "@/lib/connection-registry";
 import { MASTER_WORKSPACE_KEY } from "@/hooks/useActiveWorkspace";
-import { terminalCache, type CachedTerminal } from "@/components/panes/terminal/terminal-lifecycle";
+import {
+    cancelDetach,
+    scheduleDetach,
+    terminalCache,
+    type CachedTerminal,
+} from "@/components/panes/terminal/terminal-lifecycle";
 import { useSessionStore, type Tab } from "@/stores/session-store";
 import { requestCloseTab } from "./close-tab";
 
@@ -74,4 +79,16 @@ test("a close that goes through disposes the terminal", async () => {
 
     expect(terminalCache.has(SESSION)).toBe(false);
     expect(disposed).toBe(true);
+});
+
+test("an unmounted terminal waits for its tab in another pane, but not without a tab", () => {
+    scheduleDetach(SESSION);
+    expect(disposed).toBe(false);
+    cancelDetach(SESSION);
+
+    // A chat restored with this id runs a new process, which this terminal can't follow.
+    useSessionStore.setState({ tabsByWorkspace: {} });
+    scheduleDetach(SESSION);
+    expect(disposed).toBe(true);
+    expect(terminalCache.has(SESSION)).toBe(false);
 });
