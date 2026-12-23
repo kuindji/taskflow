@@ -15,7 +15,9 @@
 
 - **Section 6 done** (2026-12-23): `4840230e` the native parts, `318e72c9` permission, registration and the status line, `35142e5a` taps and one alert per request. Neon round 1: two P2, one fixed (a token read that never ends held up every later sync), one declined (the push provider lives as long as the app, so it needs no disposal); round 2: no P1 or P2. A signed device build has `aps-environment = development` for `com.bearingkind.taskflow.dev`, so the push capability gate is passed. Checked on an iOS 18.2 simulator with `simctl push`: iOS's question and the status line; a tap with the app closed, in the background and open; a real request with the app open gave one banner in total; a push for an unknown request showed; opening a chat cleared its notifications.
 
-**Next step:** Section 7. Do Task 7.1, then stop: Task 7.2 needs the owner's push key and iPhone (see the gates in `chain.md`).
+- **Task 7.1 done** (2026-12-23), no code changed. Type checks, lint and formatting: no errors. Tests, one process per file: 638 of 644 files pass; none of the six failures comes from this branch (see Facts). Neon reviewed the whole branch twice in parallel, once from the Mac's side and once from the phone's: no P1 or P2 in either. With a generated key in a sandboxed backend, the key was in no file, log, response, event or process argument, and nothing was left in the Keychain; the branch's history holds no real key.
+
+**Next step:** stopped at the gate before Task 7.2. It needs the owner: their push key, entered by them in the sandboxed desktop, and their iPhone. Steps are in `07-verification.md`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -88,6 +90,8 @@ Good to know:
 ## Facts
 
 - Run backend tests with `--timeout 30000`: the first one in a file starts the login shell, which takes 4 to 8 s here, and the default limit is 5 s.
+- `main` has moved on since the branch started (`03def589`). A trial merge on 2026-12-23 conflicts in `licenses.json` (generated), `alert-detector.ts` and its test, `SdkSessionView.tsx` and `session-helpers.ts`. Test again after merging.
+- Also failing without this work: `packages/tui/src/sessions/controller.test.ts` ("returns to interrupted after a failed resume"). `wiki-index.test.ts` times out now and then on a busy Mac, with or without this work.
 - Failing before this work too: `flow-runner.test.ts` (startFlow, "pauses and marks the action failed"), `stdio-bridge.test.ts` (backend bridge subcommand), `ChatFeed.test.tsx` (full-screen modal), `HtmlRender.test.tsx` (expand button), `SdkSessionPane.drafts.test.tsx` ("an image the message can't take"). Process and timing tests also fail when the Mac is busy (`editor-resolver`, `usage-limits-readers`; the latter also when the owner's Taskflow reads limits at that moment); run those files alone.
 - `bun fmt` on a folder also changes files you didn't touch: pass file names.
 - Checked on 2026-12-23: Bun 1.5.0 reaches `api.sandbox.push.apple.com` with `node:http2` (`403 MissingProviderToken` for a dummy request), also in a compiled binary.
