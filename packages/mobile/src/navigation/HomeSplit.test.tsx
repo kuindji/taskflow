@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { ReactNode } from "react";
 import { useMobileStore } from "@taskflow/mobile-core";
 import type { SdkTransport } from "@taskflow/session-ui/core";
-import { bundledThemes, type Project, type SessionRef } from "@taskflow/shared";
+import { bundledThemes, type Project, type SessionRef, type Task } from "@taskflow/shared";
 
 import type { ConnectionContextValue } from "../connection/useConnection";
 import type { PillModel, WorkspaceModel } from "../lib/sidebar-model";
@@ -141,6 +141,21 @@ function project(id: string, sessions: SessionRef[]): Project {
         createdAt: "2026-12-23T00:00:00Z",
     };
 }
+const subtask = (...sessions: SessionRef[]): Task => ({
+    id: "sub1",
+    parentId: "t1",
+    projectId: "p1",
+    title: "sub1",
+    description: "",
+    notes: "",
+    status: "active",
+    worktree: { enabled: false, path: null, branch: null, pr: null },
+    sessions,
+    attributes: [],
+    createdAt: "2026-12-23T00:00:00Z",
+    archivedAt: null,
+    pinned: false,
+});
 const list = (...sessions: SessionRef[]) =>
     act(async () =>
         useMobileStore.setState({
@@ -221,6 +236,13 @@ describe("HomeSplit", () => {
         await act(async () => shown.selectTab("b"));
         await list(terminal("a"));
         await act(async () => shown.session?.onGone?.());
+        expect(shown.session?.sessionId).toBe("a");
+    });
+
+    test("one moved to a subtask, which has no pane, makes room for the next tab", async () => {
+        await list(terminal("a"));
+        expect(shown.session?.sessionId).toBe("b");
+        await act(async () => useMobileStore.setState({ tasks: [subtask(terminal("b"))] }));
         expect(shown.session?.sessionId).toBe("a");
     });
 

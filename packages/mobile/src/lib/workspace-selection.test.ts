@@ -168,7 +168,12 @@ describe("reduceSelection", () => {
             foldedProjects: ["p1", "p-gone"],
             endedTab: null,
         };
-        const pruned = reduceSelection(initial, { type: "prune", sections, previous: [] });
+        const pruned = reduceSelection(initial, {
+            type: "prune",
+            sections,
+            previous: [],
+            isOpen: () => false,
+        });
         expect(pruned).toEqual({
             expandedId: null,
             selectedId: null,
@@ -254,9 +259,14 @@ describe("a terminal that ends in the pane", () => {
         const all: SelectionAction[] = [
             { type: "select", workspaceId: "t1" },
             { type: "select-tab", workspaceId: "t1", sessionId: "s1" },
-            { type: "prune", sections: after, previous: before },
+            { type: "prune", sections: after, previous: before, isOpen: () => false },
             // Another change of the list, and the pane pinning the tab it shows.
-            { type: "prune", sections: sectionsWith(pill("s2")), previous: after },
+            {
+                type: "prune",
+                sections: sectionsWith(pill("s2")),
+                previous: after,
+                isOpen: () => false,
+            },
             { type: "select-tab", workspaceId: "t1", sessionId: "s1" },
             ...actions,
         ];
@@ -287,7 +297,12 @@ describe("a terminal that ends in the pane", () => {
             { type: "select", workspaceId: "t1" },
             { type: "select-tab", workspaceId: "t1", sessionId: "s1" },
             leave,
-            { type: "prune", sections: sectionsWith(pill("s2")), previous: before },
+            {
+                type: "prune",
+                sections: sectionsWith(pill("s2")),
+                previous: before,
+                isOpen: () => false,
+            },
         ];
         const state = actions.reduce(reduceSelection, INITIAL_WORKSPACE_SELECTION);
         expect(activeTabFor(state, makeWorkspace("t1", [pill("s2")]))).toBe("s2");
@@ -313,7 +328,8 @@ describe("a terminal that ends in the pane", () => {
             ].reduce(reduceSelection, INITIAL_WORKSPACE_SELECTION);
             let previous = before;
             for (const sections of lists) {
-                state = reduceSelection(state, { type: "prune", sections, previous });
+                const isOpen = () => sections === moved;
+                state = reduceSelection(state, { type: "prune", sections, previous, isOpen });
                 previous = sections;
             }
             expect(activeTabFor(state, makeWorkspace("t1", [pill("s2")]))).toBe("s2");

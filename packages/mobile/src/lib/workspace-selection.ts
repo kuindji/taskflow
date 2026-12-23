@@ -31,6 +31,8 @@ export type SelectionAction =
           sections: readonly ProjectSection[];
           /** What `sections` replaces. */
           previous: readonly ProjectSection[];
+          /** Whether a session is still in any task or project: then it moved, and has not ended. */
+          isOpen: (sessionId: string) => boolean;
       };
 
 function isLiveTerminal(
@@ -168,10 +170,6 @@ export function reduceSelection(
                     : null;
             const nextFolded = state.foldedProjects.filter((id) => projectIds.has(id));
 
-            // A moved session goes on in its new workspace, so it has not ended here.
-            const isListed = (sessionId: string): boolean =>
-                [...workspaceSessions.values()].some((sessions) => sessions.has(sessionId));
-
             let nextEndedTab: string | null = null;
             let tabsChanged = false;
             const nextTabs: Record<string, string> = {};
@@ -181,7 +179,7 @@ export function reduceSelection(
                     nextTabs[workspaceId] = sessionId;
                 } else if (
                     workspaceId === nextSelectedId &&
-                    !isListed(sessionId) &&
+                    !action.isOpen(sessionId) &&
                     (state.endedTab === sessionId ||
                         isLiveTerminal(action.previous, workspaceId, sessionId))
                 ) {

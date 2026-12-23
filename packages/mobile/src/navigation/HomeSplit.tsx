@@ -24,6 +24,7 @@ import {
     sidebarWidthBounds,
 } from "../lib/layout";
 import type { SavedMachine } from "../lib/machines";
+import { findSessionContext } from "../lib/session-lookup";
 import {
     buildSidebar,
     countHiddenProjects,
@@ -215,7 +216,13 @@ export function HomeSplit(props: {
     const [prunedSections, setPrunedSections] = useState(sections);
     if (prunedSections !== sections) {
         setPrunedSections(sections);
-        dispatch({ type: "prune", sections, previous: prunedSections });
+        dispatch({
+            type: "prune",
+            sections,
+            previous: prunedSections,
+            // Subtasks have sessions too, but no place in `sections`.
+            isOpen: (sessionId) => findSessionContext(projects, tasks, sessionId) !== null,
+        });
     }
     /** The chats panel stays open when another task is selected, and shows that task's chats. */
     const [chatsOpen, setChatsOpen] = useState(false);
