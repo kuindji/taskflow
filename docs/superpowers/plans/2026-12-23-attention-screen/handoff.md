@@ -1,6 +1,6 @@
 # Handoff: Attention screen (TSK-65)
 
-**Status:** plan written 2026-12-23, not started. **Next step:** Section 1, once the owner approves the plan.
+**Status:** plan approved by the owner 2026-12-23. Section 1 implemented (f9dd94e5, 43d1af52, ad9dc99a), not reviewed yet. **Next step:** review Section 1, once the owner has said who "Neon" is (see `chain.md`), then Section 2.
 
 Read the plan index, then only your section's file, then the parts of the spec it covers. Line numbers drift; go by names.
 
@@ -21,6 +21,12 @@ Read the plan index, then only your section's file, then the parts of the spec i
 
 Two rounds: fifteen findings, thirteen taken. The fixes after round two were not reviewed again. Declined, both for the same reason: hiding or marking rows for the moment between a reconnect (desktop) or a retry (phone) and the fresh status list. The dots show the same data in that moment.
 
+## What Section 1 left for the apps
+
+- From `@taskflow/shared`: `attentionOf`, `sortByAttention`, `attentionReasonText`, `shortElapsed`, `UnseenOutcome`, `Attention`.
+- Wire: `outcomeAt` on `SESSION_STATUS`, `since` on `SDK_PENDING_REQUESTS_CHANGED`, `since` and `outcomeTimes` in the pending list. All optional.
+- Checks: backend suite in parts 63 s, typecheck and lint clean. Failures: `startFlow` "pauses and marks…" (known), and once `GitService` "throws when the path is not a git repository" (5 s timeout under load; passes alone).
+
 ## Deviations
 
-None yet.
+None.

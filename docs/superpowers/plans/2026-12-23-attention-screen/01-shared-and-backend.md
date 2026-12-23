@@ -38,7 +38,7 @@ export function shortElapsed(iso: string, now?: Date): string;
 
 `attentionOf` goes through `displaySessionStatus`, so the list can't disagree with the dots. "finished" also needs an `outcome`: a backend from before outcomes (2026-12-18) reports `attention` for every chat with a finished turn, and such a row could never be cleared. `formatRelativeTime` becomes `shortElapsed` plus " ago", with "just now" for "now". `sessionRowLabel` takes its words for `input` and `attention` from `attentionReasonText`; its output and tones don't change. Its `attention` branch keeps honouring `pendingKind`, as now.
 
-- [ ] **Step 1: Failing tests**
+- [x] **Step 1: Failing tests**
 
 ```ts
 const SDK = { mode: "sdk", state: "live" } as const;
@@ -69,10 +69,10 @@ test("nothing to list", () => {
 
 Also: a legacy ref without `state` counts as live; `sortByAttention` on `[finished T2, question T1, finished null, approval T2, plan "garbage"]` gives `[approval T2, question T1, plan "garbage", finished T2, finished null]` and leaves its input alone; rows with equal times, and rows without any, come out in the same order when the input is reversed; the five reason texts; `shortElapsed` at 59 s "now", 60 s "1m", 59 min "59m", 60 min "1h", 24 h "1d", 5 min in the future "now".
 
-- [ ] **Step 2:** `bun test packages/shared/src/utils/attention.test.ts packages/shared/src/utils/short-elapsed.test.ts` → fails, module not found.
-- [ ] **Step 3:** Implement. Export both from `index.ts`.
-- [ ] **Step 4:** Those pass, and so do the untouched `packages/ui/src/lib/relative-time.test.ts` and `packages/mobile/src/lib/sidebar-model.test.ts`.
-- [ ] **Step 5:** Commit `feat(shared): decide which chats need attention`.
+- [x] **Step 2:** `bun test packages/shared/src/utils/attention.test.ts packages/shared/src/utils/short-elapsed.test.ts` → fails, module not found.
+- [x] **Step 3:** Implement. Export both from `index.ts`.
+- [x] **Step 4:** Those pass, and so do the untouched `packages/ui/src/lib/relative-time.test.ts` and `packages/mobile/src/lib/sidebar-model.test.ts`.
+- [x] **Step 5:** Commit `feat(shared): decide which chats need attention`.
 
 ## Task 1.2: Times on the wire
 
@@ -95,11 +95,11 @@ interface SdkPendingRequestsListResponse {
 
 Manager: `unseenOutcomeId: string | null` becomes `unseenOutcome: UnseenOutcome | null`. `getUnseenOutcomeId` stays. `trackOutcome` stamps the current time. The two in `updateStatusAndPendingBroadcasts` and `pendingSummaryEvent` share one `pendingSummary(session)` returning `{ count, kind, since }`; the zero-count event in `cancelPendingRequests` stays as it is. In the summary, `since` is `createdAt` of the first entry in `pendingRequests`, the same request `kind` describes. New `getPendingRequestTimes(principal)` and `getUnseenOutcomeTimes(principal)` filter exactly like `getPendingRequestCounts` and `getUnseenOutcomes`; put that repeated filter (five existing and new getters) in one private generator.
 
-- [ ] **Step 1: Failing tests:** a finished turn's status event has an ISO `outcomeAt`, and a second turn gets its own; a visit publishes `outcome: null, outcomeAt: null`; with two open requests that have different `createdAt` values (the fixtures there share one, so give them their own) the event's `since` is the first one's `createdAt`, and after the first is resolved `kind` and `since` are the second's; after both, `since` is absent; closing a chat with an open request sends count 0 without `since`; `SDK_PENDING_REQUESTS_LIST` returns `since` and `outcomeTimes` for a waiting and a finished chat, and for a mobile caller leaves out a Master chat in both.
-- [ ] **Step 2:** `bun test packages/backend/src/services/sdk/__tests__/sdk-session-manager.test.ts packages/backend/src/handlers/__tests__/session-sdk.test.ts` → the new ones fail.
-- [ ] **Step 3:** Implement. Existing tests that compare whole payloads get the new fields.
-- [ ] **Step 4:** Both files pass; `bun run typecheck` passes.
-- [ ] **Step 5:** Commit `feat(backend): say since when a chat waits`.
+- [x] **Step 1: Failing tests:** a finished turn's status event has an ISO `outcomeAt`, and a second turn gets its own; a visit publishes `outcome: null, outcomeAt: null`; with two open requests that have different `createdAt` values (the fixtures there share one, so give them their own) the event's `since` is the first one's `createdAt`, and after the first is resolved `kind` and `since` are the second's; after both, `since` is absent; closing a chat with an open request sends count 0 without `since`; `SDK_PENDING_REQUESTS_LIST` returns `since` and `outcomeTimes` for a waiting and a finished chat, and for a mobile caller leaves out a Master chat in both.
+- [x] **Step 2:** `bun test packages/backend/src/services/sdk/__tests__/sdk-session-manager.test.ts packages/backend/src/handlers/__tests__/session-sdk.test.ts` → the new ones fail.
+- [x] **Step 3:** Implement. Existing tests that compare whole payloads get the new fields.
+- [x] **Step 4:** Both files pass; `bun run typecheck` passes.
+- [x] **Step 5:** Commit `feat(backend): say since when a chat waits`.
 
 ## Task 1.3: Times across an app update
 
@@ -113,8 +113,8 @@ When the coordinator merges with an earlier entry, a chat that is unread now kee
 
 The hand-off can come late, because it waits for chats this one started. So it restores the mark only while `newerActivity` is false: a session flag that `trackOutcome` sets on a live `turn.started` and on every outcome it records (an error can come without a turn). Replayed records don't go through it. The flag is also in the chat activity: when it is set, the coordinator's merge takes neither `unread` nor `unreadSince` from the earlier entry, so a second restart can't bring the old mark back.
 
-- [ ] **Step 1: Failing tests:** the file reads a list whose entries have no `unreadSince`, and rejects one where it is a number; the coordinator writes the chat's time, and in both merge cases above the right one; the resumer passes it on, and `null` for an old entry; the manager publishes `outcomeAt` equal to the given `unreadSince`; when a new turn finished before `continueAfterRestart`, its own outcome and time stay; when that turn was also viewed, the chat isn't marked again; the coordinator, with an earlier unread entry and a chat that has `newerActivity` and nothing unread, writes `unread: false`.
-- [ ] **Step 2:** Run the four files → the new ones fail.
-- [ ] **Step 3:** Implement; the helpers and option literals in those tests, `defaults` in the queue suite included, get `unreadSince: null`.
-- [ ] **Step 4:** Run the backend suite in parts: `bash docs/superpowers/plans/2026-12-22-chat-names-and-history/run-backend-tests.sh`. Known failures are in `handoff.md`.
-- [ ] **Step 5:** Commit `feat(backend): keep waiting times across an app update`.
+- [x] **Step 1: Failing tests:** the file reads a list whose entries have no `unreadSince`, and rejects one where it is a number; the coordinator writes the chat's time, and in both merge cases above the right one; the resumer passes it on, and `null` for an old entry; the manager publishes `outcomeAt` equal to the given `unreadSince`; when a new turn finished before `continueAfterRestart`, its own outcome and time stay; when that turn was also viewed, the chat isn't marked again; the coordinator, with an earlier unread entry and a chat that has `newerActivity` and nothing unread, writes `unread: false`.
+- [x] **Step 2:** Run the four files → the new ones fail.
+- [x] **Step 3:** Implement; the helpers and option literals in those tests, `defaults` in the queue suite included, get `unreadSince: null`.
+- [x] **Step 4:** Run the backend suite in parts: `bash docs/superpowers/plans/2026-12-22-chat-names-and-history/run-backend-tests.sh`. Known failures are in `handoff.md`.
+- [x] **Step 5:** Commit `feat(backend): keep waiting times across an app update`.
