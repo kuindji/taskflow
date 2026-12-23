@@ -4,11 +4,23 @@
 
 - Spec and plan approved by the owner on 2026-12-23. Claude implements, Neon reviews, chained sessions ([chain.md](chain.md)).
 - Codex review round 1: 13 findings, 12 taken in. Round 2: 10 findings. Round 3: 5 findings, 4 taken in. Round 4: 6 small ones, all taken in and not reviewed again. See "Decided in review".
-- No code yet.
+- Section 1 done on 2026-12-23: `c9a6f2be` (types and helpers), `942448ee` (private files), `cdf29438` (file views and search), `2b36940a` (review fixes). Neon: round 1 had 5 problems worth fixing, round 2 was clean.
 
-**Next step:** Section 1. Last reviewed commit: the one that added this line.
+**Next step:** Section 2. Last reviewed commit: `2b36940a`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
+
+## From Section 1
+
+- `readSecretValues(details, values)` takes the `values` of a `save` reply, not the reply. Its errors name the field and never the value; an unknown key isn't named either.
+- `SECRET_FILE_GUIDE` is the sentence about using a file that the tool's description shares with the late message. `secretRequestInputs` puts "(optional)" into the label and has the default placeholder.
+- `isTaskflowToolName` (`utils/taskflow-tool-name.ts`) isn't exported from the package yet.
+- `budgetItemFields` passes both new item kinds through uncut; `parseSecretRequestDetails` bounds the details. `cloneItem` copies them shallowly.
+- `createSecretFiles` has no wiring yet. `exist([])` is true. The folder's `.gitignore` also keeps the keys out of Taskflow's git views; a test with real git shows it.
+- Beyond the plan: a folder above the keys can't be renamed or deleted through file views, because the keys would become readable. Search checks and searches the same path when it contains `..`.
+- rg cuts its working directory off a path before it matches a pattern, even in the middle of a name (`/a/b` in `/a/b-c`). That is why `toRgFolderExcludes` gives two patterns.
+- Not taken in from the review: directories made through a symlink several missing levels deep, and a file named `SECRETS` created before the folder exists. No key is exposed.
+- Not tested on Windows: the search patterns there (drive letters in any case).
 
 ## Facts
 
@@ -22,6 +34,7 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 - t3code's source at `38ca159` is in `/private/tmp/tsk67-t3code/repo` (sparse). If it is gone: `git clone --depth 1 --filter=blob:none --sparse https://github.com/pingdotgg/t3code.git`.
 - oxlint ignores `.worktrees/`: lint with a copy of the config outside the ignore, or the run checks nothing.
 - Run tests from the repo root. React component tests: one file at a time, `mock.module` leaks between files.
+- Failing before this work, both miss an `await` in the test: `startFlow > pauses and marks the action failed…` and `GitService > throws when the path is not a git repository`. With other sessions building, process, file-watcher and CLI tests time out; rerun those files alone before looking for a cause.
 - Known failing on main: one test each in `HtmlRender.test.tsx` and `ChatFeed.test.tsx` of `packages/mobile`. `packages/ui/src/stores` as one run fails `atomic rekey preserves an active simulator tab…`; it passes alone.
 - Sandboxed desktop UI: `VITE_BACKEND_TOKEN` (line 2 of the port file) and `TASKFLOW_UI_ORIGINS=http://localhost:<port>` on the backend. Phone: Debug build, `expo start --dev-client --port N`, `packages/mobile/scripts/dev-seed.ts` and `dev-pair.ts`, then `simctl openurl` with `com.bearingkind.taskflow.dev://expo-development-client/?url=…`.
 - Bun 1.5.0: a dropped streaming request fires `req.signal` and the stream's `cancel`, and a later `enqueue` throws. A short `idleTimeout` didn't cut off a pending 12 s reply in a quick check, so only a real 330 s hold shows whether a limit is gone.

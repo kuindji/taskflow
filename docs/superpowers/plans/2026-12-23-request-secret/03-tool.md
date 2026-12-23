@@ -75,9 +75,9 @@ function createSecretRequestService(deps: {
 
 **Produces:** `requestSecretTool(service: SecretRequestService): McpTool`; WS message `MSG.SDK_SESSION_ANSWER_SECRET` with `SdkSessionAnswerSecretPayload` → `{ success: true }`.
 
-Tool description, exact text:
+Tool description, exact text ("Read a file only … bun test." is `SECRET_FILE_GUIDE` from 1.1):
 
-> Ask the user for an API key, password or other secret in a private card. Use this instead of asking in chat: open it, don't offer it. One value per field; never combine values. Returns a file path per value. Read a file only inside the command that needs it. Pass the value through the environment or stdin, not as an argument, for example `OPENAI_API_KEY="$(cat <file>)" bun test`. Never print it, copy it into code or repeat it in chat. Files are deleted after 24 hours. The call waits a few minutes. If it returns "waiting", the card stays open and the answer comes as a new message after your turn has ended. Finish what you can without it, then end your turn; don't wait or poll for it.
+> Ask the user for an API key, password or other secret in a private card. Use this instead of asking in chat: open it, don't offer it. One value per field; never combine values. Returns a file path per value. Read a file only inside the command that needs it. Pass the value through the environment or stdin, not as an argument, for example OPENAI_API_KEY="$(cat <file>)" bun test. Never print it, copy it into code or repeat it in chat. Files are deleted after 24 hours. The call waits a few minutes. If it returns "waiting", the card stays open and the answer comes as a new message after your turn has ended. Finish what you can without it, then end your turn; don't wait or poll for it.
 
 Result texts for the agent: `declined` and `waiting` as in the spec's table; `cancelled`: `The card was closed because the turn was stopped. Ask again only if it is still needed.` Results are `structuredContent` plus the same JSON as text, like `html_render`. `_meta: { "anthropic/alwaysLoad": true }` in the tool definition, so Claude doesn't defer it. Annotations: not read-only, not destructive, not idempotent, closed world.
 

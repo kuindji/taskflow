@@ -63,9 +63,9 @@ Don't ask for it again, in the chat or elsewhere. Say what is blocked and go on 
 
 The sentence about reading a file is one exported constant; the tool description (3.3) uses it too. With fields there is one `name: \`path\`` line per answered field.
 
-- [ ] **Step 1: Failing tests.** Tool names: `request_secret`, `mcp__taskflow__request_secret`, `taskflow/request_secret`, `taskflow_request_secret`, `taskflow.request_secret` match; `my_request_secret` doesn't; the HTML tool helpers still pass their tests. Details: a missing reason, a two-line label, 9 fields, duplicate names, `url: "javascript:alert(1)"` and `url: "file:///x"`, a URL of 2001 characters and details above 16 KB throw; a full valid input comes back unchanged. Values: `"abc\n"` → `"abc"`, `" a b "` stays, `"a\nb"` throws, 4097 characters throw, an empty required field throws, an empty optional one is left out, all-optional and all empty throws, an unknown key throws, a field named `constructor` works. Every thrown message is checked not to contain the value. Messages: both formats exactly as above; `readSecretAnswerMessage` reads them back, with labels that contain `: saved`, and returns null for ordinary text and for text that has the format only on its second line. Reason parts: t3code's cases for `secretRequestReasonParts` in `secretRequest.test.ts`.
-- [ ] **Step 2:** Run `bun test packages/shared/src/utils/secret-request.test.ts`, expect failures. **Step 3:** Implement. **Step 4:** Tests and `bun run typecheck` pass. Adding the item kinds may break exhaustive switches; give each one its harmless default here, the real rendering comes in Sections 4 and 5.
-- [ ] **Step 5:** Commit `feat(shared): describe an agent's request for a key`.
+- [x] **Step 1: Failing tests.** Tool names: `request_secret`, `mcp__taskflow__request_secret`, `taskflow/request_secret`, `taskflow_request_secret`, `taskflow.request_secret` match; `my_request_secret` doesn't; the HTML tool helpers still pass their tests. Details: a missing reason, a two-line label, 9 fields, duplicate names, `url: "javascript:alert(1)"` and `url: "file:///x"`, a URL of 2001 characters and details above 16 KB throw; a full valid input comes back unchanged. Values: `"abc\n"` → `"abc"`, `" a b "` stays, `"a\nb"` throws, 4097 characters throw, an empty required field throws, an empty optional one is left out, all-optional and all empty throws, an unknown key throws, a field named `constructor` works. Every thrown message is checked not to contain the value. Messages: both formats exactly as above; `readSecretAnswerMessage` reads them back, with labels that contain `: saved`, and returns null for ordinary text and for text that has the format only on its second line. Reason parts: t3code's cases for `secretRequestReasonParts` in `secretRequest.test.ts`.
+- [x] **Step 2:** Run `bun test packages/shared/src/utils/secret-request.test.ts`, expect failures. **Step 3:** Implement. **Step 4:** Tests and `bun run typecheck` pass. Adding the item kinds may break exhaustive switches; give each one its harmless default here, the real rendering comes in Sections 4 and 5.
+- [x] **Step 5:** Commit `feat(shared): describe an agent's request for a key`.
 
 ## Task 1.2: Private files
 
@@ -90,9 +90,9 @@ Write to `<name>.partial` with flag `wx` and mode `0600`, then rename. Create th
 
 The folder gets a `.gitignore` with `*`: if the owner's config folder is a repository, no `git add .` picks up a key.
 
-- [ ] **Step 1: Failing tests** in a temp folder. Content is exactly the value; modes are `0600` and `0700` (skipped on Windows), also for a folder that was `0755`; two saves never share a path; a save whose second write fails leaves no file; `sweep` at 24 h + 1 s removes the file, at 23 h keeps it, removes an old `.partial`, and leaves `.gitignore`, `notes.txt` and subfolders alone; a missing folder sweeps to 0; `remove` ignores a path outside `dir`.
-- [ ] **Step 2:** Implement, tests pass.
-- [ ] **Step 3:** Commit `feat(backend): keep answers to key requests in private files`.
+- [x] **Step 1: Failing tests** in a temp folder. Content is exactly the value; modes are `0600` and `0700` (skipped on Windows), also for a folder that was `0755`; two saves never share a path; a save whose second write fails leaves no file; `sweep` at 24 h + 1 s removes the file, at 23 h keeps it, removes an old `.partial`, and leaves `.gitignore`, `notes.txt` and subfolders alone; a missing folder sweeps to 0; `remove` ignores a path outside `dir`.
+- [x] **Step 2:** Implement, tests pass.
+- [x] **Step 3:** Commit `feat(backend): keep answers to key requests in private files`.
 
 ## Task 1.3: Keep Taskflow's own file views out of the folder
 
@@ -103,5 +103,5 @@ A project can contain the config folder, for example a home folder or `~/.config
 - `assertWorkspacePath`, `assertMutableWorkspacePath` and `assertMutableWorkspaceEntry` refuse the folder and everything in it, after symlinks are resolved, with the message they use for paths outside a workspace. That covers opening, previews, downloads and renames. The folder's name may still show in a tree.
 - `buildRgArgs` adds a glob, after the owner's own patterns, that leaves the folder out when the searched path contains it.
 
-- [ ] **Step 1: Failing tests.** A workspace that contains a temporary config folder with a made-up value in `secrets/`: reading the file directly and through a symlink is refused, a search for the value finds nothing, also with an include pattern of `**`, and other files in the config folder still work.
-- [ ] **Step 2:** Implement, tests pass. **Step 3:** Commit `fix(backend): keep saved keys out of file views and search`.
+- [x] **Step 1: Failing tests.** A workspace that contains a temporary config folder with a made-up value in `secrets/`: reading the file directly and through a symlink is refused, a search for the value finds nothing, also with an include pattern of `**`, and other files in the config folder still work.
+- [x] **Step 2:** Implement, tests pass. **Step 3:** Commit `fix(backend): keep saved keys out of file views and search`.
