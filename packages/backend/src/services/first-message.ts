@@ -1,10 +1,9 @@
 import { isSdkSlashCommandPrompt } from "@taskflow/shared";
 import type { AgentType } from "@taskflow/shared";
 import type { Database } from "bun:sqlite";
-import { homedir } from "os";
-import { join, resolve } from "path";
+import { join } from "path";
 import { withoutKimiInstructions } from "./internal-agent-skill";
-import { antigravityHome, findConversationFile } from "./native-session-discovery";
+import { antigravityHome, findConversationFile, openCodeDbPath } from "./native-session-discovery";
 import { queryReadOnly } from "./read-only-db";
 import { readLines } from "./read-lines";
 
@@ -118,12 +117,6 @@ async function firstInFile(
         if (text && isNamingText(text)) return text.trim();
     }
     return null;
-}
-
-function openCodeDbPath(homeDir?: string): string {
-    if (homeDir) return join(homeDir, "opencode.db");
-    const dataHome = process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
-    return resolve(dataHome, "opencode", process.env.OPENCODE_DB || "opencode.db");
 }
 
 /** OpenCode keeps chats in `session_message` since version 2, before that in `message` and `part`. */

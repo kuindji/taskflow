@@ -294,7 +294,31 @@ describe("whether an agent still has a conversation", () => {
         expect(await nativeConversationExists("kimi", ID, { homeDir })).toBeNull();
     });
 
-    it("can't tell without the agent's folder, or for the other agents", async () => {
+    it("looks in OpenCode's database, of version 2 or older", async () => {
+        for (const table of ["session", "session_v2"]) {
+            const homeDir = await homeWith();
+            using db = new Database(join(homeDir, "opencode.db"), { create: true });
+            db.run(`CREATE TABLE ${table} (id text)`);
+            db.run(`INSERT INTO ${table} VALUES ('ses_kept')`);
+            expect(await nativeConversationExists("opencode", "ses_kept", { homeDir })).toBe(true);
+            expect(await nativeConversationExists("opencode", "ses_gone", { homeDir })).toBe(false);
+        }
+    });
+
+    it("can't tell from an OpenCode database without a table it knows", async () => {
+        const homeDir = await homeWith();
+        using db = new Database(join(homeDir, "opencode.db"), { create: true });
+        db.run("CREATE TABLE chats (id text)");
+        expect(await nativeConversationExists("opencode", "ses_kept", { homeDir })).toBeNull();
+    });
+
+    it("looks for Antigravity's conversation file", async () => {
+        const homeDir = await homeWith(`conversations/${ID}.db`);
+        expect(await nativeConversationExists("antigravity", ID, { homeDir })).toBe(true);
+        expect(await nativeConversationExists("antigravity", "gone", { homeDir })).toBe(false);
+    });
+
+    it("can't tell without the agent's folder", async () => {
         const homeDir = await homeWith();
         for (const type of ["claude", "codex", "kimi", "opencode", "antigravity"] as const) {
             expect(await nativeConversationExists(type, "session_x", { homeDir })).toBeNull();

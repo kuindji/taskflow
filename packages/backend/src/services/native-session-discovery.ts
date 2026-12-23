@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "crypto";
 import { homedir, tmpdir } from "os";
-import { basename, join, sep } from "path";
+import { basename, join, resolve, sep } from "path";
 import { fileURLToPath } from "url";
 import { mkdir, readdir, readFile, rm, stat, utimes } from "fs/promises";
 import type { Dirent } from "fs";
@@ -151,6 +151,32 @@ function newPiSessionPath(cwd: string): string {
         encodedCwd,
         `${timestamp}_${randomUUID()}.jsonl`,
     );
+}
+
+function openCodeDbPath(homeDir?: string): string {
+    if (homeDir) return join(homeDir, "opencode.db");
+    const dataHome = process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+    return resolve(dataHome, "opencode", process.env.OPENCODE_DB || "opencode.db");
+}
+
+/**
+ * Whether OpenCode's database has the session: in `session_v2` since version 2, before
+ * that in `session`. Null when it can't be read.
+ */
+function openCodeSessionExists(id: string, homeDir?: string): boolean | null {
+    return queryReadOnly(openCodeDbPath(homeDir), (db) => {
+        const tables = ["session_v2", "session"].filter((name) =>
+            db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name),
+        );
+        if (tables.length === 0) return null;
+        return tables.some((name) => db.query(`SELECT 1 FROM ${name} WHERE id = ?`).get(id));
+    });
+}
+
+/** Throws when Antigravity's folder can't be read. */
+async function antigravityConversationExists(id: string, homeDir?: string): Promise<boolean> {
+    const files = await readdir(join(antigravityHome(homeDir), "conversations"));
+    return files.some((file) => file.startsWith(`${id}.`));
 }
 
 function kimiSessionsDir(homeDir?: string): string {
@@ -469,10 +495,11 @@ async function nativeConversationExists(
     id: string,
     { homeDir }: { homeDir?: string },
 ): Promise<boolean | null> {
-    if (type === "opencode" || type === "antigravity") return null;
+    if (type === "opencode") return openCodeSessionExists(id, homeDir);
     if (type === "kimi" && !id.startsWith("session_")) return null;
     try {
-        // Pi starts an empty chat, without an error, when its file is gone.
+        // Pi, OpenCode and Antigravity start an empty chat when theirs is gone.
+        if (type === "antigravity") return await antigravityConversationExists(id, homeDir);
         if (await findConversationFile(type, id, homeDir)) return true;
         if (type !== "codex") return false;
         const archived = join(homeDir ?? inheritedAgentHome("codex"), "archived_sessions");
@@ -497,6 +524,7 @@ export {
     findNativeSessionId,
     nativeConversationExists,
     newPiSessionPath,
+    openCodeDbPath,
     tryAcquireNativeSessionLaunchLock,
 };
 export type { ReleaseLaunchLock };
