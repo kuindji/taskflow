@@ -1,6 +1,6 @@
 # Handoff
 
-**State (2026-12-23):** spec approved in chat, plan written, no code yet. Branch `task/combined-tsk-62-and-tsk-55-tasks`, worktree of the same name. Tasks: TSK-62 (sections 1 to 4), TSK-55 (section 5), both in progress in TaskTray.
+**State (2026-12-23):** spec approved in chat, plan written and corrected after a first Codex review, no code yet. Branch `task/combined-tsk-62-and-tsk-55-tasks`, worktree of the same name. Tasks: TSK-62 (sections 1 to 4), TSK-55 (section 5), both in progress in TaskTray.
 
 ## Gotchas
 
@@ -12,6 +12,12 @@
 - Oxlint ignores `.worktrees`: lint with a copy of the config without that ignore.
 - `bun fmt` only on your own paths.
 - `bun.lock` was already changed by `bun install` (version 0.20.3): leave it out of these commits.
+
+## Review findings not taken (same behaviour as CLI)
+
+- `taskflow-cli notify` from a hidden run still notifies.
+- The schedule list still names the running session.
+- A scheduled run still brings an archived project back.
 
 ## Final checks
 

@@ -18,14 +18,15 @@
 4. [Desktop and TUI](2026-12-23-action-session-mode/4-desktop-tui.md)
 5. [Phone](2026-12-23-action-session-mode/5-phone.md)
 
-State and gotchas: [handoff](2026-12-23-action-session-mode/handoff.md). Sections 2 and 3 need 1; 4 needs 1; 5 needs only 1.
+State and gotchas: [handoff](2026-12-23-action-session-mode/handoff.md). 2 needs 1; 3 needs 1 and 2; 4 needs 1; 5 needs 1.
 
 ## Global Constraints
 
 - `sessionMode?: SessionMode | "default"`. Absent means CLI.
-- New items made in an editor, or with `schedule create` / `action create`, are saved with `"default"`.
-- A mode the agent can't do runs as CLI, never as an error.
-- A scheduled SDK run shows no tab, tray status, alert or phone entry while it runs; afterwards it is in the project's closed chats.
+- New items made in an editor (desktop, TUI), or with `schedule create` / `action create`, are saved with `"default"`. The client sends it; the API stores a missing field as missing.
+- A saved mode the agent or its options can't do (Pi; Antigravity with Remote Control) runs as CLI, never as an error. An ordinary chat launch with `mode: "sdk"` still fails as today.
+- Saving an item without the field keeps the stored mode: older clients save whole records.
+- A scheduled SDK run shows no tab, tray status, alert or phone entry while it runs; afterwards it is in the project's closed chats. What a CLI run does today stays the same: `taskflow-cli notify` works, the schedule names its running session, an archived project comes back.
 - The built-in Commit action and agent commands stay CLI.
 - `bun`, never npm or yarn. No `as any`. No new export that nothing imports. No co-author line in commits.
 - Both `taskflow-cli.sh` and `taskflow-cli-bin.ts` change together.
