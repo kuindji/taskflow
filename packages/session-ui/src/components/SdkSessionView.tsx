@@ -10,7 +10,9 @@ import {
     type SdkPendingRequest,
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
+    type SdkSecretRequestItem,
     type SdkUserMessageItem,
+    type SecretRequestReply,
     formatBackgroundWork,
     formatSdkContextUsage,
 } from "@taskflow/shared";
@@ -24,6 +26,7 @@ import {
     type SdkSentMessage,
 } from "../store/sdk-session-store";
 import { SdkMediaProvider } from "../media/MediaContext";
+import { openExternalUrl } from "../media/open-external-url";
 import {
     DRAFT_IMAGE_SCOPE,
     queuedEditImageScope,
@@ -40,6 +43,7 @@ import { SdkComposer, type SdkComposerSendOptions, type SdkConfigPatch } from ".
 import { SdkPendingApprovalCard } from "./SdkPendingApprovalCard";
 import { SdkPendingUserInputCard } from "./SdkPendingUserInputCard";
 import { SdkQueuedPrompts } from "./SdkQueuedPrompts";
+import { SdkSecretRequestCard } from "./SdkSecretRequestCard";
 import { SdkTimeline } from "./SdkTimeline";
 import {
     deserializePlanItemRefs,
@@ -52,6 +56,7 @@ import { cn } from "../utils/cn";
 const CHANGED_ELSEWHERE =
     "This queued message was changed elsewhere. Saving replaces that change with yours.";
 const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
+const EMPTY_SECRET_REQUESTS: SdkSecretRequestItem[] = [];
 const EMPTY_QUEUED_PROMPTS: SdkQueuedPrompt[] = [];
 const EMPTY_OPTIMISTIC_QUEUED: SdkOptimisticQueuedPrompt[] = [];
 
@@ -222,6 +227,11 @@ export const SdkSessionView = memo(function SdkSessionView({
     const snapshotMeta = useSdkSessionStore((state) => state.sessions[sessionKey]?.snapshotMeta);
     const pendingRequests = useSdkSessionStore(
         (state) => state.sessions[sessionKey]?.pendingRequests ?? EMPTY_PENDING_REQUESTS,
+    );
+    const openSecretRequests = useSdkSessionStore((state) =>
+        readOnly
+            ? EMPTY_SECRET_REQUESTS
+            : (state.sessions[sessionKey]?.openSecretRequests ?? EMPTY_SECRET_REQUESTS),
     );
     const queuedPrompts = useSdkSessionStore(
         (state) => state.sessions[sessionKey]?.queuedPrompts ?? EMPTY_QUEUED_PROMPTS,
@@ -695,6 +705,19 @@ export const SdkSessionView = memo(function SdkSessionView({
         [sessionKey, transport, sessionId],
     );
 
+    // Its card shows a failure itself, next to what was typed.
+    const handleAnswerSecret = useCallback(
+        (requestId: string, reply: SecretRequestReply) =>
+            useSdkSessionStore
+                .getState()
+                .answerSecretRequest(transport, { sessionId, requestId, reply }),
+        [transport, sessionId],
+    );
+    const handleOpenUrl = useCallback(
+        (url: string) => openExternalUrl(callbacks ?? {}, url),
+        [callbacks],
+    );
+
     const handleSetConfig = useCallback(
         async (patch: SdkConfigPatch) => {
             const targetKey = sessionKey;
@@ -901,7 +924,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                     </div>
                 ) : null}
 
-                {dockRequests.length > 0 ? (
+                {dockRequests.length > 0 || openSecretRequests.length > 0 ? (
                     <div
                         data-testid="sdk-pending-requests-dock"
                         className="border-border/70 bg-card/95 max-h-[45vh] overflow-y-auto border-t px-3 py-2.5 sm:px-4">
@@ -923,6 +946,15 @@ export const SdkSessionView = memo(function SdkSessionView({
                                     />
                                 ),
                             )}
+                            {openSecretRequests.map((request) => (
+                                <SdkSecretRequestCard
+                                    // A key typed for a pending request must not outlive it.
+                                    key={`${request.id}:${request.status}`}
+                                    request={request}
+                                    onAnswer={handleAnswerSecret}
+                                    onOpenUrl={handleOpenUrl}
+                                />
+                            ))}
                         </div>
                     </div>
                 ) : null}

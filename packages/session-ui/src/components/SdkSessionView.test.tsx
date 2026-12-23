@@ -5,6 +5,7 @@ import {
     MSG,
     SDK_TRANSCRIPT_GENERATION,
     type SdkPendingApprovalRequest,
+    type SdkSecretRequestItem,
     type SdkSessionHistoryPageResponse,
     type SdkSessionItemDetailResponse,
     type SdkSessionSnapshot,
@@ -1985,5 +1986,232 @@ describe("SdkSessionView readOnly", () => {
                 value: origClipboard,
             });
         }
+    });
+});
+
+describe("SdkSessionView key requests", () => {
+    function secretRequest(id: string, overrides?: Partial<SdkSecretRequestItem>) {
+        return {
+            id,
+            turnId: "turn-1",
+            createdAt: "2026-12-13T00:00:03.000Z",
+            kind: "secret_request",
+            label: `KEY_${id}`,
+            reason: "Needed. Get it at https://example.com/keys",
+            status: "pending",
+            ...overrides,
+        } satisfies SdkSecretRequestItem;
+    }
+
+    async function mountView(
+        snapshot: Partial<SdkSessionSnapshot>,
+        opts?: { readOnly?: boolean; answer?: () => unknown },
+    ) {
+        const fake = createFakeTransport((type) => {
+            const full = makeBaseSnapshot({ hasMoreHistory: false, ...snapshot });
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) return { kind: "snapshot", snapshot: full };
+            if (type === MSG.SDK_SESSION_TRANSCRIPT) return { snapshot: full };
+            if (type === MSG.SDK_SESSION_ANSWER_SECRET && opts?.answer) return opts.answer();
+            return { success: true };
+        });
+        const opened: string[] = [];
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        await act(async () => {
+            root.render(
+                <SdkSessionView
+                    backendId="local"
+                    sessionId="sess-1"
+                    transport={fake.transport}
+                    agentType="claude"
+                    readOnly={opts?.readOnly}
+                    callbacks={{ onOpenExternalUrl: (url) => opened.push(url) }}
+                />,
+            );
+        });
+        cleanups.push(() => act(() => root.unmount()));
+        await flushMicrotasks();
+        let sequence = 2;
+        const card = (id: string) =>
+            container.querySelector<HTMLFormElement>(`form[aria-label="Key request: KEY_${id}"]`);
+        return {
+            container,
+            opened,
+            requests: fake.requests,
+            card,
+            input: (id: string) => {
+                const found = card(id)?.querySelector("input");
+                if (!found) throw new Error(`no input for ${id}`);
+                return found;
+            },
+            send(event: SdkStreamEnvelope["event"]) {
+                sequence += 1;
+                act(() => fake.emit(MSG.SDK_SESSION_EVENT, makeEnvelope(sequence, event)));
+            },
+        };
+    }
+
+    function typeInto(field: HTMLInputElement | HTMLTextAreaElement, text: string) {
+        const prototype =
+            field instanceof HTMLTextAreaElement
+                ? window.HTMLTextAreaElement.prototype
+                : window.HTMLInputElement.prototype;
+        act(() => {
+            Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(field, text);
+            field.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+    }
+
+    test("what is typed stays in its card while the chat goes on and another card opens", async () => {
+        const { card, input, send } = await mountView({ openSecretRequests: [secretRequest("a")] });
+        const field = input("a");
+        typeInto(field, "made-up-value");
+        field.focus();
+
+        send({
+            type: "item.upsert",
+            item: {
+                id: "a-1",
+                turnId: "turn-1",
+                createdAt: "2026-12-13T00:00:04.000Z",
+                kind: "assistant_message",
+                text: "Meanwhile…",
+                streaming: true,
+            },
+        });
+        send({
+            type: "request.opened",
+            request: {
+                requestId: "req-1",
+                sessionId: "sess-1",
+                turnId: "turn-1",
+                kind: "approval",
+                requestKind: "command",
+                title: "Run it",
+                createdAt: "2026-12-13T00:00:05.000Z",
+                options: ["allow_once", "deny"],
+            },
+        });
+        send({
+            type: "item.upsert",
+            item: secretRequest("b", { createdAt: "2026-12-13T00:00:06.000Z" }),
+        });
+
+        expect(input("a")).toBe(field);
+        expect(field.value).toBe("made-up-value");
+        expect(document.activeElement).toBe(field);
+        expect(input("b").value).toBe("");
+        const dock = card("a")?.parentElement;
+        expect(Array.from(dock?.children ?? [], (el) => el.getAttribute("aria-label"))).toEqual([
+            "Run it",
+            "Key request: KEY_a",
+            "Key request: KEY_b",
+        ]);
+    });
+
+    test("Save sends the answer for its request and nothing else, and the settled card goes", async () => {
+        const { card, input, requests, send } = await mountView({
+            openSecretRequests: [secretRequest("a")],
+        });
+        typeInto(input("a"), "made-up-value");
+        await act(async () => {
+            card("a")?.requestSubmit();
+            await Promise.resolve();
+        });
+        expect(
+            requests.filter(({ payload }) => JSON.stringify(payload).includes("made-up")),
+        ).toEqual([
+            {
+                type: MSG.SDK_SESSION_ANSWER_SECRET,
+                payload: {
+                    sessionId: "sess-1",
+                    requestId: "a",
+                    reply: { type: "save", values: { value: "made-up-value" } },
+                },
+            },
+        ]);
+        send({
+            type: "item.upsert",
+            item: secretRequest("a", { status: "saved", delivery: "sending" }),
+        });
+        expect(card("a")).toBeNull();
+    });
+
+    test("a refusal is shown in the card, not over the chat", async () => {
+        const { container, card, input } = await mountView(
+            { openSecretRequests: [secretRequest("a")] },
+            {
+                answer: () => {
+                    throw new Error("This request was already answered.");
+                },
+            },
+        );
+        typeInto(input("a"), "made-up-value");
+        await act(async () => {
+            card("a")?.requestSubmit();
+            await Promise.resolve();
+        });
+        await flushMicrotasks();
+        const alerts = Array.from(container.querySelectorAll("[role='alert']"));
+        expect(alerts.map((el) => el.textContent)).toEqual(["This request was already answered."]);
+        expect(card("a")?.contains(alerts[0] ?? null)).toBe(true);
+    });
+
+    test("nothing typed or said about a pending card is left once its answer is unconfirmed", async () => {
+        const { card, input, send } = await mountView(
+            { openSecretRequests: [secretRequest("a")] },
+            {
+                answer: () => {
+                    throw new Error("Connection lost");
+                },
+            },
+        );
+        typeInto(input("a"), "made-up-value");
+        await act(async () => {
+            card("a")?.requestSubmit();
+            await Promise.resolve();
+        });
+        await flushMicrotasks();
+        expect(card("a")?.textContent).toContain("Connection lost");
+        send({
+            type: "item.upsert",
+            item: secretRequest("a", { status: "saved", delivery: "unconfirmed" }),
+        });
+        expect(card("a")?.textContent).toContain("This may not have reached the agent.");
+        expect(card("a")?.textContent).not.toContain("Connection lost");
+    });
+
+    test("the owner can write to the chat while a card is open", async () => {
+        const { container, requests } = await mountView({
+            status: "idle",
+            activeTurnId: null,
+            openSecretRequests: [secretRequest("a")],
+        });
+        const composer = container.querySelector("textarea");
+        if (!composer) throw new Error("no composer");
+        typeInto(composer, "Go on without it");
+        await act(async () => {
+            composer.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+            );
+            await Promise.resolve();
+        });
+        expect(requests.filter(({ type }) => type === MSG.SDK_SESSION_PROMPT)).toHaveLength(1);
+    });
+
+    test("the link opens outside the app", async () => {
+        const { card, opened } = await mountView({ openSecretRequests: [secretRequest("a")] });
+        act(() => card("a")?.querySelector("a")?.click());
+        expect(opened).toEqual(["https://example.com/keys"]);
+    });
+
+    test("a chat that can only be read shows no card", async () => {
+        const { container, card } = await mountView(
+            { openSecretRequests: [secretRequest("a")] },
+            { readOnly: true },
+        );
+        expect(container.textContent).toContain("Check the build");
+        expect(card("a")).toBeNull();
     });
 });
