@@ -49,6 +49,7 @@ function NotificationPopover({
     );
 
     function getProjectName({ backendId, projectId }: Scoped<Notification>): string {
+        if (!projectId) return "Master Workspace";
         return (
             projects.find((p) => p.backendId === backendId && p.id === projectId)?.name ?? projectId
         );

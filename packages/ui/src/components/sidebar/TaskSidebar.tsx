@@ -4,7 +4,8 @@ import type { DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
 import { buildReorderedProjectIds } from "@taskflow/shared";
 import type { DesktopUpdateState, Notification, Project } from "@taskflow/shared";
-import { getTaskWorkspaceKey } from "@/hooks/useActiveWorkspace";
+import { getTaskWorkspaceKey, MASTER_WORKSPACE_KEY } from "@/hooks/useActiveWorkspace";
+import { getPrimary } from "@/lib/connection-registry";
 import type { Scoped } from "@/lib/backend-scope";
 import { requirePrimary, useBackendStore } from "@/stores/backend-store";
 import { useProjectStore } from "@/stores/project-store";
@@ -308,6 +309,16 @@ export function TaskSidebar() {
                 "backendId" | "projectId" | "taskId" | "sessionId"
             >,
         ) => {
+            if (!notification.projectId) {
+                // Only the primary machine's Master workspace is shown.
+                if (notification.backendId !== getPrimary()) return;
+                setFocusedPanel("workspace");
+                handleMasterWorkspace();
+                useSessionStore
+                    .getState()
+                    .setActiveTab(MASTER_WORKSPACE_KEY, notification.sessionId);
+                return;
+            }
             // The notification's own machine holds its project and task.
             const project = projects.find(
                 (p) => p.backendId === notification.backendId && p.id === notification.projectId,
@@ -339,7 +350,7 @@ export function TaskSidebar() {
                 setActiveTask(null);
             }
         },
-        [projects, tasks, setFocusedPanel, setActiveProject, setActiveTask],
+        [projects, tasks, setFocusedPanel, setActiveProject, setActiveTask, handleMasterWorkspace],
     );
 
     useEffect(() => {
