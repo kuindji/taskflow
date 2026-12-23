@@ -498,6 +498,24 @@ export interface SdkSessionItemDetailResponse {
     totalBytes: number;
 }
 
+/** Something the agent can run when a prompt starts with `/name`. */
+export interface SdkCommand {
+    /** Without the leading slash. */
+    name: string;
+    description: string;
+    argumentHint?: string;
+    aliases?: string[];
+    kind: "command" | "skill";
+}
+
+export interface SdkSessionCommandsPayload {
+    sessionId: string;
+}
+
+export interface SdkSessionCommandsResponse {
+    commands: SdkCommand[];
+}
+
 export type SdkSessionEventBroadcast = SdkStreamEnvelope;
 
 export interface SdkPendingRequestsChangedEvent {

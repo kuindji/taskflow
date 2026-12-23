@@ -12,6 +12,7 @@ import type {
 } from "@taskflow/shared";
 import { MSG, supportsSdkMode } from "@taskflow/shared";
 import type { CreateSessionOpts } from "../../services/session-lifecycle";
+import { availableAgentTypes } from "../../services/runtime-detector";
 import { ForbiddenError } from "../../services/errors";
 import { jsonResponse, errorResponse } from "./response-helpers";
 
@@ -67,7 +68,6 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
     } = deps;
 
     const allowedSessionStatuses = new Set<SessionStatus>(["working", "attention", "initializing"]);
-    const availableAgentTypes = new Set(agents.filter((a) => a.available).map((a) => a.type));
 
     apiRouter.register("GET", "/api/sessions/:sessionId/status", async (_req, params) => {
         const status = trayStateTracker.getSessionStatus(params.sessionId);
@@ -184,9 +184,10 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         // Resolve agent type: use provided value or fall back to defaultAgent setting
         let resolvedType: AgentType;
         if (type !== undefined) {
-            if (typeof type !== "string" || !availableAgentTypes.has(type as AgentType)) {
+            const availableTypes = availableAgentTypes(agents);
+            if (typeof type !== "string" || !availableTypes.has(type as AgentType)) {
                 return errorResponse(
-                    `Field "type" must be one of the available agent types: ${[...availableAgentTypes].join(", ")}`,
+                    `Field "type" must be one of the available agent types: ${[...availableTypes].join(", ")}`,
                     400,
                 );
             }
@@ -194,7 +195,7 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         } else {
             const settings = await settingsStore.get();
             resolvedType = settings.general.defaultAgent;
-            if (!availableAgentTypes.has(resolvedType)) {
+            if (!availableAgentTypes(agents).has(resolvedType)) {
                 return errorResponse(`Default agent "${resolvedType}" is not available`, 400);
             }
         }

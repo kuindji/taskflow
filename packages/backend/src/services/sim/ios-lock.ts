@@ -2,6 +2,7 @@ import { constants as fsConstants } from "fs";
 import { mkdir, open, readFile, unlink } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+import { isPidAlive as defaultIsPidAlive } from "../pid-alive";
 import { SimTabConflictError } from "./types";
 
 interface LockRecord {
@@ -19,18 +20,6 @@ export interface IosLockOptions {
     lockDir?: string;
     pid?: number;
     isPidAlive?: (pid: number) => boolean;
-}
-
-function defaultIsPidAlive(pid: number): boolean {
-    if (!Number.isInteger(pid) || pid <= 0) return false;
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        const code = error instanceof Error && "code" in error ? error.code : undefined;
-        if (code === "ESRCH") return false;
-        return true;
-    }
 }
 
 function sanitizeLockName(key: string): string {

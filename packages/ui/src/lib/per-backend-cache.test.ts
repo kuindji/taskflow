@@ -56,4 +56,18 @@ describe("createPerBackendCache", () => {
         expect(await cache.get("a")).toBe("a");
         expect(calls).toBe(2);
     });
+
+    test("a value set while a fetch is running stays when the older answer lands", async () => {
+        let answer: (value: string) => void = () => {};
+        const cache = createPerBackendCache(
+            () => new Promise<string>((resolve) => (answer = resolve)),
+            "test-cache-6",
+        );
+        const pending = cache.get("a");
+        cache.set("a", "pushed");
+        answer("older");
+        expect(await pending).toBe("older");
+        expect(cache.peek("a")).toBe("pushed");
+        expect(await cache.get("a")).toBe("pushed");
+    });
 });

@@ -211,7 +211,8 @@ export function ChatFeed(props: {
 
     return (
         <View
-            style={styles.fill}
+            // Never smaller than the header over it: the dock below must not grow under that.
+            style={[styles.fill, { minHeight: topInset }]}
             onLayout={(event) => {
                 const nextWidth = event.nativeEvent.layout.width;
                 if (nextWidth > 0 && nextWidth !== layoutWidth) setLayoutWidth(nextWidth);

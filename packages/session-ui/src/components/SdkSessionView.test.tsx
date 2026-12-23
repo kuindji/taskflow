@@ -1277,6 +1277,93 @@ describe("SdkSessionView image attachments", () => {
     });
 });
 
+describe("SdkSessionView slash commands", () => {
+    async function renderView(answer: () => unknown, status: "idle" | "closed" = "idle") {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status,
+                        activeTurnId: null,
+                        hasMoreHistory: false,
+                        historyCursor: undefined,
+                        items: [],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_COMMANDS) return answer();
+            return { success: true };
+        });
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        await act(async () => {
+            root.render(
+                <SdkSessionView backendId="local" sessionId="sess-1" transport={fake.transport} />,
+            );
+        });
+        cleanups.push(() => {
+            act(() => root.unmount());
+            container.remove();
+        });
+        await flushMicrotasks();
+        const textarea = container.querySelector("textarea");
+        if (!textarea) throw new Error("no textarea");
+        const type = async (value: string) => {
+            await act(async () => {
+                textarea.focus();
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+                    textarea,
+                    value,
+                );
+                textarea.setSelectionRange(value.length, value.length);
+                textarea.dispatchEvent(new Event("input", { bubbles: true }));
+                await Bun.sleep(0);
+            });
+        };
+        const commandRequests = () =>
+            fake.requests.filter((r) => r.type === MSG.SDK_SESSION_COMMANDS);
+        return { container, textarea, type, commandRequests };
+    }
+
+    test("typing / lists the session's commands, and a pick lands in the draft", async () => {
+        const { textarea, type, commandRequests } = await renderView(() => ({
+            commands: [{ name: "compact", description: "Shrink", kind: "command" }],
+        }));
+        expect(commandRequests()).toEqual([]);
+        await type("/");
+        await type("/c");
+        expect(commandRequests()).toEqual([
+            { type: MSG.SDK_SESSION_COMMANDS, payload: { sessionId: "sess-1" } },
+        ]);
+        const option = document.querySelector<HTMLElement>("[role='listbox'] [role='option']");
+        expect(option?.textContent).toContain("/compact");
+        act(() => option?.click());
+        expect(textarea.value).toBe("/compact ");
+        expect(textarea.selectionStart).toBe(9);
+    });
+
+    test("a backend without the request leaves typing alone", async () => {
+        const { container, textarea, type, commandRequests } = await renderView(() => {
+            throw new Error("No handler for message type: sdk-session:commands");
+        });
+        await type("/co");
+        expect(commandRequests()).toHaveLength(1);
+        expect(document.querySelector("[role='listbox']")).toBeNull();
+        expect(document.body.textContent).not.toContain("Loading commands…");
+        expect(container.querySelector("[role='alert']")).toBeNull();
+        expect(textarea.value).toBe("/co");
+    });
+
+    test("a closed session asks for no commands", async () => {
+        const { type, commandRequests } = await renderView(() => ({ commands: [] }), "closed");
+        await type("/");
+        expect(commandRequests()).toEqual([]);
+        expect(document.querySelector("[role='listbox']")).toBeNull();
+    });
+});
+
 describe("SdkSessionView readOnly", () => {
     const planApproval: SdkPendingApprovalRequest = {
         requestId: "plan-req",

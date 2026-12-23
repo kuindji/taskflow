@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import { killWindowsTree } from "./cli-probe";
 import { getDefaultShell, isWindows } from "./platform";
 
 const CONDITION_TIMEOUT_MS = 30_000;
@@ -38,11 +39,7 @@ function runScheduleCondition(
         const stop = () => {
             if (!child.pid) return;
             if (isWindows()) {
-                const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-                    windowsHide: true,
-                    stdio: "ignore",
-                });
-                killer.on("error", () => child.kill("SIGKILL"));
+                void killWindowsTree(child.pid, () => child.kill("SIGKILL"));
             } else {
                 try {
                     // The detached shell owns this group, including a running check command.

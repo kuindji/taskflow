@@ -116,6 +116,7 @@ function fullSettings(panels: Partial<AppSettings["layout"]["panels"]> = {}): Ap
             permissionMode: "default",
             accounts: [],
             defaultAccount: "default",
+            useBuiltInSdk: false,
         },
         codex: {
             defaultModel: "",

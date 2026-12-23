@@ -16,6 +16,7 @@ import {
     type SdkPendingRequest,
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
+    type SdkSessionCommandsResponse,
     type SdkSessionConfig,
     type SdkSessionHistoryPageResponse,
     type SdkSessionItemDetailResponse,
@@ -145,6 +146,8 @@ interface LiveSdkSession extends SdkSessionState {
     ingestionClosed: boolean;
     /** Whether mid-turn steering is currently supported for this live session. */
     activeSteering: boolean;
+    /** The driver's `steeringPaused()` as clients were last told; changes with `queueRevision`. */
+    steeringPaused: boolean;
     /** True while a foreground `handle.sendPrompt` call is in flight. */
     dispatchingPrompt: boolean;
     /** Number of direct `handle.steerPrompt` calls in flight (defers queue drain until settled). */
@@ -1297,6 +1300,7 @@ export class SdkSessionManager {
             closed: false,
             ingestionClosed: false,
             activeSteering: params.handle.activeSteering === true,
+            steeringPaused: false,
             dispatchingPrompt: false,
             steeringPromptCount: 0,
             stoppingCount: 0,
@@ -1576,6 +1580,9 @@ export class SdkSessionManager {
         this.enqueuePersistRecord(session, effectiveEvent, timestamp);
         this.emitLiveEvent(session, effectiveEvent, timestamp);
         this.updateStatusAndPendingBroadcasts(session, effectiveEvent);
+        if (effectiveEvent.type === "turn.started" || effectiveEvent.type === "turn.completed") {
+            this.syncSteeringPaused(session);
+        }
 
         if (effectiveEvent.type === "turn.completed") {
             if (effectiveEvent.status === "completed") {
@@ -2380,7 +2387,7 @@ export class SdkSessionManager {
                     session,
                     session,
                     session.handle.imageInput === true,
-                    session.activeSteering,
+                    this.offersSteering(session),
                 ),
             };
         } catch (error) {
@@ -2399,12 +2406,29 @@ export class SdkSessionManager {
         }
     }
 
+    private offersSteering(session: LiveSdkSession): boolean {
+        return session.activeSteering && !session.steeringPaused;
+    }
+
+    /**
+     * Follows the driver's `steeringPaused()` at a turn's start and end. The new revision matters:
+     * a client that is subscribing replays only queue states newer than its snapshot.
+     */
+    private syncSteeringPaused(session: LiveSdkSession): void {
+        const paused = session.handle.steeringPaused?.() === true;
+        if (paused === session.steeringPaused) return;
+        session.steeringPaused = paused;
+        if (!session.activeSteering) return;
+        session.queueRevision += 1;
+        this.broadcastQueueState(session);
+    }
+
     private buildQueueState(session: LiveSdkSession): SdkSessionQueueState {
         return {
             revision: session.queueRevision,
             queuedPrompts: session.queuedPrompts.map(cloneQueuedPrompt),
             queueHeld: session.queueHeld,
-            ...(session.activeSteering ? { activeSteering: true } : {}),
+            ...(this.offersSteering(session) ? { activeSteering: true } : {}),
         };
     }
 
@@ -2659,6 +2683,7 @@ export class SdkSessionManager {
                 session.inFlightQueueOp.promptId === ignoreReservationForPromptId);
         return (
             session.activeSteering &&
+            session.handle.steeringPaused?.() !== true &&
             typeof session.handle.steerPrompt === "function" &&
             session.activeTurnId !== null &&
             !session.dispatchingPrompt &&
@@ -3232,6 +3257,27 @@ export class SdkSessionManager {
         return this.readLiveOrTranscript(sessionId, callerCtx, (state) =>
             readItemDetail(state, itemId, field, offset, limit),
         );
+    }
+
+    /** The commands and skills a live session's agent can run right now. */
+    async listCommands(
+        sessionId: string,
+        callerCtx?: ClientContext,
+    ): Promise<SdkSessionCommandsResponse> {
+        const requireLive = (): LiveSdkSession => {
+            const live = this.publishedLiveSession(sessionId);
+            if (!live || live.closed || this.closingSessionIds.has(sessionId)) {
+                throw new Error(`SDK session not found: ${sessionId}`);
+            }
+            return live;
+        };
+        const session = requireLive();
+        await this.assertMobileReadEligible(sessionId, callerCtx);
+        const commands = (await session.handle.listCommands?.()) ?? [];
+        await this.assertMobileReadEligible(sessionId, callerCtx);
+        // The session may have closed or restarted while its agent was answering.
+        if (requireLive() !== session) throw new Error(`SDK session not found: ${sessionId}`);
+        return { commands };
     }
 
     /**

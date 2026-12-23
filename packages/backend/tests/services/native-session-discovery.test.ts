@@ -36,6 +36,7 @@ async function kimiHomeWithSession(
     id: string,
     workDir = "/work/repo",
     home?: string,
+    state: Record<string, unknown> = { workDir },
 ): Promise<string> {
     if (!home) {
         home = await mkdtemp(join(tmpdir(), "taskflow-kimi-home-"));
@@ -44,7 +45,7 @@ async function kimiHomeWithSession(
     const workspace = `wd_${workDir.split("/").pop()}_0123456789ab`;
     const sessionDir = join(home, "sessions", workspace, id);
     await mkdir(join(sessionDir, "agents", "main"), { recursive: true });
-    await writeFile(join(sessionDir, "state.json"), JSON.stringify({ workDir }));
+    await writeFile(join(sessionDir, "state.json"), JSON.stringify(state));
     await writeFile(join(sessionDir, "agents", "main", "wire.jsonl"), "{}\n");
     return home;
 }
@@ -55,6 +56,19 @@ describe("Kimi native session discovery", () => {
         const home = await kimiHomeWithSession("session_4f1c2d3e-0000-4000-8000-000000000001");
         const id = await discoverNativeSessionId("kimi", "/work/repo", new Set(), startedAt, home);
         expect(id).toBe("session_4f1c2d3e-0000-4000-8000-000000000001");
+    });
+
+    it("reads the folder of a Kimi 2 conversation", async () => {
+        const startedAt = Date.now();
+        const own = "session_4f1c2d3e-0000-4000-8000-00000000000c";
+        const other = "session_4f1c2d3e-0000-4000-8000-00000000000d";
+        const home = await kimiHomeWithSession(own, "/work/a", undefined, {
+            version: 2,
+            cwd: "/work/a",
+        });
+        await kimiHomeWithSession(other, "/work/b", home, { version: 2, cwd: "/work/b" });
+        const id = await discoverNativeSessionId("kimi", "/work/a", new Set(), startedAt, home);
+        expect(id).toBe(own);
     });
 
     it("ignores a Kimi conversation another workspace started at the same time", async () => {

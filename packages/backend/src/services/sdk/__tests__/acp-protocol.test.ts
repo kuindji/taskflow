@@ -477,6 +477,31 @@ describe("acp-protocol", () => {
         });
     });
 
+    test("agent commands keep their description and input hint, and drop nameless entries", () => {
+        const normalized = normalizeSessionUpdate({
+            sessionId: "s1",
+            update: {
+                sessionUpdate: "available_commands_update",
+                availableCommands: [
+                    { name: "review", description: "Review files", input: { hint: "[path]" } },
+                    { name: "goal", description: "Set a goal", input: null },
+                    { name: "bare" },
+                    { description: "nameless" },
+                    { name: "", description: "empty name" },
+                    null,
+                ],
+            },
+        });
+        expect(normalized?.update).toEqual({
+            kind: "available_commands_update",
+            commands: [
+                { name: "review", description: "Review files", argumentHint: "[path]" },
+                { name: "goal", description: "Set a goal" },
+                { name: "bare" },
+            ],
+        });
+    });
+
     test("does not treat OpenCode usage_update context occupancy (used) as inputTokens", () => {
         const withCost = normalizeSessionUpdate({
             sessionId: "ses-1",

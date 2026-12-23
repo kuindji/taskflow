@@ -41,6 +41,7 @@ export function settingsWith(internalEditor: string): AppSettings {
             permissionMode: "default",
             accounts: [],
             defaultAccount: "default",
+            useBuiltInSdk: false,
         },
         codex: {
             defaultModel: "",

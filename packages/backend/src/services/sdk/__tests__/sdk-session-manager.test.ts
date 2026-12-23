@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
     MSG,
+    type SdkCommand,
     type SdkPendingRequest,
     type SdkPendingRequestsChangedEvent,
     type SdkStreamEnvelope,
@@ -26,7 +27,7 @@ import type { SdkDriverHandle, SdkPromptImage } from "../types";
 import { ApiRouter } from "../../../api/router";
 import { registerApiRoutes } from "../../../api/routes";
 import { registerTaskRoutes } from "../../../api/routes/task-routes";
-import { Router } from "../../../ws/router";
+import { Router, type ClientContext } from "../../../ws/router";
 import { createServer } from "../../../ws/server";
 import { parseUiOrigins } from "../../../ws/auth";
 import { SettingsStore } from "../../settings-store";
@@ -34,6 +35,7 @@ import type { BrowserTabService } from "../../browser-tab-service";
 import { DevServerStore } from "../../dev-server-store";
 import { createDevServerService } from "../../dev-server-service";
 import { expectRejects } from "../../../../tests/expect-rejects";
+import { FakeSdkHandle } from "../../../../tests/fake-sdk";
 
 class FakeHandle implements SdkDriverHandle {
     prompts: string[] = [];
@@ -4567,6 +4569,123 @@ describe("SdkSessionManager", () => {
         releaseClose();
         await stopPromise;
     });
+    describe("agent commands", () => {
+        const COMPACT: SdkCommand = {
+            name: "compact",
+            description: "Free up context",
+            kind: "command",
+        };
+        const MOBILE: ClientContext = {
+            clientId: "m1",
+            principal: "mobile",
+            mobileSessionId: "mob-1",
+        };
+
+        function startSession(handle: SdkDriverHandle, owner: SessionOwnerRef = { taskId: "t1" }) {
+            owners.set("s-cmd", owner);
+            return manager.registerLiveSession({
+                sessionId: "s-cmd",
+                agentType: "claude",
+                handle,
+            });
+        }
+
+        /** A handle whose answer waits for `release()`; `asked` resolves once it was called. */
+        function heldBackHandle() {
+            const handle = new FakeSdkHandle();
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => (release = resolve));
+            const asked = new Promise<void>((resolve) => {
+                handle.listCommands = async () => {
+                    resolve();
+                    await gate;
+                    return [COMPACT];
+                };
+            });
+            return { handle, asked, release };
+        }
+
+        test("a live session returns what its agent offers", async () => {
+            const handle = new FakeSdkHandle();
+            handle.commands = [COMPACT];
+            startSession(handle);
+            expect(await manager.listCommands("s-cmd")).toEqual({ commands: [COMPACT] });
+            expect(await manager.listCommands("s-cmd", MOBILE)).toEqual({ commands: [COMPACT] });
+        });
+
+        test("an agent that can't list commands returns none", async () => {
+            startSession(new FakeHandle());
+            expect(await manager.listCommands("s-cmd")).toEqual({ commands: [] });
+        });
+
+        test("a session that is not live is not found", async () => {
+            await expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+        });
+
+        test("an answer that arrives after the session closed is dropped", async () => {
+            const { handle, asked, release } = heldBackHandle();
+            startSession(handle);
+            const rejected = expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+            await asked;
+            await manager.stopSession("s-cmd");
+            release();
+            await rejected;
+        });
+
+        test("a session that is still closing is not found", async () => {
+            const { handle, asked, release } = heldBackHandle();
+            let releaseClose!: () => void;
+            handle.closeGate = new Promise<void>((resolve) => (releaseClose = resolve));
+            startSession(handle);
+            const rejected = expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+            await asked;
+            const stopping = manager.stopSession("s-cmd");
+            release();
+            await rejected;
+            await expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+            releaseClose();
+            await stopping;
+        });
+
+        test("an answer from a replaced generation is dropped", async () => {
+            const { handle, asked, release } = heldBackHandle();
+            startSession(handle);
+            const rejected = expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+            await asked;
+            startSession(new FakeSdkHandle());
+            release();
+            await rejected;
+        });
+
+        test("a phone can't list a master session's commands", async () => {
+            const handle = new FakeSdkHandle();
+            let calls = 0;
+            handle.listCommands = async () => {
+                calls += 1;
+                return [COMPACT];
+            };
+            startSession(handle, { master: true });
+            await expectRejects(
+                manager.listCommands("s-cmd", MOBILE),
+                "Session is not accessible from mobile",
+            );
+            expect(calls).toBe(0);
+        });
+
+        test("a phone gets nothing when the session moves to master meanwhile", async () => {
+            const { handle, asked, release } = heldBackHandle();
+            startSession(handle);
+            const rejected = expectRejects(
+                manager.listCommands("s-cmd", MOBILE),
+                "Session is not accessible from mobile",
+            );
+            await asked;
+            owners.set("s-cmd", { master: true });
+            release();
+            await rejected;
+        });
+    });
+
     describe("prompt images", () => {
         function startImageSession(sessionId: string, imageInput: boolean) {
             owners.set(sessionId, { taskId: "t1" });

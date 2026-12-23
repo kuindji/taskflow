@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { DevServer, Project, Task } from "@taskflow/shared";
+import { useLiveBackendIds } from "@/hooks/useLiveBackendIds";
 import type { Scoped } from "@/lib/backend-scope";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { useBackendStore } from "@/stores/backend-store";
@@ -60,19 +61,14 @@ function groupDevServers(
     return [...groups.values()];
 }
 
-/**
- * Rows from attached machines only: a dropped socket marks its machine offline and resets nothing.
- * The browser dev renderer creates no machine rows, so primary counts as live while it has none.
- */
+/** Rows from live machines only. */
 function useLiveDevServers(): Scoped<DevServer>[] {
     const devServers = useDevServerStore((s) => s.devServers);
-    const machines = useBackendStore((s) => s.machines);
-    const primaryId = useBackendStore((s) => s.primaryId);
-    return useMemo(() => {
-        const live = new Set(machines.filter((m) => m.state === "attached").map((m) => m.id));
-        if (primaryId && !machines.some((m) => m.id === primaryId)) live.add(primaryId);
-        return devServers.filter((d) => live.has(d.backendId));
-    }, [devServers, machines, primaryId]);
+    const liveIds = useLiveBackendIds();
+    return useMemo(
+        () => devServers.filter((d) => liveIds.includes(d.backendId)),
+        [devServers, liveIds],
+    );
 }
 
 function DevServerList() {

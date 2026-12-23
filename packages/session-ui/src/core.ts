@@ -19,6 +19,13 @@ export {
     type SdkSubscribeOptions,
 } from "./store/sdk-session-store";
 
+export {
+    applySlashPick,
+    buildSlashMenu,
+    slashQuery,
+    type SlashMenuRow,
+} from "./commands/slash-menu";
+
 export { splitMarkdownBlocks } from "./markdown/markdownStreamBlocks";
 
 export {
