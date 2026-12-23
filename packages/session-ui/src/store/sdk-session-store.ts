@@ -127,6 +127,8 @@ export interface SdkSessionState {
     hasMoreHistory: boolean;
     historyCursor?: string;
     loadingHistory: boolean;
+    /** The last older page asked for couldn't be read. */
+    historyFailed?: boolean;
     snapshotMeta: SdkSessionMeta;
     itemOrder: string[];
     itemsById: Record<string, SdkTurnItem>;
@@ -1793,6 +1795,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                         [key]: {
                             ...target,
                             loadingHistory: true,
+                            historyFailed: false,
                         },
                     },
                 };
@@ -1869,6 +1872,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                             [key]: {
                                 ...target,
                                 loadingHistory: false,
+                                historyFailed: true,
                             },
                         },
                     };

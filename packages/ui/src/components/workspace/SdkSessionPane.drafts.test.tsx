@@ -47,7 +47,10 @@ let snapshotOf: () => SdkSessionSnapshot | Promise<SdkSessionSnapshot> = () => s
 let sendAnswer: () => unknown = () => ({ success: true });
 let saveAnswer: () => unknown = () => ({ success: true });
 /** The older pages by cursor; without one, loading fails. */
-let olderPages: Record<string, SdkSessionHistoryPageResponse> = {};
+let olderPages: Record<
+    string,
+    SdkSessionHistoryPageResponse | Promise<SdkSessionHistoryPageResponse>
+> = {};
 
 const idleView = useRestartStore.getState().view;
 const waitingView: RestartView = { ...idleView, phase: "waiting", reason: "update" };
@@ -444,9 +447,9 @@ describe("unsent messages in the chat", () => {
                 ({ type }) => type === MSG.SDK_SESSION_HISTORY_PAGE,
             ).length;
 
-        async function sendAndMoveOn(): Promise<void> {
+        async function sendAndMoveOn(before = [said("u-1", "hello")]): Promise<void> {
             sendAnswer = () => new Promise(() => {});
-            snapshotOf = () => ({ ...snapshot(), items: [said("u-1", "hello")] });
+            snapshotOf = () => ({ ...snapshot(), items: before });
             await open("local");
             act(() => chats().setDraft("local:s1", "do it"));
             await pressEnter();
@@ -466,6 +469,27 @@ describe("unsent messages in the chat", () => {
             await wait();
             expect(input().value).toBe("");
             expect(pagesRead()).toBe(2);
+        });
+
+        test("nor when it was the chat's first", async () => {
+            await sendAndMoveOn([]);
+            olderPages = { "9": older("u-8", "later", "8"), "8": older("u-1", "do it", null) };
+            await open("local");
+            await wait();
+            expect(input().value).toBe("");
+        });
+
+        test("it can't be sent again while the page loads", async () => {
+            await sendAndMoveOn();
+            const { promise, resolve } = Promise.withResolvers<SdkSessionHistoryPageResponse>();
+            olderPages = { "9": promise };
+            await open("local");
+            expect(input().value).toBe("do it");
+            await pressEnter();
+            expect(prompts("local")).toHaveLength(1);
+            resolve(older("u-2", "do it", "2"));
+            await wait();
+            expect(input().value).toBe("");
         });
 
         test("one that didn't stays the draft, whatever was said before it", async () => {
@@ -491,6 +515,8 @@ describe("unsent messages in the chat", () => {
             await wait();
             expect(input().value).toBe("do it");
             expect(pagesRead()).toBe(1);
+            await pressEnter();
+            expect(prompts("local")).toHaveLength(2);
         });
 
         for (const [name, page, draft] of [

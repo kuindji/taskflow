@@ -101,8 +101,8 @@ function isOnOlderPage(session: SdkSessionState, sent: SdkSentMessage): boolean 
     const { afterItemId } = sent;
     return (
         session.hasMoreHistory &&
-        afterItemId !== null &&
-        !(afterItemId in session.itemsById) &&
+        // Without one, it was the chat's first message.
+        !(afterItemId && afterItemId in session.itemsById) &&
         !isSaidAfter(session, sent)
     );
 }
@@ -169,15 +169,12 @@ export const SdkSessionView = memo(function SdkSessionView({
     const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
     const [actionError, setActionError] = useState<string | null>(null);
     const [lostEditNotice, setLostEditNotice] = useState<string | null>(null);
-    /** The snapshot whose older pages couldn't be read. */
-    const [unreadableEpoch, setUnreadableEpoch] = useState<number | null>(null);
     const [respondingIds, setRespondingIds] = useState<ReadonlySet<string>>(() => new Set());
 
     if (prevSessionKey !== sessionKey) {
         setPrevSessionKey(sessionKey);
         setActionError(null);
         setLostEditNotice(null);
-        setUnreadableEpoch(null);
         setRespondingIds(new Set());
     }
 
@@ -232,7 +229,7 @@ export const SdkSessionView = memo(function SdkSessionView({
     const historyCursor = useSdkSessionStore((state) => state.sessions[sessionKey]?.historyCursor);
     const needsOlderPage = useSdkSessionStore((state) => {
         const session = state.sessions[sessionKey];
-        if (!session || !queueKnown || unreadableEpoch === session.snapshotEpoch) return false;
+        if (!session || !queueKnown || session.historyFailed) return false;
         if (submitted?.answer === "unknown" && isOnOlderPage(session, submitted)) return true;
         const lostSave = queuedEdit?.saved;
         return (
@@ -242,13 +239,12 @@ export const SdkSessionView = memo(function SdkSessionView({
         );
     });
     useEffect(() => {
-        if (!needsOlderPage || !historyCursor || snapshotEpoch === undefined) return;
+        if (!needsOlderPage) return;
         useSdkSessionStore
             .getState()
             .loadOlderHistory(sessionKey, transport, sessionId)
-            .catch(() => {
-                if (activeSessionKeyRef.current === sessionKey) setUnreadableEpoch(snapshotEpoch);
-            });
+            // The store knows that it failed.
+            .catch(() => {});
     }, [needsOlderPage, historyCursor, snapshotEpoch, sessionKey, transport, sessionId]);
 
     // If the queued message being edited starts or is removed externally, exit edit mode
@@ -907,7 +903,8 @@ export const SdkSessionView = memo(function SdkSessionView({
                         activeTurnId={snapshotMeta?.activeTurnId}
                         disabled={isClosed}
                         submitting={
-                            queuedEdit ? queuedEdit.saved?.open : submitted?.answer === "open"
+                            needsOlderPage ||
+                            (queuedEdit ? queuedEdit.saved?.open : submitted?.answer === "open")
                         }
                         config={snapshotMeta?.config}
                         contextLabel={formatSdkContextUsage(snapshotMeta?.usage)}
