@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { createMcpHandler, type McpTool } from "../json-rpc";
+import { describe, expect, spyOn, test } from "bun:test";
+import { expectRejects } from "../../../../tests/expect-rejects";
+import { createMcpHandler, type HandOver, type McpTool } from "../json-rpc";
 import { htmlRenderTool, htmlPreviewTool } from "../html-tools";
 import { HtmlRenderError } from "../../html-render/errors";
 import { createHtmlRenderLedger } from "../../html-render/render-ledger";
@@ -249,6 +250,45 @@ describe("a tool that may take minutes", () => {
         });
         expect(called).toBe(false);
     });
+
+    test("a sign of life that can't be sent ends the call", async () => {
+        const handedOver = Promise.withResolvers<HandOver>();
+        const spy = spyOn(ReadableStreamDefaultController.prototype, "enqueue");
+        try {
+            const reply = await createMcpHandler(
+                [
+                    long(async (_sessionId, _args, { signal }) => {
+                        spy.mockImplementation(() => {
+                            throw new TypeError("Controller is already closed");
+                        });
+                        await new Promise((resolve) => signal.addEventListener("abort", resolve));
+                        return { content: [], handedOver: async (r) => handedOver.resolve(r) };
+                    }),
+                ],
+                { keepAliveMs: 5 },
+            )(call, caller);
+            expect("stream" in reply).toBe(true);
+            expect(await handedOver.promise).toBe("dropped");
+        } finally {
+            spy.mockRestore();
+        }
+    }, 1000);
+
+    test("a result that can't be written counts as dropped", async () => {
+        const handedOver = Promise.withResolvers<HandOver>();
+        const reply = await createMcpHandler([
+            long(async () => ({
+                content: [],
+                structuredContent: { big: 1n },
+                handedOver: async (result) => handedOver.resolve(result),
+            })),
+        ])(call, caller);
+        if (!("stream" in reply)) throw new Error("Expected a stream");
+        const spy = spyOn(console, "error").mockImplementation(() => {});
+        await expectRejects(new Response(reply.stream).text());
+        expect(await handedOver.promise).toBe("dropped");
+        spy.mockRestore();
+    }, 1000);
 
     test("reports a failure as an error without its text", async () => {
         const reply = await createMcpHandler([

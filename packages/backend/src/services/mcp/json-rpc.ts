@@ -78,32 +78,48 @@ function eventStream(
     const encoder = new TextEncoder();
     let timer: ReturnType<typeof setInterval> | undefined;
     let open = true;
+    const end = () => {
+        open = false;
+        clearInterval(timer);
+    };
     return new ReadableStream<Uint8Array>({
         start(controller) {
-            const keepAlive = () => controller.enqueue(encoder.encode(": keep-alive\n\n"));
+            const write = (text: string) => controller.enqueue(encoder.encode(text));
+            const keepAlive = () => {
+                try {
+                    write(": keep-alive\n\n");
+                } catch {
+                    end();
+                    onDrop();
+                }
+            };
+            const finish = (reply: unknown): boolean => {
+                if (!open) return false;
+                end();
+                try {
+                    write(`event: message\ndata: ${JSON.stringify(reply)}\n\n`);
+                    controller.close();
+                    return true;
+                } catch (err) {
+                    console.error("[mcp] Could not write a tool's result:", err);
+                    controller.error(err);
+                    return false;
+                }
+            };
             keepAlive();
             timer = setInterval(keepAlive, keepAliveMs);
             void run()
                 .then(({ reply, handedOver }) => {
-                    clearInterval(timer);
                     // A client that has cancelled the call gets a reply and ignores it.
-                    const result: HandOver = open && !signal.aborted ? "sent" : "dropped";
-                    if (open) {
-                        open = false;
-                        controller.enqueue(
-                            encoder.encode(`event: message\ndata: ${JSON.stringify(reply)}\n\n`),
-                        );
-                        controller.close();
-                    }
-                    return handedOver?.(result);
+                    const sent = finish(reply) && !signal.aborted;
+                    return handedOver?.(sent ? "sent" : "dropped");
                 })
                 .catch((err: unknown) => {
                     console.error("[mcp] Could not finish a tool call:", err);
                 });
         },
         cancel() {
-            open = false;
-            clearInterval(timer);
+            end();
             onDrop();
         },
     });
