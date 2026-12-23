@@ -8,6 +8,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { dialogBackdrop, dialogDescription, dialogSurface, dialogTitle } from "./overlay-styles";
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
     return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -35,10 +36,7 @@ function DialogOverlay({
         <DialogPrimitive.Overlay
             ref={overlayRef}
             data-slot="dialog-overlay"
-            className={cn(
-                "data-[state=open]:animate-in data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50",
-                className,
-            )}
+            className={cn(dialogBackdrop, className)}
             {...props}
         />
     );
@@ -60,16 +58,13 @@ function DialogContent({
             <DialogPrimitive.Content
                 ref={overlayRef}
                 data-slot="dialog-content"
-                className={cn(
-                    "bg-background data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 border-border fixed inset-0 z-50 m-auto grid h-fit w-full grid-cols-[minmax(0,1fr)] max-w-[calc(100%-2rem)] gap-4 rounded-lg border p-6 shadow-lg duration-200 outline-none sm:max-w-lg",
-                    className,
-                )}
+                className={cn(dialogSurface, "fixed inset-0 m-auto h-fit sm:max-w-lg", className)}
                 {...props}>
                 {children}
                 {showCloseButton && (
                     <DialogPrimitive.Close
                         data-slot="dialog-close"
-                        className="ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4">
+                        className="ring-offset-card focus:ring-ring text-ansi-comment hover:text-foreground absolute top-[17px] right-[15px] rounded-xs transition-colors duration-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[13px]">
                         <PenIcon name="close" />
                         <span className="sr-only">Close</span>
                     </DialogPrimitive.Close>
@@ -83,7 +78,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
     return (
         <div
             data-slot="dialog-header"
-            className={cn("flex flex-col gap-2 text-center sm:text-left", className)}
+            className={cn("flex flex-col gap-1 text-center sm:text-left", className)}
             {...props}
         />
     );
@@ -105,7 +100,9 @@ function DialogFooter({
             {children}
             {showCloseButton && (
                 <DialogPrimitive.Close asChild>
-                    <Button variant="outline">Close</Button>
+                    <Button variant="secondary" size="sm">
+                        Close
+                    </Button>
                 </DialogPrimitive.Close>
             )}
         </div>
@@ -116,7 +113,7 @@ function DialogTitle({ className, ...props }: React.ComponentProps<typeof Dialog
     return (
         <DialogPrimitive.Title
             data-slot="dialog-title"
-            className={cn("text-lg leading-none font-semibold", className)}
+            className={cn(dialogTitle, className)}
             {...props}
         />
     );
@@ -129,7 +126,7 @@ function DialogDescription({
     return (
         <DialogPrimitive.Description
             data-slot="dialog-description"
-            className={cn("text-muted-foreground text-sm", className)}
+            className={cn(dialogDescription, className)}
             {...props}
         />
     );

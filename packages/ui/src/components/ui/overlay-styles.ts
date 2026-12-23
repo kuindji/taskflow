@@ -34,3 +34,13 @@ export const popoverRowSelected = "bg-foreground/8 [&_.text-ansi-comment]:text-f
 
 export const tooltipSurface =
     "bg-foreground text-background animate-in fade-in-0 max-w-[300px] rounded-md px-3 py-1.5 text-[11px] leading-4 text-balance duration-130";
+
+export const dialogBackdrop =
+    "data-[state=open]:animate-in fade-in-0 ease-quiet fixed inset-0 z-50 bg-black/30 duration-160 dark:bg-black/37";
+
+export const dialogSurface =
+    "bg-card text-card-foreground border-foreground/11 dialog-shadow data-[state=open]:animate-in fade-in-0 motion-safe:slide-in-from-bottom-[5px] ease-quiet z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] gap-3 rounded-[10px] border p-4 duration-180 outline-none";
+
+export const dialogTitle = "text-[13px] leading-[18px] font-semibold";
+
+export const dialogDescription = "text-ansi-comment text-xs";
