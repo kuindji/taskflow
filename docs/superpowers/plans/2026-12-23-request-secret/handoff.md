@@ -6,8 +6,9 @@
 - Codex review round 1: 13 findings, 12 taken in. Round 2: 10 findings. Round 3: 5 findings, 4 taken in. Round 4: 6 small ones, all taken in and not reviewed again. See "Decided in review".
 - Section 1 done on 2026-12-23: `c9a6f2be` (types and helpers), `942448ee` (private files), `cdf29438` (file views and search), `2b36940a` (review fixes). Neon: round 1 had 5 problems worth fixing, round 2 was clean.
 - Section 2 done on 2026-12-23: `f3d7d89a` (requests in the chat), `f00ff54d` (trimmed transcripts keep open ones), `802a963a` (late answers), `095fb675` and `d75a8378` (review fixes). Neon: rounds 1 and 2 had 3 problems, all about a chat that closes while an answer is on its way; round 3 was clean.
+- Section 3 done on 2026-12-23: `8ef0409e` (service), `069ffc0f` (long calls over MCP), `3526c882` (`request_secret`), `ccc30138` (all agents), `4e7e74c7` and `274136d7` (review fixes). Neon: round 1 had 2 problems (one already found and fixed here), round 2 had 1, round 3 was clean.
 
-**Next step:** Section 3. Last reviewed commit: `d75a8378`.
+**Next step:** Section 4. Last reviewed commit: `274136d7`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -15,9 +16,8 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 
 - `readSecretValues(details, values)` takes the `values` of a `save` reply, not the reply. Its errors name the field and never the value; an unknown key isn't named either.
 - `SECRET_FILE_GUIDE` is the sentence about using a file that the tool's description shares with the late message. `secretRequestInputs` puts "(optional)" into the label and has the default placeholder.
-- `isTaskflowToolName` (`utils/taskflow-tool-name.ts`) isn't exported from the package yet.
 - `budgetItemFields` passes both new item kinds through uncut; `parseSecretRequestDetails` bounds the details. `cloneItem` copies them shallowly.
-- `createSecretFiles` has no wiring yet. `exist([])` is true. The folder's `.gitignore` also keeps the keys out of Taskflow's git views; a test with real git shows it.
+- `exist([])` of `createSecretFiles` is true. The folder's `.gitignore` also keeps the keys out of Taskflow's git views; a test with real git shows it.
 - Beyond the plan: a folder above the keys can't be renamed or deleted through file views, because the keys would become readable. Search checks and searches the same path when it contains `..`.
 - rg cuts its working directory off a path before it matches a pattern, even in the middle of a name (`/a/b` in `/a/b-c`). That is why `toRgFolderExcludes` gives two patterns.
 - Not taken in from the review: directories made through a symlink several missing levels deep, and a file named `SECRETS` created before the folder exists. No key is exposed.
@@ -25,7 +25,7 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 
 ## From Section 2
 
-- `SdkSessionManagerDeps.secretRequests` (`isWaiting`, `stopRequested`, `messageSent`, `closing`, `filesExist`) is optional and not wired in `src/index.ts` yet. That is Section 3's job.
+- `SdkSessionManagerDeps.secretRequests` (`isWaiting`, `stopRequested`, `messageSent`, `closing`, `filesExist`) is optional; `src/index.ts` passes the service's `hooks`.
 - `openSecretRequest` and `changeSecretRequest` reject for a chat that is closing or not live. If that hits the write in `handedOver`, the file still says `sending`, and the next resume makes it `unconfirmed`.
 - `messageSent` fires for every message that `sendPrompt` takes during a turn, queued or steered.
 - A request opened in a chat without any turn has `turnId: ""`.
@@ -36,11 +36,22 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 - Tests: `sdk-secret-requests.test.ts` has helpers for cards, held writes and restarts; `QueueFakeHandle` moved to `__tests__/queue-fake-handle.ts`.
 - `bun fmt` on a folder also rewrites JSON fixtures: name the files.
 
+## From Section 3
+
+- A client answers with `MSG.SDK_SESSION_ANSWER_SECRET` and gets `{ success: true }` once the answer is written. Refusals: `This request was already answered.` and `This request was closed.` (also for an unknown request and for a chat that isn't running). A failed save says `The answer couldn't be saved (<code>).` No error has a value in it.
+- The tool returns `file` for a single value and `files` by name with `fields`, plus `status` and `message`.
+- An answer from a phone ties the chat to that phone, like any other message from it (`changeSecretRequest` binds now).
+- `SdkSessionManager.stopState` counts stops from the click. `stopRequested` comes later, because a stop first saves the queue's hold; an answer in that gap is refused. `agentTypeOf` is new, too.
+- `registerMcpRoutes` takes `keepAliveMs` for tests. `handleMcpPost` became `createMcpHandler(tools)`, because it keeps the running calls for `notifications/cancelled`.
+- `TASKFLOW_TOOL_NAMES` and `isOwnToolName` (`utils/taskflow-tools.ts`) are the one rule for Taskflow's own tools. `MCP_CALL_LIMIT_MS` is the limit all agents get.
+- Different from the plan: when the bridge's stdin ends, it waits for plain replies, but lets go of a waiting card after 500 ms. The agent is gone then, and an answer would go to nobody. In 6.x, keep the bridge's stdin open.
+- A call cancelled by a notification still gets a reply on its stream; the hand-over counts as `dropped`.
+- Checked: one stream held for 330 s directly and one through the bridge, at the same time, both answered. That was with a test tool on the real server, not with a real agent. The real `index.ts` in a sandbox: starts, routes an answer to the service, deletes old files, exits cleanly.
+- `createSdkSessionHarness` takes `secretRequests`; `secret-tool.test.ts` shows the whole path with a real server and socket.
+
 ## Facts
 
 - Measured on 2026-12-23 with a tool call held for 330 s: Claude 2.1.357 and Codex 0.179.0 wait with a raised limit, with plain JSON and with keep-alive. OpenCode 2.0.29 through our bridge: plain JSON dies at 303 s with `The operation timed out` (most likely Bun's own fetch limit), keep-alive works. Antigravity 1.6.3 ends every call at 180 s, keep-alive or not. Kimi 2.10.2 isn't signed in on this Mac and wasn't tested; its limit comes from `KIMI_MCP_TOOL_TIMEOUT_MS`.
-- Our own limits today: 120 s in `ws/server.ts` for `/api/mcp`, `claude-driver.ts` (`timeout`), `codex-driver.ts` (`tool_timeout_sec`).
-- The bridge (`services/mcp/stdio-bridge.ts`) handles one line at a time today.
 - An entry in `pendingRequests` blocks sending, steering and the queue. That is why key requests stay out of it.
 - Desktop (`SdkTimeline`) and phone (`feed-rows.ts`) skip item kinds they don't know.
 - Default config folder and default data folder are the same (`~/.config/taskflow`). Moving the data folder copies only the fixed list in `data-dir-migrator.ts`, so `secrets/` stays. Media links refuse both folders.
@@ -51,7 +62,7 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 - Failing before this work, both miss an `await` in the test: `startFlow > pauses and marks the action failed…` and `GitService > throws when the path is not a git repository`. With other sessions building, process, file-watcher and CLI tests time out; rerun those files alone before looking for a cause.
 - Known failing on main: one test each in `HtmlRender.test.tsx` and `ChatFeed.test.tsx` of `packages/mobile`. `packages/ui/src/stores` as one run fails `atomic rekey preserves an active simulator tab…`; it passes alone.
 - Sandboxed desktop UI: `VITE_BACKEND_TOKEN` (line 2 of the port file) and `TASKFLOW_UI_ORIGINS=http://localhost:<port>` on the backend. Phone: Debug build, `expo start --dev-client --port N`, `packages/mobile/scripts/dev-seed.ts` and `dev-pair.ts`, then `simctl openurl` with `com.bearingkind.taskflow.dev://expo-development-client/?url=…`.
-- Bun 1.5.0: a dropped streaming request fires `req.signal` and the stream's `cancel`, and a later `enqueue` throws. A short `idleTimeout` didn't cut off a pending 12 s reply in a quick check, so only a real 330 s hold shows whether a limit is gone.
+- Bun 1.5.0: a dropped streaming request fires `req.signal` and the stream's `cancel`, and a later `enqueue` throws. A client that goes in the same tick as the reply isn't noticed.
 - A Codex steer is kept to itself by Codex until the turn ends and is lost in a Stop. That is so for the owner's own messages today.
 
 ## Decided in review
