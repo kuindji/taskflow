@@ -6,6 +6,17 @@ import {
     type SecretRequestReply,
 } from "@taskflow/shared";
 
+/** On a card next to its title, with the note behind it. */
+export const SECRET_ACCESS_LABEL = "Agent access for 24h";
+export const SECRET_ACCESS_NOTE =
+    "Kept out of the chat, in a private file this agent's commands can read for 24 hours";
+export const SECRET_UNCONFIRMED_TEXT = "This may not have reached the agent.";
+
+/** Tells cards apart. A key typed for a pending request must not outlive it, so not the id alone. */
+export function secretCardKey(item: SdkSecretRequestItem): string {
+    return `${item.id}:${item.status}`;
+}
+
 /** What was typed, by input key. */
 export type SecretDraft = Readonly<Record<string, string>>;
 

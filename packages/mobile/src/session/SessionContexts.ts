@@ -1,4 +1,9 @@
-import type { SdkApprovalDecision, SdkItemDeltaField, SdkPendingRequest } from "@taskflow/shared";
+import type {
+    SdkApprovalDecision,
+    SdkItemDeltaField,
+    SdkPendingRequest,
+    SecretRequestReply,
+} from "@taskflow/shared";
 import { createContext, useContext } from "react";
 
 import { EMPTY_SUBMIT_STATE, type SubmitState } from "../lib/request-submit";
@@ -14,6 +19,8 @@ export interface SessionActions {
         feedback?: string,
     ) => Promise<void>;
     respondInput: (requestId: string, answers: Record<string, string | string[]>) => Promise<void>;
+    /** Rejects when the answer wasn't taken; the card says why. */
+    answerSecret: (requestId: string, reply: SecretRequestReply) => Promise<void>;
     promoteQueuedPrompt: (promptId: string) => Promise<void>;
     removeQueuedPrompt: (promptId: string) => Promise<void>;
     /** Scrolls the feed to a pending-request row, `offsetY` px down into it. */

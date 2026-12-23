@@ -4,8 +4,12 @@ import { create } from "zustand";
 import type { ComposerStopState } from "../lib/composer-state";
 import type { SubmitState } from "../lib/request-submit";
 import {
+    beginSecret,
+    EMPTY_SECRET_CARD,
     EMPTY_SESSION_UI,
+    endSecret,
     pruneRequestState,
+    pruneSecrets,
     setDenyReason,
     setComposerError,
     setQuestionDrafts,
@@ -14,6 +18,8 @@ import {
     setSubmit,
     setSynced,
     setWorkOpen,
+    typeSecret,
+    type SecretCardState,
     type SessionUiState,
 } from "../lib/session-ui-state";
 
@@ -55,6 +61,19 @@ export const sessionUi = {
             setQuestionDrafts(ui, requestId, change(ui.drafts[requestId] ?? {})),
         );
     },
+    /** The live value, so a submit never works on the text of an older render. */
+    getSecret(sessionKey: string, cardKey: string): SecretCardState {
+        return useStore.getState().byKey[sessionKey]?.secrets[cardKey] ?? EMPTY_SECRET_CARD;
+    },
+    typeSecret(sessionKey: string, cardKey: string, inputKey: string, value: string): void {
+        update(sessionKey, (ui) => typeSecret(ui, cardKey, inputKey, value));
+    },
+    beginSecret(sessionKey: string, cardKey: string): void {
+        update(sessionKey, (ui) => beginSecret(ui, cardKey));
+    },
+    endSecret(sessionKey: string, cardKey: string, error: string | null): void {
+        update(sessionKey, (ui) => endSecret(ui, cardKey, error));
+    },
     setDenyReason(sessionKey: string, requestId: string, reason: string): void {
         update(sessionKey, (ui) => setDenyReason(ui, requestId, reason));
     },
@@ -90,5 +109,8 @@ export const sessionUi = {
     },
     prune(sessionKey: string, pendingIds: readonly string[]): void {
         update(sessionKey, (ui) => pruneRequestState(ui, pendingIds));
+    },
+    pruneSecrets(sessionKey: string, openKeys: readonly string[]): void {
+        update(sessionKey, (ui) => pruneSecrets(ui, openKeys));
     },
 };

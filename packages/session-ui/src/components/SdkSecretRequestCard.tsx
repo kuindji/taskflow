@@ -8,12 +8,16 @@ import {
     type SecretRequestInput,
     type SecretRequestReply,
 } from "@taskflow/shared";
-import { secretSaveReply, typedSecret, type SecretDraft } from "../requests/secret-requests";
+import {
+    SECRET_ACCESS_LABEL,
+    SECRET_ACCESS_NOTE,
+    SECRET_UNCONFIRMED_TEXT,
+    secretSaveReply,
+    typedSecret,
+    type SecretDraft,
+} from "../requests/secret-requests";
 import { cn } from "../utils/cn";
 import { KeyIcon, StrokeIcon } from "./KeyIcon";
-
-const ACCESS_NOTE =
-    "Kept out of the chat, in a private file this agent's commands can read for 24 hours";
 
 const BUTTON_CLASS =
     "focus-visible:ring-ring inline-flex min-h-[44px] items-center justify-center rounded-lg px-4 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50";
@@ -106,17 +110,15 @@ export const SdkSecretRequestCard = memo(function SdkSecretRequestCard({
                 </div>
                 {isUnconfirmed ? null : (
                     <span
-                        title={ACCESS_NOTE}
+                        title={SECRET_ACCESS_NOTE}
                         className="text-muted-foreground shrink-0 cursor-help text-xs">
-                        Agent access for 24h
+                        {SECRET_ACCESS_LABEL}
                     </span>
                 )}
             </div>
 
             {isUnconfirmed ? (
-                <p className="text-foreground/85 mt-1.5 mb-0 text-sm">
-                    This may not have reached the agent.
-                </p>
+                <p className="text-foreground/85 mt-1.5 mb-0 text-sm">{SECRET_UNCONFIRMED_TEXT}</p>
             ) : (
                 <Reason request={request} onOpenUrl={onOpenUrl} />
             )}

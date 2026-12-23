@@ -6,6 +6,7 @@ import {
     type SdkPendingApprovalRequest,
     type SdkPendingRequest,
     type SdkPendingUserInputRequest,
+    type SdkSecretRequestItem,
     type SdkTurnItem,
     type SdkUserMessageItem,
 } from "@taskflow/shared";
@@ -16,6 +17,8 @@ import {
     findIntermediateAssistantIds,
     matchPlanApprovalsToItems,
     messageMediaItems,
+    secretAnswerRow,
+    secretRequestOutcome,
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
     type MediaItem,
@@ -91,9 +94,14 @@ export type FeedRow =
     | { kind: "error"; id: string; message: string }
     | { kind: "approval"; id: string; request: SdkPendingApprovalRequest }
     | { kind: "question"; id: string; request: SdkPendingUserInputRequest }
+    | { kind: "secret"; id: string; request: SdkSecretRequestItem }
+    | { kind: "secret-row"; id: string; label: string; text: string }
     | QueuedRow;
 
-function byCreatedAt(a: SdkPendingRequest, b: SdkPendingRequest): number {
+function byCreatedAt(
+    a: SdkPendingRequest | SdkSecretRequestItem,
+    b: SdkPendingRequest | SdkSecretRequestItem,
+): number {
     return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
 }
 
@@ -203,12 +211,40 @@ export function buildFeedRows(
             case "error":
                 rows.push({ kind: "error", id: item.id, message: item.message });
                 break;
+            // The id is prefixed, because a card has the plain one until its request is settled.
+            case "secret_request": {
+                const text = secretRequestOutcome(item, readOnly);
+                if (text !== null) {
+                    rows.push({
+                        kind: "secret-row",
+                        id: `secret-row:${item.id}`,
+                        label: item.label,
+                        text,
+                    });
+                }
+                break;
+            }
+            case "secret_answer": {
+                const { label, outcome } = secretAnswerRow(item);
+                rows.push({
+                    kind: "secret-row",
+                    id: `secret-row:${item.id}`,
+                    label,
+                    text: outcome,
+                });
+                break;
+            }
             default:
                 break;
         }
     }
 
-    for (const request of [...pendingRequests].sort(byCreatedAt)) {
+    const openSecretRequests = readOnly ? [] : state.openSecretRequests;
+    for (const request of [...pendingRequests, ...openSecretRequests].sort(byCreatedAt)) {
+        if (request.kind === "secret_request") {
+            rows.push({ kind: "secret", id: request.id, request });
+            continue;
+        }
         if (linkedRequestIds.has(request.requestId)) continue;
         rows.push(
             request.kind === "approval"

@@ -1,15 +1,27 @@
-import type { QuestionDraft } from "@taskflow/session-ui/core";
+import type { QuestionDraft, SecretDraft } from "@taskflow/session-ui/core";
 
 import { NO_STOP, type ComposerStopState } from "./composer-state";
 import { EMPTY_SUBMIT_STATE, type SubmitState } from "./request-submit";
 
+/** What the owner typed into a key request's card. Only in memory, never in storage. */
+export interface SecretCardState {
+    draft: SecretDraft;
+    /** The answer is on its way; the card shows its fields empty meanwhile. */
+    sending: boolean;
+    error: string | null;
+}
+
+export const EMPTY_SECRET_CARD: SecretCardState = { draft: {}, sending: false, error: null };
+
 /**
  * Screen state that must outlive a recycled row or a tab switch that unmounts the session view:
- * question answers, denial reasons, open work groups, the in-flight send and request replies, the
+ * question answers, typed keys, denial reasons, open work groups, the in-flight send and request replies, the
  * composer error and the Interrupt / Force stop progress of the running turn.
  */
 export interface SessionUiState {
     drafts: Record<string, Record<string, QuestionDraft>>;
+    /** By `secretCardKey`. */
+    secrets: Record<string, SecretCardState>;
     denyReasons: Record<string, string>;
     workOpen: Record<string, boolean>;
     /** A prompt send is in flight, so a remounted composer keeps Send disabled. */
@@ -25,6 +37,7 @@ export interface SessionUiState {
 
 export const EMPTY_SESSION_UI: SessionUiState = {
     drafts: {},
+    secrets: {},
     denyReasons: {},
     workOpen: {},
     sending: false,
@@ -40,6 +53,51 @@ export function setQuestionDrafts(
     drafts: Record<string, QuestionDraft>,
 ): SessionUiState {
     return { ...state, drafts: { ...state.drafts, [requestId]: drafts } };
+}
+
+function setSecret(state: SessionUiState, cardKey: string, card: SecretCardState): SessionUiState {
+    return { ...state, secrets: { ...state.secrets, [cardKey]: card } };
+}
+
+export function typeSecret(
+    state: SessionUiState,
+    cardKey: string,
+    inputKey: string,
+    value: string,
+): SessionUiState {
+    const card = state.secrets[cardKey] ?? EMPTY_SECRET_CARD;
+    if (card.sending) return state;
+    return setSecret(state, cardKey, { ...card, draft: { ...card.draft, [inputKey]: value } });
+}
+
+/** The same object when an answer is already on its way. */
+export function beginSecret(state: SessionUiState, cardKey: string): SessionUiState {
+    const card = state.secrets[cardKey] ?? EMPTY_SECRET_CARD;
+    return card.sending
+        ? state
+        : setSecret(state, cardKey, { ...card, sending: true, error: null });
+}
+
+/** Drops the typed text once the answer was taken; a failure gives it back with the reason. */
+export function endSecret(
+    state: SessionUiState,
+    cardKey: string,
+    error: string | null,
+): SessionUiState {
+    const card = state.secrets[cardKey];
+    // The request was settled or the chat closed meanwhile: nothing may come back.
+    if (!card) return state;
+    if (error !== null) return setSecret(state, cardKey, { ...card, sending: false, error });
+    const { [cardKey]: _taken, ...secrets } = state.secrets;
+    return { ...state, secrets };
+}
+
+/** Drops what was typed for requests that are no longer open; same object if none. */
+export function pruneSecrets(state: SessionUiState, openKeys: readonly string[]): SessionUiState {
+    const kept = Object.entries(state.secrets).filter(([key]) => openKeys.includes(key));
+    return kept.length === Object.keys(state.secrets).length
+        ? state
+        : { ...state, secrets: Object.fromEntries(kept) };
 }
 
 export function setDenyReason(

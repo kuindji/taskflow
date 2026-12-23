@@ -2,9 +2,12 @@ import { describe, expect, test } from "bun:test";
 
 import { beginSubmit } from "./request-submit";
 import {
+    beginSecret,
     EMPTY_SESSION_UI,
+    endSecret,
     setComposerError,
     pruneRequestState,
+    pruneSecrets,
     setDenyReason,
     setQuestionDrafts,
     setSending,
@@ -12,6 +15,7 @@ import {
     setSynced,
     setSubmit,
     setWorkOpen,
+    typeSecret,
 } from "./session-ui-state";
 
 describe("session ui state", () => {
@@ -67,5 +71,45 @@ describe("session ui state", () => {
         expect(synced.synced).toBe(true);
         expect(setSynced(synced, true)).toBe(synced);
         expect(pruneRequestState(synced, []).synced).toBe(true);
+    });
+});
+
+describe("typed keys", () => {
+    const typed = typeSecret(EMPTY_SESSION_UI, "k:pending", "value", "made-up");
+
+    test("are kept per card and field", () => {
+        const both = typeSecret(typed, "k:pending", "other", "x");
+        expect(both.secrets["k:pending"]).toEqual({
+            draft: { value: "made-up", other: "x" },
+            sending: false,
+            error: null,
+        });
+        expect(EMPTY_SESSION_UI.secrets).toEqual({});
+    });
+
+    test("don't change while they are sent, and come back with the error", () => {
+        const sending = beginSecret(typed, "k:pending");
+        expect(sending.secrets["k:pending"]?.sending).toBe(true);
+        expect(beginSecret(sending, "k:pending")).toBe(sending);
+        expect(typeSecret(sending, "k:pending", "value", "late")).toBe(sending);
+        expect(endSecret(sending, "k:pending", "offline").secrets["k:pending"]).toEqual({
+            draft: { value: "made-up" },
+            sending: false,
+            error: "offline",
+        });
+    });
+
+    test("are gone once the answer was taken", () => {
+        expect(endSecret(beginSecret(typed, "k:pending"), "k:pending", null).secrets).toEqual({});
+    });
+
+    test("don't come back when the chat was forgotten while they were sent", () => {
+        expect(endSecret(EMPTY_SESSION_UI, "k:pending", "offline")).toBe(EMPTY_SESSION_UI);
+    });
+
+    test("go with their card and stay while it is open", () => {
+        expect(pruneSecrets(typed, ["k:pending", "other"])).toBe(typed);
+        expect(pruneSecrets(typed, ["k:saved"]).secrets).toEqual({});
+        expect(pruneRequestState(typed, []).secrets).toEqual(typed.secrets);
     });
 });

@@ -1,5 +1,5 @@
 import { useSdkSessionStore, type SdkTransport } from "@taskflow/session-ui/core";
-import type { SdkApprovalDecision, SdkItemDeltaField } from "@taskflow/shared";
+import type { SdkApprovalDecision, SdkItemDeltaField, SecretRequestReply } from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { beginSubmit, endSubmit, pruneSubmit, type SubmitState } from "../lib/request-submit";
@@ -81,6 +81,14 @@ export function useSessionController(
         [sessionKey, transport, sessionId],
     );
 
+    const answerSecret = useCallback(
+        (requestId: string, reply: SecretRequestReply) =>
+            useSdkSessionStore
+                .getState()
+                .answerSecretRequest(transport, { sessionId, requestId, reply }),
+        [transport, sessionId],
+    );
+
     const promoteQueuedPrompt = useCallback(
         async (promptId: string) => {
             setActionError(null);
@@ -120,11 +128,20 @@ export function useSessionController(
                     ...(feedback !== undefined ? { feedback } : {}),
                 }),
             respondInput: (requestId, answers) => respond(requestId, { answers }),
+            answerSecret,
             promoteQueuedPrompt,
             removeQueuedPrompt,
             scrollToRequest: (requestId, offsetY) => scrollRequestRef.current?.(requestId, offsetY),
         }),
-        [sessionKey, readOnly, loadDetail, respond, promoteQueuedPrompt, removeQueuedPrompt],
+        [
+            sessionKey,
+            readOnly,
+            loadDetail,
+            respond,
+            answerSecret,
+            promoteQueuedPrompt,
+            removeQueuedPrompt,
+        ],
     );
 
     return {

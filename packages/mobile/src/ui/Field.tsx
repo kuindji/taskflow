@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ComponentRef, ReactElement, ReactNode, Ref } from "react";
 import {
     StyleSheet,
     TextInput,
@@ -17,6 +17,11 @@ import { TYPE } from "./type";
 
 export type FieldProps = {
     label: string;
+    /** For a label that is already on the screen; it still names the input. */
+    hideLabel?: boolean;
+    /** Over the right end of the input, which needs the padding for it. */
+    accessory?: ReactNode;
+    ref?: Ref<ComponentRef<typeof TextInput>>;
     code?: boolean;
     containerStyle?: StyleProp<ViewStyle>;
     inputStyle?: StyleProp<TextStyle>;
@@ -25,6 +30,8 @@ export type FieldProps = {
 /** Borderless BearingKind labelled input; `code` switches to JetBrains Mono. */
 export function Field({
     label,
+    hideLabel = false,
+    accessory,
     code = false,
     containerStyle,
     inputStyle,
@@ -33,25 +40,30 @@ export function Field({
     const theme = useTheme();
     return (
         <View style={[styles.field, containerStyle]}>
-            <AppText weight="semibold" style={[styles.label, { color: theme.mutedForeground }]}>
-                {label}
-            </AppText>
-            <TextInput
-                accessibilityLabel={label}
-                autoCorrect={false}
-                spellCheck={false}
-                placeholderTextColor={theme.secondaryMutedForeground}
-                {...input}
-                style={[
-                    styles.input,
-                    {
-                        color: theme.secondaryForeground,
-                        backgroundColor: theme.secondary,
-                        fontFamily: code ? FONT_CODE : FONT_SANS.regular,
-                    },
-                    inputStyle,
-                ]}
-            />
+            {hideLabel ? null : (
+                <AppText weight="semibold" style={[styles.label, { color: theme.mutedForeground }]}>
+                    {label}
+                </AppText>
+            )}
+            <View>
+                <TextInput
+                    accessibilityLabel={label}
+                    autoCorrect={false}
+                    spellCheck={false}
+                    placeholderTextColor={theme.secondaryMutedForeground}
+                    {...input}
+                    style={[
+                        styles.input,
+                        {
+                            color: theme.secondaryForeground,
+                            backgroundColor: theme.secondary,
+                            fontFamily: code ? FONT_CODE : FONT_SANS.regular,
+                        },
+                        inputStyle,
+                    ]}
+                />
+                {accessory ? <View style={styles.accessory}>{accessory}</View> : null}
+            </View>
         </View>
     );
 }
@@ -72,4 +84,5 @@ const styles = StyleSheet.create({
         borderWidth: 0,
         fontSize: TYPE.md,
     },
+    accessory: { position: "absolute", top: 0, bottom: 0, right: 0, justifyContent: "center" },
 });

@@ -50,6 +50,7 @@ import {
     matchPlanApprovalsToItems,
     serializePlanItemRefs,
 } from "./plan-approval-link";
+import { secretCardKey } from "../requests/secret-requests";
 import { isSessionRunning } from "../timeline/turn-key";
 import { cn } from "../utils/cn";
 
@@ -949,8 +950,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                             )}
                             {openSecretRequests.map((request) => (
                                 <SdkSecretRequestCard
-                                    // A key typed for a pending request must not outlive it.
-                                    key={`${request.id}:${request.status}`}
+                                    key={secretCardKey(request)}
                                     request={request}
                                     onAnswer={handleAnswerSecret}
                                     onOpenUrl={handleOpenUrl}

@@ -3,6 +3,7 @@ import { useMobileStore } from "@taskflow/mobile-core";
 import { htmlRenderFrameHeight, type SdkHtmlRender } from "@taskflow/shared";
 import {
     isSessionRunning,
+    secretCardKey,
     useSdkSessionStore,
     useSessionMedia,
     type SdkTransport,
@@ -39,6 +40,8 @@ import { HtmlRenderRow } from "./html-render/HtmlRenderRow";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { QueuedRow } from "./QueuedRow";
+import { SecretRequestCard } from "./SecretRequestCard";
+import { SecretRequestRow } from "./SecretRequestRow";
 import { SessionActionsContext } from "./SessionContexts";
 import { UserTurn } from "./UserTurn";
 import { sessionUi } from "./session-ui-store";
@@ -78,6 +81,10 @@ function renderRow(
             return <ApprovalCard request={row.request} />;
         case "question":
             return <QuestionCard request={row.request} />;
+        case "secret":
+            return <SecretRequestCard key={secretCardKey(row.request)} request={row.request} />;
+        case "secret-row":
+            return <SecretRequestRow label={row.label} text={row.text} />;
         case "queued":
             return <QueuedRow row={row} />;
         case "error":
@@ -96,7 +103,7 @@ export function ChatFeed(props: {
     sessionKey: string;
     sessionId: string;
     transport: SdkTransport;
-    /** A pending request to scroll to once, e.g. from an alert. */
+    /** An open request to scroll to once, e.g. from an alert. */
     focusRequestId: string | null;
     /** Clearance below a floating header (defaults to 0). */
     topInset?: number;
@@ -170,9 +177,13 @@ export function ChatFeed(props: {
     }, [registerScroll]);
 
     const pending = state?.pendingRequests;
+    const openSecrets = state?.openSecretRequests;
     useEffect(() => {
         if (!topInsetReady) return;
-        const target = pending ? requestToFocus(props.focusRequestId, pending) : null;
+        const target = requestToFocus(props.focusRequestId, [
+            ...(pending ?? []).map((request) => request.requestId),
+            ...(openSecrets ?? []).map((request) => request.id),
+        ]);
         if (target === null || focusedRef.current === target) return;
         const index = rowIndexForRequest(rows, target);
         if (index < 0) return;
@@ -183,7 +194,7 @@ export function ChatFeed(props: {
             viewPosition: 0,
             viewOffset: topInset > 0 ? topInset + 8 : 0,
         });
-    }, [props.focusRequestId, pending, rows, topInset, topInsetReady]);
+    }, [props.focusRequestId, pending, openSecrets, rows, topInset, topInsetReady]);
 
     // Drop the answers typed into requests that are no longer pending.
     useEffect(() => {
@@ -194,6 +205,9 @@ export function ChatFeed(props: {
             );
         }
     }, [sessionKey, pending]);
+    useEffect(() => {
+        if (openSecrets) sessionUi.pruneSecrets(sessionKey, openSecrets.map(secretCardKey));
+    }, [sessionKey, openSecrets]);
 
     const loadOlder = useCallback(() => {
         const current = useSdkSessionStore.getState().sessions[sessionKey];
