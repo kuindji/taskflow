@@ -35,8 +35,9 @@ interface BannerState {
 
 /**
  * Raises a banner with a haptic while the app is open, when a session on the machine needs the
- * owner (a request opens, a turn ends waiting) and "Show notifications" is on. It owns the alert detector, which sees every live
- * event before the store applies it, and replaces it on a machine switch.
+ * owner (a request opens, a turn ends waiting) and the notification settings want it. It owns the
+ * alert detector, which sees every live event before the store applies it, and replaces it on a
+ * machine switch.
  */
 export function AlertProvider(props: {
     navigationRef: NavigationContainerRefWithCurrent<RootStackParamList>;
@@ -61,9 +62,8 @@ export function AlertProvider(props: {
                     setBanner((prev) => ({ alert, more: prev ? prev.more + 1 : 0 }));
                 },
                 getState: useMobileStore.getState,
-                // With alerts off the detector still follows statuses, but schedules nothing.
-                isForeground: () =>
-                    AppState.currentState === "active" && alertSettings.get().enabled,
+                isForeground: () => AppState.currentState === "active",
+                settings: alertSettings.get,
                 schedule,
                 newId: () => `alert-${++nextId}`,
             });
@@ -81,11 +81,8 @@ export function AlertProvider(props: {
         const sub = AppState.addEventListener("change", (next) => {
             if (next === "background") detector.backgrounded();
         });
-        const offPreference = alertSettings.subscribe(() => {
-            if (alertSettings.get().enabled) return;
-            // Alerts already waiting to show, and the one showing.
-            detector.backgrounded();
-            setBanner(null);
+        const offSettings = alertSettings.subscribe(() => {
+            setBanner((prev) => (prev && !detector.wants(prev.alert) ? null : prev));
         });
         // A request can open before the reload lists its session's workspace.
         const offStore = useMobileStore.subscribe((state, prev) => {
@@ -96,7 +93,7 @@ export function AlertProvider(props: {
         return () => {
             setEventTap(null);
             sub.remove();
-            offPreference();
+            offSettings();
             offStore();
             detector.dispose();
         };

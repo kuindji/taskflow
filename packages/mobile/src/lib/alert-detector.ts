@@ -3,6 +3,9 @@ import {
     alertTaskTitle,
     MSG,
     sessionAlertText,
+    wantsSessionAlert,
+    type ChatNotifications,
+    type PhoneAlertSettings,
     type SdkPendingAttentionKind,
     type SdkPendingRequestsChangedEvent,
     type SessionAlertKind,
@@ -41,6 +44,8 @@ export interface AlertDetector {
      * workspace loaded alerts now, if the request is still pending.
      */
     ownersChanged(): void;
+    /** Whether the settings still want an alert that is showing. */
+    wants(alert: MobileAlert): boolean;
     /** Cancels pending settle timers; later handle() calls do nothing. */
     dispose(): void;
 }
@@ -59,6 +64,7 @@ interface Owner {
     mode: "sdk" | "cli";
     workspaceId: string;
     title: string;
+    notifications?: ChatNotifications;
 }
 
 type OwnerSource = Pick<MobileStoreState, "projects" | "tasks">;
@@ -74,6 +80,16 @@ function modeOf(ref: SessionRef): "sdk" | "cli" {
     return ref.mode === "sdk" ? "sdk" : "cli";
 }
 
+function ownerOf(ref: SessionRef, workspaceId: string, title: string): Owner {
+    return {
+        type: ref.type,
+        mode: modeOf(ref),
+        workspaceId,
+        title,
+        notifications: ref.notifications,
+    };
+}
+
 function buildOwnerIndex(source: OwnerSource): OwnerIndex {
     const visible = new Map<string, Owner>();
     const hidden = new Set<string>();
@@ -87,17 +103,15 @@ function buildOwnerIndex(source: OwnerSource): OwnerIndex {
         if (task.status !== "active" || !projectIds.has(task.projectId)) continue;
         const title = alertTaskTitle(task);
         for (const ref of task.sessions) {
-            visible.set(ref.id, { type: ref.type, mode: modeOf(ref), workspaceId: task.id, title });
+            visible.set(ref.id, ownerOf(ref, task.id, title));
         }
     }
     for (const project of source.projects) {
         for (const ref of project.sessions) {
-            visible.set(ref.id, {
-                type: ref.type,
-                mode: modeOf(ref),
-                workspaceId: `${PROJECT_WORKSPACE_PREFIX}${project.id}`,
-                title: project.name,
-            });
+            visible.set(
+                ref.id,
+                ownerOf(ref, `${PROJECT_WORKSPACE_PREFIX}${project.id}`, project.name),
+            );
         }
     }
     return { visible, hidden };
@@ -109,12 +123,13 @@ function isAttentionKind(value: unknown): value is SdkPendingAttentionKind {
 
 /**
  * Turns live events into foreground alerts for sessions that need the owner. Pure: timers,
- * foreground state and the store come in through `deps`.
+ * foreground state, settings and the store come in through `deps`.
  */
 export function createAlertDetector(deps: {
     emit: (alert: MobileAlert) => void;
     getState: () => MobileStoreState;
     isForeground: () => boolean;
+    settings: () => PhoneAlertSettings;
     schedule: (run: () => void, delayMs: number) => () => void;
     newId: () => string;
 }): AlertDetector {
@@ -181,6 +196,8 @@ export function createAlertDetector(deps: {
         owner: Owner,
         requestId: string | null,
     ): void => {
+        // Asked only now: until an alert is due, events are followed whatever the settings are.
+        if (!wantsSessionAlert(deps.settings(), owner.notifications, kind)) return;
         deps.emit({
             id: deps.newId(),
             kind,
@@ -348,6 +365,10 @@ export function createAlertDetector(deps: {
                 if ((state.pendingCountsBySession[sessionId] ?? 0) === 0) continue;
                 emit(entry.kind, sessionId, owner, entry.requestId);
             }
+        },
+        wants(alert) {
+            const owner = indexFor(deps.getState()).visible.get(alert.sessionId);
+            return wantsSessionAlert(deps.settings(), owner?.notifications, alert.kind);
         },
         dispose() {
             disposed = true;

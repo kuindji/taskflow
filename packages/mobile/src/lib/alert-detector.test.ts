@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { MobileStoreState } from "@taskflow/mobile-core";
 import {
+    DEFAULT_PHONE_ALERT_SETTINGS,
     MSG,
+    type ChatNotifications,
+    type PhoneAlertSettings,
     type Project,
     type SdkPendingRequestsChangedEvent,
     type SessionExitedEvent,
@@ -11,7 +14,6 @@ import {
     type WsEvent,
 } from "@taskflow/shared";
 
-import { createAlertSettings } from "../alerts/alert-settings";
 import {
     ATTENTION_SETTLE_MS,
     createAlertDetector,
@@ -23,6 +25,8 @@ import {
 function session(id: string, type: SessionRef["type"], mode?: "sdk"): SessionRef {
     return { id, type, label: type, createdAt: "2026-12-17T10:00:00Z", ...(mode ? { mode } : {}) };
 }
+
+const EVERYTHING: PhoneAlertSettings = { enabled: true, requests: true, finished: true };
 
 function task(id: string, title: string, sessions: SessionRef[], parentId?: string): Task {
     return {
@@ -148,6 +152,7 @@ describe("alert detector", () => {
     let scheduler: ReturnType<typeof makeScheduler>;
     let alerts: MobileAlert[];
     let foreground: boolean;
+    let settings: PhoneAlertSettings;
     let detector: AlertDetector;
     let nextId: number;
 
@@ -162,11 +167,13 @@ describe("alert detector", () => {
         scheduler = makeScheduler();
         alerts = [];
         foreground = true;
+        settings = EVERYTHING;
         nextId = 0;
         detector = createAlertDetector({
             emit: (alert) => alerts.push(alert),
             getState: store.get,
             isForeground: () => foreground,
+            settings: () => settings,
             schedule: scheduler.schedule,
             newId: () => `a${++nextId}`,
         });
@@ -713,59 +720,124 @@ describe("alert detector", () => {
         });
     });
 
-    describe("turning notifications off and on again within the settle time", () => {
-        /** Wired as in `AlertProvider`. */
-        const setupWithPreference = (tasks: Task[]) => {
-            setup({ tasks });
-            const preference = createAlertSettings({
-                load: () => Promise.resolve({}),
-                save: () => Promise.resolve(),
+    describe("the notification settings", () => {
+        const chat = (id: string, notifications?: ChatNotifications): SessionRef => ({
+            ...session(id, "claude", "sdk"),
+            ...(notifications ? { notifications } : {}),
+        });
+        const setupChats = (...chats: SessionRef[]) =>
+            setup({ tasks: [task("t1", "Fix login", chats)] });
+        const request = (sessionId: string) =>
+            pending({
+                sessionId,
+                count: 1,
+                kind: "approval",
+                openedKind: "approval",
+                openedRequestId: "r1",
             });
-            preference.set({ enabled: true });
-            detector = createAlertDetector({
-                emit: (alert) => alerts.push(alert),
-                getState: store.get,
-                isForeground: () => foreground && preference.get().enabled,
-                schedule: scheduler.schedule,
-                newId: () => `a${++nextId}`,
-            });
-            preference.subscribe(() => {
-                if (!preference.get().enabled) detector.backgrounded();
-            });
-            return preference;
+        const endTurn = (sessionId: string) => {
+            send(status(sessionId, "working"));
+            send(status(sessionId, "attention"));
         };
+        const heard = () => alerts.map((a) => [a.sessionId, a.kind]);
 
-        test("a waiting session doesn't alert late, and the next turn does", () => {
-            const preference = setupWithPreference([sdkTask()]);
-            send(status("s1", "working"));
-            send(status("s1", "attention"));
-            preference.set({ enabled: false });
-            preference.set({ enabled: true });
+        test("a device that changed nothing gets no banner", () => {
+            setupChats(chat("s1"));
+            settings = DEFAULT_PHONE_ALERT_SETTINGS;
+            send(request("s1"));
+            send(pending({ sessionId: "s1", count: 0 }));
+            endTurn("s1");
             scheduler.advance(ATTENTION_SETTLE_MS);
             expect(alerts).toEqual([]);
-
-            send(status("s1", "working"));
-            send(status("s1", "attention"));
-            scheduler.advance(ATTENTION_SETTLE_MS);
-            expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
         });
 
-        test("a request waiting for its workspace doesn't alert late", () => {
-            const preference = setupWithPreference([]);
-            send(
-                pending({
-                    sessionId: "s1",
-                    count: 1,
-                    kind: "approval",
-                    openedKind: "approval",
-                    openedRequestId: "r1",
-                }),
-            );
-            preference.set({ enabled: false });
-            preference.set({ enabled: true });
-            store.load({ tasks: [sdkTask()] });
-            detector.ownersChanged();
+        test("with everything off, a chat set to on tells about its request, not its turn", () => {
+            setupChats(chat("s1", "on"), chat("s2"));
+            settings = DEFAULT_PHONE_ALERT_SETTINGS;
+            send(request("s1"));
+            send(request("s2"));
+            expect(heard()).toEqual([["s1", "approval"]]);
+            send(pending({ sessionId: "s1", count: 0 }));
+            endTurn("s1");
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts).toHaveLength(1);
+        });
+
+        test("a chat set to off stays quiet with everything on", () => {
+            setupChats(chat("s1", "off"), chat("s2"));
+            send(request("s1"));
+            send(request("s2"));
+            send(pending({ sessionId: "s1", count: 0 }));
+            endTurn("s1");
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(heard()).toEqual([["s2", "approval"]]);
+        });
+
+        test("Finished alone tells about ended turns, of SDK and CLI sessions", () => {
+            setupChats(chat("s1"), session("c1", "codex"));
+            settings = { enabled: true, requests: false, finished: true };
+            endTurn("s1");
+            send(status("c1", "working", { mode: "cli" }));
+            send(status("c1", "attention", { mode: "cli" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            send(request("s1"));
+            expect(heard()).toEqual([
+                ["s1", "waiting"],
+                ["c1", "waiting"],
+            ]);
+        });
+
+        test("what counts for an ended turn is the chat's value once it settled", () => {
+            setupChats(chat("s1"), chat("s2", "off"));
+            endTurn("s1");
+            endTurn("s2");
+            send({
+                type: MSG.TASK_UPDATED,
+                payload: task("t1", "Fix login", [chat("s1", "off"), chat("s2", "on")]),
+            });
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(heard()).toEqual([["s2", "waiting"]]);
+        });
+
+        test("a switch turned off during the settle time counts too", () => {
+            setupChats(chat("s1"));
+            endTurn("s1");
+            settings = { ...EVERYTHING, finished: false };
+            scheduler.advance(ATTENTION_SETTLE_MS);
             expect(alerts).toEqual([]);
+        });
+
+        test("a turn that started with notifications off is told about once they are on", () => {
+            setupChats(chat("s1"));
+            settings = DEFAULT_PHONE_ALERT_SETTINGS;
+            send(status("s1", "working"));
+            settings = EVERYTHING;
+            send(status("s1", "attention"));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(heard()).toEqual([["s1", "waiting"]]);
+        });
+
+        test("a chat that turns up after its request uses its own value", () => {
+            setup({ tasks: [] });
+            settings = DEFAULT_PHONE_ALERT_SETTINGS;
+            send(request("s1"));
+            send(request("s2"));
+            store.load({ tasks: [task("t1", "Fix login", [chat("s1", "on"), chat("s2")])] });
+            detector.ownersChanged();
+            expect(heard()).toEqual([["s1", "approval"]]);
+        });
+
+        test("an alert showing is wanted until its switch or its chat says no", () => {
+            setupChats(chat("s1"), chat("s2", "on"));
+            send(request("s1"));
+            send(request("s2"));
+            const [first, second] = alerts;
+            if (!first || !second) throw new Error("no alerts");
+            expect([first, second].map(detector.wants)).toEqual([true, true]);
+            settings = { ...EVERYTHING, enabled: false };
+            expect([first, second].map(detector.wants)).toEqual([false, true]);
+            settings = { ...EVERYTHING, requests: false };
+            expect([first, second].map(detector.wants)).toEqual([false, false]);
         });
     });
 });
