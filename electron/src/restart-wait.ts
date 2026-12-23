@@ -48,6 +48,8 @@ interface RestartWait {
 /** One try to restart, from covering the window until the backend has answered. */
 interface Commit extends ForceRestartOptions {
     force: boolean;
+    /** The owner knows that the chats may not be saved, so it goes on without an answer. */
+    withoutAnswer: boolean;
     /** The window is covered and nothing in it keeps the restart. */
     prepared: boolean;
     /** From then on only the answer to the cancel decides, unless the commit won. */
@@ -107,8 +109,8 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
     let waitId = "";
     /** The backend holds messages for `waitId`. */
     let accepted = false;
-    /** An ended wait that the backend doesn't know about yet. */
-    let endedWaitId: string | null = null;
+    /** Ended waits that the backend may still hold messages for. */
+    let endedWaitIds: string[] = [];
     let missedPolls = 0;
     /** Null until the first status. */
     let nothingWasUnfinished: boolean | null = null;
@@ -170,6 +172,17 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
         return ask({ action: "cancel", waitId: id }, REQUEST_LIMIT_MS, isCancelResult);
     }
 
+    /** The ended waits come first: the backend refuses a commit while it holds another one. */
+    async function tellEndedWaits(): Promise<"told" | "no-answer" | "committed"> {
+        for (const id of endedWaitIds) {
+            const answer = await askToCancel(id);
+            if (!answer) return "no-answer";
+            endedWaitIds = endedWaitIds.filter((other) => other !== id);
+            if (answer.outcome === "committed") return "committed";
+        }
+        return "told";
+    }
+
     // --- Waiting ---
 
     function stopPolling(): void {
@@ -201,15 +214,13 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
 
     /** Tells the backend about an ended wait first, then asks for the state of this one. */
     async function poll(id: number): Promise<void> {
-        if (endedWaitId !== null && !deps.backendExited()) {
-            const answer = await askToCancel(endedWaitId);
-            if (id !== pollId) return;
-            if (!answer) {
-                pollMissed();
-                return;
-            }
+        if (deps.backendExited()) endedWaitIds = [];
+        const ended = await tellEndedWaits();
+        if (id !== pollId) return;
+        if (ended === "no-answer") {
+            pollMissed();
+            return;
         }
-        endedWaitId = null;
         if (view.phase !== "waiting") return;
 
         const status = await ask(
@@ -229,7 +240,12 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
         nothingWasUnfinished ??= status.blockers.length === 0 && view.unsaved.items.length === 0;
         update({ status, backendUnreachable: false });
         if (accepted && isReady(status)) {
-            await startCommit({ force: false, confirmedRevision: null, withoutList: false });
+            await startCommit({
+                force: false,
+                withoutAnswer: false,
+                confirmedRevision: null,
+                withoutList: false,
+            });
         } else {
             pollLater();
         }
@@ -247,7 +263,7 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
     }
 
     function endWait(): Promise<void> {
-        endedWaitId = waitId;
+        endedWaitIds.push(waitId);
         update(IDLE);
         return pollNow();
     }
@@ -301,7 +317,16 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
     }
 
     async function sendCommit(run: Commit): Promise<void> {
-        const { force, withoutList } = run;
+        const { force, withoutAnswer, withoutList } = run;
+        if (endedWaitIds.length > 0) {
+            const ended = await tellEndedWaits();
+            if (commit !== run) return;
+            if (ended === "committed" || deps.backendExited()) {
+                await finish();
+                return;
+            }
+            if (run.cancelling) return;
+        }
         for (;;) {
             const result = await ask(
                 { action: "commit", waitId, force, withoutList },
@@ -322,7 +347,7 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
                 backToWaiting({ error: { kind: "save-failed", message: result.message } });
                 return;
             }
-            if (force) {
+            if (withoutAnswer) {
                 await finish();
                 return;
             }
@@ -350,8 +375,12 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
             if (result) {
                 commit = null;
                 deps.releaseWindow();
-                if (quitAnswer) abandon();
-                else update(IDLE);
+                if (quitAnswer) {
+                    abandon();
+                    return;
+                }
+                update(IDLE);
+                await pollNow();
                 return;
             }
             update({ backendUnreachable: true });
@@ -408,7 +437,7 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
     function abandon(): void {
         abandoned = true;
         commit = null;
-        endedWaitId = null;
+        endedWaitIds = [];
         stopPolling();
         update(IDLE);
         quitAnswer?.settle(true);
@@ -454,16 +483,28 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
 
         async force(options) {
             if (abandoned) return;
+            const forced = {
+                ...options,
+                force: true,
+                withoutAnswer: options.withoutList || view.backendUnreachable,
+            };
             if (view.phase === "waiting") {
-                await startCommit({ ...options, force: true });
+                await startCommit(forced);
             } else if (commit) {
                 // Only a commit that got stuck is replaced, or a cancel that did.
                 if (!view.backendUnreachable) return;
-                if (!commit.prepared) {
-                    await startCommit({ ...options, force: true });
+                const { prepared, cancelling } = commit;
+                if (cancelling) {
+                    // The cancel may have arrived, and the backend then refuses this id.
+                    endedWaitIds.push(waitId);
+                    waitId = randomUUID();
+                    accepted = false;
+                }
+                if (!prepared) {
+                    await startCommit(forced);
                     return;
                 }
-                const run: Commit = { ...options, force: true, prepared: true, cancelling: false };
+                const run: Commit = { ...forced, prepared: true, cancelling: false };
                 commit = run;
                 update({ backendUnreachable: false });
                 await sendCommit(run);

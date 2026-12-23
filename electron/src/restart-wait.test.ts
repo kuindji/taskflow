@@ -519,11 +519,35 @@ describe("forcing", () => {
         expect(f.events).toEqual(["ask", "stop", "install"]);
     });
 
+    test("a commit that gets no answer isn't carried out before the owner was warned", async () => {
+        const f = setup();
+        f.reply("commit", "hang");
+        await f.forced();
+        await f.advance(16_000);
+        expect(f.events).toEqual(["freeze"]);
+        expect(f.wait.getView()).toMatchObject({ phase: "committing", backendUnreachable: true });
+        void f.wait.force(FORCE);
+        await f.advance(15_000);
+        expect(f.events).toEqual(["freeze", "stop", "install"]);
+    });
+
+    test("without the list there is nothing to warn about", async () => {
+        const f = setup();
+        f.reply("commit", "hang");
+        await f.forced({ confirmedRevision: null, withoutList: true });
+        await f.advance(15_000);
+        expect(f.events).toEqual(["freeze", "stop", "install"]);
+    });
+
     test("an unreachable backend is stopped after 15 seconds, and only then it installs", async () => {
         const stopped = deferred<boolean>();
         const f = setup({ stopBackend: () => stopped.promise });
+        await f.waitForChat();
+        f.reply("status", "down");
         f.reply("commit", "hang");
-        await f.forced();
+        await f.advance(3_000);
+        expect(f.wait.getView().backendUnreachable).toBe(true);
+        void f.wait.force(FORCE);
         await f.advance(14_999);
         expect(f.phase()).toBe("committing");
         await f.advance(1_000);
@@ -734,8 +758,78 @@ describe("cancelling", () => {
         expect(f.phase()).toBe("committing");
         expect(f.wait.getView().backendUnreachable).toBe(true);
         void f.wait.force(FORCE);
-        await f.advance(16_000);
+        // 2 s for the cancel, which is tried once more, and 15 s for the commit.
+        await f.advance(17_000);
         expect(f.events).toEqual(["freeze", "stop", "install"]);
+    });
+
+    test("Restart now after a cancel whose answer got lost still restarts", async () => {
+        for (const arrived of [true, false]) {
+            const f = setup();
+            const refused = new Set<string | undefined>();
+            let waitingId: string | undefined;
+            let isDown = true;
+            f.replies.wait = ({ waitId }) => {
+                waitingId = waitId;
+                return { body: { waiting: true, blockers: [] } };
+            };
+            f.replies.cancel = ({ waitId }) => {
+                if (arrived || !isDown) {
+                    refused.add(waitId);
+                    if (waitingId === waitId) waitingId = undefined;
+                }
+                return isDown ? "hang" : CANCELLED;
+            };
+            f.replies.commit = ({ waitId }) => {
+                if (isDown) return "hang";
+                const isReplaced = waitingId !== undefined && waitingId !== waitId;
+                if (!refused.has(waitId) && !isReplaced) return COMMITTED;
+                const status = { waiting: false, blockers: [WORKING] };
+                return { http: 409, body: { outcome: "not-ready", status } };
+            };
+            void f.wait.begin("update");
+            await f.settle();
+            void f.wait.cancel();
+            await f.advance(2_500);
+            isDown = false;
+            void f.wait.force(FORCE);
+            await f.settle();
+            expect(f.events).toEqual(["freeze", "stop", "install"]);
+        }
+    });
+
+    test("every ended wait is cancelled, also when a newer one was cancelled first", async () => {
+        const f = setup();
+        await f.waitForChat();
+        const first = f.sent("wait")[0]?.waitId;
+        f.reply("cancel", "down");
+        void f.wait.cancel();
+        await f.settle();
+        void f.wait.begin("restart");
+        await f.settle();
+        void f.wait.cancel();
+        await f.settle();
+        f.requests.length = 0;
+        f.reply("cancel", CANCELLED);
+        await f.advance(5_000);
+        expect(f.sent("cancel").map((r) => r.waitId)).toContain(first);
+        expect(f.sent("cancel").length).toBeLessThan(3);
+    });
+
+    test("forcing a new wait first ends the old one", async () => {
+        const f = setup();
+        await f.waitForChat();
+        f.reply("cancel", "down", "down", CANCELLED);
+        void f.wait.cancel();
+        await f.settle();
+        void f.wait.begin("update");
+        await f.settle();
+        void f.wait.force(FORCE);
+        await f.settle();
+        expect(f.requests.slice(-2).map((r) => r.action)).toEqual(["cancel", "commit"]);
+        expect(f.requests.at(-2)?.waitId).toBe(f.sent("wait")[0]?.waitId);
+        expect(f.sent("cancel")).toHaveLength(3);
+        expect(f.events).toContain("install");
     });
 });
 

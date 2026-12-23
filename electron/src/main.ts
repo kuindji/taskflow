@@ -62,7 +62,7 @@ import {
     setupAutoUpdater,
     skipInstallOnQuit,
 } from "./auto-updater";
-import { relaunchArgs, UPDATE_INSTALL_FAILED_ARG } from "./relaunch-args";
+import { relaunchOptions, UPDATE_INSTALL_FAILED_ARG } from "./relaunch-options";
 import { createRestartWait } from "./restart-wait";
 import { createWindowFreeze, NOTHING_UNSAVED } from "./window-freeze";
 import { installRemoteWakeup } from "./remote-wakeup";
@@ -242,7 +242,7 @@ function relaunch({ installFailed } = { installFailed: false }): void {
     if (!relaunching) {
         relaunching = true;
         skipInstallOnQuit();
-        app.relaunch({ args: relaunchArgs(process.argv, installFailed) });
+        app.relaunch(relaunchOptions(process.argv, process.env, installFailed));
     }
     app.quit();
 }
@@ -493,7 +493,8 @@ const handleBeforeQuit = createBeforeQuitCoordinator({
         }
         registry.stop();
         tunnels.closeAllTunnels();
-        await stopBackendGracefully();
+        // An installer must not replace a backend that still runs.
+        if (!(await stopBackendGracefully())) skipInstallOnQuit();
         await cleanupBackendArtifacts();
     },
     quit: () => {

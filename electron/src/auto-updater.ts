@@ -46,7 +46,10 @@ function initAutoUpdater(deps: AutoUpdaterDeps): UpdateController {
     return controller;
 }
 
-/** For a quit that relaunches the app: an installer would run into the new instance. */
+/**
+ * For a quit during which no installer may run: one that relaunches the app, or leaves the
+ * backend running. On macOS the update is staged by then and still goes in.
+ */
 function skipInstallOnQuit(): void {
     if (app.isPackaged) autoUpdater.autoInstallOnAppQuit = false;
 }
