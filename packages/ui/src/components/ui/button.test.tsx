@@ -25,11 +25,13 @@ function classesOf(props: ComponentProps<typeof Button>): string[] {
     return [...container.querySelector("button")!.classList];
 }
 
+function expectAll(classes: string[], expected: string[]) {
+    for (const name of expected) expect(classes).toContain(name);
+}
+
 test("the main button is accent-coloured, 28px high, and only fades its colours", () => {
     const classes = classesOf({});
-    expect(classes).toEqual(
-        expect.arrayContaining(["bg-accent", "text-accent-button-foreground", "h-7", "text-xs"]),
-    );
+    expectAll(classes, ["bg-accent", "text-accent-button-foreground", "h-7", "text-xs"]);
     expect(classes).toContain("transition-colors");
     expect(classes).not.toContain("transition-all");
 });
@@ -37,16 +39,14 @@ test("the main button is accent-coloured, 28px high, and only fades its colours"
 test("small sizes", () => {
     expect(classesOf({ size: "sm" })).toContain("h-6.5");
     const xs = classesOf({ size: "xs" });
-    expect(xs).toEqual(expect.arrayContaining(["h-5.5", "text-[11px]"]));
+    expectAll(xs, ["h-5.5", "text-[11px]"]);
     expect(xs).not.toContain("text-xs");
 });
 
 test("the delete button is a light tint with readable text", () => {
-    expect(classesOf({ variant: "destructive" })).toEqual(
-        expect.arrayContaining([
-            "bg-destructive/10",
-            "text-destructive-text",
-            "hover:bg-destructive/14",
-        ]),
-    );
+    expectAll(classesOf({ variant: "destructive" }), [
+        "bg-destructive/10",
+        "text-destructive-text",
+        "hover:bg-destructive/14",
+    ]);
 });
