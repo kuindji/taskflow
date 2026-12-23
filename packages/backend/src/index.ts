@@ -460,6 +460,7 @@ async function main() {
             loadTranscript: (sessionId, callerCtx, build) =>
                 sessionLifecycle.loadSdkTranscript(sessionId, callerCtx, build),
             onUserMessage: (sessionId, text) => chatNamer.noteMessage(sessionId, text),
+            countDevServers: (sessionId) => devServerService.countRunning(sessionId),
             drivers: [
                 new ClaudeSdkDriver({
                     sdkStore: claudeSdkStore,
@@ -876,6 +877,7 @@ async function main() {
         const devServerService = createDevServerService({
             store: new DevServerStore(config.devServersFile),
             broadcast: server.broadcast,
+            onChange: () => sdkSessionManager.devServersChanged(),
         });
         registerDevServerHandlers({ router, devServerService });
         const restartCoordinator = createRestartCoordinator({

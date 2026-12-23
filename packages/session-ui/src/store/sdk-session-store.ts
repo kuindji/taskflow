@@ -93,6 +93,21 @@ interface SdkSubmittedDraft extends SdkSentMessage {
     clientMessageId: string;
     /** `unknown`: the connection broke or the app closed before the answer. */
     answer: "open" | "failed" | "unknown";
+    /** Paths of files added since. While the answer is open, the draft doesn't have them yet. */
+    laterPaths?: string;
+}
+
+function joinWords(...words: Array<string | undefined>): string {
+    return words.flatMap((word) => word?.trim() || []).join(" ");
+}
+
+/** What a draft that still has the sent text keeps for the next message; null when it was edited. */
+export function draftAfterSent(draft: string, sent: SdkSubmittedDraft): string | null {
+    if (draft.trim() === sent.text) return "";
+    const { laterPaths } = sent;
+    return laterPaths && draft.trim() === joinWords(sent.text, laterPaths)
+        ? `${laterPaths} `
+        : null;
 }
 
 /** How sending a message or saving an edit ended. */
@@ -169,6 +184,8 @@ export interface SdkSessionStoreState {
     /** What each session's agent can run, once its `/` menu has been opened. */
     commandsBySession: Record<string, SdkCommandsState>;
     setDraft: (key: string, text: string) => void;
+    /** Adds file paths to the draft; those that come while it is being sent once that has ended. */
+    addPathsToDraft: (key: string, paths: string) => void;
     /** Answers with the id to send the message with. */
     beginSubmit: (key: string, sent: Omit<SdkSentMessage, "afterItemId">) => string;
     endSubmit: (key: string, clientMessageId: string, outcome: SdkSubmitOutcome) => void;
@@ -446,6 +463,7 @@ function buildSnapshotMeta(snapshot: SdkSessionSnapshot, agentType?: SdkAgentTyp
         error: derivedError,
         ...(snapshot.imageInput ? { imageInput: true } : {}),
         ...(snapshot.activeSteering ? { activeSteering: true } : {}),
+        ...(snapshot.backgroundWork ? { backgroundWork: snapshot.backgroundWork } : {}),
     };
 }
 
@@ -898,6 +916,12 @@ function applyStreamEvent(
                     ...state.snapshotMeta,
                     usage: { ...state.snapshotMeta.usage, ...event.usage },
                 },
+            };
+        case "session.background":
+            return {
+                ...state,
+                lastSequence: sequence,
+                snapshotMeta: { ...state.snapshotMeta, backgroundWork: event.work },
             };
         default:
             return {
@@ -1415,6 +1439,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         },
 
         endSubmit(key, clientMessageId, outcome) {
+            const ended = get().submittedBySession[key];
             set((state) => {
                 const submitted = state.submittedBySession[key];
                 if (submitted?.clientMessageId !== clientMessageId) return state;
@@ -1428,6 +1453,9 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                               },
                 };
             });
+            if (ended?.clientMessageId !== clientMessageId || ended.answer !== "open") return;
+            if (!ended.laterPaths) return;
+            get().setDraft(key, `${joinWords(get().draftsBySession[key], ended.laterPaths)} `);
         },
 
         beginEditSave(key, sent) {
@@ -1564,8 +1592,14 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         },
 
         restoreDrafts({ drafts, queuedEdits, submitted }) {
+            const stored = { ...drafts };
+            for (const [key, { answer, laterPaths }] of Object.entries(submitted)) {
+                // They waited for an answer that won't come now.
+                if (answer !== "open" || !laterPaths) continue;
+                stored[key] = `${joinWords(stored[key], laterPaths)} `;
+            }
             set((state) => ({
-                draftsBySession: { ...drafts, ...state.draftsBySession },
+                draftsBySession: { ...stored, ...state.draftsBySession },
                 queuedEditsBySession: {
                     ...Object.fromEntries(
                         Object.entries(queuedEdits).map(([key, edit]) => [
@@ -1649,6 +1683,21 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                     draftRevisionsBySession: nextRevisions,
                 };
             });
+        },
+
+        addPathsToDraft(key, paths) {
+            const submitted = get().submittedBySession[key];
+            if (submitted && submitted.answer !== "failed") {
+                const laterPaths = joinWords(submitted.laterPaths, paths);
+                set((state) => ({
+                    submittedBySession: {
+                        ...state.submittedBySession,
+                        [key]: { ...submitted, laterPaths },
+                    },
+                }));
+                if (submitted.answer === "open") return;
+            }
+            get().setDraft(key, `${joinWords(get().draftsBySession[key], paths)} `);
         },
 
         clearDraftIfRevision(key, expectedRevision) {

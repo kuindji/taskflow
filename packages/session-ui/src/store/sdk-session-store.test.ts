@@ -17,6 +17,7 @@ import {
 import type { SdkTransport } from "../types";
 import {
     SDK_ITEM_DETAIL_CHUNK_LIMIT,
+    draftAfterSent,
     makeSdkSessionKey,
     useSdkSessionStore,
 } from "./sdk-session-store";
@@ -1305,5 +1306,72 @@ describe("agent commands", () => {
             await late;
             expect(entry()).toBeUndefined();
         }
+    });
+});
+
+describe("file paths added to the draft", () => {
+    const KEY = "b1:paths";
+    const store = () => useSdkSessionStore.getState();
+    const draft = () => store().draftsBySession[KEY];
+    const send = () => {
+        store().setDraft(KEY, "Hello");
+        return store().beginSubmit(KEY, { text: "Hello", imageIds: [], attachmentIds: [] });
+    };
+
+    afterEach(() =>
+        useSdkSessionStore.setState({
+            draftsBySession: {},
+            draftRevisionsBySession: {},
+            submittedBySession: {},
+        }),
+    );
+
+    test("go in at once when nothing is being sent", () => {
+        store().addPathsToDraft(KEY, "/a");
+        store().addPathsToDraft(KEY, "/b");
+        expect(draft()).toBe("/a /b ");
+    });
+
+    test("wait while the draft is being sent, and are the next one's then", () => {
+        const id = send();
+        store().addPathsToDraft(KEY, "/a");
+        store().addPathsToDraft(KEY, "/b");
+        expect(draft()).toBe("Hello");
+        store().setDraft(KEY, "");
+        store().endSubmit(KEY, id, "taken");
+        expect(draft()).toBe("/a /b ");
+    });
+
+    test("join the text that couldn't be sent", () => {
+        const id = send();
+        store().addPathsToDraft(KEY, "/a");
+        store().endSubmit(KEY, id, "failed");
+        expect(draft()).toBe("Hello /a ");
+        store().addPathsToDraft(KEY, "/b");
+        expect(draft()).toBe("Hello /a /b ");
+    });
+
+    test("are in the draft again when the app closed before the answer", () => {
+        send();
+        store().addPathsToDraft(KEY, "/a");
+        const { draftsBySession: drafts, submittedBySession: submitted } = store();
+        useSdkSessionStore.setState({ draftsBySession: {}, submittedBySession: {} });
+        store().restoreDrafts({ drafts, queuedEdits: {}, submitted });
+        expect(draft()).toBe("Hello /a ");
+        expect(draftAfterSent(draft() ?? "", store().submittedBySession[KEY])).toBe("/a ");
+    });
+
+    test("are what stays when a lost answer turns out to be a yes", () => {
+        const id = send();
+        store().addPathsToDraft(KEY, "/a");
+        store().endSubmit(KEY, id, "unknown");
+        expect(draft()).toBe("Hello /a ");
+        const sent = store().submittedBySession[KEY];
+        expect(draftAfterSent(draft() ?? "", sent)).toBe("/a ");
+        expect(draftAfterSent("Hello", sent)).toBe("");
+        expect(draftAfterSent("Hello there", sent)).toBeNull();
+        store().setDraft(KEY, "/a ");
+        store().endSubmit(KEY, id, "taken");
+        expect(draft()).toBe("/a ");
     });
 });

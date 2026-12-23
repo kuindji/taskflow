@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { hasBackgroundWork, withoutDevServers } from "@taskflow/shared";
 import type {
     RestartBlocker,
     RestartCommitResult,
@@ -225,22 +226,17 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
         return lookups;
     }
 
-    /**
-     * Nothing links a dev server to the background command that runs it, so each one takes
-     * one command off.
-     */
-    function hasBackgroundWork(chat: ChatActivity, { devServers }: Lookups): boolean {
-        const { commands, other } = chat.background;
+    function isWaitingForWork(chat: ChatActivity, { devServers }: Lookups): boolean {
         // One may have exited since the look-up, while its command goes on.
         const servers = (devServers.get(chat.sessionId) ?? []).filter(deps.isProcessAlive);
-        return Math.max(0, commands - servers.length) + other > 0;
+        return hasBackgroundWork(withoutDevServers(chat.background, servers.length));
     }
 
     function listBlockers(lookups: Lookups): RestartBlocker[] {
         const blockers: RestartBlocker[] = [];
         for (const chat of chats.listActivity()) {
             const state =
-                chat.state ?? (hasBackgroundWork(chat, lookups) ? ("background" as const) : null);
+                chat.state ?? (isWaitingForWork(chat, lookups) ? ("background" as const) : null);
             if (state === null) continue;
             blockers.push({
                 kind: "chat",
@@ -299,7 +295,7 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
                 cutOff:
                     !starting &&
                     (chat.turnActive ||
-                        hasBackgroundWork(chat, lookups) ||
+                        isWaitingForWork(chat, lookups) ||
                         (chat.sendUnconfirmed && chat.hasTurns)),
                 // A resume puts the queue on hold, and an unconfirmed message stays the first.
                 queueHeld: starting || chat.queueHeld || chat.sendUnconfirmed,

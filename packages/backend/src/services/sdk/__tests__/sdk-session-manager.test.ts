@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
     MSG,
+    type SdkBackgroundWork,
     type SdkCommand,
     type SdkPendingRequest,
     type SdkPendingRequestsChangedEvent,
@@ -46,6 +47,11 @@ class FakeHandle implements SdkDriverHandle {
     interrupted = 0;
     closed = false;
     closeGate: Promise<void> | null = null;
+    work: SdkBackgroundWork = { commands: 0, other: 0 };
+
+    backgroundWork(): SdkBackgroundWork {
+        return this.work;
+    }
 
     async sendPrompt(text: string, images?: SdkPromptImage[]): Promise<void> {
         this.prompts.push(text);
@@ -70,7 +76,10 @@ class FakeHandle implements SdkDriverHandle {
     }
 }
 
+const WAKE_GRACE_MS = 30;
+
 describe("SdkSessionManager", () => {
+    let devServerCount: number;
     let tempDir: string;
     let projectPath: string;
     let store: TaskStore;
@@ -105,6 +114,7 @@ describe("SdkSessionManager", () => {
         owners = new Map();
         activeMobileSessions = new Set(["mob-1"]);
         stoppedPids = [];
+        devServerCount = 0;
         claimCalls = [];
         claimImpl = async (_sessionId, ids) =>
             ids.map((id) => ({
@@ -130,6 +140,8 @@ describe("SdkSessionManager", () => {
                 return { status: "stopped" };
             },
             coalesceWindowMs: 25,
+            wakeGraceMs: WAKE_GRACE_MS,
+            countDevServers: () => devServerCount,
             claimAttachments: (sessionId, ids) => {
                 claimCalls.push({ sessionId, ids });
                 return claimImpl(sessionId, ids);
@@ -544,13 +556,16 @@ describe("SdkSessionManager", () => {
             );
         }
 
-        function start(sessionId: string, opts: { requirePublish?: boolean } = {}) {
+        function start(
+            sessionId: string,
+            opts: { requirePublish?: boolean; handle?: FakeHandle } = {},
+        ) {
             owners.set(sessionId, { taskId: "t-status" });
             tray.registerSession(sessionId, "claude");
             return manager.registerLiveSession({
                 sessionId,
                 agentType: "claude",
-                handle: new FakeHandle(),
+                handle: opts.handle ?? new FakeHandle(),
                 requirePublish: opts.requirePublish,
             });
         }
@@ -590,6 +605,83 @@ describe("SdkSessionManager", () => {
             const second = statusEvents("s-o1").at(-1);
             expect(second?.status).toBe("attention");
             expect(second?.outcome).not.toBe(first?.outcome);
+        });
+
+        describe("background work", () => {
+            function startWithWork(sessionId: string) {
+                const handle = new FakeHandle();
+                const reg = start(sessionId, { handle });
+                const report = (commands: number) => {
+                    handle.work = { commands, other: 0 };
+                    reg.onEvent({ type: "session.background", work: handle.work });
+                };
+                return { reg, report };
+            }
+
+            test("a turn that leaves work running is still working, until its last turn ends", async () => {
+                const { reg, report } = startWithWork("s-bg1");
+                reg.onEvent({ type: "turn.started", turnId: "turn-1", startedAt: at });
+                report(1);
+                reg.onEvent({
+                    type: "turn.completed",
+                    turnId: "turn-1",
+                    status: "completed",
+                    finishedAt: at,
+                });
+                expect(statusEvents("s-bg1").map((e) => e.status)).not.toContain("attention");
+                expect(tray.getSessionStatus("s-bg1")).toBe("working");
+                const joined = await manager.subscribe("c-bg", "s-bg1");
+                expect(joined).toMatchObject({
+                    snapshot: { backgroundWork: { commands: 1, other: 0 } },
+                });
+
+                // The work ends, which wakes the agent for one more turn.
+                report(0);
+                expect(tray.getSessionStatus("s-bg1")).toBe("working");
+                runTurn(reg, "turn-2");
+                expect(tray.getSessionStatus("s-bg1")).toBe("attention");
+            });
+
+            test("work that ends without waking the agent leaves the unseen outcome", async () => {
+                const { reg, report } = startWithWork("s-bg2");
+                report(1);
+                runTurn(reg, "turn-1");
+                report(0);
+                expect(tray.getSessionStatus("s-bg2")).toBe("working");
+                await Bun.sleep(WAKE_GRACE_MS + 30);
+                expect(tray.getSessionStatus("s-bg2")).toBe("attention");
+            });
+
+            test("a dev server is not waited for, even when registered after its command", () => {
+                const { reg, report } = startWithWork("s-bg3");
+                reg.onEvent({ type: "turn.started", turnId: "turn-1", startedAt: at });
+                report(1);
+                devServerCount = 1;
+                reg.onEvent({
+                    type: "turn.completed",
+                    turnId: "turn-1",
+                    status: "completed",
+                    finishedAt: at,
+                });
+                expect(tray.getSessionStatus("s-bg3")).toBe("attention");
+            });
+
+            test("a dev server registered after the turn ends the wait", () => {
+                const { reg, report } = startWithWork("s-bg5");
+                report(1);
+                runTurn(reg, "turn-1");
+                expect(tray.getSessionStatus("s-bg5")).toBe("working");
+                devServerCount = 1;
+                manager.devServersChanged();
+                expect(tray.getSessionStatus("s-bg5")).toBe("attention");
+            });
+
+            test("a failed turn needs the owner whatever still runs", () => {
+                const { reg, report } = startWithWork("s-bg4");
+                report(1);
+                runTurn(reg, "turn-1", "failed");
+                expect(tray.getSessionStatus("s-bg4")).toBe("attention");
+            });
         });
 
         test("a repeated error gets a new outcome even though the status stays attention", () => {

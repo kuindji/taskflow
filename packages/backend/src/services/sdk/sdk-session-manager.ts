@@ -8,7 +8,11 @@ import {
     isSdkSlashCommandPrompt,
     pendingKindOf,
     summarizePendingKind,
+    NO_BACKGROUND_WORK,
+    hasBackgroundWork,
+    withoutDevServers,
     type SdkAgentType,
+    type SdkBackgroundWork,
     type SdkFileSearchMatch,
     type SdkImageAttachment,
     type SdkItemDeltaField,
@@ -58,7 +62,6 @@ import {
     promptImageAttachment,
     SdkDefinitivePreDeliveryError,
     SdkSteerUnsupportedError,
-    type SdkBackgroundWork,
     type SdkDriverHandle,
     type SdkPromptImage,
     type SdkSessionDriver,
@@ -218,6 +221,10 @@ interface LiveSdkSession extends SdkSessionState {
      * generations; a client's `SDK_SESSION_VISIT` for this id marks it seen.
      */
     unseenOutcomeId: string | null;
+    /** What the agent waits for between turns, as clients know it. */
+    backgroundWork: SdkBackgroundWork;
+    /** Runs between the end of that work and the turn it wakes the agent for. */
+    wakeTimer: ReturnType<typeof setTimeout> | null;
     /** The last status published to all clients, so unchanged statuses aren't re-sent. */
     lastPublished: PublishedSdkStatus | undefined;
 }
@@ -226,6 +233,9 @@ interface PublishedSdkStatus {
     status: SessionStatus | null;
     outcome: string | null;
 }
+
+/** Enough for the first words of a turn on a long chat. */
+const WAKE_GRACE_MS = 20_000;
 
 const SENDING_HELD_MESSAGE = "Taskflow is about to restart. This message will be sent afterwards.";
 
@@ -241,6 +251,10 @@ export interface SdkSessionManagerDeps {
     isSessionMobileEligibleSync?: (sessionId: string) => boolean;
     /** Reads a non-live session's persisted transcript (see `SdkTranscriptLoader`). */
     loadTranscript?: SdkTranscriptLoader;
+    /** How many dev servers the session registered that still run. */
+    countDevServers?: (sessionId: string) => number;
+    /** How long finished background work may take to wake the agent. */
+    wakeGraceMs?: number;
     /** Called with each message of the user that a transcript records. */
     onUserMessage?: (sessionId: string, text: string) => void;
     stopProcess?: StopProcess;
@@ -1293,7 +1307,8 @@ export class SdkSessionManager {
 
     /**
      * The session's status for dots and the tray. Open requests are `attention` (clients show
-     * them as input); an outcome is `attention` only until someone views the session.
+     * them as input); an outcome is `attention` only until someone views the session, and not
+     * while the agent waits for background work that will wake it.
      */
     getGlobalSessionStatus(sessionId: string): SessionStatus | null {
         const session = this.liveSessions.get(sessionId);
@@ -1302,9 +1317,60 @@ export class SdkSessionManager {
         if (session.activeTurnId !== null || session.status === "working") {
             return "working";
         }
+        if (this.isWaitingForWork(session)) return "working";
         if (session.unseenOutcomeId !== null) return "attention";
         if (session.turns.length === 0 && session.status !== "error") return "initializing";
         return null;
+    }
+
+    private isWaitingForWork(session: LiveSdkSession): boolean {
+        if (session.status === "error") return false;
+        return hasBackgroundWork(session.backgroundWork) || session.wakeTimer !== null;
+    }
+
+    private clearWakeTimer(session: LiveSdkSession): void {
+        if (session.wakeTimer === null) return;
+        clearTimeout(session.wakeTimer);
+        session.wakeTimer = null;
+    }
+
+    /** Takes over what the driver reports, less the dev servers, and tells clients of a change. */
+    private syncBackgroundWork(session: LiveSdkSession): void {
+        const previous = session.backgroundWork;
+        const work = withoutDevServers(
+            session.handle.backgroundWork?.() ?? NO_BACKGROUND_WORK,
+            this.deps.countDevServers?.(session.sessionId) ?? 0,
+        );
+        if (work.commands === previous.commands && work.other === previous.other) return;
+        session.backgroundWork = work;
+        this.emitLiveEvent(session, { type: "session.background", work });
+    }
+
+    /** A dev server was registered or is gone, maybe between turns. */
+    devServersChanged(): void {
+        for (const session of this.liveSessions.values()) {
+            const previous = session.backgroundWork;
+            this.syncBackgroundWork(session);
+            if (session.backgroundWork !== previous) this.publishStatus(session);
+        }
+    }
+
+    private handleBackgroundChange(session: LiveSdkSession): void {
+        const wasWaiting = hasBackgroundWork(session.backgroundWork);
+        this.syncBackgroundWork(session);
+        if (hasBackgroundWork(session.backgroundWork)) this.clearWakeTimer(session);
+        else if (wasWaiting && session.activeTurnId === null) this.startWakeTimer(session);
+        this.publishStatus(session);
+    }
+
+    /** The agent hears that its work ended, and its next turn starts a moment later. */
+    private startWakeTimer(session: LiveSdkSession): void {
+        this.clearWakeTimer(session);
+        session.wakeTimer = setTimeout(() => {
+            session.wakeTimer = null;
+            this.publishStatus(session);
+        }, this.deps.wakeGraceMs ?? WAKE_GRACE_MS);
+        session.wakeTimer.unref?.();
     }
 
     getUnseenOutcomeId(sessionId: string): string | null {
@@ -1516,6 +1582,8 @@ export class SdkSessionManager {
             pendingQueueHolds: 0,
             promptImagesById: new Map(),
             unseenOutcomeId: null,
+            backgroundWork: NO_BACKGROUND_WORK,
+            wakeTimer: null,
             lastPublished: undefined,
         };
 
@@ -1705,6 +1773,11 @@ export class SdkSessionManager {
         if (session.ingestionClosed) return;
         const timestamp = new Date().toISOString();
 
+        if (event.type === "session.background") {
+            this.handleBackgroundChange(session);
+            return;
+        }
+
         if (event.type === "item.delta") {
             const isNewItem = !session.itemsById.has(event.itemId);
             this.applyDeltaToState(session, event, timestamp);
@@ -1783,6 +1856,9 @@ export class SdkSessionManager {
         this.trackOutcome(session, effectiveEvent);
         this.enqueuePersistRecord(session, effectiveEvent, timestamp);
         this.emitLiveEvent(session, effectiveEvent, timestamp);
+        if (effectiveEvent.type === "turn.started") this.clearWakeTimer(session);
+        // A dev server is registered after its command has started.
+        if (effectiveEvent.type === "turn.completed") this.syncBackgroundWork(session);
         this.updateStatusAndPendingBroadcasts(session, effectiveEvent);
         if (effectiveEvent.type === "turn.started" || effectiveEvent.type === "turn.completed") {
             this.syncSteeringPaused(session);
@@ -2403,6 +2479,7 @@ export class SdkSessionManager {
     /** Teardown has begun: nothing is unseen or answerable any more. */
     private enterClosing(session: LiveSdkSession): void {
         session.unseenOutcomeId = null;
+        this.clearWakeTimer(session);
         this.deps.trayStateTracker.setExactSessionStatus(session.sessionId, null);
         if (!session.published) return;
         const last = session.lastPublished;
@@ -2581,6 +2658,7 @@ export class SdkSessionManager {
                     session,
                     session.handle.imageInput === true,
                     this.offersSteering(session),
+                    session.backgroundWork,
                 ),
             };
         } catch (error) {
@@ -3355,6 +3433,7 @@ export class SdkSessionManager {
         cursor: { generation: string; lastSequence: number },
         imageInput = false,
         activeSteering = false,
+        backgroundWork = NO_BACKGROUND_WORK,
     ): SdkSessionSnapshot {
         // Cap pendingRequests and turns metadata so the full serialized snapshot
         // always stays strictly within SDK_MAX_SNAPSHOT_BYTES (1 MiB).
@@ -3414,6 +3493,7 @@ export class SdkSessionManager {
             ...(session.error ? { error: truncateUtf8(session.error, 4096).value } : {}),
             ...(imageInput ? { imageInput: true } : {}),
             ...(activeSteering ? { activeSteering: true } : {}),
+            ...(hasBackgroundWork(backgroundWork) ? { backgroundWork } : {}),
             ...(session.queuedPrompts.length > 0
                 ? { queuedPrompts: session.queuedPrompts.map(cloneQueuedPrompt) }
                 : {}),
@@ -5543,6 +5623,7 @@ export class SdkSessionManager {
         session.coalescer.flush();
         this.flushUnpersistedDeltas(session, new Date().toISOString());
         this.cancelPendingRequests(session);
+        this.clearWakeTimer(session);
         session.closed = true;
         session.ingestionClosed = true;
         session.coalescer.dispose();
