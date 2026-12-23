@@ -21,6 +21,13 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select";
 import { isDialogOpen } from "./global-shortcuts";
 import { overlayRects, subscribeOverlays } from "./overlay-registry";
 import { ghostAnimation, stubGhostAnimation } from "./test-exit-ghost";
@@ -413,6 +420,28 @@ test("a dialog shown only while its data exists still fades, and no longer count
     // The backdrop fades with it.
     expect(ghosts()).toHaveLength(2);
     expect(isDialogOpen()).toBe(false);
+});
+
+test("a select in a closing dialog keeps its value", async () => {
+    // Radix puts the value in through a portal, which React empties as the dialog unmounts.
+    await render(
+        <Dialog open>
+            <DialogContent aria-describedby={undefined}>
+                <DialogTitle>New task</DialogTitle>
+                <Select value="none">
+                    <SelectTrigger>
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="none">Don't start</SelectItem>
+                    </SelectContent>
+                </Select>
+            </DialogContent>
+        </Dialog>,
+    );
+    await render(null);
+    const ghost = ghosts().find((g) => g.textContent?.includes("New task"));
+    expect(ghost?.querySelector("[role=combobox]")?.textContent).toBe("Don't start");
 });
 
 test("embedded pages and media in the copy have nothing to load", async () => {

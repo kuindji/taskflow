@@ -11,7 +11,9 @@ export interface ExitSnapshot {
      * is used as long as the outer overlay stays.
      */
     markers: Comment[];
-    /** The overlay itself and its descendants, where scrolled. */
+    /** The copy, not in the document yet. */
+    ghost: HTMLElement;
+    /** The parts of the copy to scroll once it is in the document. */
     scrolled: { node: Element; top: number; left: number }[];
 }
 
@@ -41,20 +43,25 @@ function withDescendants(root: Element): Element[] {
     return [root, ...root.querySelectorAll("*")];
 }
 
-/** Records what is lost once `el` leaves the document. Null if it is not in the body. */
-export function captureExit(el: HTMLElement): ExitSnapshot | null {
+/** Radix positions menus and popovers through a wrapper that goes away with them. */
+function positioned(el: HTMLElement): Element {
+    return el.closest("[data-radix-popper-content-wrapper]") ?? el;
+}
+
+/**
+ * Copies `el` while it is whole. By the time it has left the document its scroll offsets are
+ * gone, and so is whatever was rendered into it through a portal, such as a select's value.
+ * `inner` are the overlays open inside it, which get copies of their own. Null if `el` is not
+ * in the body.
+ */
+export function captureExit(el: HTMLElement, inner: HTMLElement[]): ExitSnapshot | null {
     let top = el;
     while (top.parentElement && top.parentElement !== document.body) top = top.parentElement;
     if (!top.parentElement) return null;
     const rect = el.getBoundingClientRect();
-    const scrolled = withDescendants(el).flatMap((node) =>
-        node.scrollTop || node.scrollLeft
-            ? [{ node, top: node.scrollTop, left: node.scrollLeft }]
-            : [],
-    );
+    const { ghost, scrolled } = copyOverlay(el, inner);
     const markers: Comment[] = [];
-    // Radix positions menus and popovers through a wrapper that goes away with them.
-    const local = el.closest("[data-radix-popper-content-wrapper]") ?? el;
+    const local = positioned(el);
     if (local !== top) {
         const inner = document.createComment("exit-ghost");
         local.after(inner);
@@ -69,7 +76,7 @@ export function captureExit(el: HTMLElement): ExitSnapshot | null {
     }
     after.after(marker);
     markers.push(marker);
-    return { rect, markers, scrolled };
+    return { rect, markers, ghost, scrolled };
 }
 
 /** Removes the places kept for a copy. The one a copy took is no longer there. */
@@ -109,26 +116,37 @@ function emptyMedia(node: Element): void {
     for (const name of ["src", "srcdoc", "srcset"]) node.removeAttribute(name);
 }
 
+function copyOverlay(
+    el: HTMLElement,
+    inner: HTMLElement[],
+): Pick<ExitSnapshot, "ghost" | "scrolled"> {
+    const ghost = el.cloneNode(true) as HTMLElement;
+    // Same order as the copy's nodes.
+    const originals = withDescendants(el);
+    const nodes = withDescendants(ghost);
+    const scrolled = originals.flatMap((node, i) =>
+        node.scrollTop || node.scrollLeft
+            ? [{ node: nodes[i], top: node.scrollTop, left: node.scrollLeft }]
+            : [],
+    );
+    renameIds(nodes);
+    nodes.forEach(emptyMedia);
+    for (const overlay of inner) nodes[originals.indexOf(positioned(overlay))]?.remove();
+    // A picker's copy still fading inside a dialog doesn't belong in the dialog's own copy.
+    ghost.querySelectorAll("[data-exit-ghost]").forEach((nested) => nested.remove());
+    return { ghost, scrolled };
+}
+
 /**
- * Puts a fading copy of the closed `el` in its place. Returns null, leaving nothing behind,
+ * Puts the fading copy in the closed overlay's place. Returns null, leaving nothing behind,
  * when there is nothing to animate. `onRemoved` runs once the copy is gone.
  */
 export function leaveExitGhost(
-    el: HTMLElement,
-    { rect, markers, scrolled }: ExitSnapshot,
+    { rect, markers, ghost, scrolled }: ExitSnapshot,
     onRemoved: () => void,
 ): HTMLElement | null {
     const marker = markers.find((candidate) => candidate.isConnected);
     if (!marker) return null;
-    const ghost = el.cloneNode(true) as HTMLElement;
-    // Same order as the copy's nodes. Overlays that were inside `el` may have left it by now.
-    const originals = withDescendants(el);
-    const nodes = withDescendants(ghost);
-    renameIds(nodes);
-    nodes.forEach(emptyMedia);
-    // A picker's copy still fading inside a dialog doesn't belong in the dialog's own copy.
-    ghost.querySelectorAll("[data-exit-ghost]").forEach((nested) => nested.remove());
-
     ghost.setAttribute("inert", "");
     ghost.setAttribute("aria-hidden", "true");
     ghost.setAttribute("data-exit-ghost", "");
@@ -156,8 +174,7 @@ export function leaveExitGhost(
         return null;
     }
     for (const { node, top, left } of scrolled) {
-        const copy = nodes[originals.indexOf(node)] as Element | undefined;
-        if (copy) Object.assign(copy, { scrollTop: top, scrollLeft: left });
+        Object.assign(node, { scrollTop: top, scrollLeft: left });
     }
     if (marker !== markers.at(-1)) {
         // Inside a transformed dialog, fixed positions don't count from the window.

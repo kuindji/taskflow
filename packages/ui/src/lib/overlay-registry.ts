@@ -68,7 +68,8 @@ function mountOverlay(el: HTMLElement): () => void {
         current.refs--;
         if (current.settling) return;
         current.settling = true;
-        current.exit = captureExit(el);
+        const inner = [...mounted.keys()].filter((other) => other !== el && el.contains(other));
+        current.exit = captureExit(el, inner);
         queueMicrotask(() => settleOverlay(el, current));
     };
 }
@@ -85,7 +86,7 @@ function settleOverlay(el: HTMLElement, overlay: MountedOverlay): void {
     try {
         if (exit && !el.isConnected) {
             let untrackGhost: (() => boolean) | undefined;
-            const ghost = leaveExitGhost(el, exit, () => {
+            const ghost = leaveExitGhost(exit, () => {
                 if (untrackGhost?.()) notifyOverlaysChanged();
             });
             // The copy takes over before the overlay goes, so subscribers never see a gap.
