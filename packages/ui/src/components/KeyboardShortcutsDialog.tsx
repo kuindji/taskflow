@@ -44,7 +44,7 @@ function KeyboardShortcutsDialog() {
                 <DialogHeader>
                     <DialogTitle>Keyboard Shortcuts</DialogTitle>
                 </DialogHeader>
-                <div className="max-h-[60vh] overflow-y-auto pr-1">
+                <div className="-mx-1 max-h-[60vh] overflow-y-auto px-1">
                     <ShortcutGroup title="Panel Navigation">
                         <ShortcutRow
                             keys={

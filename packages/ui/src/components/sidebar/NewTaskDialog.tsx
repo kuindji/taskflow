@@ -288,7 +288,7 @@ export function NewTaskDialog({
                     <DialogTitle>{isSubtask ? "New Subtask" : "New Task"}</DialogTitle>
                 </DialogHeader>
 
-                <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto pr-1">
+                <div className="-mx-1 flex max-h-[60vh] flex-col gap-3 overflow-y-auto px-1">
                     {!isSubtask && (
                         <div className="flex flex-col gap-1.5">
                             <Label htmlFor="new-task-project">Project</Label>

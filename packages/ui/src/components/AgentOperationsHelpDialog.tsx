@@ -64,7 +64,7 @@ function AgentOperationsHelpDialog() {
                         perform. It describes capabilities, not terminal commands.
                     </DialogDescription>
                 </DialogHeader>
-                <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+                <div className="-mx-1 max-h-[70vh] space-y-4 overflow-y-auto px-1">
                     {CAPABILITY_SECTIONS.map((section) => (
                         <section key={section.title} className="space-y-2">
                             <h3 className="text-foreground text-xs font-semibold">
