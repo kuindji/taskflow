@@ -336,7 +336,7 @@ function FlowEditor({
                                 Inputs
                             </Label>
                             <Button variant="outline" size="sm" onClick={addInput}>
-                                <PenIcon name="plus" className="mr-1 h-3 w-3" /> Add Input
+                                <PenIcon name="plus" className="h-3 w-3" /> Add Input
                             </Button>
                         </div>
                         <div className="flex flex-col gap-2">

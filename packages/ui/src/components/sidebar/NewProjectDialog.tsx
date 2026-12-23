@@ -103,10 +103,7 @@ export function NewProjectDialog({ open, onOpenChange, onSubmit, error }: NewPro
                     <Button variant="secondary" onClick={() => handleOpenChange(false)}>
                         Cancel
                     </Button>
-                    <Button
-                        onClick={handleSubmit}
-                        disabled={!canSubmit}
-                        className="bg-accent text-accent-foreground hover:bg-accent/90">
+                    <Button onClick={handleSubmit} disabled={!canSubmit}>
                         Add Project
                     </Button>
                 </DialogFooter>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
+import { pickerTrigger } from "@/components/settings/picker-styles";
 import { Input } from "@/components/ui/input";
 import { SettingInput } from "@/components/settings/SettingInput";
 import { ModelDefaultOption } from "@/components/settings/ModelDefaultOption";
@@ -116,18 +117,11 @@ function OpenCodeModelSelect({
         <div ref={containerRef} className="min-w-0">
             <Popover open={open} onOpenChange={handleOpenChange}>
                 <PopoverTrigger asChild>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="w-full min-w-0 justify-between overflow-hidden text-[13px] font-normal">
+                    <Button variant="outline" className={pickerTrigger}>
                         <span className="min-w-0 flex-1 truncate text-left">
                             {displayLabel || inheritedLabel || "Select model..."}
                         </span>
-                        <PenIcon
-                            name="chevron"
-                            turn="down"
-                            className="ml-2 size-4 shrink-0 opacity-50"
-                        />
+                        <PenIcon name="chevron" turn="down" className="shrink-0 opacity-50" />
                     </Button>
                 </PopoverTrigger>
                 <PopoverContent

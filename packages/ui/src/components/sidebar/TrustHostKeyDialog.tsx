@@ -172,8 +172,7 @@ function TrustHostKeyDialog({ machine, failure, onDismiss }: TrustHostKeyDialogP
                             )}
                             <Button
                                 disabled={busy || keys === null || keys.length === 0}
-                                onClick={() => void handleTrust()}
-                                className="bg-accent text-accent-foreground hover:bg-accent/90">
+                                onClick={() => void handleTrust()}>
                                 Trust and connect
                             </Button>
                         </>

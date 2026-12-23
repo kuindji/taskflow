@@ -584,8 +584,7 @@ export function CommitDialogBody({
                             commitButtonDisabled && !prOnly
                                 ? "No staged changes to commit"
                                 : undefined
-                        }
-                        className="bg-accent text-accent-foreground hover:bg-accent/90">
+                        }>
                         {submitLabel}
                     </Button>
                 </DialogFooter>

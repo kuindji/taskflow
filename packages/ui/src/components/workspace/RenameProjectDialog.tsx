@@ -81,10 +81,7 @@ export function RenameProjectDialog({
                     <Button variant="secondary" onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
-                    <Button
-                        onClick={handleSubmit}
-                        disabled={!canSubmit}
-                        className="bg-accent text-accent-foreground hover:bg-accent/90">
+                    <Button onClick={handleSubmit} disabled={!canSubmit}>
                         Rename
                     </Button>
                 </DialogFooter>

@@ -9,10 +9,8 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { buttonVariants } from "@/components/ui/button";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useDialogStore } from "@/stores/dialog-store";
-import { cn } from "@/lib/utils";
 
 export function DialogHost() {
     const {
@@ -86,10 +84,8 @@ export function DialogHost() {
                             void handleConfirm();
                         }}
                         disabled={loading}
-                        className={cn(
-                            variant === "destructive" && buttonVariants({ variant: "destructive" }),
-                        )}>
-                        {loading && <PenIcon name="spinner" className="h-4 w-4 animate-spin" />}
+                        variant={variant}>
+                        {loading && <PenIcon name="spinner" className="animate-spin" />}
                         {confirmLabel}
                     </AlertDialogAction>
                 </AlertDialogFooter>

@@ -150,7 +150,7 @@ function BackendRow({ entry, isPrimary, onError }: BackendRowProps) {
                 <Button
                     size="sm"
                     variant="ghost"
-                    className="text-destructive"
+                    className="text-destructive-text"
                     disabled={busy || isPrimary}
                     title={isPrimary ? "This is the machine you are working as" : undefined}
                     onClick={() => void handleRemove()}>

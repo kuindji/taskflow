@@ -151,10 +151,7 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
                             onClick={() => handleOpenChange(false)}>
                             Cancel
                         </Button>
-                        <Button
-                            type="submit"
-                            disabled={busy || host.trim().length === 0}
-                            className="bg-accent text-accent-foreground hover:bg-accent/90">
+                        <Button type="submit" disabled={busy || host.trim().length === 0}>
                             Connect
                         </Button>
                     </DialogFooter>

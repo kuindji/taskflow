@@ -364,7 +364,6 @@ function FlowManagementDialog() {
                                 <Button
                                     variant="ghost"
                                     size="icon"
-                                    className="h-7 w-7"
                                     onClick={startCreating}
                                     title={tab === "flows" ? "New flow" : "New action"}>
                                     <PenIcon name="plus" className="h-4 w-4" />

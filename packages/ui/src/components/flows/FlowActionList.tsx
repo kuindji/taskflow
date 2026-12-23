@@ -79,7 +79,7 @@ function FlowActionList({
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button variant="outline" size="sm">
-                                    <PenIcon name="plus" className="mr-1 h-3 w-3" /> From Library
+                                    <PenIcon name="plus" className="h-3 w-3" /> From Library
                                 </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
@@ -94,7 +94,7 @@ function FlowActionList({
                         </DropdownMenu>
                     )}
                     <Button variant="outline" size="sm" onClick={onAddInline}>
-                        <PenIcon name="plus" className="mr-1 h-3 w-3" /> Inline Action
+                        <PenIcon name="plus" className="h-3 w-3" /> Inline Action
                     </Button>
                 </div>
             </div>

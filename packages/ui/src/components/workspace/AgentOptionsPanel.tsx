@@ -529,16 +529,16 @@ function AgentOptionsPanel({
                 <Button
                     variant="ghost"
                     size="sm"
-                    className="text-muted-foreground w-full text-xs"
+                    className="text-muted-foreground w-full"
                     onClick={onReset}>
-                    <PenIcon name="reset" className="mr-1 h-3 w-3" />
+                    <PenIcon name="reset" className="h-3 w-3" />
                     Reset to defaults
                 </Button>
             )}
 
             {onRun && (
                 <Button size="sm" className="w-full" onClick={handleRun}>
-                    <PenIcon name="play" className="mr-1 h-3 w-3" />
+                    <PenIcon name="play" className="h-3 w-3" />
                     Run
                 </Button>
             )}

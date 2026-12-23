@@ -151,8 +151,7 @@ export function ForkProjectDialog({ open, onOpenChange, project }: ForkProjectDi
                     <Button
                         onClick={() => void handleSubmit()}
                         disabled={!canSubmit}
-                        loading={loading}
-                        className="bg-accent text-accent-foreground hover:bg-accent/90">
+                        loading={loading}>
                         Fork
                     </Button>
                 </DialogFooter>

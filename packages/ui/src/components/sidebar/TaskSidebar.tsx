@@ -476,7 +476,7 @@ export function TaskSidebar() {
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => handleOpenProjectDialog()}
-                                className="text-accent text-sm [-webkit-app-region:no-drag]">
+                                className="text-accent [-webkit-app-region:no-drag]">
                                 Add Project
                             </Button>
                         </div>

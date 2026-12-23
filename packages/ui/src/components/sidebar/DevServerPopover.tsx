@@ -133,7 +133,7 @@ function DevServerList() {
                                             size="xs"
                                             disabled={stopping}
                                             onClick={() => void stopDevServer(server)}
-                                            className="text-destructive border-destructive/40 shrink-0 [-webkit-app-region:no-drag]">
+                                            className="text-destructive-text border-destructive/40 shrink-0 [-webkit-app-region:no-drag]">
                                             {stopping ? "Stopping…" : "Stop"}
                                         </Button>
                                     </div>

@@ -109,7 +109,7 @@ function NotificationPopover({
                             variant="ghost"
                             size="xs"
                             onClick={handleDismissAll}
-                            className="text-muted-foreground text-xs [-webkit-app-region:no-drag]">
+                            className="text-muted-foreground [-webkit-app-region:no-drag]">
                             Dismiss all
                         </Button>
                     </div>

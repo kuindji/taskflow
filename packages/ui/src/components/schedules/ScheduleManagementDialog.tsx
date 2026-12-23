@@ -342,7 +342,6 @@ function ScheduleManagementDialog() {
                             <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-7 w-7"
                                 onClick={startCreating}
                                 title="New schedule">
                                 <PenIcon name="plus" className="h-4 w-4" />

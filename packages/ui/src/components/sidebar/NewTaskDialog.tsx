@@ -478,11 +478,7 @@ export function NewTaskDialog({
                     <Button variant="secondary" size="sm" onClick={() => handleOpenChange(false)}>
                         Cancel
                     </Button>
-                    <Button
-                        size="sm"
-                        onClick={() => void handleSubmit()}
-                        disabled={!canSubmit}
-                        className="bg-accent text-accent-foreground hover:bg-accent/90">
+                    <Button size="sm" onClick={() => void handleSubmit()} disabled={!canSubmit}>
                         {isSubtask ? "Create Subtask" : "Create Task"}
                     </Button>
                 </DialogFooter>

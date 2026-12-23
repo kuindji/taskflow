@@ -315,5 +315,4 @@ function Button({
     );
 }
 
-// eslint-disable-next-line react-refresh/only-export-components -- buttonVariants is co-located with Button by design (shadcn/ui pattern)
-export { Button, buttonVariants };
+export { Button };

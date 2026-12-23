@@ -490,9 +490,7 @@ export function Workspace() {
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                        <AlertDialogAction
-                            onClick={handleWorktreeDeleteTask}
-                            className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                        <AlertDialogAction onClick={handleWorktreeDeleteTask} variant="destructive">
                             Delete task
                         </AlertDialogAction>
                         <AlertDialogCancel onClick={handleWorktreeReset}>
