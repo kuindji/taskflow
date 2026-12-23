@@ -6,6 +6,7 @@ import {
     type ProviderUpdatesResponse,
     type WsEvent,
 } from "@taskflow/shared";
+import { DataDirGate } from "../../data-dir-gate";
 import { createProviderChecker } from "../provider-checker";
 import { createProviderUpdateService } from "../provider-update-service";
 import type { UpdateLock, UpdateLockRecord } from "../update-lock";
@@ -58,6 +59,7 @@ function setup(installed: Partial<Record<AgentType, string>>) {
         installers: [] as number[],
     };
     const broadcasts: WsEvent[] = [];
+    const gate = new DataDirGate();
     let tick = () => {};
     let ticking = false;
     let ids = 0;
@@ -129,6 +131,7 @@ function setup(installed: Partial<Record<AgentType, string>>) {
         runCommand,
         logsDir: "/logs",
         countLiveSessions: () => ({ ...machine.sessions }),
+        tryRun: (work, label) => gate.tryRun(work, label),
         broadcast: (event) => broadcasts.push(event),
         now: () => machine.clock,
         every(run) {
@@ -145,6 +148,7 @@ function setup(installed: Partial<Record<AgentType, string>>) {
         service,
         machine,
         calls,
+        gate,
         broadcasts,
         isTicking: () => ticking,
         /** One tick, `ms` later. */
@@ -482,6 +486,35 @@ describe("an update", () => {
         expect(calls.detected).toHaveLength(2);
         installing.reject(new Error("over"));
         await settle();
+    });
+});
+
+describe("a restart of the backend", () => {
+    test("waits for an update that runs", async () => {
+        const { service, machine, gate, startChecked } = setup({ claude: "2.1.0" });
+        await startChecked();
+        const installed = Promise.withResolvers<never>();
+        machine.install = () => installed.promise;
+        await service.update(update("claude"));
+        await settle();
+        expect(gate.oldestInFlight()?.label).toBe("Updating Claude");
+        installed.reject(new Error("stopped"));
+        await settle();
+        expect(gate.oldestInFlight()).toBeNull();
+    });
+
+    test("lets no update begin, and a cancelled one lets it go on", async () => {
+        const { service, calls, gate, startChecked, tick, row } = setup({ claude: "2.1.0" });
+        await startChecked();
+        await gate.close(0);
+        await service.update(update("claude"));
+        await tick();
+        expect(calls.ran).toEqual([]);
+        expect((await row("claude"))?.run).toEqual({ state: "waiting" });
+        gate.open();
+        await tick();
+        expect(calls.ran).toEqual([["claude", "update"]]);
+        expect((await row("claude"))?.run).toMatchObject({ state: "updated" });
     });
 });
 

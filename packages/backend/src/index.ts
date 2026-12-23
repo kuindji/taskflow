@@ -860,6 +860,7 @@ async function main() {
             runCommand: runUpdateCommand,
             logsDir: config.providerUpdateLogsDir,
             countLiveSessions: () => sessionLifecycle.countLiveSessionsByAgent(),
+            tryRun: (work, label) => dataDirGate.tryRun(work, label),
             broadcast: server.broadcast,
         });
         const followClaude = async (cliVersion: string | undefined) => {
