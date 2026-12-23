@@ -101,6 +101,8 @@ import { DevServerStore } from "./services/dev-server-store";
 import { createDevServerService } from "./services/dev-server-service";
 import { createRestartCoordinator } from "./services/restart-coordinator";
 import { RestartResumeFile } from "./services/restart-resume-file";
+import { createRestartResumer } from "./services/restart-resumer";
+import { notify } from "./services/notify";
 import { registerDevServerHandlers } from "./handlers/dev-server";
 import { BrowserTabStore } from "./services/browser-tab-store";
 import { createBrowserHostClient } from "./services/browser-host-client";
@@ -694,6 +696,20 @@ async function main() {
         });
         registerAttributeHandlers({ router, store, broadcast: server.broadcast });
         const agents = await detectAgents();
+        const restartResumeFile = new RestartResumeFile(config.restartResumeFile);
+        // Left by a crash in the middle of a restart that never happened.
+        await restartResumeFile.discardPending().catch((error: unknown) => {
+            console.error("Failed to delete an unused list of chats to resume:", error);
+        });
+        const restartResumer = createRestartResumer({
+            file: restartResumeFile,
+            sessions: sessionLifecycle,
+            chats: sdkSessionManager,
+            projectIdOfTask: async (taskId) => (await store.getTask(taskId))?.projectId ?? null,
+            notify: (notification) => notify(notificationStore, server.broadcast, notification),
+        });
+        // Before the server listens, so that an early Resume already goes by the list.
+        await restartResumer.load();
         registerSessionHandlers({
             router,
             ptyManager,
@@ -702,6 +718,7 @@ async function main() {
             sdkSessionManager,
             mediaAccess,
             attachments,
+            restartResumer,
         });
         registerFileHandlers({
             router,
@@ -748,6 +765,9 @@ async function main() {
                             ? "a session is running"
                             : `${sessions} sessions are running`;
                     }
+                    if (restartResumer.unfinishedEntries().length > 0) {
+                        return "chats are being resumed";
+                    }
                     if (unresolvedTeardowns > 0) {
                         return unresolvedTeardowns === 1
                             ? "a session cleanup is still pending"
@@ -777,11 +797,6 @@ async function main() {
             broadcast: server.broadcast,
         });
         registerDevServerHandlers({ router, devServerService });
-        const restartResumeFile = new RestartResumeFile(config.restartResumeFile);
-        // Left by a crash in the middle of a restart that never happened.
-        await restartResumeFile.discardPending().catch((error: unknown) => {
-            console.error("Failed to delete an unused list of chats to resume:", error);
-        });
         const restartCoordinator = createRestartCoordinator({
             chats: sdkSessionManager,
             sessions: sessionLifecycle,
@@ -792,13 +807,7 @@ async function main() {
             isProcessAlive: (pid) => processExists(pid),
             listTerminals: () => ptyManager.list(),
             gate: dataDirGate,
-            // Chats aren't resumed by themselves yet, so there is nothing to carry over.
-            resumer: {
-                pause: async () => {},
-                unpause: () => {},
-                unfinishedEntries: () => [],
-                openReports: () => [],
-            },
+            resumer: restartResumer,
             file: restartResumeFile,
             startShutdown: () => requestShutdown(RESTART_REPLY_MS),
         });
@@ -875,6 +884,7 @@ async function main() {
             withProjectRemoval: (projectId, work) =>
                 sessionLifecycle.withProjectRemoval(projectId, work),
             isSendingHeld: () => sdkSessionManager.isSendingHeld(),
+            restartResumer,
             restartCoordinator,
             requestShutdown: () => requestShutdown(),
             isShutdownSignaling: () => sessionLifecycle.isShutdownSignaling() || simTeardownActive,
@@ -1076,6 +1086,11 @@ async function main() {
         if (process.platform !== "win32") {
             process.on("SIGTERM", () => void shutdown());
         }
+
+        // An early shutdown has paused it already.
+        restartResumer.start().catch((error: unknown) => {
+            console.error("Failed to resume the chats after a restart:", error);
+        });
 
         // Initialize scheduler after server is running
         await connectivityReady;

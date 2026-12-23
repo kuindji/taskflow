@@ -539,6 +539,8 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
             if (hasCommitted()) return;
             quitting = true;
             running?.abort.abort();
+            // What the shutdown stops isn't a chat that couldn't be resumed.
+            void resumer.pause();
             // At once: the shutdown may not wait for a commit that is still saving.
             try {
                 file.clearActive();

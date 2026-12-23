@@ -140,6 +140,8 @@ interface CreateSessionOpts {
     callerCtx?: ClientContext;
     /** The SDK session that asked for this one; the new session inherits its phones. */
     startedBySessionId?: string;
+    /** How long the agent may take to start, instead of the driver's own limit. */
+    startTimeoutMs?: number;
     /** Internal pre-registered launch handle from Phase 1 of `resumeSession`. */
     _preRegisteredLaunch?: InFlightLaunch;
 }
@@ -1617,6 +1619,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 : {}),
                             initialNativeSessionId: newNativeSessionId,
                             signal: startAbort.signal,
+                            startTimeoutMs: opts.startTimeoutMs,
                         },
                         {
                             onEvent(event) {
@@ -2821,6 +2824,29 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         );
     }
 
+    async function assertMobileMayResume(
+        session: SessionRef,
+        owner: SessionOwner,
+        ctx: ClientContext,
+    ): Promise<void> {
+        if (session.mode !== "sdk") {
+            throw new Error("Only SDK sessions can be resumed from mobile");
+        }
+        if (!isMobilePairingActive(ctx.mobileSessionId)) {
+            throw new Error("Mobile session has been revoked");
+        }
+        if (!(await isOwnerActiveForMobile(owner))) {
+            throw new Error("Session is not accessible from mobile");
+        }
+    }
+
+    /** The mobile checks of `resumeSession`, for a caller that must know before it begins. */
+    async function assertResumableFromMobile(sessionId: string, ctx: ClientContext): Promise<void> {
+        const found = await findSession(sessionId);
+        if (!found) throw new Error(`Session not found: ${sessionId}`);
+        await assertMobileMayResume(found.session, found.owner, ctx);
+    }
+
     /**
      * Non-reentrant three-phase `resumeSession` boundary:
      * 1. Inside `sessionQueue.run(sessionId)`: locate ref, re-check eligibility/pairing/fence,
@@ -2833,6 +2859,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         cols?: number,
         rows?: number,
         callerCtx?: ClientContext,
+        resumeOpts: Pick<CreateSessionOpts, "startTimeoutMs"> = {},
     ): Promise<string> {
         const reservation = await sessionQueue.run(sessionId, async () => {
             assertLaunchesAccepted();
@@ -2857,15 +2884,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
             if (!session.cwd) throw new Error("The session working directory is unavailable");
             if (callerCtx?.principal === "mobile") {
-                if (session.mode !== "sdk") {
-                    throw new Error("Only SDK sessions can be resumed from mobile");
-                }
-                if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
-                    throw new Error("Mobile session has been revoked");
-                }
-                if (!(await isOwnerActiveForMobile(owner))) {
-                    throw new Error("Session is not accessible from mobile");
-                }
+                await assertMobileMayResume(session, owner, callerCtx);
             }
             if (resumingSessionIds.has(sessionId)) {
                 throw new Error("Session resume is already in progress");
@@ -2919,6 +2938,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 rows,
                 resumeSession: reservation.session,
                 callerCtx,
+                ...resumeOpts,
                 _preRegisteredLaunch: reservation.inFlight,
                 onSessionExited: (_id, exitCode) => {
                     recoveredSessionExitHandler?.(reservation.session, reservation.owner, exitCode);
@@ -3563,9 +3583,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         createSessionWithMeta,
         setSdkSessionManager,
         setLaunchFence,
+        findSession,
         getResumableChat,
         removeSessionFromOwner,
         resumeSession,
+        assertResumableFromMobile,
         readSessionHistory,
         drainSessionOutput,
         closeClientSession,

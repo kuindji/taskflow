@@ -843,6 +843,24 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
         expect(h.closeCalls.length).toBe(1);
     });
 
+    test("a start may be given more time than the driver's own limit", async () => {
+        const rpcFactory = createFakeRpcFactory((method) =>
+            method === "thread/start" ? { thread: { id: "thr-1" } } : {},
+        );
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+        await driver.start(
+            { ...makeStartCtx(), startTimeoutMs: 60_000 },
+            makeCallbacks().callbacks,
+        );
+        const limits = rpcFactory.getHarness().requests.map((r) => [r.method, r.opts?.timeoutMs]);
+        expect(limits).toContainEqual(["initialize", 60_000]);
+        expect(limits).toContainEqual(["thread/start", 60_000]);
+    });
+
     test("handles all 4 interactive server requests with schema-validated encoders plus serverRequest/resolved", async () => {
         const rpcFactory = createFakeRpcFactory((method) => {
             if (method === "initialize") return {};

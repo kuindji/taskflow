@@ -491,6 +491,34 @@ describe("AcpDriver", () => {
         await handle.close();
     });
 
+    test("only the start may be given more time than the driver's own limit", async () => {
+        const limits: Array<[string, number | undefined]> = [];
+        const driver = new AcpDriver("kimi", {
+            resolveExecutable: () => "/usr/local/bin/kimi",
+            buildPath: () => "/usr/local/bin",
+            createRpcClient: (options) =>
+                new FakeAcpRpcPeer(options, {
+                    onRequest: (method, _params, _peer, opts) => {
+                        limits.push([method, opts?.timeoutMs]);
+                        if (method === "initialize")
+                            return acpFixtures.agents.kimi.initializeResult;
+                        return acpFixtures.agents.kimi.newSessionResult;
+                    },
+                }),
+        });
+        const handle = await driver.start(
+            makeStartCtx({ agentType: "kimi", startTimeoutMs: 60_000 }),
+            { onEvent: () => {}, onNativeSessionId: () => {}, onExit: () => {} },
+        );
+        expect(limits.length).toBeGreaterThan(1);
+        expect(limits.every(([, limit]) => limit === 60_000)).toBe(true);
+        limits.length = 0;
+        await handle.setConfig?.({ permissionMode: "auto" });
+        expect(limits.length).toBeGreaterThan(0);
+        expect(limits.every(([, limit]) => limit === 20_000)).toBe(true);
+        await handle.close();
+    });
+
     test("v2 session/resume suppresses isReplay and turns complete when state_update idle arrives before OR after prompt ack (with or without stopReason)", async () => {
         let peer!: FakeAcpRpcPeer;
         const events: SdkStreamEvent[] = [];

@@ -3810,14 +3810,13 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 throw new Error("Claude SDK startup was aborted");
             }
             if (typeof queryRuntime.initializationResult === "function") {
+                const timeoutMs = ctx.startTimeoutMs ?? this.initTimeoutMs;
                 const initTimeoutPromise = new Promise<never>((_resolve, reject) => {
                     initTimer = setTimeout(() => {
                         reject(
-                            new Error(
-                                `Claude SDK initialization timed out after ${this.initTimeoutMs}ms`,
-                            ),
+                            new Error(`Claude SDK initialization timed out after ${timeoutMs}ms`),
                         );
-                    }, this.initTimeoutMs);
+                    }, timeoutMs);
                 });
                 const initResult: unknown = await Promise.race([
                     queryRuntime.initializationResult(),

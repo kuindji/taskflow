@@ -45,6 +45,7 @@ import { htmlRenderTool, htmlPreviewTool } from "../services/mcp/html-tools";
 import type { HtmlRenderService } from "../services/html-render/html-render-service";
 import type { AttachmentStore } from "../services/media/attachments";
 import type { RestartCoordinator } from "../services/restart-coordinator";
+import type { RestartResumer } from "../services/restart-resumer";
 
 interface ApiRouteDeps {
     apiRouter: ApiRouter;
@@ -83,6 +84,7 @@ interface ApiRouteDeps {
     withProjectRemoval?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>;
     /** Whether new chats and messages wait for a restart. */
     isSendingHeld?: () => boolean;
+    restartResumer?: Pick<RestartResumer, "resumeNow">;
     /** Without it `/api/system/restart` answers 404. */
     restartCoordinator?: RestartCoordinator;
     requestShutdown?: () => void;

@@ -55,16 +55,20 @@ export class NotificationStore {
         return this.readAll();
     }
 
+    /** Returns the notification that already has `id`, if there is one. */
     async create(
         projectId: string,
         sessionId: string,
         message: string,
         taskId?: string,
+        id?: string,
     ): Promise<Notification> {
         return this.withMutation(async () => {
             const notifications = await this.readAll();
+            const existing = notifications.find((n) => n.id === id);
+            if (existing) return existing;
             const notification: Notification = {
-                id: randomUUID(),
+                id: id ?? randomUUID(),
                 projectId,
                 sessionId,
                 message,

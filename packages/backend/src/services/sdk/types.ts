@@ -100,6 +100,8 @@ export interface SdkDriverStartContext {
     htmlRenders: { take(query: HtmlRenderTakeQuery): SdkHtmlRender | null };
     /** Aborted when owner removal or shutdown cancels startup before `start()` resolves. */
     signal?: AbortSignal;
+    /** How long each step of the start may take, instead of the driver's own limit. */
+    startTimeoutMs?: number;
 }
 
 export interface SdkDriverCallbacks {

@@ -2,6 +2,7 @@ import type { ApiRequestContext, ApiRouter } from "../router";
 import type { TaskStore } from "../../services/task-store";
 import type { PtyManager } from "../../services/pty-manager";
 import type { SettingsStore } from "../../services/settings-store";
+import type { RestartResumer } from "../../services/restart-resumer";
 import type { TrayStateTracker } from "../../services/tray-state-tracker";
 import type {
     AgentAvailability,
@@ -51,6 +52,7 @@ interface SessionRouteDeps {
     sessionLifecycle: SessionRouteLifecycle;
     /** Whether new chats and messages wait for a restart. */
     isSendingHeld?: () => boolean;
+    restartResumer?: Pick<RestartResumer, "resumeNow">;
 }
 
 function registerSessionRoutes(deps: SessionRouteDeps): void {
@@ -64,6 +66,7 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         agents,
         sessionLifecycle,
         isSendingHeld,
+        restartResumer,
     } = deps;
 
     const allowedSessionStatuses = new Set<SessionStatus>(["working", "attention", "initializing"]);
@@ -315,7 +318,8 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
     apiRouter.register("POST", "/api/sessions/:sessionId/resume", async (_req, params) => {
         try {
             return jsonResponse({
-                sessionId: await sessionLifecycle.resumeSession(params.sessionId),
+                sessionId: await (restartResumer?.resumeNow(params.sessionId) ??
+                    sessionLifecycle.resumeSession(params.sessionId)),
             });
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";

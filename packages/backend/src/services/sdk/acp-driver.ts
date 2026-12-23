@@ -4246,6 +4246,8 @@ export class AcpDriver implements SdkSessionDriver {
             callbacks.onChildPid?.(rpc.pid, rpc.startedAt);
         }
 
+        // The start may get more time than what is asked later.
+        let requestTimeoutMs = ctx.startTimeoutMs ?? this.initTimeoutMs;
         const applyConfigSetter = async (
             kind: "model" | "effort" | "mode" | "custom",
             value: string | boolean,
@@ -4293,7 +4295,7 @@ export class AcpDriver implements SdkSessionDriver {
                                     "session/set_model",
                                     { sessionId: acpSessionId, modelId: value },
                                     {
-                                        timeoutMs: opts?.timeoutMs ?? this.initTimeoutMs,
+                                        timeoutMs: opts?.timeoutMs ?? requestTimeoutMs,
                                         signal: opts?.signal,
                                     },
                                 );
@@ -4319,7 +4321,7 @@ export class AcpDriver implements SdkSessionDriver {
                                     "session/set_model",
                                     { sessionId: acpSessionId, modelId: value },
                                     {
-                                        timeoutMs: opts?.timeoutMs ?? this.initTimeoutMs,
+                                        timeoutMs: opts?.timeoutMs ?? requestTimeoutMs,
                                         signal: opts?.signal,
                                     },
                                 );
@@ -4337,7 +4339,7 @@ export class AcpDriver implements SdkSessionDriver {
                             "session/set_model",
                             { sessionId: acpSessionId, modelId: value },
                             {
-                                timeoutMs: opts?.timeoutMs ?? this.initTimeoutMs,
+                                timeoutMs: opts?.timeoutMs ?? requestTimeoutMs,
                                 signal: opts?.signal,
                             },
                         );
@@ -4366,7 +4368,7 @@ export class AcpDriver implements SdkSessionDriver {
                             "session/set_model",
                             { sessionId: acpSessionId, modelId: combinedModelId },
                             {
-                                timeoutMs: opts?.timeoutMs ?? this.initTimeoutMs,
+                                timeoutMs: opts?.timeoutMs ?? requestTimeoutMs,
                                 signal: opts?.signal,
                             },
                         );
@@ -4393,7 +4395,7 @@ export class AcpDriver implements SdkSessionDriver {
                         "session/set_mode",
                         { sessionId: acpSessionId, modeId: value },
                         {
-                            timeoutMs: opts?.timeoutMs ?? this.initTimeoutMs,
+                            timeoutMs: opts?.timeoutMs ?? requestTimeoutMs,
                             signal: opts?.signal,
                         },
                     );
@@ -4419,7 +4421,7 @@ export class AcpDriver implements SdkSessionDriver {
             const prevModelBeforeRpc = currentModel;
             const preUpdateModelOptionId = findModelConfigOption(configOptions)?.id;
             const response = await rpc.request(rpcCall.method, rpcCall.params, {
-                timeoutMs: opts?.timeoutMs ?? this.initTimeoutMs,
+                timeoutMs: opts?.timeoutMs ?? requestTimeoutMs,
                 signal: opts?.signal,
             });
 
@@ -4473,7 +4475,7 @@ export class AcpDriver implements SdkSessionDriver {
                 "initialize",
                 buildInitializeParams(this.clientVersion),
                 {
-                    timeoutMs: this.initTimeoutMs,
+                    timeoutMs: requestTimeoutMs,
                     signal: ctx.signal,
                 },
             );
@@ -4524,7 +4526,7 @@ export class AcpDriver implements SdkSessionDriver {
                             mcpServers,
                             ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {}),
                         },
-                        { timeoutMs: this.initTimeoutMs, signal: ctx.signal },
+                        { timeoutMs: requestTimeoutMs, signal: ctx.signal },
                     );
                     if (antigravityMeta !== undefined) systemPromptInjected = true;
                     const setup = parseSessionSetupResponse(resumeResult);
@@ -4546,7 +4548,7 @@ export class AcpDriver implements SdkSessionDriver {
                                     ? { _meta: antigravityMeta }
                                     : {}),
                             },
-                            { timeoutMs: this.initTimeoutMs, signal: ctx.signal },
+                            { timeoutMs: requestTimeoutMs, signal: ctx.signal },
                         );
                     } finally {
                         suppressingLoadReplay = false;
@@ -4566,7 +4568,7 @@ export class AcpDriver implements SdkSessionDriver {
                             mcpServers,
                             ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {}),
                         },
-                        { timeoutMs: this.initTimeoutMs, signal: ctx.signal },
+                        { timeoutMs: requestTimeoutMs, signal: ctx.signal },
                     );
                     if (antigravityMeta !== undefined) systemPromptInjected = true;
                     const setup = parseSessionSetupResponse(resumeResult);
@@ -4600,7 +4602,7 @@ export class AcpDriver implements SdkSessionDriver {
                         mcpServers,
                         ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {}),
                     },
-                    { timeoutMs: this.initTimeoutMs, signal: ctx.signal },
+                    { timeoutMs: requestTimeoutMs, signal: ctx.signal },
                 );
                 if (antigravityMeta !== undefined) systemPromptInjected = true;
                 const setup = parseSessionSetupResponse(newResult);
@@ -5064,6 +5066,7 @@ export class AcpDriver implements SdkSessionDriver {
         }
 
         started = true;
+        requestTimeoutMs = this.initTimeoutMs;
 
         const initialConfig = buildConfigSnapshot();
         if (Object.keys(initialConfig).length > 0) {
@@ -5860,7 +5863,7 @@ export class AcpDriver implements SdkSessionDriver {
                                         await rpc.request(
                                             "session/set_model",
                                             { sessionId: acpSessionId, modelId: legacyBaseModel },
-                                            { timeoutMs: this.initTimeoutMs },
+                                            { timeoutMs: requestTimeoutMs },
                                         );
                                         currentModel = legacyBaseModel;
                                         currentEffort = "";

@@ -709,6 +709,7 @@ describe("cancel and quit during a commit", () => {
         const commit = coordinator.commit("w1", NORMAL);
         await Bun.sleep(20);
         coordinator.onShutdownRequest();
+        expect(log.at(-1)).toBe("pause");
         const stopped = coordinator.onSessionsStopped();
         write.resolve();
 

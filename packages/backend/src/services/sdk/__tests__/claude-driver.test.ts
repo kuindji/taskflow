@@ -1698,6 +1698,23 @@ describe("ClaudeSdkDriver", () => {
         expect(collector.exits).toHaveLength(0);
     });
 
+    test("a start may be given more time than the driver's own limit", async () => {
+        const initPromise = Bun.sleep(80).then((): Record<string, unknown> => ({}));
+        const q = createFakeQueryFn(undefined, { initPromise });
+        const driver = new ClaudeSdkDriver({
+            queryFn: q.queryFn,
+            resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
+            initTimeoutMs: 20,
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(
+            makeStartCtx({ startTimeoutMs: 5_000 }),
+            collector.callbacks,
+        );
+        expect(collector.exits).toHaveLength(0);
+        await handle.close();
+    });
+
     test("publishes partial setConfig updates when a later field fails, preserves cumulative usage across turn-2 stream deltas, reconciles Write updates and Grep count paths", async () => {
         const { queryFn, getLast } = createFakeQueryFn();
         const driver = new ClaudeSdkDriver({
