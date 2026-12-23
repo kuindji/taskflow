@@ -786,3 +786,168 @@ describe("restoring a chat from history", () => {
         });
     });
 });
+
+describe("the notification setting of a chat", () => {
+    let harness: Awaited<ReturnType<typeof createSdkSessionHarness>>;
+    let projectId: string;
+    let taskId: string;
+
+    beforeEach(async () => {
+        harness = await createSdkSessionHarness("taskflow-chat-notifications-", { history: true });
+        const project = await harness.store.addProject({ name: "P", path: harness.projectPath });
+        projectId = project.id;
+        taskId = (await harness.store.createTask({ projectId, title: "T", description: "" })).id;
+    });
+    afterEach(async () => {
+        await harness.sdkManager.stopAllSessions();
+        await rm(harness.tempDir, { recursive: true, force: true });
+    });
+
+    const refOf = async (id: string, owner = taskId) =>
+        (await harness.store.getTask(owner))?.sessions.find((session) => session.id === id);
+
+    async function addInterrupted(mode: "sdk" | "cli", overrides: Partial<SessionRef> = {}) {
+        const ref: SessionRef = {
+            id: "s1",
+            type: "claude",
+            mode,
+            label: "Chat",
+            createdAt: "2026-12-01T10:00:00.000Z",
+            instance: config.instanceId,
+            state: "interrupted",
+            nativeSessionId: "native-1",
+            cwd: harness.projectPath,
+            agentOptions: { type: "claude" },
+            messaged: true,
+            ...overrides,
+        };
+        // An SDK chat without a turn doesn't go into history.
+        const log = join(harness.tempDir, "session-logs", `${taskId}--s1.sdk.jsonl`);
+        if (mode === "sdk") await writeFile(log, TURN);
+        await harness.store.updateTask(taskId, { sessions: [ref] });
+    }
+
+    for (const mode of ["sdk", "cli"] as const) {
+        it(`survives a resume (${mode})`, async () => {
+            await addInterrupted(mode, { notifications: "on" });
+            await harness.lifecycle.resumeSession("s1");
+            expect(await refOf("s1")).toMatchObject({ state: "live", notifications: "on" });
+        });
+
+        it(`survives a close and a restore from history (${mode})`, async () => {
+            const { lifecycle, closedChats } = harness;
+            await addInterrupted(mode);
+            await lifecycle.resumeSession("s1");
+            expect(await lifecycle.setSessionNotifications("s1", "off")).toBe(true);
+            await lifecycle.closeClientSession("s1");
+            await lifecycle.drainSessionOutput();
+            expect(closedChats.get("s1")?.ref.notifications).toBe("off");
+            expect((await lifecycle.restoreClosedChat("s1")).outcome).toBe("resumed");
+            expect(await refOf("s1")).toMatchObject({ state: "live", notifications: "off" });
+        });
+
+        it(`survives a move to another task (${mode})`, async () => {
+            const { lifecycle, store } = harness;
+            await addInterrupted(mode, { notifications: "on" });
+            await lifecycle.resumeSession("s1");
+            const other = await store.createTask({ projectId, title: "Other", description: "" });
+            await lifecycle.moveSession("s1", { taskId: other.id });
+            expect((await refOf("s1", other.id))?.notifications).toBe("on");
+        });
+    }
+
+    it("is kept when another instance changes it during a move", async () => {
+        const { lifecycle, store } = harness;
+        await addInterrupted("sdk");
+        await lifecycle.resumeSession("s1");
+        const other = await store.createTask({ projectId, title: "Other", description: "" });
+        const update = store.updateTask.bind(store);
+        // After the chat was written to its new task, before it leaves the old one.
+        store.updateTask = async (...args: Parameters<typeof update>) => {
+            const result = await update(...args);
+            if (args[0] === other.id) {
+                store.updateTask = update;
+                const ref = await refOf("s1");
+                if (ref) await update(taskId, { sessions: [{ ...ref, notifications: "on" }] });
+            }
+            return result;
+        };
+        await lifecycle.moveSession("s1", { taskId: other.id });
+        expect(await refOf("s1", other.id)).toMatchObject({ label: "Chat", notifications: "on" });
+    });
+
+    it("is kept when another instance changes it while the chat closes", async () => {
+        const { lifecycle, store, closedChats } = harness;
+        await addInterrupted("sdk", { notifications: "on" });
+        await lifecycle.resumeSession("s1");
+        const put = closedChats.put.bind(closedChats);
+        closedChats.put = async (entry) => {
+            await put(entry);
+            await store.updateTask(taskId, (task) => ({
+                sessions: task.sessions.map((ref) => ({ ...ref, notifications: "off" })),
+            }));
+        };
+        await lifecycle.closeClientSession("s1");
+        expect(closedChats.get("s1")?.ref).toMatchObject({ label: "Chat", notifications: "off" });
+    });
+
+    it("is there after a restart, and gone once it is back to the default", async () => {
+        const { lifecycle, tempDir } = harness;
+        await addInterrupted("sdk");
+        await lifecycle.setSessionNotifications("s1", "on");
+        const reread = async () => {
+            const { store } = await createSdkSessionHarness("", { history: true, tempDir });
+            return (await store.getTask(taskId))?.sessions[0];
+        };
+        expect(await reread()).toMatchObject({ id: "s1", notifications: "on" });
+        await lifecycle.setSessionNotifications("s1", null);
+        expect(await reread()).not.toHaveProperty("notifications");
+    });
+
+    describe("changed while the chat resumes", () => {
+        for (const [from, to] of [
+            [undefined, "on"],
+            ["on", null],
+        ] as const) {
+            it(`keeps the new value of an SDK chat: ${from ?? "default"} to ${to ?? "default"}`, async () => {
+                const { lifecycle, driver } = harness;
+                await addInterrupted("sdk", { notifications: from });
+                driver.beforeStart = async () => {
+                    expect(await lifecycle.setSessionNotifications("s1", to)).toBe(true);
+                };
+                await lifecycle.resumeSession("s1");
+                const ref = await refOf("s1");
+                expect(ref?.state).toBe("live");
+                expect(ref?.notifications).toBe(to ?? undefined);
+            });
+
+            it(`keeps the new value of a terminal chat: ${from ?? "default"} to ${to ?? "default"}`, async () => {
+                const { lifecycle, ptyManager } = harness;
+                await addInterrupted("cli", { notifications: from });
+                const spawn = ptyManager.spawn.bind(ptyManager);
+                let changed: Promise<boolean> | undefined;
+                ptyManager.spawn = (opts) => {
+                    // Queued before the start publishes the chat.
+                    changed = lifecycle.setSessionNotifications("s1", to);
+                    return spawn(opts);
+                };
+                await lifecycle.resumeSession("s1");
+                expect(await changed).toBe(true);
+                const ref = await refOf("s1");
+                expect(ref?.state).toBe("live");
+                expect(ref?.notifications).toBe(to ?? undefined);
+            });
+        }
+
+        it("keeps the new value when the agent doesn't start", async () => {
+            const { lifecycle, driver } = harness;
+            await addInterrupted("sdk");
+            driver.beforeStart = async () => {
+                await lifecycle.setSessionNotifications("s1", "on");
+                throw new Error("offline");
+            };
+            await expectRejects(lifecycle.resumeSession("s1"), "offline");
+            expect(await refOf("s1")).toMatchObject({ state: "interrupted", notifications: "on" });
+        });
+    });
+});

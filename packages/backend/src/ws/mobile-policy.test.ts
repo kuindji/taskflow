@@ -63,6 +63,19 @@ describe("mobile WS allowlist", () => {
         await eligible(MSG.SDK_SESSION_COMMANDS, { sessionId: "s1" }, ctx);
     });
 
+    test("a chat's notification setting is session-scoped", async () => {
+        const eligible = createMobileWsGuard({
+            taskStore: {} as TaskStore,
+            isMobileEnabled: () => true,
+            isMobileSessionActive: () => true,
+            isSessionMobileEligible: async () => true,
+        });
+        const type = MSG.SESSION_SET_NOTIFICATIONS;
+        await expectRejects(guard(type, { notifications: "on" }, ctx), /sessionId/);
+        await expectRejects(guard(type, { sessionId: "s1" }, ctx), /not accessible/);
+        await eligible(type, { sessionId: "s1", notifications: "on" }, ctx);
+    });
+
     test("attachment uploads and discards are session-scoped", async () => {
         const eligible = createMobileWsGuard({
             taskStore: {} as TaskStore,

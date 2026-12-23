@@ -1,6 +1,7 @@
 import type { Notification } from "./notification";
 import type { LinkedProject, Project } from "./project";
 import type {
+    ChatNotifications,
     SessionRef,
     SessionStatus,
     Task,
@@ -220,6 +221,12 @@ export interface SessionClosePayload {
 export interface SessionRenamePayload {
     sessionId: string;
     label: string;
+}
+
+export interface SessionSetNotificationsPayload {
+    sessionId: string;
+    /** Null goes back to the default. */
+    notifications: ChatNotifications | null;
 }
 
 export interface SessionInputPayload {

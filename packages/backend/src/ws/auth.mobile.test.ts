@@ -1070,6 +1070,13 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
                 /not accessible from mobile/i,
             );
             await expectRejects(
+                mobile.request(MSG.SESSION_SET_NOTIFICATIONS, {
+                    sessionId: forbiddenId,
+                    notifications: "on",
+                }),
+                /not accessible from mobile/i,
+            );
+            await expectRejects(
                 mobile.request(MSG.SESSION_CLOSE, { sessionId: forbiddenId }),
                 /not accessible from mobile/i,
             );

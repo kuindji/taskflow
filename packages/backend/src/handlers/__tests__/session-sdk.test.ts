@@ -187,6 +187,75 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         );
     });
 
+    describe("SESSION_SET_NOTIFICATIONS", () => {
+        const set = (sessionId: string, notifications: unknown, ctx?: ClientContext) =>
+            router.handle(MSG.SESSION_SET_NOTIFICATIONS, { sessionId, notifications }, ctx);
+        const create = async (owner: Record<string, unknown>, mode = "sdk") => {
+            const payload = { ...owner, type: "claude", mode };
+            const created = await router.handle(MSG.SESSION_CREATE, payload);
+            return (created as SessionCreateResponse).sessionId;
+        };
+        const sessionsIn = (type: string) =>
+            broadcasts
+                .filter((event) => event.type === type)
+                .map((event) => (event.payload as { sessions: SessionRef[] }).sessions[0]);
+
+        test("stores on, off and default, and tells every client", async () => {
+            const task = await store.createTask({ projectId, title: "Task", description: "" });
+            const owners = [
+                { owner: { taskId: task.id }, type: MSG.TASK_UPDATED },
+                { owner: { projectId }, type: MSG.PROJECT_UPDATED },
+            ];
+            for (const { owner, type } of owners) {
+                const sessionId = await create(owner);
+                for (const value of ["on", "off", null] as const) {
+                    broadcasts.length = 0;
+                    expect(await set(sessionId, value)).toEqual({ success: true });
+                    const expected = value ?? undefined;
+                    expect((await lifecycle.findChat(sessionId))?.ref.notifications).toBe(expected);
+                    const sent = sessionsIn(type);
+                    expect(sent).toHaveLength(1);
+                    expect(sent[0]).toMatchObject({ id: sessionId });
+                    expect(sent[0]?.notifications).toBe(expected);
+                }
+            }
+        });
+
+        test("refuses another value and an unknown session", async () => {
+            const sessionId = await create({ projectId });
+            await set(sessionId, "on");
+            for (const value of ["default", true, undefined, ""]) {
+                await expectRejects(set(sessionId, value), "Invalid notifications value");
+            }
+            expect((await lifecycle.findChat(sessionId))?.ref.notifications).toBe("on");
+            await expectRejects(set("missing", "on"), "Session not found: missing");
+        });
+
+        test("a phone may set it on an SDK chat it can see only", async () => {
+            const phone: ClientContext = {
+                clientId: "c1",
+                principal: "mobile",
+                mobileSessionId: "mob-1",
+            };
+            const chat = await create({ projectId });
+            const terminal = await create({ projectId }, "cli");
+            const master = await create({ master: true });
+
+            await set(chat, "on", phone);
+            expect((await lifecycle.findChat(chat))?.ref.notifications).toBe("on");
+            await expectRejects(
+                set(terminal, "on", phone),
+                "Only SDK sessions can be changed from mobile",
+            );
+            await expectRejects(set(master, "on", phone), "Session is not accessible from mobile");
+            for (const id of [terminal, master]) {
+                expect((await lifecycle.findChat(id))?.ref.notifications).toBeUndefined();
+            }
+            activeMobileSessions.delete("mob-1");
+            await expectRejects(set(chat, "off", phone), "Mobile session has been revoked");
+        });
+    });
+
     test("lists the agent's commands on request, without an event or a log entry", async () => {
         const task = await store.createTask({ projectId, title: "Commands", description: "" });
         const command: SdkCommand = { name: "compact", description: "Free up", kind: "command" };

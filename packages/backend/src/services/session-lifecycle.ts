@@ -13,6 +13,7 @@ import type {
     AgentLaunchOptions,
     AgentType,
     AppSettings,
+    ChatNotifications,
     ClosedChatRestoreResponse,
     ClosedChatsChangedPayload,
     SdkAgentType,
@@ -273,12 +274,17 @@ function patchRef(ref: SessionRef, patch: SessionRefPatch): SessionRef {
     return { ...ref, ...(typeof patch === "function" ? patch(ref) : patch) };
 }
 
-/** The name a chat got after `ref` was read, from the ref as it was when it was removed. */
-function renameSince(ref: SessionRef, removed?: SessionRef): Partial<SessionRef> | undefined {
+/**
+ * The name and notification setting a chat got after `ref` was read, from the ref as it was
+ * when it was removed.
+ */
+function changesSince(ref: SessionRef, removed?: SessionRef): Partial<SessionRef> | undefined {
     if (!removed) return undefined;
-    const { label, labelSource } = removed;
-    if (label === ref.label && labelSource === ref.labelSource) return undefined;
-    return { label, labelSource };
+    const { label, labelSource, notifications } = removed;
+    const isRenamed = label !== ref.label || labelSource !== ref.labelSource;
+    const isSwitched = notifications !== ref.notifications;
+    if (!isRenamed && !isSwitched) return undefined;
+    return { ...(isRenamed && { label, labelSource }), ...(isSwitched && { notifications }) };
 }
 
 /** A chat, open or in history. */
@@ -299,14 +305,16 @@ function startLabelSource({
 
 /**
  * What a resume writes, `next`, with what changed on the chat while its agent was
- * starting: its name, and the conversation a terminal chat reported.
+ * starting: its name, its notification setting, and the conversation a terminal chat
+ * reported.
  */
 function keepChanges(next: SessionRef, current: SessionRef): SessionRef {
-    const { label, labelSource, nativeSessionId } = current;
+    const { label, labelSource, notifications, nativeSessionId } = current;
     return {
         ...next,
         label,
         labelSource,
+        notifications,
         ...(next.mode !== "sdk" && nativeSessionId && { nativeSessionId }),
     };
 }
@@ -1334,11 +1342,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 await settleOpenChat({ store: closedChats, taskStore }, entry, again.owner);
                 throw error;
             });
-            const rename = renameSince(ref, removed);
-            if (rename) {
+            const changes = changesSince(ref, removed);
+            if (changes) {
                 await closedChats.patch(sessionId, (current) => ({
                     ...current,
-                    ref: patchRef(current.ref, rename),
+                    ref: patchRef(current.ref, changes),
                 }));
             }
         } catch (error) {
@@ -4336,12 +4344,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const fromId = ownerIdOf(source);
             const toId = ownerIdOf(destination);
             await taskStore.moveSessionHistory(fromId, toId, sessionId);
-            let rename: Partial<SessionRef> | undefined;
+            let changes: Partial<SessionRef> | undefined;
             try {
                 await addOwnedSessionRef(destination, ref);
                 try {
                     const removed = await removeOwnedSessionRef(source, sessionId);
-                    rename = renameSince(ref, removed);
+                    changes = changesSince(ref, removed);
                 } catch (error) {
                     await undoMoveStep(() => removeOwnedSessionRef(destination, sessionId));
                     throw error;
@@ -4359,12 +4367,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 });
             }
             sdkSessionManager?.onSessionOwnerChanged(sessionId, destination);
-            if (rename) {
-                // Unless it was renamed again, at its new place.
-                await patchOwnedSessionRef(destination, sessionId, (current) =>
-                    renameSince(ref, current) ? {} : rename,
-                ).catch((error: unknown) => {
-                    console.error(`[session] Failed to keep the new name of ${sessionId}:`, error);
+            if (changes) {
+                // Unless it was changed again, at its new place.
+                await patchOwnedSessionRef(destination, sessionId, (current) => ({
+                    ...changes,
+                    ...changesSince(ref, current),
+                })).catch((error: unknown) => {
+                    console.error(`[session] Failed to keep the changes of ${sessionId}:`, error);
                 });
             }
             return source;
@@ -4452,22 +4461,44 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         });
     }
 
-    /** Relabel a session wherever it is listed and tell every client. False when no owner lists it. */
-    function renameSession(
+    /**
+     * Change a session wherever it is listed and tell every client. False when no owner lists
+     * it. `action` is for a phone that may not: "renamed", "changed"…
+     */
+    function changeListedSession(
         sessionId: string,
-        label: string,
+        patch: Partial<SessionRef>,
+        action: string,
         callerCtx?: ClientContext,
     ): Promise<boolean> {
         return sessionQueue.run(sessionId, async () => {
             for (;;) {
                 const found = await findSession(sessionId);
                 if (!found) return false;
-                await assertMobileChatAccess(callerCtx, found.session, found.owner, "renamed");
-                const name = { label, labelSource: "fixed" as const };
-                if (await patchOwnedSessionRef(found.owner, sessionId, name)) return true;
+                await assertMobileChatAccess(callerCtx, found.session, found.owner, action);
+                if (await patchOwnedSessionRef(found.owner, sessionId, patch)) return true;
                 // Another instance moved or closed it since: look again.
             }
         });
+    }
+
+    function renameSession(
+        sessionId: string,
+        label: string,
+        callerCtx?: ClientContext,
+    ): Promise<boolean> {
+        const name = { label, labelSource: "fixed" as const };
+        return changeListedSession(sessionId, name, "renamed", callerCtx);
+    }
+
+    /** Null goes back to the default. */
+    function setSessionNotifications(
+        sessionId: string,
+        value: ChatNotifications | null,
+        callerCtx?: ClientContext,
+    ): Promise<boolean> {
+        const setting = { notifications: value ?? undefined };
+        return changeListedSession(sessionId, setting, "changed", callerCtx);
     }
 
     /**
@@ -4532,6 +4563,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         withProjectRemoval,
         moveSession,
         renameSession,
+        setSessionNotifications,
         applyGeneratedLabel,
         /** In the session's queue, so that a move never hides the chat. */
         findChat: (sessionId: string) => sessionQueue.run(sessionId, () => findChat(sessionId)),

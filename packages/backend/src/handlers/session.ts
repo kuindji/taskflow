@@ -26,6 +26,7 @@ import type {
     SessionMode,
     SessionMovePayload,
     SessionRenamePayload,
+    SessionSetNotificationsPayload,
     SessionResumePayload,
     SessionSnapshotPayload,
     TerminalResizePayload,
@@ -269,6 +270,17 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
     router.register(MSG.SESSION_RENAME, async (payload, ctx) => {
         const { sessionId, label } = payload as SessionRenamePayload;
         if (!(await sessionLifecycle.renameSession(sessionId, label, ctx))) {
+            throw new Error(`Session not found: ${sessionId}`);
+        }
+        return { success: true };
+    });
+
+    router.register(MSG.SESSION_SET_NOTIFICATIONS, async (payload, ctx) => {
+        const { sessionId, notifications } = payload as SessionSetNotificationsPayload;
+        if (notifications !== "on" && notifications !== "off" && notifications !== null) {
+            throw new Error("Invalid notifications value");
+        }
+        if (!(await sessionLifecycle.setSessionNotifications(sessionId, notifications, ctx))) {
             throw new Error(`Session not found: ${sessionId}`);
         }
         return { success: true };
