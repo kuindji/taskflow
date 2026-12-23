@@ -22,6 +22,7 @@ import { TaskDropZone } from "./TaskDropZone";
 import { NewProjectDialog } from "./NewProjectDialog";
 import { NewTaskControl } from "./NewTaskControl";
 import NotificationPopover from "./NotificationPopover";
+import { AttentionButton } from "./AttentionPopover";
 import { DevServerButton } from "./DevServerPopover";
 import { useSidebarData } from "./hooks/useSidebarData";
 import { groupTasksByParent } from "./task-groups";
@@ -501,6 +502,7 @@ export function TaskSidebar() {
                             </Button>
                         </NotificationPopover>
                     )}
+                    <AttentionButton />
                     <DevServerButton />
                     <OfflineIndicator />
                     <UpdateDialog

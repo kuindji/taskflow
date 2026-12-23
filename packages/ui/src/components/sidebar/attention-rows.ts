@@ -15,7 +15,7 @@ import type { Scoped } from "@/lib/backend-scope";
 import type { MachineState } from "@/stores/backend-store";
 import { normalizeSessionLabel, type PendingRequests, type Tab } from "@/stores/session-helpers";
 
-interface AttentionRow {
+export interface AttentionRow {
     backendId: string;
     owner: SessionOwnerRef;
     sessionId: string;
