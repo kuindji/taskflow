@@ -1,6 +1,6 @@
 # Handoff
 
-**State (2026-12-23):** all five sections built, reviewed (Codex, two rounds) and tried for real. Branch `task/combined-tsk-62-and-tsk-55-tasks`, not pushed or merged; main has moved on since, also in the phone's New session code (master workspace), so the merge needs a look there. Tasks: TSK-62 (sections 1 to 4), TSK-55 (section 5).
+**State (2026-12-23):** all five sections built, reviewed (Codex, two rounds) and tried for real. Merged into main (b2d24856) together with the phone's master workspace, which offers the global actions. Tasks: TSK-62 (sections 1 to 4), TSK-55 (section 5).
 
 ## Gotchas
 
