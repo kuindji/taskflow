@@ -41,6 +41,8 @@ let queueHeld: Set<string>;
 let sendingHeld: boolean;
 /** Hold up or fail a resume, by chat. */
 let onResume: Map<string, () => Promise<void> | void>;
+/** Holds up what comes before `mayHandOff`, by chat. */
+let onHandOff: Map<string, () => Promise<void>>;
 /** Hold up or fail what comes after `mayHandOff`, by chat. */
 let onSend: Map<string, () => Promise<void> | void>;
 let resumeArgs: unknown[][];
@@ -155,6 +157,7 @@ async function boot(): Promise<RestartResumer> {
                     background: { commands: 0, other: 0 },
                 })),
             continueAfterRestart: async (id, { mayHandOff, ...opts }) => {
+                await onHandOff.get(id)?.();
                 if (found.get(id)?.session.state !== "live") {
                     throw new Error(`SDK session is not running: ${id}`);
                 }
@@ -211,6 +214,7 @@ beforeEach(async () => {
     queueHeld = new Set();
     sendingHeld = false;
     onResume = new Map();
+    onHandOff = new Map();
     onSend = new Map();
     resumeArgs = [];
     mobileRefused = false;
@@ -339,23 +343,30 @@ describe("chats that started others", () => {
         });
     });
 
-    it("doesn't say a chat waits when the owner has released it by then", async () => {
-        for (const id of ["parent", "first", "second"]) addChat(id);
+    it("tells the parent what is true by then, not what was at the hand-off", async () => {
+        for (const id of ["parent", "first", "stopped", "ended", "second"]) addChat(id);
         const slow = deferred();
         onResume.set("second", () => slow.promise);
         await saveList([
-            entry("parent", { heldChats: ["first", "second"] }),
+            entry("parent", { heldChats: ["first", "stopped", "ended", "second"] }),
             entry("first", { queueHeld: true }),
+            entry("stopped"),
+            entry("ended"),
             entry("second"),
         ]);
+        // Its agent ends before the hand-off.
+        onResume.set("ended", () => void setTimeout(() => endAgent("ended")));
+        onHandOff.set("ended", () => Bun.sleep(20));
         const done = (await boot()).start();
-        await until(() => handedOff().includes("first"));
-        await Bun.sleep(5);
+        await until(() => handedOff().includes("first") && handedOff().includes("stopped"));
+        await until(() => !found.has("ended"));
+        // The owner releases one and stops the other.
         queueHeld.delete("first");
+        queueHeld.add("stopped");
         slow.resolve();
         await done;
         expect(handOffs.at(-1)?.message).toBe(
-            "Taskflow has restarted. The chats you started are running now: Chat first, Chat second.",
+            "Taskflow has restarted. The chats you started are running now: Chat first, Chat second. These didn't start: Chat ended. Waiting for the owner: Chat stopped.",
         );
     });
 
@@ -433,6 +444,28 @@ describe("chats that don't come back", () => {
         ]);
         expect(await store.list()).toEqual([]);
         expect(await file.read()).toBeNull();
+    });
+
+    it("says nothing about a chat that is closed while its failure is dealt with", async () => {
+        for (const id of ["looking", "paused"]) addChat(id);
+        await saveList([entry("looking"), entry("paused")]);
+        const resumer = await boot();
+        onResume.set("looking", () => {
+            onLookUp.set("looking", async () => void closing.add("looking"));
+            throw new Error("no");
+        });
+        const gate = deferred();
+        onResume.set("paused", () => gate.promise);
+        const done = resumer.start();
+        await until(() => log.length === 2);
+        await Bun.sleep(5);
+        void resumer.pause();
+        gate.reject(new Error("no"));
+        await Bun.sleep(5);
+        found.delete("paused");
+        resumer.unpause();
+        await done;
+        expect(await store.list()).toEqual([]);
     });
 
     it("reports an agent that ends while it takes the message", async () => {

@@ -80,8 +80,8 @@ interface ListedChat {
     /** From here on it is an ordinary live chat. */
     handedOff: boolean;
     finished: boolean;
-    /** Its queue wasn't released. */
-    onHold: boolean;
+    /** The owner is told that it didn't come back. */
+    reported: boolean;
     settled: ReturnType<typeof Promise.withResolvers<undefined>>;
 }
 
@@ -176,7 +176,10 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
     function finish(chat: ListedChat, report?: RestartReport): void {
         if (chat.finished) return;
         chat.finished = true;
-        if (report) reports.push(report);
+        if (report) {
+            chat.reported = true;
+            reports.push(report);
+        }
         chat.settled.resolve(undefined);
     }
 
@@ -202,13 +205,13 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
     /** Only final once nothing is paused: until then the next restart gives it another try. */
     async function fail(chat: ListedChat): Promise<void> {
         const { sessionId } = chat.entry;
-        chat.onHold = true;
         const closing = chats.isClosing(sessionId);
+        if (!closing && !chat.handedOff) await whenUnpaused();
+        // After the wait, in which the owner may have closed it.
         const found = await lookUp(sessionId);
         if (found) noteSession(chat, found);
         // An agent that ends by itself after the hand-off takes its session along, too.
-        const closed = closing || (found === null && !chat.handedOff);
-        if (!closed && !chat.handedOff) await whenUnpaused();
+        const closed = closing || chats.isClosing(sessionId) || (found === null && !chat.handedOff);
         finish(chat, closed ? undefined : notResumed(chat));
         await saveOrLog();
     }
@@ -278,11 +281,16 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
         const onHold: string[] = [];
         for (const sessionId of heldChats) {
             const found = await sessions.findSession(sessionId);
-            if (!found) continue;
-            const isOnHold =
-                // The owner may have released it since, or stopped one that had begun.
-                (listed.get(sessionId)?.onHold ?? true) &&
-                chats.listActivity().find((chat) => chat.sessionId === sessionId)?.queueHeld;
+            if (!found) {
+                // Closed by the owner, or its agent ended by itself.
+                const chat = listed.get(sessionId);
+                if (chat?.reported) failed.push(chat.entry.label);
+                continue;
+            }
+            // As it is now: the owner may have released or stopped it since the hand-off.
+            const isOnHold = chats
+                .listActivity()
+                .find((chat) => chat.sessionId === sessionId)?.queueHeld;
             const group = found.session.state !== "live" ? failed : isOnHold ? onHold : running;
             group.push(found.session.label);
         }
@@ -332,8 +340,6 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                         });
                     }
                     if (result === "paused") return;
-                    const activity = chats.listActivity().find((c) => c.sessionId === sessionId);
-                    chat.onHold = activity?.queueHeld ?? false;
                     finish(chat);
                     await saveOrLog();
                 });
@@ -390,7 +396,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                         resumeEnded: false,
                         handedOff: false,
                         finished: false,
-                        onHold: false,
+                        reported: false,
                         settled: Promise.withResolvers(),
                     });
                     continue;
