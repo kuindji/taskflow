@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { ActionDefinition, FlowDefinition, FlowRun, FlowRunStatus } from "@taskflow/shared";
 import { canRunAction, hasRunMenuItems, offersFlows, resolveActionLaunch } from "@/lib/run-menu";
-import type { RunMenuData } from "@/lib/run-menu";
+import type { RunActionOverride, RunMenuData } from "@/lib/run-menu";
 
 const stamp = "2026-11-01T00:00:00.000Z";
 
@@ -109,6 +109,7 @@ describe("resolveActionLaunch", () => {
             kind: "agent",
             agentType: "claude",
             agentOptions: saved,
+            mode: "cli",
         });
     });
 
@@ -120,6 +121,7 @@ describe("resolveActionLaunch", () => {
             kind: "agent",
             agentType: "codex",
             agentOptions: undefined,
+            mode: "cli",
         });
     });
 
@@ -134,7 +136,32 @@ describe("resolveActionLaunch", () => {
             kind: "agent",
             agentType: "codex",
             agentOptions: codexOpts,
+            mode: "cli",
         });
+    });
+
+    it("launches in the saved mode, also with another agent or other options", () => {
+        const mode = (
+            sessionMode: ActionDefinition["sessionMode"],
+            override?: RunActionOverride,
+        ) => {
+            const launch = resolveActionLaunch(
+                { ...action("review", "claude"), sessionMode },
+                override,
+            );
+            if (launch.kind !== "agent") throw new Error("not an agent");
+            return [launch.mode, launch.cliFallback];
+        };
+        expect(mode(undefined)).toEqual(["cli", undefined]);
+        expect(mode("cli")).toEqual(["cli", undefined]);
+        expect(mode("default")).toEqual([undefined, undefined]);
+        expect(mode("sdk")).toEqual(["sdk", true]);
+        expect(mode("sdk", { agentType: "codex" })).toEqual(["sdk", true]);
+        expect(mode("sdk", { agentOptions: { type: "claude", model: "opus" } })).toEqual([
+            "sdk",
+            true,
+        ]);
+        expect(mode("sdk", { agentType: "pi" })).toEqual(["cli", undefined]);
     });
 
     it("resolves shell actions with trailing carriage return", () => {

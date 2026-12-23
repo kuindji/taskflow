@@ -540,7 +540,12 @@ describe("SdkSessionManager", () => {
 
     describe("SDK status and unseen outcome", () => {
         const at = "2026-12-18T10:00:00.000Z";
-        type StatusPayload = { sessionId: string; status: string | null; outcome?: string | null };
+        type StatusPayload = {
+            sessionId: string;
+            status: string | null;
+            outcome?: string | null;
+            outcomeAt?: string | null;
+        };
 
         function statusEvents(sessionId: string, events: WsEvent[] = broadcasts): StatusPayload[] {
             return events
@@ -607,6 +612,26 @@ describe("SdkSessionManager", () => {
             expect(second?.outcome).not.toBe(first?.outcome);
         });
 
+        test("an outcome says when it was recorded, until it is viewed", async () => {
+            const reg = start("s-at");
+            const before = Date.now();
+            runTurn(reg, "turn-1");
+            const first = statusEvents("s-at").at(-1);
+            const recordedAt = Date.parse(first?.outcomeAt ?? "");
+            expect(recordedAt).toBeGreaterThanOrEqual(before);
+            expect(recordedAt).toBeLessThanOrEqual(Date.now());
+            expect(manager.getUnseenOutcomeTimes()).toEqual({ "s-at": first?.outcomeAt ?? "" });
+
+            await Bun.sleep(5);
+            runTurn(reg, "turn-2");
+            const second = statusEvents("s-at").at(-1);
+            expect(Date.parse(second?.outcomeAt ?? "")).toBeGreaterThan(recordedAt);
+
+            await manager.visit("s-at", second?.outcome ?? "", { clientId: "c1" });
+            expect(statusEvents("s-at").at(-1)).toMatchObject({ outcome: null, outcomeAt: null });
+            expect(manager.getUnseenOutcomeTimes()).toEqual({});
+        });
+
         describe("background work", () => {
             function startWithWork(sessionId: string) {
                 const handle = new FakeHandle();
@@ -648,8 +673,14 @@ describe("SdkSessionManager", () => {
                 runTurn(reg, "turn-1");
                 report(0);
                 expect(tray.getSessionStatus("s-bg2")).toBe("working");
+                const { "s-bg2": finishedAt } = manager.getUnseenOutcomeTimes();
+                expect(finishedAt).toBeDefined();
                 await Bun.sleep(WAKE_GRACE_MS + 30);
                 expect(tray.getSessionStatus("s-bg2")).toBe("attention");
+                expect(statusEvents("s-bg2").at(-1)).toMatchObject({
+                    status: "attention",
+                    outcomeAt: finishedAt,
+                });
             });
 
             test("a dev server is not waited for, even when registered after its command", () => {
@@ -703,6 +734,7 @@ describe("SdkSessionManager", () => {
                 status: "attention",
                 mode: "sdk",
                 outcome: null,
+                outcomeAt: null,
             } as StatusPayload);
             reg.onEvent({
                 type: "turn.completed",
@@ -941,6 +973,7 @@ describe("SdkSessionManager", () => {
 
     describe("pending request kinds", () => {
         const openedAt = "2026-12-16T10:00:01.000Z";
+        const laterOpenedAt = "2026-12-16T10:05:00.000Z";
         function approvalRequest(
             requestId: string,
             requestKind: "command" | "plan",
@@ -961,7 +994,7 @@ describe("SdkSessionManager", () => {
             sessionId: "s-kind",
             turnId: "turn-1",
             kind: "user_input",
-            createdAt: openedAt,
+            createdAt: laterOpenedAt,
             questions: [],
         };
 
@@ -994,12 +1027,13 @@ describe("SdkSessionManager", () => {
                 sessionId: "s-kind",
                 count: 1,
                 kind: "plan",
+                since: openedAt,
                 openedKind: "plan",
                 openedRequestId: "plan-1",
             });
         });
 
-        test("the oldest open request names the kind; the opened one rides along", async () => {
+        test("the oldest open request names the kind and the time; the opened one rides along", async () => {
             const reg = await startSession({ taskId: "t-kind" });
             reg.onEvent({ type: "request.opened", request: approvalRequest("a-1", "command") });
             reg.onEvent({ type: "request.opened", request: questionRequest });
@@ -1007,12 +1041,13 @@ describe("SdkSessionManager", () => {
                 sessionId: "s-kind",
                 count: 2,
                 kind: "approval",
+                since: openedAt,
                 openedKind: "question",
                 openedRequestId: "q-1",
             });
         });
 
-        test("resolving reports the new count and kind without an opened kind", async () => {
+        test("resolving reports the new count, kind and time without an opened kind", async () => {
             const reg = await startSession({ taskId: "t-kind" });
             reg.onEvent({ type: "request.opened", request: approvalRequest("a-1", "command") });
             reg.onEvent({ type: "request.opened", request: questionRequest });
@@ -1021,25 +1056,54 @@ describe("SdkSessionManager", () => {
                 sessionId: "s-kind",
                 count: 1,
                 kind: "question",
+                since: laterOpenedAt,
             });
             reg.onEvent({ type: "request.resolved", requestId: "q-1", decision: "allow_once" });
             expect(pendingBroadcasts().at(-1)).toEqual({ sessionId: "s-kind", count: 0 });
         });
 
-        test("getPendingRequestKinds follows the counts' mobile eligibility", async () => {
-            const reg = await startSession({ master: true });
-            reg.onEvent({ type: "request.opened", request: approvalRequest("a-1", "command") });
-            expect(manager.getPendingRequestCounts("mobile")).toEqual({});
-            expect(manager.getPendingRequestKinds("mobile")).toEqual({});
-            expect(manager.getPendingRequestKinds()).toEqual({ "s-kind": "approval" });
-        });
-
-        test("getPendingRequestKinds lists a task-owned session for mobile", async () => {
+        test("stopping a chat with an open request reports 0 without a time", async () => {
             const reg = await startSession({ taskId: "t-kind" });
             reg.onEvent({ type: "request.opened", request: questionRequest });
-            expect(manager.getPendingRequestCounts("mobile")).toEqual({ "s-kind": 1 });
-            expect(manager.getPendingRequestKinds("mobile")).toEqual({ "s-kind": "question" });
+            await manager.stopSession("s-kind");
+            expect(pendingBroadcasts().at(-1)).toEqual({ sessionId: "s-kind", count: 0 });
         });
+
+        test("a background chat is on none of the lists, times included", async () => {
+            manager.beginSessionLaunch("s-kind", { internal: true });
+            const reg = await startSession({ taskId: "t-kind" });
+            reg.onEvent({ type: "request.opened", request: questionRequest });
+            manager.reportSessionError("s-kind", "boom");
+            expect(manager.getUnseenOutcomeId("s-kind")).not.toBeNull();
+            expect([
+                manager.getPendingRequestCounts(),
+                manager.getPendingRequestKinds(),
+                manager.getPendingRequestTimes(),
+                manager.getGlobalSessionStatuses(),
+                manager.getUnseenOutcomes(),
+                manager.getUnseenOutcomeTimes(),
+            ]).toEqual([{}, {}, {}, {}, {}, {}]);
+        });
+
+        for (const owner of [{ taskId: "t-kind" }, { master: true }] as const) {
+            test(`mobile sees the requests of a session owned by ${JSON.stringify(owner)}`, async () => {
+                const reg = await startSession(owner);
+                reg.onEvent({ type: "request.opened", request: questionRequest });
+                expect(manager.getPendingRequestCounts("mobile")).toEqual({ "s-kind": 1 });
+                expect(manager.getPendingRequestKinds("mobile")).toEqual({ "s-kind": "question" });
+                expect(manager.getPendingRequestTimes("mobile")).toEqual({
+                    "s-kind": laterOpenedAt,
+                });
+                owners.delete("s-kind");
+                expect(manager.getPendingRequestCounts("mobile")).toEqual({});
+                expect(manager.getPendingRequestKinds("mobile")).toEqual({});
+                expect(manager.getPendingRequestTimes("mobile")).toEqual({});
+                expect(manager.getPendingRequestKinds()).toEqual({ "s-kind": "question" });
+                manager.reportSessionError("s-kind", "boom");
+                expect(Object.keys(manager.getUnseenOutcomeTimes())).toEqual(["s-kind"]);
+                expect(manager.getUnseenOutcomeTimes("mobile")).toEqual({});
+            });
+        }
     });
 
     test("stopSession during active turn and pending approval refuses new prompts, cancels approval, and drains writes", async () => {
@@ -1104,7 +1168,7 @@ describe("SdkSessionManager", () => {
         expect(lines.length).toBeGreaterThanOrEqual(2);
     });
 
-    test("atomic mobile pairing revocation blocks token minting, revokes live/starting tokens, and unsubscribes on move to master", async () => {
+    test("atomic mobile pairing revocation blocks token minting, revokes live/starting tokens, and keeps a phone subscribed on a move to master", async () => {
         owners.set("s-start", { taskId: "t1" });
         manager.beginSessionLaunch("s-start", { mobileSessionIds: ["mob-1"] });
         activeMobileSessions.delete("mob-1");
@@ -1131,16 +1195,14 @@ describe("SdkSessionManager", () => {
         });
         expect(handle.prompts).toEqual(["hi from phone"]);
 
-        // Moving to master unsubscribes mobile client immediately
         owners.set("s-desk", { master: true });
-        manager.onSessionOwnerChanged("s-desk", { master: true });
         unicastEvents.length = 0;
         reg.onEvent({
             type: "turn.started",
             turnId: "t-after-move",
             startedAt: "2026-12-11T10:01:00.000Z",
         });
-        expect(unicastEvents.filter((e) => e.clientId === "mob-client")).toEqual([]);
+        expect(unicastEvents.filter((e) => e.clientId === "mob-client")).not.toEqual([]);
 
         // Revoking mob-2 revokes the desktop session's sdk-agent token because mob-2 controlled it
         owners.set("s-desk", { taskId: "t1" });
@@ -2061,7 +2123,7 @@ describe("SdkSessionManager", () => {
         expect(customManager.has("s-fail-stop")).toBe(false);
         expect(customManager.activeSessionCount()).toBe(0);
 
-        // 2) Mobile read RPCs reject if pairing is revoked or owner moves to master during async lookup
+        // 2) Mobile read RPCs reject if pairing is revoked or the owner goes during async lookup
         owners.set("s-mob-race", { taskId: "t1" });
         const raceReg = customManager.registerLiveSession({
             sessionId: "s-mob-race",
@@ -2080,10 +2142,9 @@ describe("SdkSessionManager", () => {
             },
         });
 
-        // Case A: owner moves to master while subscribe's async lookup is pending
+        // Case A: the owner goes while subscribe's async lookup is pending
         onEligibilityCheck = () => {
-            owners.set("s-mob-race", { master: true });
-            customManager.onSessionOwnerChanged("s-mob-race", { master: true });
+            owners.delete("s-mob-race");
             releaseEligibility();
         };
         await expectRejects(
@@ -2113,9 +2174,9 @@ describe("SdkSessionManager", () => {
             "revoked",
         );
 
-        // Case C: owner moves to master while getHistoryPage's async lookup is pending
+        // Case C: the owner goes while getHistoryPage's async lookup is pending
         onEligibilityCheck = () => {
-            owners.set("s-mob-race", { master: true });
+            owners.delete("s-mob-race");
             releaseEligibility();
         };
         await expectRejects(
@@ -4747,6 +4808,7 @@ describe("SdkSessionManager", () => {
         });
         expect(manager.getGlobalSessionStatuses("mobile")).toEqual({
             "s-pub-work": "working",
+            "s-pub-master": "attention",
         });
 
         // Once stopSession marks session.closed = true, getGlobalSessionStatuses omits it even while draining.
@@ -4754,7 +4816,9 @@ describe("SdkSessionManager", () => {
         expect(manager.getGlobalSessionStatuses("local")).toEqual({
             "s-pub-master": "attention",
         });
-        expect(manager.getGlobalSessionStatuses("mobile")).toEqual({});
+        expect(manager.getGlobalSessionStatuses("mobile")).toEqual({
+            "s-pub-master": "attention",
+        });
 
         releaseClose();
         await stopPromise;
@@ -4771,8 +4835,8 @@ describe("SdkSessionManager", () => {
             mobileSessionId: "mob-1",
         };
 
-        function startSession(handle: SdkDriverHandle, owner: SessionOwnerRef = { taskId: "t1" }) {
-            owners.set("s-cmd", owner);
+        function startSession(handle: SdkDriverHandle) {
+            owners.set("s-cmd", { taskId: "t1" });
             return manager.registerLiveSession({
                 sessionId: "s-cmd",
                 agentType: "claude",
@@ -4847,14 +4911,15 @@ describe("SdkSessionManager", () => {
             await rejected;
         });
 
-        test("a phone can't list a master session's commands", async () => {
+        test("a phone can't list the commands of a session without an owner", async () => {
             const handle = new FakeSdkHandle();
             let calls = 0;
             handle.listCommands = async () => {
                 calls += 1;
                 return [COMPACT];
             };
-            startSession(handle, { master: true });
+            startSession(handle);
+            owners.delete("s-cmd");
             await expectRejects(
                 manager.listCommands("s-cmd", MOBILE),
                 "Session is not accessible from mobile",
@@ -4862,7 +4927,7 @@ describe("SdkSessionManager", () => {
             expect(calls).toBe(0);
         });
 
-        test("a phone gets nothing when the session moves to master meanwhile", async () => {
+        test("a phone gets nothing when the owner goes meanwhile", async () => {
             const { handle, asked, release } = heldBackHandle();
             startSession(handle);
             const rejected = expectRejects(
@@ -4870,7 +4935,7 @@ describe("SdkSessionManager", () => {
                 "Session is not accessible from mobile",
             );
             await asked;
-            owners.set("s-cmd", { master: true });
+            owners.delete("s-cmd");
             release();
             await rejected;
         });

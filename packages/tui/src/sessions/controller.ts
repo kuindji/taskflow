@@ -167,10 +167,10 @@ class SessionController {
 
     async create(owner: SessionOwner, payload: SessionCreatePayload): Promise<string> {
         if (!this.deps.request) throw new Error("Session creation is not configured");
-        const response = await this.deps.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
-            ...payload,
-            mode: "cli",
-        });
+        const response = await this.deps.request<SessionCreateResponse>(
+            MSG.SESSION_CREATE,
+            payload,
+        );
         const key = ownerKey(owner);
         this.activeByOwner.set(key, response.sessionId);
         if (

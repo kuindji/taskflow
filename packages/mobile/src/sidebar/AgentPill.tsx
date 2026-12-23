@@ -1,20 +1,13 @@
-import { contrastRatio, mixColors } from "@taskflow/shared";
+import { mixColors } from "@taskflow/shared";
 import type { ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { sessionRowLabel, type PillModel } from "../lib/sidebar-model";
-import type { MobileTheme } from "../lib/theme-build";
+import { pendingForeground, type MobileTheme } from "../lib/theme-build";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { RADIUS } from "../ui/tokens";
 import { StatusDot } from "./StatusDot";
-
-function pendingForeground(theme: MobileTheme): string {
-    return contrastRatio(theme.background, theme.warning) >=
-        contrastRatio(theme.foreground, theme.warning)
-        ? theme.background
-        : theme.foreground;
-}
 
 function resolveAgentColors(
     theme: MobileTheme,

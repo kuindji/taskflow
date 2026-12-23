@@ -12,12 +12,12 @@ const SETTLE_MS = 10_000;
 
 /** Whether a card may still need what was typed into it. */
 function mayStillAsk(sessionId: string): boolean {
-    const { projects, tasks, pendingCountsBySession } = useMobileStore.getState();
-    const context = findSessionContext(projects, tasks, sessionId);
+    const lists = useMobileStore.getState();
+    const context = findSessionContext(lists, sessionId);
     if (!context) return false;
     // The cards of an interrupted chat come back when it is resumed.
     const isLive = (context.ref.state ?? "live") === "live";
-    return !isLive || (pendingCountsBySession[sessionId] ?? 0) > 0;
+    return !isLive || (lists.pendingCountsBySession[sessionId] ?? 0) > 0;
 }
 
 /**
@@ -54,7 +54,10 @@ export function createSecretSweeper(deps: {
     // lists. These don't put off a check: with agents at work the lists change all the time.
     const offStore = useMobileStore.subscribe((state, previous) => {
         const loaded = previous.loading && !state.loading;
-        const changed = state.projects !== previous.projects || state.tasks !== previous.tasks;
+        const changed =
+            state.projects !== previous.projects ||
+            state.tasks !== previous.tasks ||
+            state.masterSessions !== previous.masterSessions;
         if (loaded || changed) ensureCheck();
     });
 

@@ -13,7 +13,7 @@
 
 - Section 6 done on 2026-12-23: `6ed4e2b8` (Codex learns about the tool). Neon read the whole branch: round 1 was clean. Last reviewed commit: `6ed4e2b8`.
 
-**Next step:** none. The owner tries it, then decides on merging. See "From Section 6" for what a merge has to change.
+**Next step:** none. Merged to `main` on 2026-12-23 at the owner's word.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -94,7 +94,7 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 - Hard kill with a waiting card, a call still waiting and a queued answer: after Resume both cards were there and every answer arrived once. A planned restart doesn't wait for a waiting card, but does for a call that still waits; after it the chat came back by itself with its card.
 - Leak check over the sandbox's folders, backend output and all four agents' transcripts: the value was only in `secrets/`. Files aged by 25 hours were gone after a restart. They go at the end of the start, some seconds after the port is open.
 - The UI and phone feed of `main` (`b632f8be`) with the new backend: no error, no card, no value, no path in a message. The chat is marked as needing the owner, and the call shows as a running step. The new UI and phone feed with the backend of `main`: rows equal to `main`'s own.
-- Merging with `main`: `secret-sweeper.ts` must pass `masterSessions` (see "From Section 5").
+- Merged with `main` (`b632f8be`): `secret-sweeper.ts` knows the master workspace, a waiting card reports since when it waits, and the desktop card has the thin border of the new question card. New: in a chat that runs in the background (a schedule) `request_secret` fails at once, because nobody would see the card.
 - Tests: only known failures, plus tests that failed under load and passed alone (`stopProbeTree`, two of `WikiIndexService`, `discovery over the loopback multicast group`). `run-backend-tests.sh` isn't executable: start it with `bash`.
 
 ## Facts

@@ -8,7 +8,12 @@ import type {
     AgentLaunchOptions,
     ActionDefinition,
 } from "@taskflow/shared";
-import { ALL_AGENT_TYPES, AGENT_DISPLAY_NAMES } from "@taskflow/shared";
+import {
+    AGENT_DISPLAY_NAMES,
+    ALL_AGENT_TYPES,
+    SESSION_MODE_LABELS,
+    supportsSdkMode,
+} from "@taskflow/shared";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
@@ -23,6 +28,7 @@ import {
 } from "@/components/ui/select";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { AgentOptionsPanel } from "@/components/workspace/AgentOptionsPanel";
+import { SessionModeSelect } from "@/components/workspace/SessionModeSelect";
 import { launchDefaultLabel } from "@/components/shared/launch-defaults";
 import { useSettingsStore } from "@/stores/settings-store";
 import type { Scoped } from "@/lib/backend-scope";
@@ -33,6 +39,7 @@ import {
     serializeScheduleState,
 } from "./schedule-helpers";
 import { selectableProjectId, selectableProjects } from "@/lib/project-visibility";
+import { editedMode, savableMode } from "@/lib/saved-mode";
 
 interface ScheduleFormProps {
     schedule: Schedule | null;
@@ -75,6 +82,7 @@ function ScheduleForm({
     const [agentOptions, setAgentOptions] = useState<AgentLaunchOptions | undefined>(
         schedule?.agentOptions,
     );
+    const [sessionMode, setSessionMode] = useState(editedMode(schedule));
     const [timeout, setTimeout] = useState(String(schedule?.timeout ?? 30));
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [resetCounter, setResetCounter] = useState(0);
@@ -100,6 +108,7 @@ function ScheduleForm({
     const actionId = selectedAction?.id ?? "";
 
     const useAction = !!selectedAction;
+    const selectedActionMode = selectedAction && editedMode(selectedAction);
 
     const handleAgentTypeChange = useCallback((value: string) => {
         const next = value === "__default__" ? "" : (value as ScheduleSessionType);
@@ -116,6 +125,7 @@ function ScheduleForm({
 
     const handleResetAgentOptions = useCallback(() => {
         setAgentOptions(undefined);
+        setSessionMode("default");
         setResetCounter((c) => c + 1);
     }, []);
 
@@ -135,6 +145,7 @@ function ScheduleForm({
                 expressionType: schedule?.expressionType ?? "rate",
                 agentType: schedule?.agentType ?? "",
                 agentOptions: schedule?.agentOptions,
+                sessionMode: editedMode(schedule),
                 timeout: schedule?.timeout ?? 30,
                 useAction: Boolean(schedule?.actionId),
             }),
@@ -152,6 +163,7 @@ function ScheduleForm({
                 expressionType,
                 agentType,
                 agentOptions,
+                sessionMode,
                 timeout,
                 useAction,
             }),
@@ -165,6 +177,7 @@ function ScheduleForm({
             projectId,
             prompt,
             conditionScript,
+            sessionMode,
             timeout,
             useAction,
         ],
@@ -195,6 +208,7 @@ function ScheduleForm({
                     expressionType,
                     agentType: useAction ? null : agentType || null,
                     agentOptions: useAction ? null : agentType ? agentOptions : null,
+                    sessionMode: useAction ? null : (savableMode(agentType, sessionMode) ?? null),
                     timeout: effectiveTimeout,
                 };
                 await onSave(payload);
@@ -210,6 +224,7 @@ function ScheduleForm({
                     expressionType,
                     agentType: useAction ? undefined : agentType || undefined,
                     agentOptions: useAction ? undefined : agentType ? agentOptions : undefined,
+                    sessionMode: useAction ? undefined : savableMode(agentType, sessionMode),
                     timeout: effectiveTimeout,
                 };
                 await onSave(payload);
@@ -232,6 +247,7 @@ function ScheduleForm({
         expressionType,
         agentType,
         agentOptions,
+        sessionMode,
         timeout,
         projectId,
         onSave,
@@ -320,6 +336,14 @@ function ScheduleForm({
                         <p className="text-muted-foreground mt-1 text-xs">
                             Agent: {selectedAction.sessionType}
                         </p>
+                        {selectedActionMode && supportsSdkMode(selectedAction.sessionType) && (
+                            <p className="text-muted-foreground mt-1 text-xs">
+                                Mode:{" "}
+                                {selectedActionMode === "default"
+                                    ? "Default"
+                                    : SESSION_MODE_LABELS[selectedActionMode]}
+                            </p>
+                        )}
                         <p className="text-muted-foreground mt-1 line-clamp-3 text-xs">
                             {selectedAction.prompt}
                         </p>
@@ -447,6 +471,16 @@ function ScheduleForm({
                             emitOnMount
                             onChange={handleAgentOptionsChange}
                             onReset={handleResetAgentOptions}
+                            savedSessionMode={{ value: sessionMode, onChange: setSessionMode }}
+                        />
+                    </div>
+                )}
+                {!useAction && !agentType && (
+                    <div className="border-border rounded-md border p-3">
+                        <SessionModeSelect
+                            backendId={projectBackendId}
+                            value={sessionMode}
+                            onChange={setSessionMode}
                         />
                     </div>
                 )}

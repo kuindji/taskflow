@@ -193,6 +193,7 @@ async function openWorkspace(net: NetLike, context: WorkspaceContext): Promise<W
                         name: "New action",
                         prompt: "Describe the action",
                         sessionType: "shell",
+                        sessionMode: "default",
                         standalone: false,
                     } as const);
                 await editRecord({
@@ -227,6 +228,7 @@ async function openWorkspace(net: NetLike, context: WorkspaceContext): Promise<W
                                           name: "First step",
                                           prompt: "Describe the step",
                                           sessionType: "shell" as const,
+                                          sessionMode: "default" as const,
                                       },
                                   },
                               ],

@@ -6,6 +6,10 @@ import type { HomeTab } from "../lib/home-tabs";
 
 interface NativeTabBarProps extends ViewProps {
     tabs: readonly { id: HomeTab; label: string }[];
+    /** A count on a tab; none at zero. */
+    badges?: Partial<Record<HomeTab, number>>;
+    badgeColor: string;
+    badgeTextColor: string;
     selectedTab: HomeTab;
     /** The selected tab's colour. */
     tint: string;
@@ -20,14 +24,21 @@ const NativeView = requireNativeView<
     }
 >("TaskflowTabBar");
 
+const NO_BADGES = {};
+
 /**
  * The system tab bar, pinned to the bottom of this view. Give the view more height than the bar:
  * touches above the bar pass through to what is below.
  */
-export function NativeTabBar({ onSelect, ...props }: NativeTabBarProps): ReactElement {
+export function NativeTabBar({
+    onSelect,
+    badges = NO_BADGES,
+    ...props
+}: NativeTabBarProps): ReactElement {
     return (
         <NativeView
             {...props}
+            badges={badges}
             onSelectTab={({ nativeEvent }) => {
                 const tab = props.tabs.find(({ id }) => id === nativeEvent.tab);
                 if (tab) onSelect(tab.id);

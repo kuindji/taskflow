@@ -91,6 +91,10 @@ function createManager(): SdkSessionManager {
     });
 }
 
+function createdAtOf(sessionId: string, requestId: string): string | undefined {
+    return manager.getSecretRequest(sessionId, requestId)?.createdAt;
+}
+
 function register(sessionId: string, initialRecords?: string[], continues?: boolean) {
     owners.set(sessionId, { taskId: "task-1" });
     const handle = new QueueFakeHandle();
@@ -350,6 +354,17 @@ describe("opening and changing a request", () => {
         await expectRejects(changing, "closing");
     });
 
+    test("a chat that runs in the background is told at once that nobody can answer", async () => {
+        manager.beginSessionLaunch("s-hidden", { internal: true });
+        register("s-hidden");
+        await expectRejects(
+            manager.openSecretRequest("s-hidden", "r1", DETAILS),
+            "runs in the background",
+        );
+        expect(manager.getSecretRequest("s-hidden", "r1")).toBeNull();
+        expect(broadcasts).toEqual([]);
+    });
+
     test("five unsettled requests are the limit, also with queued answers among them", async () => {
         const { reg } = register("s");
         startTurn(reg);
@@ -367,6 +382,14 @@ describe("opening and changing a request", () => {
 });
 
 describe("an open request marks the chat, and doesn't block it", () => {
+    test("clients learn since when it waits", async () => {
+        register("s1");
+        const { createdAt } = await manager.openSecretRequest("s1", "r1", DETAILS);
+        expect(manager.getPendingRequestTimes()).toEqual({ s1: createdAt });
+        const reported = broadcasts.filter((e) => e.type === MSG.SDK_PENDING_REQUESTS_CHANGED);
+        expect(reported.at(-1)?.payload).toMatchObject({ count: 1, since: createdAt });
+    });
+
     test("counts as a question that needs the owner, until it is answered", async () => {
         const { reg } = register("s");
         startTurn(reg);
@@ -380,6 +403,7 @@ describe("an open request marks the chat, and doesn't block it", () => {
                 sessionId: "s",
                 count: 1,
                 kind: "question",
+                since: createdAtOf("s", "r1"),
                 openedKind: "question",
                 openedRequestId: "r1",
             },
@@ -411,14 +435,17 @@ describe("an open request marks the chat, and doesn't block it", () => {
                 sessionId: "s",
                 count: 2,
                 kind: "approval",
+                since: approval("a1", "s").createdAt,
                 openedKind: "question",
                 openedRequestId: "r1",
             },
         ]);
+        const since = createdAtOf("s", "r1");
+        const onlyCard = { sessionId: "s", count: 1, kind: "question" as const, since };
         reg.onEvent({ type: "request.resolved", requestId: "a1" });
-        expect(pendingEvents().at(-1)).toEqual({ sessionId: "s", count: 1, kind: "question" });
+        expect(pendingEvents().at(-1)).toEqual(onlyCard);
         manager.publishCurrentStatus("s", "all");
-        expect(pendingEvents().at(-1)).toEqual({ sessionId: "s", count: 1, kind: "question" });
+        expect(pendingEvents().at(-1)).toEqual(onlyCard);
     });
 
     test("a card older than an approval gives the kind", async () => {
@@ -989,6 +1016,7 @@ describe("a late answer", () => {
             message: "go on",
             releaseQueue: true,
             unread: false,
+            unreadSince: null,
             mayHandOff: () => true,
         });
         for (let i = 0; i < 3; i += 1) {
@@ -1007,6 +1035,7 @@ describe("a late answer", () => {
             message: null,
             releaseQueue: false,
             unread: false,
+            unreadSince: null,
             mayHandOff: () => true,
         };
         const resumed = async (id: string) => {

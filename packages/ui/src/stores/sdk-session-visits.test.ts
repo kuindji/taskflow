@@ -4,21 +4,27 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { createStore, type StoreApi } from "zustand";
 import { makeSdkSessionKey, useSdkSessionStore, type SdkSessionState } from "@taskflow/session-ui";
-import { displaySessionStatus, MSG, type SessionStatus } from "@taskflow/shared";
+import {
+    displaySessionStatus,
+    MSG,
+    type SessionStatus,
+    type UnseenOutcome,
+} from "@taskflow/shared";
 import { notifyBackendReady } from "@/lib/backend-ready";
 import { closeConnection, openConnection } from "@/lib/connection-registry";
 import { registerOverlay, useOverlayRef } from "@/lib/overlay-registry";
 import { stubGhostAnimation } from "@/lib/test-exit-ghost";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
 import { initSdkSessionVisits, registerRenderedSdkSession } from "./sdk-session-visits";
+import type { PendingRequests } from "./session-helpers";
 import { resetBackend } from "./store-reset";
 
 const BACKEND = "visits";
 
 interface TestState {
     sessionStatus: Partial<Record<string, SessionStatus>>;
-    sdkOutcomes: Record<string, string>;
-    pendingRequestsBySession: Record<string, { backendId: string; count: number }>;
+    sdkOutcomes: Record<string, UnseenOutcome>;
+    pendingRequestsBySession: Record<string, PendingRequests>;
 }
 
 let store: StoreApi<TestState>;
@@ -83,13 +89,20 @@ function render(sessionId: string, opts: { syncing?: boolean } = {}): () => void
     return dispose;
 }
 
-function setSession(sessionId: string, status: SessionStatus | null, outcome: string | null): void {
+function setSession(
+    sessionId: string,
+    status: SessionStatus | null,
+    outcome: string | null,
+    at: string | null = null,
+): void {
     store.setState((s) => {
         const { [sessionId]: _status, ...sessionStatus } = s.sessionStatus;
         const { [sessionId]: _outcome, ...sdkOutcomes } = s.sdkOutcomes;
         return {
             sessionStatus: status ? { ...sessionStatus, [sessionId]: status } : sessionStatus,
-            sdkOutcomes: outcome ? { ...sdkOutcomes, [sessionId]: outcome } : sdkOutcomes,
+            sdkOutcomes: outcome
+                ? { ...sdkOutcomes, [sessionId]: { id: outcome, at } }
+                : sdkOutcomes,
         };
     });
 }
@@ -153,7 +166,7 @@ test("a rendered session's outcome is visited once and its status is left to the
     await waitForVisits(1);
     expect(visits()).toEqual([{ sessionId: "s1", outcome: "o1" }]);
     expect(store.getState().sessionStatus.s1).toBe("attention");
-    expect(store.getState().sdkOutcomes.s1).toBe("o1");
+    expect(store.getState().sdkOutcomes.s1?.id).toBe("o1");
 
     // A later status change for the same outcome sends nothing.
     setSession("s1", "working", "o1");
@@ -168,6 +181,17 @@ test("a rendered session's outcome is visited once and its status is left to the
         { sessionId: "s1", outcome: "o1" },
         { sessionId: "s1", outcome: "o2" },
     ]);
+});
+
+test("an outcome whose time arrives later is not visited again", async () => {
+    init();
+    setSession("s1", "attention", "o1");
+    render("s1");
+    await waitForVisits(1);
+
+    setSession("s1", "attention", "o1", "2026-12-23T10:00:00.000Z");
+    await waitForVisits(1);
+    expect(visits()).toEqual([{ sessionId: "s1", outcome: "o1" }]);
 });
 
 test("no visit for a session that is not rendered or has no outcome", async () => {
@@ -318,7 +342,9 @@ test("an older backend sends no outcomes, so no visits go out", async () => {
     init();
     store.setState({
         sessionStatus: { s1: "attention", s2: "attention" },
-        pendingRequestsBySession: { s1: { backendId: BACKEND, count: 1 } },
+        pendingRequestsBySession: {
+            s1: { backendId: BACKEND, count: 1, kind: null, since: null },
+        },
     });
     render("s1");
     render("s2");

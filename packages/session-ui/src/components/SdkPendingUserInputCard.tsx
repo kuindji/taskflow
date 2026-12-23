@@ -1,6 +1,7 @@
 // Adapted from t3code (MIT, https://github.com/pingdotgg/t3code, 33ee8713): apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx
 import { memo, useState } from "react";
 import type { SdkPendingUserInputRequest, SdkUserInputQuestion } from "@taskflow/shared";
+import { EASE_OUT } from "../utils/AnimatedHeight";
 import { cn } from "../utils/cn";
 import {
     resolveUserInputAnswers,
@@ -28,9 +29,11 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
 }: SdkPendingUserInputCardProps) {
     const [prevRequestId, setPrevRequestId] = useState(request.requestId);
     const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>({});
+    const [collapsed, setCollapsed] = useState(false);
     if (prevRequestId !== request.requestId) {
         setPrevRequestId(request.requestId);
         setDrafts({});
+        setCollapsed(false);
     }
     const isDisabled = disabled || isResponding;
 
@@ -87,55 +90,85 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
         void onSubmit(request.requestId, resolvedAnswers);
     };
 
+    const questionCount = request.questions.length;
+
     return (
         <form
             onSubmit={handleSubmit}
             aria-label="Agent input request"
             className={cn(
-                "rounded-xl border border-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_34%,var(--border))] border-l-[3px] border-l-[var(--ansi-cyan,var(--accent))] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_6%,var(--card))] p-3.5 shadow-sm",
+                // Too long for its place, it gives up height and its questions scroll.
+                collapsed ? "shrink-0" : "min-h-32",
+                "flex flex-col rounded-xl border border-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_34%,var(--border))] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_6%,var(--card))]",
                 className,
             )}>
-            <div className="mb-3 flex items-center justify-between gap-2">
-                <span className="rounded-md bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_14%,var(--card))] px-2 py-0.5 text-xs font-semibold text-[var(--ansi-cyan,var(--accent))]">
-                    Input requested
+            <button
+                type="button"
+                aria-expanded={!collapsed}
+                title={collapsed ? "Show the questions" : "Collapse to see the chat"}
+                onClick={() => setCollapsed((prev) => !prev)}
+                className="group focus-visible:ring-ring flex w-full shrink-0 items-center gap-2 rounded-xl px-4 py-3 text-left text-xs focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset">
+                <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="size-3.5 shrink-0 text-[var(--ansi-cyan,var(--accent))]">
+                    <circle cx="8" cy="8" r="6.3" />
+                    <path d="M6.2 6.2a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3M8 11.4v.1" />
+                </svg>
+                <span className="shrink-0 font-semibold text-[var(--ansi-cyan,var(--accent))]">
+                    {questionCount > 1 ? `Has ${questionCount} questions` : "Has a question"}
                 </span>
-                {request.questions.length > 1 ? (
-                    <span className="text-muted-foreground text-xs tabular-nums">
-                        {request.questions.length} questions
-                    </span>
-                ) : null}
-            </div>
+                <span className="text-muted-foreground min-w-0 flex-1 truncate">
+                    {collapsed ? request.questions[0]?.question : null}
+                </span>
+                <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className={cn(
+                        "text-muted-foreground group-hover:text-foreground size-3.5 shrink-0 transition-transform duration-200",
+                        EASE_OUT,
+                        collapsed && "rotate-180",
+                    )}>
+                    <path d="m4 6 4 4 4-4" />
+                </svg>
+            </button>
 
-            <div className="space-y-4">
-                {request.questions.map((question, qIndex) => {
-                    const draft = drafts[question.id] ?? { selected: [], freeText: "" };
-                    const options = question.options ?? [];
-                    const showFreeText = showsFreeText(question);
+            {collapsed ? null : (
+                <>
+                    <div className="flex min-h-0 flex-col gap-5 overflow-y-auto overscroll-contain px-4">
+                        {request.questions.map((question) => {
+                            const draft = drafts[question.id] ?? { selected: [], freeText: "" };
+                            const options = question.options ?? [];
+                            const showFreeText = showsFreeText(question);
 
-                    return (
-                        <fieldset
-                            key={question.id}
-                            className="border-border/60 m-0 space-y-2 border-0 p-0">
-                            <legend className="text-foreground mb-1 block text-sm font-medium">
-                                {question.header ? (
-                                    <span className="text-muted-foreground mr-1.5 text-xs font-semibold uppercase">
-                                        {question.header}
-                                    </span>
-                                ) : request.questions.length > 1 ? (
-                                    <span className="text-muted-foreground mr-1.5 text-xs tabular-nums">
-                                        {qIndex + 1}.
-                                    </span>
-                                ) : null}
-                                {question.question}
-                                {question.required === false ? (
-                                    <span className="text-muted-foreground ml-1.5 text-xs font-normal">
-                                        (optional)
-                                    </span>
-                                ) : null}
-                            </legend>
+                            return (
+                                <fieldset
+                                    key={question.id}
+                                    className="m-0 min-w-0 shrink-0 space-y-1.5 border-0 p-0">
+                                    <legend className="text-foreground mb-2.5 block p-0 text-sm leading-5 font-medium">
+                                        {question.header ? (
+                                            <span className="text-muted-foreground mb-1 block text-[11px] leading-4 font-semibold tracking-wide uppercase">
+                                                {question.header}
+                                            </span>
+                                        ) : null}
+                                        {question.question}
+                                        {question.required === false ? (
+                                            <span className="text-muted-foreground ml-1.5 text-xs font-normal">
+                                                (optional)
+                                            </span>
+                                        ) : null}
+                                    </legend>
 
-                            {options.length > 0 ? (
-                                <div className="space-y-1.5">
                                     {options.map((option) => {
                                         const optionValue = option.value ?? option.label;
                                         const isSelected = draft.selected.includes(optionValue);
@@ -147,35 +180,44 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
                                                 disabled={isDisabled}
                                                 onClick={() => toggleOption(question, optionValue)}
                                                 className={cn(
-                                                    "focus-visible:ring-ring flex min-h-[44px] w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
+                                                    "flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors duration-100 focus-visible:ring-1 focus-visible:ring-[var(--ansi-cyan,var(--accent))] focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50",
                                                     isSelected
-                                                        ? "border-[var(--ansi-cyan,var(--accent))] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_12%,var(--card))] text-foreground"
-                                                        : "border-border/70 bg-background/60 text-foreground/85 hover:bg-secondary/50",
+                                                        ? "bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_16%,transparent)]"
+                                                        : "bg-foreground/4 hover:bg-foreground/8",
                                                 )}>
                                                 <span
                                                     aria-hidden="true"
                                                     className={cn(
-                                                        "mt-0.5 inline-flex size-4 shrink-0 items-center justify-center border text-[10px]",
+                                                        "text-background mt-px inline-flex size-4 shrink-0 items-center justify-center",
                                                         question.multiSelect
-                                                            ? "rounded"
+                                                            ? "rounded-[5px]"
                                                             : "rounded-full",
                                                         isSelected
-                                                            ? "border-[var(--ansi-cyan,var(--accent))] bg-[var(--ansi-cyan,var(--accent))] text-background"
-                                                            : "border-muted-foreground/60",
+                                                            ? "bg-[var(--ansi-cyan,var(--accent))]"
+                                                            : "bg-foreground/15",
                                                     )}>
-                                                    {isSelected
-                                                        ? question.multiSelect
-                                                            ? "✓"
-                                                            : "●"
-                                                        : null}
+                                                    {!isSelected ? null : question.multiSelect ? (
+                                                        <svg
+                                                            viewBox="0 0 16 16"
+                                                            fill="none"
+                                                            stroke="currentColor"
+                                                            strokeWidth="2.2"
+                                                            strokeLinecap="round"
+                                                            strokeLinejoin="round"
+                                                            className="size-3">
+                                                            <path d="m3.5 8.5 3 3 6-7" />
+                                                        </svg>
+                                                    ) : (
+                                                        <span className="size-1.5 rounded-full bg-current" />
+                                                    )}
                                                 </span>
                                                 <span className="min-w-0 flex-1">
-                                                    <span className="block text-sm font-medium">
+                                                    <span className="text-foreground block text-[13px] leading-[18px] font-medium">
                                                         {option.label}
                                                     </span>
                                                     {option.description &&
                                                     option.description !== option.label ? (
-                                                        <span className="text-muted-foreground mt-0.5 block text-xs">
+                                                        <span className="text-muted-foreground mt-0.5 block text-xs leading-[17px]">
                                                             {option.description}
                                                         </span>
                                                     ) : null}
@@ -183,41 +225,43 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
                                             </button>
                                         );
                                     })}
-                                </div>
-                            ) : null}
 
-                            {showFreeText ? (
-                                <input
-                                    type={question.isSecret ? "password" : "text"}
-                                    value={draft.freeText}
-                                    onChange={(event) => setFreeText(question, event.target.value)}
-                                    placeholder={
-                                        options.length > 0
-                                            ? "Or type a custom answer…"
-                                            : "Type your answer…"
-                                    }
-                                    aria-label={
-                                        options.length > 0
-                                            ? `Custom answer for ${question.question}`
-                                            : question.question
-                                    }
-                                    disabled={isDisabled}
-                                    className="border-border bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring min-h-[44px] w-full rounded-lg border px-3 py-2 text-base focus-visible:ring-2 focus-visible:outline-none sm:text-sm"
-                                />
-                            ) : null}
-                        </fieldset>
-                    );
-                })}
-            </div>
+                                    {showFreeText ? (
+                                        <input
+                                            type={question.isSecret ? "password" : "text"}
+                                            value={draft.freeText}
+                                            onChange={(event) =>
+                                                setFreeText(question, event.target.value)
+                                            }
+                                            placeholder={
+                                                options.length > 0
+                                                    ? "Or type a custom answer…"
+                                                    : "Type your answer…"
+                                            }
+                                            aria-label={
+                                                options.length > 0
+                                                    ? `Custom answer for ${question.question}`
+                                                    : question.question
+                                            }
+                                            disabled={isDisabled}
+                                            className="bg-background/60 text-foreground placeholder:text-muted-foreground h-9 w-full rounded-lg border-0 px-3 text-[13px] focus-visible:ring-1 focus-visible:ring-[var(--ansi-cyan,var(--accent))] focus-visible:outline-none focus-visible:ring-inset disabled:opacity-50"
+                                        />
+                                    ) : null}
+                                </fieldset>
+                            );
+                        })}
+                    </div>
 
-            <div className="mt-3.5 flex justify-end">
-                <button
-                    type="submit"
-                    disabled={isDisabled || !allRequiredAnswered}
-                    className="bg-accent text-accent-foreground hover:bg-accent/90 focus-visible:ring-ring inline-flex min-h-[44px] items-center justify-center rounded-lg px-4 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50">
-                    {isResponding ? "Submitting…" : "Submit"}
-                </button>
-            </div>
+                    <div className="flex shrink-0 justify-end px-4 py-3">
+                        <button
+                            type="submit"
+                            disabled={isDisabled || !allRequiredAnswered}
+                            className="bg-accent text-accent-button-foreground focus-visible:ring-ring/50 inline-flex h-7 items-center justify-center rounded-md px-3 text-xs font-medium transition-colors duration-100 hover:bg-[color-mix(in_srgb,var(--foreground)_10%,var(--accent))] focus-visible:ring-[3px] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-35">
+                            {isResponding ? "Submitting…" : "Submit"}
+                        </button>
+                    </div>
+                </>
+            )}
         </form>
     );
 });

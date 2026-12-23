@@ -12,7 +12,12 @@ import { FullWindowOverlay } from "react-native-screens";
 import { useConnection } from "../connection/useConnection";
 import { createAlertDetector, type AlertDetector, type MobileAlert } from "../lib/alert-detector";
 import { isRegularWidth } from "../lib/layout";
-import { buildSidebar, findWorkspace, workspaceOfSession } from "../lib/sidebar-model";
+import {
+    buildMasterWorkspace,
+    buildSidebar,
+    findWorkspace,
+    workspaceOfSession,
+} from "../lib/sidebar-model";
 import { openSession } from "../navigation/open-session";
 import type { RootStackParamList } from "../navigation/types";
 import { workspaceTarget } from "../navigation/workspace-target";
@@ -89,7 +94,11 @@ export function AlertProvider(props: {
         });
         // A request can open before the reload lists its session's workspace.
         const offStore = useMobileStore.subscribe((state, prev) => {
-            if (state.tasks !== prev.tasks || state.projects !== prev.projects) {
+            if (
+                state.tasks !== prev.tasks ||
+                state.projects !== prev.projects ||
+                state.masterSessions !== prev.masterSessions
+            ) {
                 detector.ownersChanged();
             }
         });
@@ -114,10 +123,15 @@ export function AlertProvider(props: {
         if (!alert || !navigationRef.isReady()) return;
         // New Task or New Session holds a submission it can't drop; it stays on top.
         if (workspaceTarget.isSheetBusy()) return;
-        const sections = buildSidebar(useMobileStore.getState());
+        const state = useMobileStore.getState();
+        const sections = buildSidebar(state);
+        const master = buildMasterWorkspace(state);
         // The desktop may have moved the session since the alert (into a subtask, it's hidden).
-        const currentWorkspaceId = workspaceOfSession(sections, alert.sessionId);
-        if (currentWorkspaceId === null || findWorkspace(sections, currentWorkspaceId) === null) {
+        const currentWorkspaceId = workspaceOfSession(sections, master, alert.sessionId);
+        if (
+            currentWorkspaceId === null ||
+            findWorkspace(sections, master, currentWorkspaceId) === null
+        ) {
             Alert.alert("Nothing to open", "That session is no longer in the sidebar.");
             return;
         }

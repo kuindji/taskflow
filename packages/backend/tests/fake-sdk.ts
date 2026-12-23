@@ -204,6 +204,8 @@ export async function createSdkSessionHarness(
         generateChatName?: (message: string) => Promise<string>;
         /** The first message in an agent's own files. Without it, there is none. */
         readFirstNativeMessage?: typeof readFirstNativeMessage;
+        /** Gets the work nobody awaits. */
+        track?: SessionLifecycleDeps["track"];
         /** Used for sessions instead of the fake one. */
         sdkDriver?: SdkSessionDriver;
     } = {},
@@ -273,6 +275,7 @@ export async function createSdkSessionHarness(
         nativeSessionDiscovery: opts.nativeSessionDiscovery ?? NO_CONVERSATIONS,
         nativeConversationExists: opts.nativeConversationExists ?? (async () => null),
         chatNamer,
+        track: opts.track,
     });
     ptyManager.onInput = (id, data) => lifecycle.noteSessionInput(id, data);
     const sdkManager = new SdkSessionManager({

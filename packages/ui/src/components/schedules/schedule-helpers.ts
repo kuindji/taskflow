@@ -1,5 +1,11 @@
-import type { ScheduleSessionType, AgentLaunchOptions, ActionDefinition } from "@taskflow/shared";
+import type {
+    ActionDefinition,
+    AgentLaunchOptions,
+    SavedSessionMode,
+    ScheduleSessionType,
+} from "@taskflow/shared";
 import { normalizeAgentOptions } from "@/lib/normalize-agent-options";
+import { savableMode } from "@/lib/saved-mode";
 import { filterByProject } from "@/stores/flow-store";
 import type { Scoped } from "@/lib/backend-scope";
 
@@ -40,6 +46,7 @@ function serializeScheduleState({
     expressionType,
     agentType,
     agentOptions,
+    sessionMode,
     timeout,
     useAction,
 }: {
@@ -52,6 +59,7 @@ function serializeScheduleState({
     expressionType: "cron" | "rate";
     agentType: ScheduleSessionType | "";
     agentOptions: AgentLaunchOptions | undefined;
+    sessionMode: SavedSessionMode;
     timeout: string | number | undefined;
     useAction: boolean;
 }) {
@@ -65,6 +73,7 @@ function serializeScheduleState({
         expressionType,
         agentType: useAction ? undefined : agentType || undefined,
         agentOptions: useAction ? undefined : normalizeAgentOptions(agentType, agentOptions),
+        sessionMode: useAction ? undefined : savableMode(agentType, sessionMode),
         timeout: normalizeTimeout(timeout),
     });
 }

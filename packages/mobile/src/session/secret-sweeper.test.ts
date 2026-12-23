@@ -151,6 +151,21 @@ test("a chat that is gone from the lists takes the typed key with it", () => {
     expect(typed()).toBeUndefined();
 });
 
+test("the key stays in a chat of the master workspace until it is gone from there", () => {
+    type();
+    machine("live", 1);
+    const [chat] = useMobileStore.getState().projects[0].sessions;
+    useMobileStore.setState({ projects: [], masterSessions: [chat] });
+    const { timers, requestsChanged, wait } = sweeper();
+    requestsChanged();
+    wait();
+    expect(typed()).toBe("made-up");
+    expect(timers.size).toBe(0);
+    useMobileStore.setState({ masterSessions: [] });
+    wait();
+    expect(typed()).toBeUndefined();
+});
+
 test("a finished load is followed by a check", () => {
     type();
     machine("live");

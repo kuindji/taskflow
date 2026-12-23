@@ -38,8 +38,10 @@ describe("media routes", () => {
     let renderStore: ReturnType<typeof createMediaStore>;
     let apiRouter: ApiRouter;
     let fdsBefore: number;
+    let paired: boolean;
 
     beforeEach(async () => {
+        paired = true;
         dir = realpathSync(mkdtempSync(join(tmpdir(), "taskflow-media-routes-")));
         work = join(dir, "work");
         const dataDir = join(dir, "data");
@@ -52,7 +54,7 @@ describe("media routes", () => {
             forbiddenRoots: [dataDir],
             sessionContext: async (sessionId) => (sessionId === SID ? { cwd: work } : null),
             mobileEligible: async (sessionId) => sessionId === SID,
-            mobilePairingActive: (mobileSessionId) => mobileSessionId === MSID,
+            mobilePairingActive: (mobileSessionId) => mobileSessionId === MSID && paired,
             toolOutputImage: async () => null,
             attachment: async () => null,
         });
@@ -291,6 +293,61 @@ describe("media routes", () => {
         expect(response.status).toBe(200);
         expect(response.headers.get("cache-control")).toBe("private, no-store");
         await response.arrayBuffer();
+    });
+
+    test("unpairing between two chunks stops the stream, closes the fd and refuses the URL", async () => {
+        const bytes = patternBytes(200 * 1024);
+        const { url } = await mint("phone.bin.png", bytes, { mobile: true });
+        const reader = (await send(url)).body?.getReader();
+        const first = await reader?.read();
+        expect(first?.value?.byteLength).toBe(64 * 1024);
+        expect(openFdCount()).toBe(fdsBefore + 1);
+
+        paired = false;
+        const error = await reader?.read().then(
+            () => null,
+            (caught: unknown) => caught,
+        );
+        expect(error).toBeInstanceOf(Error);
+        expect(openFdCount()).toBe(fdsBefore);
+        expect((await send(url)).status).toBe(404);
+    });
+
+    test("unpairing during a read keeps its chunk back", async () => {
+        const { url } = await mint("phone.png", patternBytes(200 * 1024), { mobile: true });
+        const reader = (await send(url)).body?.getReader();
+        const pending = reader?.read().then(
+            () => null,
+            (caught: unknown) => caught,
+        );
+        // The read is under way, not yet answered.
+        paired = false;
+        expect(await pending).toBeInstanceOf(Error);
+        expect(openFdCount()).toBe(fdsBefore);
+    });
+
+    test("unpairing closes the fd of a phone that has stopped reading", async () => {
+        const { url } = await mint("stalled.png", patternBytes(200 * 1024), { mobile: true });
+        const reader = (await send(url)).body?.getReader();
+        await reader?.read();
+        expect(openFdCount()).toBe(fdsBefore + 1);
+
+        paired = false;
+        await Bun.sleep(1200);
+        expect(openFdCount()).toBe(fdsBefore);
+        const error = await reader?.read().then(
+            () => null,
+            (caught: unknown) => caught,
+        );
+        expect(error).toBeInstanceOf(Error);
+    });
+
+    test("unpairing a phone doesn't stop a desktop download", async () => {
+        const bytes = patternBytes(200 * 1024);
+        const { url } = await mint("desktop.png", bytes, { download: true });
+        const response = await send(url);
+        paired = false;
+        expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
     });
 
     test("a download URL is an octet-stream attachment", async () => {

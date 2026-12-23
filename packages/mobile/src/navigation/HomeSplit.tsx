@@ -32,13 +32,13 @@ import type { LaunchRequest } from "../lib/launch-retry";
 import type { SavedMachine } from "../lib/machines";
 import { partitionNewSessionAgents } from "../lib/new-session-agents";
 import {
-    buildSidebar,
     archivedProjectIds,
     findWorkspace,
     getSelectableProjects,
     workspaceOwner,
     type WorkspaceModel,
 } from "../lib/sidebar-model";
+import { mayHaveActions, workspaceActions } from "../lib/workspace-actions";
 import {
     activeTabFor,
     defaultProjectIdForSelection,
@@ -49,6 +49,7 @@ import { getCachedSidebarWidth, loadSidebarWidth, saveSidebarWidth } from "../na
 import { NewSessionSheet, type InitialFailedLaunch } from "../session/NewSessionSheet";
 import { NewTaskSheet } from "../sidebar/NewTaskSheet";
 import { SidebarScreen } from "../sidebar/SidebarScreen";
+import { useMasterWorkspace, useSidebarSections } from "../sidebar/useSidebarSections";
 import { useTheme } from "../theme/useTheme";
 import { DropdownHost } from "../ui/Dropdown";
 import { WorkspacePane } from "../workspace/WorkspacePane";
@@ -177,13 +178,8 @@ export function HomeSplit(props: {
 
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
-    const archivedTasks = useMobileStore((s) => s.archivedTasks);
     const agents = useMobileStore((s) => s.agents);
     const settings = useMobileStore((s) => s.settings);
-    const changeStats = useMobileStore((s) => s.changeStats);
-    const sessionStatuses = useMobileStore((s) => s.sessionStatuses);
-    const pendingCountsBySession = useMobileStore((s) => s.pendingCountsBySession);
-    const pendingKindBySession = useMobileStore((s) => s.pendingKindBySession);
 
     const [showArchivedProjects, setShowArchivedProjects] = useState(false);
 
@@ -193,29 +189,8 @@ export function HomeSplit(props: {
         [projects, tasks],
     );
 
-    const sections = useMemo(
-        () =>
-            buildSidebar({
-                projects,
-                tasks,
-                archivedTasks,
-                changeStats,
-                sessionStatuses,
-                pendingCountsBySession,
-                pendingKindBySession,
-                showArchivedProjects,
-            }),
-        [
-            projects,
-            tasks,
-            archivedTasks,
-            changeStats,
-            sessionStatuses,
-            pendingCountsBySession,
-            pendingKindBySession,
-            showArchivedProjects,
-        ],
-    );
+    const sections = useSidebarSections(showArchivedProjects);
+    const master = useMasterWorkspace();
 
     /** The sidebar lists either kind; everything else finds its workspace in `sections`. */
     const listedSections = useMemo(
@@ -250,6 +225,7 @@ export function HomeSplit(props: {
     const prevRegularRef = useRef(regular);
     const regularRef = useRef(regular);
     const sectionsRef = useRef(sections);
+    const masterRef = useRef(master);
     const archivedIdsRef = useRef(archivedIds);
     const selectedIdRef = useRef(selection.selectedId);
     const onOpenSessionRef = useRef(props.onOpenSession);
@@ -299,14 +275,15 @@ export function HomeSplit(props: {
 
     useEffect(() => {
         sectionsRef.current = sections;
+        masterRef.current = master;
         // A chat or a task took a project out of the archive: it is in the other list now.
         const isOut = sections.some(
             ({ projectId }) => archivedIdsRef.current.has(projectId) && !archivedIds.has(projectId),
         );
         if (isOut) setShowArchivedProjects(false);
         archivedIdsRef.current = archivedIds;
-        dispatch({ type: "prune", sections });
-    }, [sections, archivedIds]);
+        dispatch({ type: "prune", sections, master });
+    }, [sections, master, archivedIds]);
 
     /** Unfolds a project, out of the archived list when it isn't in it. */
     const unfoldProject = useCallback((projectId: string) => {
@@ -328,8 +305,8 @@ export function HomeSplit(props: {
     }, [regular, requestReveal]);
 
     const selectedEntry = useMemo(
-        () => (regular ? findWorkspace(sections, selection.selectedId) : null),
-        [regular, sections, selection.selectedId],
+        () => (regular ? findWorkspace(sections, master, selection.selectedId) : null),
+        [regular, sections, master, selection.selectedId],
     );
 
     const defaultProjectId = useMemo(
@@ -339,11 +316,14 @@ export function HomeSplit(props: {
 
     const visibleTaskId = useMemo(() => {
         const activeId = regular ? selection.selectedId : selection.expandedId;
-        const entry = findWorkspace(sections, activeId);
+        const entry = findWorkspace(sections, master, activeId);
         if (!entry || entry.workspace.kind !== "task") return null;
-        if (!regular && selection.foldedProjects.includes(entry.workspace.projectId)) return null;
-        return entry.workspace.id;
-    }, [sections, selection, regular]);
+        const { id, projectId } = entry.workspace;
+        if (!regular && projectId !== null && selection.foldedProjects.includes(projectId)) {
+            return null;
+        }
+        return id;
+    }, [sections, master, selection, regular]);
 
     useEffect(() => {
         const open = visibleTaskId !== null;
@@ -375,9 +355,9 @@ export function HomeSplit(props: {
         dispatch({ type: "select-tab", workspaceId, sessionId });
     }, []);
 
-    // An alert tap, or a screen this width shows as part of the pane: show its workspace (expanded
-    // on the iPhone, selected with its tab on two panes). The iPhone opens a session itself through
-    // `openSession`.
+    // An alert tap, a tap in the Attention tab on two panes, or a screen this width shows as part of
+    // the pane: show its workspace (expanded on the iPhone, selected with its tab on two panes). The
+    // iPhone opens a session itself through `openSession`.
     const targetVersion = useSyncExternalStore(workspaceTarget.subscribe, workspaceTarget.version);
     useEffect(() => {
         const target = workspaceTarget.take();
@@ -395,10 +375,12 @@ export function HomeSplit(props: {
         setNewSessionWorkspace(null);
         setNewSessionInitialFailure(null);
         if (!target.reveal) return;
-        const entry = findWorkspace(sectionsRef.current, target.workspaceId);
+        const entry = findWorkspace(sectionsRef.current, masterRef.current, target.workspaceId);
         if (!entry) return;
         const { workspace } = entry;
-        unfoldProject(workspace.projectId);
+        // Master is listed with the active projects.
+        if (workspace.projectId === null) setShowArchivedProjects(false);
+        else unfoldProject(workspace.projectId);
         requestReveal(workspace.id);
         if (!regular) {
             dispatch({ type: "expand", workspaceId: workspace.id });
@@ -407,6 +389,8 @@ export function HomeSplit(props: {
         dispatch({ type: "select", workspaceId: workspace.id });
         if (target.chats) setChatsOpen(true);
         if (target.sessionId === null) return;
+        // A panel over the chat would hide it, and a hidden chat doesn't count as seen.
+        if (!target.chats && chatsMode === "over") setChatsOpen(false);
         dispatch({ type: "select-tab", workspaceId: workspace.id, sessionId: target.sessionId });
         setPaneFocus(
             target.requestId === null
@@ -441,10 +425,30 @@ export function HomeSplit(props: {
     }, []);
 
     const handleNewSession = useCallback(
-        (workspace: WorkspaceModel) => {
+        async (workspace: WorkspaceModel) => {
             if (quickLaunchingRef.current) return;
             const installed = getInstalledSdkAgents(agents);
-            const { autoLaunchAgent } = partitionNewSessionAgents(installed, settings);
+            let { autoLaunchAgent } = partitionNewSessionAgents(installed, settings);
+            if (autoLaunchAgent !== null && transport) {
+                // Only the sheet shows the workspace's actions, so make sure it has none.
+                quickLaunchingRef.current = true;
+                const store = useMobileStore.getState;
+                const hasActions = await mayHaveActions(
+                    () => store().refreshActions(transport),
+                    () => workspaceActions(store().actions, workspace.projectId, installed).length,
+                );
+                quickLaunchingRef.current = false;
+                if (
+                    !mountedRef.current ||
+                    transportRef.current !== transport ||
+                    newTaskOpenRef.current ||
+                    newTaskPresentedRef.current ||
+                    !isFocusedRef.current
+                ) {
+                    return;
+                }
+                ({ autoLaunchAgent } = partitionNewSessionAgents(installed, settings, hasActions));
+            }
             if (autoLaunchAgent !== null && transport) {
                 const originTransport = transport;
                 const request: LaunchRequest = {
@@ -475,9 +479,8 @@ export function HomeSplit(props: {
                             return;
                         }
                         const initialFailure: InitialFailedLaunch = {
-                            request: JSON.stringify(request),
+                            request,
                             launchId,
-                            agent: autoLaunchAgent,
                             error: failure instanceof Error ? failure.message : String(failure),
                         };
                         // If another modal is open/dismissing or another screen is active, defer
@@ -540,6 +543,7 @@ export function HomeSplit(props: {
         <SidebarScreen
             machine={props.machine}
             sections={listedSections}
+            master={showArchivedProjects ? null : master}
             selection={selection}
             mode={regular ? "split" : "compact"}
             revealRequest={revealRequest}
@@ -557,7 +561,7 @@ export function HomeSplit(props: {
             onToggleFold={handleToggleFold}
             onPressWorkspace={handlePressWorkspace}
             onOpenSession={(_workspace, pill) => props.onOpenSession(pill.sessionId)}
-            onNewSession={handleNewSession}
+            onNewSession={(workspace) => void handleNewSession(workspace)}
             onChats={chatsWayIn === "rows-and-menu" ? props.onChats : undefined}
             shown={isFocused && props.projectsShown}
         />
@@ -662,7 +666,7 @@ export function HomeSplit(props: {
                                         }}
                                         onNewSession={() => {
                                             if (selectedEntry)
-                                                handleNewSession(selectedEntry.workspace);
+                                                void handleNewSession(selectedEntry.workspace);
                                         }}
                                         chats={
                                             chatsWayIn === "panel"

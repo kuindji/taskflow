@@ -181,6 +181,8 @@ export interface SessionCreatePayload {
     master?: boolean;
     type: "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity" | "shell" | "editor";
     mode?: SessionMode;
+    /** With `mode: "sdk"`: run as CLI when the agent's options rule SDK out, instead of failing. */
+    cliFallback?: boolean;
     label?: string;
     prompt?: string;
     shell?: string; // full path, e.g. "/bin/zsh" — required when type is 'shell'
@@ -239,6 +241,8 @@ export interface SessionStatusEvent {
      * has viewed), or `null` when none is unseen. Absent from backends that predate visits.
      */
     outcome?: string | null;
+    /** When `outcome` was recorded; null without an outcome or when that is unknown. */
+    outcomeAt?: string | null;
 }
 
 export interface SessionExitedEvent {

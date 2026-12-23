@@ -146,6 +146,7 @@ describe("reduceSelection", () => {
                 status: "working",
                 pending: 0,
                 pendingKind: null,
+                attention: null,
             },
         ]);
         const sections: ProjectSection[] = [
@@ -166,12 +167,46 @@ describe("reduceSelection", () => {
             activeTabByWorkspace: { t1: "s-gone", "t-gone": "s9" },
             foldedProjects: ["p1", "p-gone"],
         };
-        const pruned = reduceSelection(initial, { type: "prune", sections });
+        const pruned = reduceSelection(initial, { type: "prune", sections, master: null });
         expect(pruned).toEqual({
             expandedId: null,
             selectedId: null,
             activeTabByWorkspace: {},
             foldedProjects: ["p1"],
+        });
+    });
+
+    test("prune keeps the master workspace and its tab, until the machine stops offering it", () => {
+        const master: WorkspaceModel = {
+            ...makeWorkspace("master", [
+                {
+                    sessionId: "s1",
+                    type: "claude",
+                    label: "c",
+                    mode: "sdk",
+                    state: "live",
+                    status: "working",
+                    pending: 0,
+                    pendingKind: null,
+                    attention: null,
+                },
+            ]),
+            kind: "master",
+            projectId: null,
+            taskId: null,
+        };
+        const chosen: WorkspaceSelection = {
+            expandedId: "master",
+            selectedId: "master",
+            activeTabByWorkspace: { master: "s1" },
+            foldedProjects: [],
+        };
+        expect(reduceSelection(chosen, { type: "prune", sections: [], master })).toEqual(chosen);
+        expect(reduceSelection(chosen, { type: "prune", sections: [], master: null })).toEqual({
+            expandedId: null,
+            selectedId: null,
+            activeTabByWorkspace: {},
+            foldedProjects: [],
         });
     });
 });
@@ -186,6 +221,7 @@ describe("activeTabFor", () => {
         status: "working" as const,
         pending: 0,
         pendingKind: null,
+        attention: null,
     };
     const attentionPill = {
         sessionId: "s2",
@@ -196,6 +232,7 @@ describe("activeTabFor", () => {
         status: "attention" as const,
         pending: 1,
         pendingKind: "approval" as const,
+        attention: null,
     };
 
     test("uses stored tab if present, else first attention pill, else first pill, else null", () => {
@@ -231,6 +268,7 @@ describe("activeTabFor with input", () => {
         status,
         pending: status === "input" ? 1 : 0,
         pendingKind: null,
+        attention: null,
     });
 
     test("an input pill wins over an earlier attention pill", () => {

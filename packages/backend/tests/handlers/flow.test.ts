@@ -63,3 +63,17 @@ it("WS action delete refuses an action a schedule runs", async () => {
     await router.handle(MSG.FLOW_ACTION_DELETE, { id: "a1" });
     expect(await flowStore.getActions()).toEqual([]);
 });
+
+it("WS action save answers with the mode it kept and refuses an unknown one", async () => {
+    const [action] = await flowStore.getActions();
+    await router.handle(MSG.FLOW_ACTION_SAVE, { ...action, sessionMode: "sdk" });
+    expect(await router.handle(MSG.FLOW_ACTION_SAVE, { ...action, name: "Renamed" })).toEqual({
+        ...action,
+        name: "Renamed",
+        sessionMode: "sdk",
+    });
+    await expectRejects(
+        router.handle(MSG.FLOW_ACTION_SAVE, { ...action, sessionMode: "bogus" }),
+        "session mode",
+    );
+});

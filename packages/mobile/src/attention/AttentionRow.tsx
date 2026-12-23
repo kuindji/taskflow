@@ -1,0 +1,82 @@
+import { attentionReasonText, shortElapsed } from "@taskflow/shared";
+import type { ReactElement } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
+
+import { attentionRowLabel, type AttentionRow as AttentionRowModel } from "../lib/attention-list";
+import { StatusDot } from "../sidebar/StatusDot";
+import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
+import { PenIcon } from "../ui/PenIcon";
+import { agentPenIconName } from "../ui/pen-icon-names";
+import { SPACING } from "../ui/tokens";
+import { TYPE } from "../ui/type";
+
+/** A chat that waits on the owner: its name and time, where it is, and why. */
+export function AttentionRow(props: {
+    row: AttentionRowModel;
+    now: Date;
+    onPress: () => void;
+}): ReactElement {
+    const theme = useTheme();
+    const { row, now } = props;
+    const { pill, place, attention } = row;
+    const isFinished = attention.reason === "finished";
+    const quiet = { color: theme.cardMutedForeground };
+    return (
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={attentionRowLabel(row, now)}
+            onPress={props.onPress}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+            <View style={styles.lead}>
+                <StatusDot status={pill.status} />
+                <PenIcon
+                    name={agentPenIconName(pill.type)}
+                    color={theme.cardForeground}
+                    size={16}
+                />
+            </View>
+            <View style={styles.texts}>
+                <View style={styles.nameRow}>
+                    <AppText
+                        weight="medium"
+                        numberOfLines={1}
+                        style={[styles.name, { color: theme.cardForeground }]}>
+                        {pill.label}
+                    </AppText>
+                    {attention.since !== null ? (
+                        <AppText style={[styles.time, quiet]}>
+                            {shortElapsed(attention.since, now)}
+                        </AppText>
+                    ) : null}
+                </View>
+                <AppText numberOfLines={1} style={[styles.line, quiet]}>
+                    {place}
+                </AppText>
+                <AppText
+                    weight={isFinished ? "regular" : "semibold"}
+                    style={[styles.line, isFinished ? quiet : { color: theme.warning }]}>
+                    {attentionReasonText(attention.reason)}
+                </AppText>
+            </View>
+        </Pressable>
+    );
+}
+
+const styles = StyleSheet.create({
+    row: {
+        flexDirection: "row",
+        gap: 9,
+        minHeight: 44,
+        paddingHorizontal: SPACING.md,
+        paddingVertical: 12,
+    },
+    pressed: { opacity: 0.6 },
+    // As high as the name's line, so both are centred on it.
+    lead: { flexDirection: "row", alignItems: "center", gap: 7, height: 20 },
+    texts: { flex: 1, minWidth: 0, gap: 2 },
+    nameRow: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
+    name: { flex: 1, minWidth: 0, fontSize: TYPE.second, lineHeight: 20 },
+    time: { fontSize: TYPE.caption, lineHeight: 18, fontVariant: ["tabular-nums"] },
+    line: { fontSize: TYPE.caption, lineHeight: 18 },
+});

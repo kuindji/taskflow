@@ -19,6 +19,9 @@ interface WindowManagerDeps {
     getUIPath: () => string;
     onWindowClosed: () => void;
     onKeyPress: () => void;
+    onRendererGone: (details: Electron.RenderProcessGoneDetails) => void;
+    /** An error in the page's console. */
+    onPageError: (text: string) => void;
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -124,8 +127,15 @@ async function buildWindow(): Promise<void> {
             if (isMainFrame && !isSameDocument) browserHost.detachAll();
         },
     );
-    mainWindow.webContents.on("render-process-gone", () => {
+    mainWindow.webContents.on("render-process-gone", (_event, details) => {
         browserHost.detachAll();
+        deps.onRendererGone(details);
+    });
+    mainWindow.webContents.on("console-message", (event) => {
+        const { level, message, sourceId, lineNumber, frame } = event;
+        // Frames inside the page show what agents made: their words don't belong in a report.
+        if (level !== "error" || frame !== window.webContents.mainFrame) return;
+        deps.onPageError(`${message} (${sourceId}:${lineNumber})`);
     });
 
     mainWindow.webContents.on("will-attach-webview", (_event, webPreferences) => {
@@ -248,6 +258,8 @@ async function showMainWindow(): Promise<void> {
     }
 
     if (!mainWindow) return;
+    // It kept crashing and was left as it was.
+    if (mainWindow.webContents.isCrashed()) mainWindow.webContents.reload();
     if (mainWindow.isMinimized()) {
         mainWindow.restore();
     }

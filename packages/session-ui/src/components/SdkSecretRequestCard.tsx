@@ -92,7 +92,7 @@ export const SdkSecretRequestCard = memo(function SdkSecretRequestCard({
                 if (isUnconfirmed) void send({ type: "resend" });
                 else if (saveReply) void send(saveReply);
             }}
-            className="rounded-xl border border-l-[3px] border-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_34%,var(--border))] border-l-[var(--ansi-cyan,var(--accent))] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_6%,var(--card))] p-3.5 shadow-sm">
+            className="shrink-0 rounded-xl border border-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_34%,var(--border))] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_6%,var(--card))] p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <div className="flex min-w-0 items-center gap-2">
                     <KeyIcon className="size-4 shrink-0 text-[var(--ansi-cyan,var(--accent))]" />

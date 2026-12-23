@@ -48,7 +48,12 @@ function project(id: string, name: string, sessions: SessionRef[] = []): Project
 
 type StoreSlice = Pick<
     MobileStoreState,
-    "projects" | "tasks" | "sessionStatuses" | "pendingCountsBySession" | "pendingKindBySession"
+    | "projects"
+    | "tasks"
+    | "masterSessions"
+    | "sessionStatuses"
+    | "pendingCountsBySession"
+    | "pendingKindBySession"
 >;
 
 function without<T>(record: Record<string, T>, key: string): Record<string, T> {
@@ -60,6 +65,7 @@ function makeStore(initial: Partial<StoreSlice>) {
     let state: StoreSlice = {
         projects: [],
         tasks: [],
+        masterSessions: null,
         sessionStatuses: {},
         pendingCountsBySession: {},
         pendingKindBySession: {},
@@ -598,6 +604,15 @@ describe("alert detector", () => {
             ]);
             detector.ownersChanged();
             expect(alerts).toHaveLength(1);
+        });
+
+        test("alerts once only the master list brings it", () => {
+            send(opened());
+            store.load({ masterSessions: [session("s1", "claude", "sdk")] });
+            detector.ownersChanged();
+            expect(alerts.map((a) => [a.workspaceId, a.text, a.requestId])).toEqual([
+                ["master", "claude in Master Workspace needs approval", "r1"],
+            ]);
         });
 
         test("is dropped when the request closed before the workspace loaded", () => {

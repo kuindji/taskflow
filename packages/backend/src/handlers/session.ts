@@ -186,6 +186,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             master,
             type,
             mode,
+            cliFallback,
             label,
             prompt,
             shell,
@@ -207,6 +208,8 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
                 type,
                 mode,
                 useDefaultSessionMode: true,
+                // A phone can only show a chat, so there it fails instead.
+                cliFallback: ctx?.principal === "mobile" ? undefined : cliFallback,
                 label,
                 prompt,
                 shell,
@@ -228,6 +231,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             master,
             type,
             mode,
+            cliFallback,
             label,
             prompt,
             shell,
@@ -583,6 +587,8 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             statuses,
             kinds: sdkManager.getPendingRequestKinds(principal),
             outcomes: sdkManager.getUnseenOutcomes(principal),
+            since: sdkManager.getPendingRequestTimes(principal),
+            outcomeTimes: sdkManager.getUnseenOutcomeTimes(principal),
         };
     });
 }

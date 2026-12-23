@@ -1,11 +1,17 @@
-import type { Project, SessionRef, Task } from "@taskflow/shared";
+import type { MobileSessionOwner, MobileStoreState } from "@taskflow/mobile-core";
+import type { SessionRef, Task } from "@taskflow/shared";
+
+import { MASTER_WORKSPACE_ID, MASTER_WORKSPACE_TITLE } from "./sidebar-model";
+
+/** The lists that hold every session this app knows. */
+export type SessionLists = Pick<MobileStoreState, "projects" | "tasks" | "masterSessions">;
 
 export interface SessionContext {
     ref: SessionRef;
     workspaceId: string;
     workspaceTitle: string;
     projectId?: string;
-    owner: { taskId: string } | { projectId: string };
+    owner: MobileSessionOwner;
 }
 
 /** A task's workspace title, as the sidebar shows it. */
@@ -13,10 +19,9 @@ export function taskWorkspaceTitle(task: Task): string {
     return task.title.trim() || task.description.trim() || "Untitled";
 }
 
-/** Finds a session among active tasks and project-level sessions, with its workspace. */
+/** Finds a session among active tasks, projects and the master workspace, with its workspace. */
 export function findSessionContext(
-    projects: readonly Project[],
-    tasks: readonly Task[],
+    { projects, tasks, masterSessions }: SessionLists,
     sessionId: string,
 ): SessionContext | null {
     for (const task of tasks) {
@@ -42,6 +47,15 @@ export function findSessionContext(
                 owner: { projectId: project.id },
             };
         }
+    }
+    const ref = masterSessions?.find((session) => session.id === sessionId);
+    if (ref) {
+        return {
+            ref,
+            workspaceId: MASTER_WORKSPACE_ID,
+            workspaceTitle: MASTER_WORKSPACE_TITLE,
+            owner: { master: true },
+        };
     }
     return null;
 }

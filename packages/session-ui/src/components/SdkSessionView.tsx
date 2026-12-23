@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+    memo,
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    type ReactNode,
+} from "react";
 import {
     DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
     RequestRefusedError,
@@ -785,6 +794,20 @@ export const SdkSessionView = memo(function SdkSessionView({
         />
     ) : null;
 
+    const [pane, setPane] = useState<HTMLDivElement | null>(null);
+    const [floating, setFloating] = useState<HTMLDivElement | null>(null);
+    // A CSS variable instead of state: the composer grows with every line typed.
+    useLayoutEffect(() => {
+        if (!pane || !floating || typeof ResizeObserver === "undefined") return undefined;
+        const observer = new ResizeObserver(() => {
+            // Not laid out (a hidden pane): the chat keeps its place.
+            if (pane.getClientRects().length === 0) return;
+            pane.style.setProperty("--sdk-floating-height", `${floating.offsetHeight}px`);
+        });
+        observer.observe(floating);
+        return () => observer.disconnect();
+    }, [pane, floating]);
+
     if (connectionState === "loading") {
         return (
             <div
@@ -831,10 +854,11 @@ export const SdkSessionView = memo(function SdkSessionView({
             {/* Focusable so a click in the timeline keeps focus in the pane: image pastes then
                 reach the composer while it is blurred. */}
             <div
+                ref={setPane}
                 data-sdk-chat-pane=""
                 tabIndex={-1}
                 className={cn(
-                    "bg-card flex h-full min-h-0 min-w-0 flex-1 flex-col outline-none",
+                    "bg-card relative flex h-full min-h-0 min-w-0 flex-1 flex-col outline-none",
                     className,
                 )}>
                 <SdkTimeline
@@ -853,167 +877,174 @@ export const SdkSessionView = memo(function SdkSessionView({
                     footer={timelineFooter}
                 />
 
-                {lostEditNotice ? (
-                    <div
-                        role="status"
-                        data-testid="sdk-lost-edit-notice"
-                        className="border-border bg-secondary/60 text-foreground mx-3 mb-2 flex flex-col gap-1.5 rounded-lg border px-3 py-2 text-xs sm:mx-4">
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="min-w-0 break-words">
-                                That queued message already started; your unsaved edits were not
-                                applied.
-                            </span>
-                            <div className="flex shrink-0 items-center gap-2">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        void (async () => {
-                                            if (navigator.clipboard?.writeText) {
-                                                try {
-                                                    await navigator.clipboard.writeText(
-                                                        lostEditNotice,
-                                                    );
-                                                    setLostEditNotice(null);
-                                                    return;
-                                                } catch {
-                                                    // Fall through and keep the text available below.
+                {/* Floats over the chat, which keeps this height free at its end. */}
+                <div
+                    ref={setFloating}
+                    data-testid="sdk-floating"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 z-10 mx-auto flex max-h-full w-full max-w-[50.75rem] flex-col gap-2 p-2 *:pointer-events-auto empty:hidden">
+                    {lostEditNotice ? (
+                        <div
+                            role="status"
+                            data-testid="sdk-lost-edit-notice"
+                            className="border-border bg-secondary text-foreground flex shrink-0 flex-col gap-1.5 rounded-lg border px-3 py-2 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="min-w-0 break-words">
+                                    That queued message already started; your unsaved edits were not
+                                    applied.
+                                </span>
+                                <div className="flex shrink-0 items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            void (async () => {
+                                                if (navigator.clipboard?.writeText) {
+                                                    try {
+                                                        await navigator.clipboard.writeText(
+                                                            lostEditNotice,
+                                                        );
+                                                        setLostEditNotice(null);
+                                                        return;
+                                                    } catch {
+                                                        // Fall through and keep the text available below.
+                                                    }
                                                 }
-                                            }
-                                            setActionError(
-                                                "Could not copy to clipboard. Copy your edited text manually from the notice.",
-                                            );
-                                        })();
-                                    }}
-                                    className="font-medium underline">
-                                    Copy edited text
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setLostEditNotice(null)}
-                                    className="text-muted-foreground font-medium underline">
-                                    Dismiss
-                                </button>
+                                                setActionError(
+                                                    "Could not copy to clipboard. Copy your edited text manually from the notice.",
+                                                );
+                                            })();
+                                        }}
+                                        className="font-medium underline">
+                                        Copy edited text
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setLostEditNotice(null)}
+                                        className="text-muted-foreground font-medium underline">
+                                        Dismiss
+                                    </button>
+                                </div>
+                            </div>
+                            <div
+                                data-testid="sdk-lost-edit-text"
+                                className="bg-card/80 text-muted-foreground max-h-20 overflow-y-auto rounded px-2 py-1 font-mono text-[11px] whitespace-pre-wrap select-text">
+                                {lostEditNotice}
                             </div>
                         </div>
+                    ) : null}
+
+                    {snapshotMeta?.error ? (
                         <div
-                            data-testid="sdk-lost-edit-text"
-                            className="bg-card/80 text-muted-foreground max-h-20 overflow-y-auto rounded px-2 py-1 font-mono text-[11px] whitespace-pre-wrap select-text">
-                            {lostEditNotice}
+                            role="alert"
+                            data-testid="sdk-session-error"
+                            className="border-destructive/40 text-destructive shrink-0 rounded-lg border bg-[color-mix(in_srgb,var(--destructive)_10%,var(--card))] px-3 py-2 text-xs break-words">
+                            {snapshotMeta.error}
                         </div>
-                    </div>
-                ) : null}
+                    ) : null}
 
-                {snapshotMeta?.error ? (
-                    <div
-                        role="alert"
-                        data-testid="sdk-session-error"
-                        className="border-destructive/40 bg-destructive/10 text-destructive mx-3 mb-2 rounded-lg border px-3 py-2 text-xs break-words sm:mx-4">
-                        {snapshotMeta.error}
-                    </div>
-                ) : null}
-
-                {actionError ? (
-                    <div
-                        role="alert"
-                        className="border-destructive/40 bg-destructive/10 text-destructive mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs sm:mx-4">
-                        <span className="min-w-0 break-words">{actionError}</span>
-                        <button
-                            type="button"
-                            onClick={() => setActionError(null)}
-                            className="shrink-0 font-medium underline">
-                            Dismiss
-                        </button>
-                    </div>
-                ) : null}
-
-                {dockRequests.length > 0 || openSecretRequests.length > 0 ? (
-                    <div
-                        data-testid="sdk-pending-requests-dock"
-                        className="border-border/70 bg-card/95 max-h-[45vh] overflow-y-auto border-t px-3 py-2.5 sm:px-4">
-                        <div className="mx-auto flex w-full max-w-3xl flex-col gap-2.5">
-                            {dockRequests.map((req) =>
-                                req.kind === "approval" ? (
-                                    <SdkPendingApprovalCard
-                                        key={req.requestId}
-                                        request={req}
-                                        isResponding={respondingIds.has(req.requestId)}
-                                        onRespond={handleRespondApproval}
-                                    />
-                                ) : (
-                                    <SdkPendingUserInputCard
-                                        key={req.requestId}
-                                        request={req}
-                                        isResponding={respondingIds.has(req.requestId)}
-                                        onSubmit={handleRespondUserInput}
-                                    />
-                                ),
-                            )}
-                            {openSecretRequests.map((request) => (
-                                <SdkSecretRequestCard
-                                    key={secretCardKey(request)}
-                                    request={request}
-                                    onAnswer={handleAnswerSecret}
-                                    onOpenUrl={handleOpenUrl}
-                                />
-                            ))}
+                    {actionError ? (
+                        <div
+                            role="alert"
+                            className="border-destructive/40 text-destructive flex shrink-0 items-center justify-between gap-2 rounded-lg border bg-[color-mix(in_srgb,var(--destructive)_10%,var(--card))] px-3 py-2 text-xs">
+                            <span className="min-w-0 break-words">{actionError}</span>
+                            <button
+                                type="button"
+                                onClick={() => setActionError(null)}
+                                className="shrink-0 font-medium underline">
+                                Dismiss
+                            </button>
                         </div>
-                    </div>
-                ) : null}
+                    ) : null}
 
-                {readOnly ? null : (
-                    <SdkComposer
-                        key={`composer:${sessionKey}`}
-                        isRunning={isRunning}
-                        activeTurnId={snapshotMeta?.activeTurnId}
-                        disabled={isClosed}
-                        submitting={
-                            needsOlderPage ||
-                            (queuedEdit ? queuedEdit.saved?.open : submitted?.answer === "open")
-                        }
-                        config={snapshotMeta?.config}
-                        contextLabel={formatSdkContextUsage(snapshotMeta?.usage)}
-                        configOptions={configOptions}
-                        modelsLoading={modelsLoading}
-                        modelsError={modelsError}
-                        onRetryModels={onRetryModels}
-                        onOptionsOpenChange={onOptionsOpenChange}
-                        forceStopDelayMs={forceStopDelayMs}
-                        interruptOnEscape={interruptOnEscape}
-                        optionsIcon={composerOptionsIcon}
-                        imageInput={snapshotMeta?.imageInput === true}
-                        attachmentTarget={attachmentTarget}
-                        imageStore={composerImages}
-                        filePathText={callbacks?.filePathText}
-                        onHeldPaths={handleHeldPaths}
-                        onInputChange={onComposerInputChange}
-                        waitingLabel={formatBackgroundWork(snapshotMeta?.backgroundWork)}
-                        notice={composerNotice}
-                        commands={commands}
-                        onCommandsNeeded={handleCommandsNeeded}
-                        placeholder={
-                            isClosed
-                                ? "Session closed"
-                                : queuedEdit
-                                  ? "Edit queued message…"
-                                  : "Message the agent…"
-                        }
-                        value={queuedEdit ? queuedEdit.text : draft}
-                        onValueChange={handleComposerValueChange}
-                        clearDraftOnSend={false}
-                        followUpBehavior={followUpBehavior}
-                        canSteer={canSteer}
-                        queueHeld={queueHeld}
-                        hasQueuedPrompts={queuedPrompts.length > 0}
-                        editingQueued={editingComposerProp}
-                        onRemoveEditingAttachment={handleRemoveEditingAttachment}
-                        onCancelEditingQueued={handleCancelQueuedEdit}
-                        onResumeQueue={handleResumeQueue}
-                        onPromoteFirstQueued={handlePromoteFirstQueued}
-                        onSendPrompt={handleSendPrompt}
-                        onInterrupt={handleInterrupt}
-                        onSetConfig={handleSetConfig}
-                    />
-                )}
+                    {dockRequests.length > 0 || openSecretRequests.length > 0 ? (
+                        <div
+                            data-testid="sdk-pending-requests-dock"
+                            className="flex max-h-[60vh] min-h-0 flex-col overflow-y-auto overscroll-contain rounded-xl">
+                            <div className="flex min-h-0 flex-col gap-2">
+                                {dockRequests.map((req) =>
+                                    req.kind === "approval" ? (
+                                        <SdkPendingApprovalCard
+                                            key={req.requestId}
+                                            request={req}
+                                            isResponding={respondingIds.has(req.requestId)}
+                                            onRespond={handleRespondApproval}
+                                        />
+                                    ) : (
+                                        <SdkPendingUserInputCard
+                                            key={req.requestId}
+                                            request={req}
+                                            isResponding={respondingIds.has(req.requestId)}
+                                            onSubmit={handleRespondUserInput}
+                                        />
+                                    ),
+                                )}
+                                {openSecretRequests.map((request) => (
+                                    <SdkSecretRequestCard
+                                        key={secretCardKey(request)}
+                                        request={request}
+                                        onAnswer={handleAnswerSecret}
+                                        onOpenUrl={handleOpenUrl}
+                                    />
+                                ))}
+                            </div>
+                        </div>
+                    ) : null}
+
+                    {readOnly ? null : (
+                        <SdkComposer
+                            key={`composer:${sessionKey}`}
+                            isRunning={isRunning}
+                            activeTurnId={snapshotMeta?.activeTurnId}
+                            disabled={isClosed}
+                            submitting={
+                                needsOlderPage ||
+                                (queuedEdit ? queuedEdit.saved?.open : submitted?.answer === "open")
+                            }
+                            config={snapshotMeta?.config}
+                            contextLabel={formatSdkContextUsage(snapshotMeta?.usage)}
+                            configOptions={configOptions}
+                            modelsLoading={modelsLoading}
+                            modelsError={modelsError}
+                            onRetryModels={onRetryModels}
+                            onOptionsOpenChange={onOptionsOpenChange}
+                            forceStopDelayMs={forceStopDelayMs}
+                            interruptOnEscape={interruptOnEscape}
+                            optionsIcon={composerOptionsIcon}
+                            imageInput={snapshotMeta?.imageInput === true}
+                            attachmentTarget={attachmentTarget}
+                            imageStore={composerImages}
+                            filePathText={callbacks?.filePathText}
+                            onHeldPaths={handleHeldPaths}
+                            onInputChange={onComposerInputChange}
+                            waitingLabel={formatBackgroundWork(snapshotMeta?.backgroundWork)}
+                            notice={composerNotice}
+                            commands={commands}
+                            onCommandsNeeded={handleCommandsNeeded}
+                            placeholder={
+                                isClosed
+                                    ? "Session closed"
+                                    : queuedEdit
+                                      ? "Edit queued message…"
+                                      : "Message the agent…"
+                            }
+                            value={queuedEdit ? queuedEdit.text : draft}
+                            onValueChange={handleComposerValueChange}
+                            clearDraftOnSend={false}
+                            followUpBehavior={followUpBehavior}
+                            canSteer={canSteer}
+                            queueHeld={queueHeld}
+                            hasQueuedPrompts={queuedPrompts.length > 0}
+                            editingQueued={editingComposerProp}
+                            onRemoveEditingAttachment={handleRemoveEditingAttachment}
+                            onCancelEditingQueued={handleCancelQueuedEdit}
+                            onResumeQueue={handleResumeQueue}
+                            onPromoteFirstQueued={handlePromoteFirstQueued}
+                            onSendPrompt={handleSendPrompt}
+                            onInterrupt={handleInterrupt}
+                            onSetConfig={handleSetConfig}
+                            className="shrink-0"
+                        />
+                    )}
+                </div>
             </div>
         </SdkMediaProvider>
     );

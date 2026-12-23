@@ -111,7 +111,9 @@ test("activating a task switches to its SDK input tab before an attention tab", 
         tabsByWorkspace: { "task:t-input": [tab("cli-attn", "cli"), tab("sdk-input", "sdk")] },
         activeTabByWorkspace: {},
         sessionStatus: { "cli-attn": "attention", "sdk-input": "attention" },
-        pendingRequestsBySession: { "sdk-input": { backendId: "a", count: 1 } },
+        pendingRequestsBySession: {
+            "sdk-input": { backendId: "a", count: 1, kind: null, since: null },
+        },
     });
     try {
         useTaskStore.setState({ activeTaskId: "t-input" });

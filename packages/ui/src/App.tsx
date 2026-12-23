@@ -8,6 +8,7 @@ import { useUIStore } from "@/stores/ui-store";
 import "@/lib/monaco-theme"; // Ensure module-level defineTheme runs
 import { AppShell } from "@/components/AppShell";
 import { AgentOperationsHelpDialog } from "@/components/AgentOperationsHelpDialog";
+import { CrashReportDialog } from "@/components/CrashReportDialog";
 import { DialogHost } from "@/components/DialogHost";
 import { KeyboardShortcutsDialog } from "@/components/KeyboardShortcutsDialog";
 import { CommandPaletteDialog } from "@/components/CommandPaletteDialog";
@@ -133,6 +134,7 @@ export function App() {
                 <AppearanceDialog />
                 <TaskCreationDialogHost />
                 <RestartDialog />
+                <CrashReportDialog />
                 <TooltipProvider>
                     <AppShell
                         key={shellKey}

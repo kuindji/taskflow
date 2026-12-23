@@ -1117,7 +1117,7 @@ describe("SdkSessionPane outcome visits", () => {
         focusWindow();
         useSessionStore.setState({
             sessionStatus: { "sdk-1": "attention" },
-            sdkOutcomes: { "sdk-1": "o1" },
+            sdkOutcomes: { "sdk-1": { id: "o1", at: null } },
         });
         showTabs([sdkTab], sdkTab.id);
         await settle();
@@ -1130,7 +1130,7 @@ describe("SdkSessionPane outcome visits", () => {
 
         act(() => root?.unmount());
         root = null;
-        useSessionStore.setState({ sdkOutcomes: { "sdk-1": "o2" } });
+        useSessionStore.setState({ sdkOutcomes: { "sdk-1": { id: "o2", at: null } } });
         await settle();
         expect(visitsOf(requests)).toEqual([{ sessionId: "sdk-1", outcome: "o1" }]);
     });
@@ -1154,7 +1154,7 @@ describe("SdkSessionPane outcome visits", () => {
                 };
             });
         });
-        useSessionStore.setState({ sdkOutcomes: { "sdk-1": "o1" } });
+        useSessionStore.setState({ sdkOutcomes: { "sdk-1": { id: "o1", at: null } } });
         await settle();
         expect(visitsOf(requests)).toEqual([]);
     });
@@ -1173,7 +1173,7 @@ describe("SdkSessionPane outcome visits", () => {
                 : {},
         );
         focusWindow();
-        useSessionStore.setState({ sdkOutcomes: { "sdk-1": "o1" } });
+        useSessionStore.setState({ sdkOutcomes: { "sdk-1": { id: "o1", at: null } } });
         const interrupted: Tab = { ...sdkTab, sessionState: "interrupted", resumeAvailable: true };
         showTabs([interrupted], interrupted.id);
         await settle();
@@ -1186,7 +1186,7 @@ describe("desktop SDK tab indicators", () => {
         useSessionStore.setState({
             sessionStatus: { "sdk-1": "working" },
             pendingRequestsBySession: {
-                "sdk-1": { backendId: BACKEND, count: 3 },
+                "sdk-1": { backendId: BACKEND, count: 3, kind: null, since: null },
             },
         });
 

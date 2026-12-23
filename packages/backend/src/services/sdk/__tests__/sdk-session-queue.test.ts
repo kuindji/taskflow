@@ -8,6 +8,7 @@ import {
     type SdkQueuedPrompt,
     type SdkSessionQueueChangedEvent,
     type SessionOwnerRef,
+    type SessionStatusEvent,
     type WsEvent,
 } from "@taskflow/shared";
 import { deferred } from "../../../../tests/deferred";
@@ -40,6 +41,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
     let queue: KeyedQueue;
     let owners: Map<string, SessionOwnerRef>;
     let clientEvents: Array<{ clientId: string; event: WsEvent }>;
+    let broadcasts: WsEvent[];
     let manager: SdkSessionManager;
     let resolvedDiskImages: Map<string, SdkPromptImage>;
     let discardedClaimedIds: string[];
@@ -59,6 +61,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
         queue = new KeyedQueue();
         owners = new Map();
         clientEvents = [];
+        broadcasts = [];
         resolvedDiskImages = new Map();
         discardedClaimedIds = [];
         imagesReady = Promise.resolve();
@@ -66,7 +69,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
         manager = new SdkSessionManager({
             taskStore,
             trayStateTracker: new TrayStateTracker(),
-            broadcast: () => {},
+            broadcast: (event) => broadcasts.push(event),
             sendToClient: (clientId, event) => {
                 clientEvents.push({ clientId, event });
                 return true;
@@ -2094,6 +2097,8 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 queueHeld: false,
                 queued: false,
                 unread: false,
+                unreadSince: null,
+                newerActivity: false,
                 stopped: false,
                 turnFailed: false,
                 background: { commands: 0, other: 0 },
@@ -2786,6 +2791,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
             message: null,
             releaseQueue: false,
             unread: false,
+            unreadSince: null,
             mayHandOff: () => true,
         };
 
@@ -3156,6 +3162,63 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 principal: "local",
             });
             expect(manager.getGlobalSessionStatus("r-unread")).not.toBe("attention");
+        });
+
+        test("an unread result keeps the time it had before the restart", async () => {
+            const unreadSince = "2026-12-23T10:00:00.000Z";
+            const published = (sessionId: string) =>
+                broadcasts
+                    .filter((event) => event.type === MSG.SESSION_STATUS)
+                    .map((event) => event.payload as SessionStatusEvent)
+                    .filter((status) => status.sessionId === sessionId)
+                    .at(-1);
+            resumeWithQueue("r-since", []);
+            await manager.continueAfterRestart("r-since", {
+                ...defaults,
+                unread: true,
+                unreadSince,
+            });
+            expect(manager.getUnseenOutcomeTimes()).toEqual({ "r-since": unreadSince });
+            expect(published("r-since")).toMatchObject({
+                status: "attention",
+                outcome: manager.getUnseenOutcomeId("r-since"),
+                outcomeAt: unreadSince,
+            });
+            resumeWithQueue("r-untimed", []);
+            await manager.continueAfterRestart("r-untimed", { ...defaults, unread: true });
+            expect(manager.getUnseenOutcomeId("r-untimed")).not.toBeNull();
+            expect(manager.getUnseenOutcomeTimes()).not.toHaveProperty("r-untimed");
+            expect(published("r-untimed")).toMatchObject({ status: "attention", outcomeAt: null });
+        });
+
+        test("a late hand-off doesn't bring back a result that something newer replaced", async () => {
+            const late = { ...defaults, unread: true, unreadSince: "2026-12-23T10:00:00.000Z" };
+            const activity = () => manager.listActivity().find((c) => c.sessionId === "r-late");
+            const { reg } = resumeWithQueue("r-late", []);
+            expect(activity()?.newerActivity).toBe(false);
+            startTurn(reg, "new-turn");
+            endTurn(reg, "new-turn");
+            const outcome = manager.getUnseenOutcomeId("r-late");
+            const times = manager.getUnseenOutcomeTimes();
+            expect(activity()).toMatchObject({
+                newerActivity: true,
+                unread: true,
+                unreadSince: times["r-late"],
+            });
+            await manager.continueAfterRestart("r-late", late);
+            expect(manager.getUnseenOutcomeId("r-late")).toBe(outcome);
+            expect(manager.getUnseenOutcomeTimes()).toEqual(times);
+
+            await manager.visit("r-late", outcome ?? "", { clientId: "ui", principal: "local" });
+            await manager.continueAfterRestart("r-late", late);
+            expect(manager.getUnseenOutcomeId("r-late")).toBeNull();
+
+            // An error can come without a turn.
+            resumeWithQueue("r-error", []);
+            manager.reportSessionError("r-error", "boom");
+            const error = manager.getUnseenOutcomeId("r-error");
+            await manager.continueAfterRestart("r-error", late);
+            expect(manager.getUnseenOutcomeId("r-error")).toBe(error);
         });
     });
 

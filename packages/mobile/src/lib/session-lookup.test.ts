@@ -18,23 +18,36 @@ const project = (id: string, name: string, sessions: SessionRef[]): Project =>
 describe("findSessionContext", () => {
     const tasks = [task("t1", "  ", [session("s1")]), task("t2", "Fix", [session("s2")])];
     const projects = [project("p1", "Demo", [session("s3")])];
+    const lists = { projects, tasks, masterSessions: [session("s4")] };
 
     test("finds a task session with its title, falling back to the description", () => {
-        expect(findSessionContext(projects, tasks, "s1")).toMatchObject({
+        expect(findSessionContext(lists, "s1")).toMatchObject({
             workspaceId: "t1",
             workspaceTitle: "desc",
             owner: { taskId: "t1" },
         });
-        expect(findSessionContext(projects, tasks, "s2")?.workspaceTitle).toBe("Fix");
+        expect(findSessionContext(lists, "s2")?.workspaceTitle).toBe("Fix");
     });
     test("finds a project session", () => {
-        expect(findSessionContext(projects, tasks, "s3")).toMatchObject({
+        expect(findSessionContext(lists, "s3")).toMatchObject({
             workspaceId: "project:p1",
             workspaceTitle: "Demo",
             owner: { projectId: "p1" },
         });
     });
+    test("finds a master session", () => {
+        expect(findSessionContext(lists, "s4")).toMatchObject({
+            workspaceId: "master",
+            workspaceTitle: "Master Workspace",
+            owner: { master: true },
+        });
+    });
+    test("finds the others while the machine offers no master", () => {
+        const older = { ...lists, masterSessions: null };
+        expect(findSessionContext(older, "s4")).toBeNull();
+        expect(findSessionContext(older, "s3")?.workspaceId).toBe("project:p1");
+    });
     test("returns null for a missing session", () => {
-        expect(findSessionContext(projects, tasks, "nope")).toBeNull();
+        expect(findSessionContext(lists, "nope")).toBeNull();
     });
 });

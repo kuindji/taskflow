@@ -52,6 +52,7 @@ it("runs a schedule without an agent on the Settings default agent", async () =>
         prompt: "do it",
         sessionType: "codex",
         agentOptions: undefined,
+        sessionMode: undefined,
     });
 });
 
@@ -77,6 +78,24 @@ it("takes the prompt, agent and options from the schedule's action", async () =>
         prompt: "review",
         sessionType: "shell",
         agentOptions: undefined,
+        sessionMode: undefined,
     });
     await expectRejects(resolve(schedule({ actionId: "gone" }), [action]), "Action not found");
+});
+
+it("takes the session mode from the action when there is one, else from the schedule", async () => {
+    const action: ActionDefinition = {
+        id: "a1",
+        name: "Review",
+        prompt: "review",
+        sessionType: "claude",
+        sessionMode: "sdk",
+        createdAt: "",
+        updatedAt: "",
+    };
+    const own = schedule({ agentType: "claude", sessionMode: "default" });
+    expect((await resolve(own)).sessionMode).toBe("default");
+    expect((await resolve({ ...own, actionId: "a1" }, [action])).sessionMode).toBe("sdk");
+    const older = { ...action, sessionMode: undefined };
+    expect((await resolve({ ...own, actionId: "a1" }, [older])).sessionMode).toBeUndefined();
 });

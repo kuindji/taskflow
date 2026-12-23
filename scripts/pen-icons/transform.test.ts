@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { PLUGIN_ICONS } from "../../packages/ui/src/components/pen-icons/plugin-icons";
+import { MOBILE_PEN_ICON_MANIFEST } from "./mobile-manifest";
 import { mobilePenSourcesModule, penSourcesModule, svgInner, svgMobile } from "./transform";
 
 test("svgInner strips the outer svg and replaces ids and references", () => {
@@ -108,4 +110,9 @@ test("mobilePenSourcesModule emits valid TypeScript with MobilePenIconName", () 
     expect(out).toContain("export type MobilePenIconName");
     expect(out).toContain("export const MOBILE_PEN_ICON_SOURCES");
     expect(() => new Bun.Transpiler({ loader: "ts" }).transformSync(out)).not.toThrow();
+});
+
+test("the mobile app takes from BearingKind no icon the desktop app draws from Lucide", () => {
+    const names = MOBILE_PEN_ICON_MANIFEST.map(({ name }) => name);
+    expect(names.filter((name) => Object.hasOwn(PLUGIN_ICONS, name))).toEqual([]);
 });
