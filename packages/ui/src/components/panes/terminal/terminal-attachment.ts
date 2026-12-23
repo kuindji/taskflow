@@ -7,8 +7,8 @@ export function subscribeTerminalRecovery(deps: {
     onReady(handler: (backendId: string) => void): () => void;
     resync(): Promise<void>;
     reconnect(): Promise<void>;
-    /** Resizes made while the connection was down never reached the PTY. */
-    resize(): void;
+    /** The backend forgot this client, and a size that changed meanwhile never reached it. */
+    attach(): void;
 }): () => void {
     const offResync = deps.onResync((payload, backendId) => {
         if (backendId === deps.backendId() && payload.sessionIds.includes(deps.sessionId))
@@ -16,7 +16,7 @@ export function subscribeTerminalRecovery(deps: {
     });
     const offReady = deps.onReady((backendId) => {
         if (backendId !== deps.backendId()) return;
-        deps.resize();
+        deps.attach();
         void deps.reconnect().catch(() => undefined);
     });
     return () => {

@@ -10,6 +10,7 @@ import type {
     SessionStatus,
     SessionCreateResponse,
     SessionResumeResponse,
+    TerminalGrid,
 } from "@taskflow/shared";
 import { aggregateDisplayStatus, displaySessionStatus, isAgentType, MSG } from "@taskflow/shared";
 import { useSdkSessionStore } from "@taskflow/session-ui";
@@ -156,7 +157,7 @@ interface SessionStore {
     pendingRequestsBySession: Record<string, { backendId: string; count: number }>;
     /** SDK session ID → the id of its outcome (finished turn or error) nobody has viewed yet. */
     sdkOutcomes: Record<string, string>;
-    lastTerminalSize: { cols: number; rows: number } | null;
+    lastTerminalSize: TerminalGrid | null;
     /**
      * `owner.backendId` names the owner's machine; without it the machine is
      * looked up from the owner's record (master: primary).
@@ -176,8 +177,9 @@ interface SessionStore {
     closeSession(sessionId: string): Promise<void>;
     resumeSession(sessionId: string, cols?: number, rows?: number): Promise<void>;
     /** False when the session's machine could not be reached, so nothing was sent. */
-    sendInput(sessionId: string, data: string): boolean;
-    resizeTerminal(sessionId: string, cols: number, rows: number): void;
+    sendInput(sessionId: string, data: string, typed?: boolean): boolean;
+    /** The size that fits a terminal's pane, which new ones start with. */
+    noteTerminalSize(sessionId: string, size: TerminalGrid): void;
     addTab(workspaceKey: string, tab: Tab): void;
     closeTab(workspaceKey: string, tabId: string): Promise<void>;
     setActiveTab(workspaceKey: string, tabId: string): void;
@@ -345,19 +347,19 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             await refetchRecords(backendId, { tasks: true, projects: true, master: true });
         }
     },
-    sendInput(sessionId, data) {
+    sendInput(sessionId, data, typed) {
         markInteraction(sessionId);
         const backendId = sessionBackend(sessionId);
         if (!backendId) return false;
-        return sendFireAndForget(backendId, MSG.SESSION_INPUT, { sessionId, data });
+        return sendFireAndForget(backendId, MSG.SESSION_INPUT, {
+            sessionId,
+            data,
+            ...(typed && { typed }),
+        });
     },
-    resizeTerminal(sessionId, cols, rows) {
+    noteTerminalSize(sessionId, size) {
         markInteraction(sessionId);
-        set({ lastTerminalSize: { cols, rows } });
-        const backendId = sessionBackend(sessionId);
-        if (backendId) {
-            sendFireAndForget(backendId, MSG.TERMINAL_RESIZE, { sessionId, cols, rows });
-        }
+        set({ lastTerminalSize: size });
     },
     addTab(workspaceKey, tab) {
         set((s) => {

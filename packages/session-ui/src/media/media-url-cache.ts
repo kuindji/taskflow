@@ -2,6 +2,7 @@
 import {
     MEDIA_LIMITS,
     MSG,
+    isUnsupportedRequest,
     mediaResourceKey,
     type MediaUrlCreatePayload,
     type MediaUrlCreateResponse,
@@ -72,7 +73,6 @@ const DEFAULT_MAX_IN_FLIGHT = 6;
 const MIN_REFRESH_MS = 60_000;
 const REFRESH_MARGIN_MS = 5 * 60_000;
 const LOAD_ERROR_WINDOW_MS = 10_000;
-const UNSUPPORTED_PREFIX = "No handler for message type";
 const PERMANENT_REASONS = ["not-found", "forbidden", "not-media"] as const;
 
 const LOADING: MediaUrlState = { status: "loading", url: null };
@@ -87,8 +87,8 @@ const UNSUPPORTED = unavailable("unsupported");
 const SKIPPED = new Error("Media mint skipped");
 
 function classifyError(error: unknown): MediaUrlUnavailableReason {
+    if (isUnsupportedRequest(error)) return "unsupported";
     const message = error instanceof Error ? error.message : String(error);
-    if (message.startsWith(UNSUPPORTED_PREFIX)) return "unsupported";
     for (const reason of PERMANENT_REASONS) {
         if (message === `Media ${reason}`) return reason;
     }

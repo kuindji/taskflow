@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { createTerminalSizing } from "./terminal/terminal-grid";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -11,7 +12,6 @@ function fakeTerminal(sessionId: string) {
         term: {
             focus: () => focused.push(sessionId),
             attachCustomKeyEventHandler: () => {},
-            onData: () => ({ dispose: () => {} }),
             options: {},
             cols: 80,
             rows: 24,
@@ -19,6 +19,8 @@ function fakeTerminal(sessionId: string) {
         fit: {},
         element: document.createElement("div"),
         writer: { visible: false },
+        sizing: createTerminalSizing(),
+        show: () => {},
         attachment: { forwardInput: () => {} },
         ensureHistoryLoaded: async () => {},
     };
@@ -38,10 +40,9 @@ void mock.module("@/components/panes/terminal/terminal-lifecycle", () => ({
     scheduleDetach: () => {},
 }));
 void mock.module("@/components/panes/terminal/terminal-utils", () => ({
-    fitTerminal: () => ({ measured: true, resized: false }),
+    fitTerminal: () => true,
+    onTerminalInput: () => () => {},
     refreshTerminal: () => {},
-    captureViewport: () => null,
-    restoreViewport: () => {},
 }));
 void mock.module("@/components/panes/terminal/MarkdownInputHelper", () => ({
     MarkdownInputHelper: () => null,

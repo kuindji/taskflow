@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Terminal } from "@xterm/xterm";
-import type { FitAddon } from "@xterm/addon-fit";
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useUIStore } from "@/stores/ui-store";
@@ -15,19 +15,17 @@ import {
     destroyTerminal,
     cancelDetach,
     scheduleDetach,
+    type CachedTerminal,
 } from "./terminal/terminal-lifecycle";
-import {
-    fitTerminal,
-    refreshTerminal,
-    captureViewport,
-    restoreViewport,
-} from "./terminal/terminal-utils";
+import { isSameGrid } from "./terminal/terminal-grid";
+import { fitTerminal, onTerminalInput, refreshTerminal } from "./terminal/terminal-utils";
 import { MarkdownInputHelper } from "./terminal/MarkdownInputHelper";
 import { releaseInputDraft } from "./terminal/terminal-input-draft";
 import { droppedPaths, droppedText, droppedUris } from "./terminal/terminal-links";
 import { useTerminalModifierBlur } from "./terminal/useTerminalModifierBlur";
 import type { Tab } from "@/stores/session-helpers";
 import { Button } from "@/components/ui/button";
+import type { TerminalGrid } from "@taskflow/shared";
 import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
 import { useIsLocalBackend } from "@/hooks/useIsLocalBackend";
 
@@ -62,7 +60,9 @@ function TerminalPane({
 }: TerminalPaneProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const termRef = useRef<Terminal | null>(null);
-    const fitRef = useRef<FitAddon | null>(null);
+    const cachedRef = useRef<CachedTerminal | null>(null);
+    /** Where to say that another device limits the size: in the screen, beside or below it. */
+    const [limit, setLimit] = useState<{ screen: Element; isBelow: boolean } | null>(null);
     const visibleRef = useRef(visible);
     const interrupted = sessionState === "interrupted" || sessionState === "resuming";
     const interruptedRef = useRef(interrupted);
@@ -73,14 +73,14 @@ function TerminalPane({
     paneFocusedRef.current = paneFocused;
     const sessionStatus = useSessionStore((s) => s.sessionStatus[sessionId]);
     const isInitializing = sessionStatus === "initializing";
-    const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null);
+    const lastSentSizeRef = useRef<TerminalGrid | null>(null);
     const fitFrameRef = useRef<number | null>(null);
     const fitRetryTimeoutRef = useRef<number | null>(null);
     const resizeDebounceTimeoutRef = useRef<number | null>(null);
     const [dragOver, setDragOver] = useState(false);
     const dragCounterRef = useRef(0);
     const sendInput = useSessionStore((s) => s.sendInput);
-    const resizeTerminal = useSessionStore((s) => s.resizeTerminal);
+    const noteTerminalSize = useSessionStore((s) => s.noteTerminalSize);
     const resumeSession = useSessionStore((s) => s.resumeSession);
     const [resumeError, setResumeError] = useState<string | null>(null);
     const focusedPanel = useUIStore((s) => s.focusedPanel);
@@ -92,19 +92,16 @@ function TerminalPane({
     const sendInputRef = useRef(sendInput);
     sendInputRef.current = sendInput;
 
-    const resizeTerminalRef = useRef(resizeTerminal);
-    resizeTerminalRef.current = resizeTerminal;
+    const noteTerminalSizeRef = useRef(noteTerminalSize);
+    noteTerminalSizeRef.current = noteTerminalSize;
 
-    const sendResizeIfNeeded = useCallback(
+    const sendSizeIfNeeded = useCallback(
         (force = false) => {
-            if (interruptedRef.current) return;
-            const term = termRef.current;
-            if (!term) return;
-            const next = { cols: term.cols, rows: term.rows };
-            const prev = lastSentSizeRef.current;
-            if (!force && prev && prev.cols === next.cols && prev.rows === next.rows) return;
+            const next = cachedRef.current?.sizing.own();
+            if (!next || (!force && isSameGrid(lastSentSizeRef.current, next))) return;
             lastSentSizeRef.current = next;
-            resizeTerminalRef.current(sessionId, next.cols, next.rows);
+            noteTerminalSizeRef.current(sessionId, next);
+            cachedRef.current?.show();
         },
         [sessionId],
     );
@@ -120,11 +117,10 @@ function TerminalPane({
             }
             fitFrameRef.current = requestAnimationFrame(() => {
                 fitFrameRef.current = null;
-                if (!visibleRef.current || !fitRef.current || !termRef.current) return;
+                const cached = cachedRef.current;
+                if (!visibleRef.current || !cached || !termRef.current) return;
 
-                const viewportSnapshot = scrollToBottom ? null : captureViewport(termRef.current);
-                const fitResult = fitTerminal(fitRef.current, termRef.current);
-                if (!fitResult.measured) {
+                if (!fitTerminal(cached.fit, cached.sizing)) {
                     if (retries > 0) {
                         // Use setTimeout with backoff instead of rAF for retries.
                         // After off-screen→on-screen transitions the browser may
@@ -141,18 +137,14 @@ function TerminalPane({
                     return;
                 }
 
-                sendResizeIfNeeded(forceResize || fitResult.resized);
+                sendSizeIfNeeded(forceResize);
 
-                if (scrollToBottom) {
-                    termRef.current.scrollToBottom();
-                } else if (viewportSnapshot && fitResult.resized) {
-                    restoreViewport(termRef.current, viewportSnapshot);
-                }
+                if (scrollToBottom) termRef.current.scrollToBottom();
                 refreshTerminal(termRef.current);
                 if (focus) termRef.current.focus();
             });
         },
-        [sendResizeIfNeeded],
+        [sendSizeIfNeeded],
     );
 
     const scheduleResizeObserverFit = useCallback(() => {
@@ -172,11 +164,11 @@ function TerminalPane({
         cancelDetach(sessionId);
 
         const cached = getOrCreateTerminal(sessionId, taskId, projectId, master);
-        const { term, fit, element } = cached;
+        const { term, element, sizing } = cached;
         cached.writer.visible = visible;
 
         termRef.current = term;
-        fitRef.current = fit;
+        cachedRef.current = cached;
 
         // Attach the cached element into the container
         containerRef.current.appendChild(element);
@@ -230,10 +222,22 @@ function TerminalPane({
         });
 
         // User input: only active while mounted
-        const dataDisposable = term.onData((data) => {
+        const stopInput = onTerminalInput(term, (data, typed) => {
             if (interruptedRef.current) return;
-            cached.attachment.forwardInput(data, (value) => sendInputRef.current(sessionId, value));
+            cached.attachment.forwardInput(data, (value) =>
+                sendInputRef.current(sessionId, value, typed),
+            );
         });
+
+        const updateLimit = () => {
+            const screen = element.querySelector(".xterm-screen");
+            const own = sizing.own();
+            const drawn = sizing.draw();
+            if (!screen || !own || !drawn || !sizing.limited()) setLimit(null);
+            else setLimit({ screen, isBelow: drawn.rows < own.rows });
+        };
+        updateLimit();
+        const stopSizing = sizing.subscribe(updateLimit);
 
         // Debounce resize observer churn so PTY size only updates after layout settles.
         const resizeObserver = new ResizeObserver(() => {
@@ -244,7 +248,8 @@ function TerminalPane({
 
         return () => {
             resizeObserver.disconnect();
-            dataDisposable.dispose();
+            stopInput();
+            stopSizing();
             if (fitFrameRef.current !== null) {
                 cancelAnimationFrame(fitFrameRef.current);
                 fitFrameRef.current = null;
@@ -263,7 +268,7 @@ function TerminalPane({
             // instance is reused.
             scheduleDetach(sessionId);
             termRef.current = null;
-            fitRef.current = null;
+            cachedRef.current = null;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- terminal setup should not re-run on visibility change
     }, [focusedPanel, projectId, scheduleFit, scheduleResizeObserverFit, sessionId, taskId]);
@@ -271,13 +276,14 @@ function TerminalPane({
     useEffect(() => {
         visibleRef.current = visible;
         const cached = terminalCache.get(sessionId);
-        if (cached) {
-            cached.writer.visible = visible;
-        }
+        if (!cached || cached.writer.visible === visible) return;
+        cached.writer.visible = visible;
+        // A shown terminal says its size once it is measured.
+        if (!visible) cached.show();
     }, [sessionId, visible]);
 
     useEffect(() => {
-        if (!visible || !termRef.current || !fitRef.current) return;
+        if (!visible || !termRef.current) return;
         // Force viewport recalculation when becoming visible or when a resumed
         // session becomes live. The forced resize gives the replacement PTY the
         // current dimensions even if xterm's own size did not change.
@@ -377,8 +383,8 @@ function TerminalPane({
     const handleResume = useCallback(async () => {
         setResumeError(null);
         try {
-            const term = termRef.current;
-            await resumeSession(sessionId, term?.cols, term?.rows);
+            const size = cachedRef.current?.sizing.own();
+            await resumeSession(sessionId, size?.cols, size?.rows);
         } catch (error) {
             setResumeError(error instanceof Error ? error.message : "Unable to resume session");
         }
@@ -529,6 +535,19 @@ function TerminalPane({
                 style={{ overflowAnchor: "none" }}
                 onClick={handleContainerClick}
             />
+            {limit &&
+                createPortal(
+                    <span
+                        className={cn(
+                            "text-muted-foreground pointer-events-none absolute text-xs",
+                            limit.isBelow
+                                ? "top-full left-0 pt-2 whitespace-nowrap"
+                                : "top-0 left-full w-32 pl-3",
+                        )}>
+                        Sized for another device
+                    </span>,
+                    limit.screen,
+                )}
             {isInitializing && (
                 <div className="absolute inset-0 flex items-center justify-center">
                     <div className="flex flex-col items-center gap-3">

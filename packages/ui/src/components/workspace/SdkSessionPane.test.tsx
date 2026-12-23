@@ -1177,9 +1177,8 @@ describe("desktop SDK tab indicators", () => {
         const noop = () => {};
         terminalCache.set(sdkTab.id, {
             element: document.createElement("div"),
-            unsubOutput: noop,
-            unsubExit: noop,
-            unsubRecovery: noop,
+            unsubscribe: noop,
+            leave: noop,
             attachment: { dispose: noop },
             disposeRuntime: noop,
             term: {
