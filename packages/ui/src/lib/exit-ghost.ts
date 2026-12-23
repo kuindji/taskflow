@@ -116,6 +116,33 @@ function emptyMedia(node: Element): void {
     for (const name of ["src", "srcdoc", "srcset"]) node.removeAttribute(name);
 }
 
+/** What a hovered or focused control changes about itself. */
+const LIT_CONTROLS = ":is(button, a, input, textarea, [role]):is(:hover, :focus)";
+const LIT_STYLES = [
+    "color",
+    "background-color",
+    "border-color",
+    "box-shadow",
+    "outline",
+    "opacity",
+] as const;
+
+/** The copy can't be hovered or focused, so it would drop those looks as its fade starts. */
+function keepLitStyles(originals: Element[], nodes: Element[]): void {
+    const lit = new Set(
+        originals
+            .slice(1)
+            .filter((node) => node.matches(LIT_CONTROLS))
+            .flatMap(withDescendants),
+    );
+    originals.forEach((node, i) => {
+        const copy = nodes[i];
+        if (!lit.has(node) || !(copy instanceof HTMLElement || copy instanceof SVGElement)) return;
+        const style = getComputedStyle(node);
+        for (const name of LIT_STYLES) copy.style.setProperty(name, style.getPropertyValue(name));
+    });
+}
+
 function copyOverlay(
     el: HTMLElement,
     inner: HTMLElement[],
@@ -129,6 +156,7 @@ function copyOverlay(
             ? [{ node: nodes[i], top: node.scrollTop, left: node.scrollLeft }]
             : [],
     );
+    keepLitStyles(originals, nodes);
     renameIds(nodes);
     nodes.forEach(emptyMedia);
     for (const overlay of inner) nodes[originals.indexOf(positioned(overlay))]?.remove();

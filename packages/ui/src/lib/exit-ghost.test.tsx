@@ -444,6 +444,29 @@ test("a select in a closing dialog keeps its value", async () => {
     expect(ghost?.querySelector("[role=combobox]")?.textContent).toBe("Don't start");
 });
 
+test("the copy keeps the look of the row that had the focus", async () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = "[role=menuitem]:focus { background-color: rgb(1, 2, 3); }";
+    document.head.appendChild(sheet);
+    try {
+        await render(
+            <DropdownMenu open>
+                <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+                <DropdownMenuContent>
+                    <DropdownMenuItem>One</DropdownMenuItem>
+                    <DropdownMenuItem>Two</DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>,
+        );
+        await act(async () => liveItem()?.focus());
+        await render(null);
+        const rows = [...ghosts()[0].querySelectorAll<HTMLElement>("[role=menuitem]")];
+        expect(rows.map((row) => row.style.backgroundColor)).toEqual(["rgb(1, 2, 3)", ""]);
+    } finally {
+        sheet.remove();
+    }
+});
+
 test("embedded pages and media in the copy have nothing to load", async () => {
     await render(
         <Dialog open>
