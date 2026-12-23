@@ -59,7 +59,7 @@ Run the backend suite with `bash docs/superpowers/plans/2026-12-22-chat-names-an
 
 Commits `d1a7bd36` (messages and delivery), `f235172c` (start, resume, rename, close, restore) and `a527676c` (saved output at the phone's width). Neon found no P1 or P2 in one round. Everything is checked over the socket or in unit tests with fake processes; no app or device was used.
 
-The full backend suite ran before two last lint fixes in `terminal-history.ts` and its test. Afterwards only the section's own files ran again. Its two failures were the known `flow-runner` and `git-service` tests. `pty-manager-snapshot.test.ts` failed once in one run, then passed about 75 times; which test it was is unknown. Several of its older tests wait a fixed 50 ms for a real process.
+The full backend suite ran on the final code, on a busy machine (load 50): typecheck clean, 4,101 pass, 4 fail. Those are the known `flow-runner` and `git-service` tests, and one each in `platform.test.ts` and the `taskflow-cli` tests that hit their time limits and passed twice when run again by file. `pty-manager-snapshot.test.ts` failed once in one run, then passed about 75 times; which test it was is unknown. Several of its older tests wait a fixed 50 ms for a real process.
 
 What the app can use:
 
