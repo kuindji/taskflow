@@ -107,8 +107,8 @@ export function NewSessionSheet(props: {
         setActionsCurrent(false);
         if (!open || !transport) return;
         let left = false;
-        void refreshActions(transport).then(() => {
-            if (!left) setActionsCurrent(true);
+        void refreshActions(transport).then((answered) => {
+            if (!left) setActionsCurrent(answered);
         });
         return () => {
             left = true;

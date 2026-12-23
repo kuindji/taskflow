@@ -53,7 +53,7 @@ export function actionLaunch(
 
 /** Asks the machine for its actions; when it is slow to answer, assumes there are some. */
 export async function mayHaveActions(
-    refresh: () => Promise<void>,
+    refresh: () => Promise<unknown>,
     count: () => number,
     waitMs = ACTIONS_WAIT_MS,
 ): Promise<boolean> {

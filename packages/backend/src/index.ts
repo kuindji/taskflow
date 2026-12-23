@@ -1148,6 +1148,8 @@ async function main() {
             if (shuttingDown) return;
             shuttingDown = true;
             restartCoordinator.onShutdownRequest();
+            // No session can start any more; an overdue schedule stays due for the next start.
+            schedulerService.setHeld(true);
             const minimumPassed = Bun.sleep(minimumMs);
             providerUpdates.dispose();
             // Immediately clear Tailscale authority & disconnect mobile WebSockets synchronously,

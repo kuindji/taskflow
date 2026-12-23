@@ -23,7 +23,7 @@
 
 ## How background chats end
 
-- A schedule's slot is free again only when its agent stopped, so an overdue run never overlaps.
+- A scheduled chat's slot is free again only when its agent stopped, or after three failed tries to stop it. A terminal's slot is free once it was told to stop, as on main.
 - A failed turn ends a scheduled chat with that error: nobody sees it to go on with it. A flow step's chat is visible, so there the step stays open.
 - After a restart, a flow step's chat gets its instructions again when it is resumed. If it was closed instead, "Resume" on the flow starts the step again.
 - The phone may tap an action only once the machine answered this opening of the sheet.

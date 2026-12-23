@@ -194,6 +194,14 @@ test("an action from an earlier list can't start until the machine confirmed it"
     expect(launches[0].payload.prompt).toBe("New");
 });
 
+test("an action from an earlier list stays off when the machine didn't confirm it", async () => {
+    listing = Promise.reject(new Error("Request timed out"));
+    useMobileStore.setState({ actions: [action("review", { prompt: "Old" })] });
+    await render();
+    expect(button("Action review").disabled).toBe(true);
+    expect(button("Start Claude session").disabled).toBe(false);
+});
+
 test("Try again repeats a failed action under its launch id, even after it was edited", async () => {
     await render();
     await press("Action review");

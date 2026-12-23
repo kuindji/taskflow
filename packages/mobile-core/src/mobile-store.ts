@@ -43,8 +43,8 @@ export interface MobileStoreState {
     loadError: string | null;
     loadInitialData: (transport: SdkTransport) => Promise<void>;
     refreshTasks: (transport: SdkTransport) => Promise<void>;
-    /** Resolves once the machine answered; a failed request leaves the list as it is. */
-    refreshActions: (transport: SdkTransport) => Promise<void>;
+    /** Resolves false when the request failed; the list then stays as it is. */
+    refreshActions: (transport: SdkTransport) => Promise<boolean>;
     /** Resolves true on success, false when the request failed (the error stays non-fatal). */
     loadArchivedTasks: (transport: SdkTransport) => Promise<boolean>;
     applyEvent: (event: WsEvent) => void;
@@ -455,11 +455,14 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
                 MSG.FLOW_ACTIONS_LIST,
                 {},
             );
-            if (request <= actionsAnswered) return;
+            // A newer answer, or another machine, owns the list; this request itself succeeded.
+            if (request <= actionsAnswered) return true;
             actionsAnswered = request;
             set({ actions: res.actions ?? [] });
+            return true;
         } catch {
             // An older machine refuses the list, and a dropped connection reloads it.
+            return false;
         }
     },
 

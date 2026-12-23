@@ -396,6 +396,19 @@ describe("an SDK schedule", () => {
         await until(() => h.driver.instances.length === 2);
     });
 
+    test("quitting while a finished run closes leaves the overdue one due", async () => {
+        const id = await run();
+        await startTurn();
+        const due = new Date(0).toISOString();
+        await schedules.update("s1", (s) => ({ ...s, nextRunAt: due }));
+        await scheduler.handleComplete(id!);
+        scheduler.setHeld(true);
+        await h.lifecycle.prepareForShutdown();
+        await until(() => scheduler.listRuns().length === 0);
+        await Promise.all(tracked);
+        expect(await schedule()).toMatchObject({ nextRunAt: due, lastError: null });
+    });
+
     test("an agent that exits by itself is an error", async () => {
         await run();
         await startTurn();
