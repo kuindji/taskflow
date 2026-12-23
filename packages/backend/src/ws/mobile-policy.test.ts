@@ -85,4 +85,16 @@ describe("mobile WS allowlist", () => {
     test("usage limits are allowed", async () => {
         await guard(MSG.USAGE_LIMITS_GET, {}, ctx);
     });
+
+    test("a phone may list actions, but not change them or run flows and schedules", async () => {
+        await guard(MSG.FLOW_ACTIONS_LIST, {}, ctx);
+        for (const type of [
+            MSG.FLOW_ACTION_SAVE,
+            MSG.FLOW_ACTION_DELETE,
+            MSG.FLOW_START,
+            MSG.SCHEDULE_TRIGGER,
+        ]) {
+            await expectRejects(guard(type, {}, ctx), /not permitted for mobile/);
+        }
+    });
 });

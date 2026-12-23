@@ -40,6 +40,9 @@ const MOBILE_ALLOWED_READ_WS_TYPES = new Set<string>([
     MSG.THEMES_LIST,
     MSG.GIT_STATUS,
     MSG.USAGE_LIMITS_GET,
+    // Added without a new MOBILE_PROTOCOL_VERSION: that would make the phone refuse every older
+    // machine, and a phone that is refused this list simply shows no actions.
+    MSG.FLOW_ACTIONS_LIST,
 ]);
 
 const MOBILE_SCOPED_SESSION_WS_TYPES = new Set<string>([

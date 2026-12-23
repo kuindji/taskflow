@@ -39,6 +39,7 @@ import {
     workspaceOwner,
     type WorkspaceModel,
 } from "../lib/sidebar-model";
+import { mayHaveActions, workspaceActions } from "../lib/workspace-actions";
 import {
     activeTabFor,
     defaultProjectIdForSelection,
@@ -441,10 +442,30 @@ export function HomeSplit(props: {
     }, []);
 
     const handleNewSession = useCallback(
-        (workspace: WorkspaceModel) => {
+        async (workspace: WorkspaceModel) => {
             if (quickLaunchingRef.current) return;
             const installed = getInstalledSdkAgents(agents);
-            const { autoLaunchAgent } = partitionNewSessionAgents(installed, settings);
+            let { autoLaunchAgent } = partitionNewSessionAgents(installed, settings);
+            if (autoLaunchAgent !== null && transport) {
+                // Only the sheet shows the workspace's actions, so make sure it has none.
+                quickLaunchingRef.current = true;
+                const store = useMobileStore.getState;
+                const hasActions = await mayHaveActions(
+                    () => store().refreshActions(transport),
+                    () => workspaceActions(store().actions, workspace.projectId, installed).length,
+                );
+                quickLaunchingRef.current = false;
+                if (
+                    !mountedRef.current ||
+                    transportRef.current !== transport ||
+                    newTaskOpenRef.current ||
+                    newTaskPresentedRef.current ||
+                    !isFocusedRef.current
+                ) {
+                    return;
+                }
+                ({ autoLaunchAgent } = partitionNewSessionAgents(installed, settings, hasActions));
+            }
             if (autoLaunchAgent !== null && transport) {
                 const originTransport = transport;
                 const request: LaunchRequest = {
@@ -475,9 +496,8 @@ export function HomeSplit(props: {
                             return;
                         }
                         const initialFailure: InitialFailedLaunch = {
-                            request: JSON.stringify(request),
+                            request,
                             launchId,
-                            agent: autoLaunchAgent,
                             error: failure instanceof Error ? failure.message : String(failure),
                         };
                         // If another modal is open/dismissing or another screen is active, defer
@@ -557,7 +577,7 @@ export function HomeSplit(props: {
             onToggleFold={handleToggleFold}
             onPressWorkspace={handlePressWorkspace}
             onOpenSession={(_workspace, pill) => props.onOpenSession(pill.sessionId)}
-            onNewSession={handleNewSession}
+            onNewSession={(workspace) => void handleNewSession(workspace)}
             onChats={chatsWayIn === "rows-and-menu" ? props.onChats : undefined}
             shown={isFocused && props.projectsShown}
         />
@@ -662,7 +682,7 @@ export function HomeSplit(props: {
                                         }}
                                         onNewSession={() => {
                                             if (selectedEntry)
-                                                handleNewSession(selectedEntry.workspace);
+                                                void handleNewSession(selectedEntry.workspace);
                                         }}
                                         chats={
                                             chatsWayIn === "panel"

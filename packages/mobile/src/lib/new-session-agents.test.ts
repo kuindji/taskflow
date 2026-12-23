@@ -92,4 +92,10 @@ describe("partitionNewSessionAgents", () => {
             autoLaunchAgent: null,
         });
     });
+
+    test("shows the sheet for a lone agent when the workspace has actions", () => {
+        const result = partitionNewSessionAgents(["codex"], settingsWith("codex", []), true);
+        expect(result.autoLaunchAgent).toBeNull();
+        expect(result).toMatchObject({ primary: ["codex"], defaultAgent: "codex" });
+    });
 });

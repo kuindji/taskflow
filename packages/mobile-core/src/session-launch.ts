@@ -12,6 +12,9 @@ interface LaunchSdkSessionParams {
     owner: MobileSessionOwner;
     agentType: SdkAgentType;
     agentOptions?: AgentLaunchOptions;
+    label?: string;
+    /** Sent as the first message. */
+    prompt?: string;
     /**
      * Reuse the same id when retrying a launch whose outcome is unknown (dropped connection,
      * lost reply). The backend then returns the session the first attempt created, or joins it
@@ -35,6 +38,8 @@ export async function launchSdkSession(
         mode: "sdk",
         launchId: params.launchId,
         ...(params.agentOptions ? { agentOptions: params.agentOptions } : {}),
+        ...(params.label ? { label: params.label } : {}),
+        ...(params.prompt ? { prompt: params.prompt } : {}),
     });
     return created.sessionId;
 }

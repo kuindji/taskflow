@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { MSG, type ChangeStats, type Project, type Task } from "@taskflow/shared";
+import {
+    MSG,
+    type ActionDefinition,
+    type ChangeStats,
+    type Project,
+    type Task,
+} from "@taskflow/shared";
 import { useMobileStore } from "./mobile-store";
 
 const sampleStats: ChangeStats = {
@@ -411,5 +417,75 @@ describe("loadArchivedTasks", () => {
             subscribeEvents: () => () => {},
         };
         expect(await useMobileStore.getState().loadArchivedTasks(transport)).toBe(false);
+    });
+});
+
+const action: ActionDefinition = {
+    id: "a1",
+    name: "Review",
+    prompt: "Review it",
+    sessionType: "claude",
+    standalone: true,
+    createdAt: "2026-12-16T00:00:00Z",
+    updatedAt: "2026-12-16T00:00:00Z",
+};
+
+/** A machine that answers every list at once, and the action list as told. */
+function machineWithActions(answer: () => Promise<{ actions: ActionDefinition[] }>) {
+    return {
+        sendRequest: <T>(type: string) =>
+            type === MSG.FLOW_ACTIONS_LIST
+                ? (answer() as Promise<T>)
+                : Promise.resolve({ projects: [project], tasks: [task], agents: [] } as T),
+        subscribeEvents: () => () => {},
+    };
+}
+
+describe("actions", () => {
+    test("connecting loads them", async () => {
+        const { loadInitialData } = useMobileStore.getState();
+        await loadInitialData(machineWithActions(() => Promise.resolve({ actions: [action] })));
+        expect(useMobileStore.getState().actions).toEqual([action]);
+        useMobileStore.getState().reset();
+        expect(useMobileStore.getState().actions).toEqual([]);
+    });
+
+    test("a machine that refuses the list still connects", async () => {
+        const { loadInitialData } = useMobileStore.getState();
+        await loadInitialData(
+            machineWithActions(() => Promise.reject(new Error("not permitted for mobile"))),
+        );
+        const { actions, initialLoaded, loadError } = useMobileStore.getState();
+        expect({ actions, initialLoaded, loadError }).toEqual({
+            actions: [],
+            initialLoaded: true,
+            loadError: null,
+        });
+    });
+
+    test("a machine that never answers the list still connects", async () => {
+        const { loadInitialData } = useMobileStore.getState();
+        await loadInitialData(machineWithActions(() => new Promise(() => {})));
+        expect(useMobileStore.getState().initialLoaded).toBe(true);
+    });
+
+    test("a refresh replaces the list, and a failed one leaves it", async () => {
+        const { refreshActions } = useMobileStore.getState();
+        await refreshActions(machineWithActions(() => Promise.resolve({ actions: [action] })));
+        expect(useMobileStore.getState().actions).toEqual([action]);
+        await refreshActions(machineWithActions(() => Promise.reject(new Error("offline"))));
+        expect(useMobileStore.getState().actions).toEqual([action]);
+        await refreshActions(machineWithActions(() => Promise.resolve({ actions: [] })));
+        expect(useMobileStore.getState().actions).toEqual([]);
+    });
+
+    test("a late answer of the earlier machine is dropped", async () => {
+        let answer: (res: { actions: ActionDefinition[] }) => void = () => {};
+        const { refreshActions, reset } = useMobileStore.getState();
+        const late = refreshActions(machineWithActions(() => new Promise((r) => (answer = r))));
+        reset();
+        answer({ actions: [action] });
+        await late;
+        expect(useMobileStore.getState().actions).toEqual([]);
     });
 });

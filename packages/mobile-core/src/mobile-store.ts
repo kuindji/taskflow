@@ -2,11 +2,13 @@ import { create } from "zustand";
 import {
     getWorktreeState,
     MSG,
+    type ActionDefinition,
     type AgentAvailability,
     type AgentListResponse,
     type AppSettings,
     type ChangeStats,
     type ChangeStatsEvent,
+    type FlowActionsListResponse,
     type Project,
     type ProjectListResponse,
     type SdkPendingAttentionKind,
@@ -27,6 +29,8 @@ export interface MobileStoreState {
     tasks: Task[];
     archivedTasks: Task[];
     agents: AgentAvailability[];
+    /** Empty until loaded, and on a machine too old to give them to a phone. */
+    actions: ActionDefinition[];
     settings: AppSettings | null;
     changeStats: Record<string, ChangeStats | null>;
     sessionStatuses: Record<string, SessionStatus>;
@@ -39,6 +43,8 @@ export interface MobileStoreState {
     loadError: string | null;
     loadInitialData: (transport: SdkTransport) => Promise<void>;
     refreshTasks: (transport: SdkTransport) => Promise<void>;
+    /** Resolves once the machine answered; a failed request leaves the list as it is. */
+    refreshActions: (transport: SdkTransport) => Promise<void>;
     /** Resolves true on success, false when the request failed (the error stays non-fatal). */
     loadArchivedTasks: (transport: SdkTransport) => Promise<boolean>;
     applyEvent: (event: WsEvent) => void;
@@ -315,6 +321,7 @@ const initialState = {
     tasks: [] as Task[],
     archivedTasks: [] as Task[],
     agents: [] as AgentAvailability[],
+    actions: [] as ActionDefinition[],
     settings: null as AppSettings | null,
     changeStats: {} as Record<string, ChangeStats | null>,
     sessionStatuses: {} as Record<string, SessionStatus>,
@@ -330,6 +337,8 @@ let loadGeneration = 0;
 let archivedLoadGeneration = 0;
 let archivedTaskBuffer: WsEvent[] | null = null;
 let taskRefreshGeneration = 0;
+/** Counts machines, not requests: one connection answers in order. */
+let actionsGeneration = 0;
 let taskRefreshBuffer: WsEvent[] | null = null;
 
 interface InFlightBuffers {
@@ -341,7 +350,7 @@ interface InFlightBuffers {
 
 let activeBuffers: InFlightBuffers | null = null;
 
-export const useMobileStore = create<MobileStoreState>((set) => ({
+export const useMobileStore = create<MobileStoreState>((set, get) => ({
     ...initialState,
 
     async loadInitialData(transport) {
@@ -354,6 +363,8 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
         };
         activeBuffers = buffers;
         set({ loading: true, loadError: null });
+        // Not awaited: the connection works without them.
+        void get().refreshActions(transport);
         try {
             // Commit each slice as soon as its response arrives AND replay live events
             // observed while that list request was in flight so concurrent server writes
@@ -433,6 +444,19 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                 loading: false,
                 loadError: err instanceof Error ? err.message : "Failed to load workspace data",
             });
+        }
+    },
+
+    async refreshActions(transport) {
+        const gen = actionsGeneration;
+        try {
+            const res = await transport.sendRequest<FlowActionsListResponse>(
+                MSG.FLOW_ACTIONS_LIST,
+                {},
+            );
+            if (gen === actionsGeneration) set({ actions: res.actions ?? [] });
+        } catch {
+            // An older machine refuses the list, and a dropped connection reloads it.
         }
     },
 
@@ -634,6 +658,7 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
         loadGeneration += 1;
         archivedLoadGeneration += 1;
         taskRefreshGeneration += 1;
+        actionsGeneration += 1;
         activeBuffers = null;
         archivedTaskBuffer = null;
         taskRefreshBuffer = null;
