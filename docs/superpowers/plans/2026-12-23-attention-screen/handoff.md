@@ -1,6 +1,6 @@
 # Handoff: Attention screen (TSK-65)
 
-**Status:** plan approved by the owner 2026-12-23. Section 1 done and reviewed by Neon in two rounds (`263befd7..817f8b50`): no bugs, three test gaps closed; the last one-line test fix wasn't reviewed again. **Next step:** Section 2 (desktop). Its review starts from `817f8b50`.
+**Status:** plan approved by the owner 2026-12-23. Section 1 done and reviewed (`263befd7..817f8b50`). Section 2 (desktop) done and reviewed by Neon in two rounds (`817f8b50..68361543`): no P1 or P2 in either. The bug found by hand (focus and tooltip, below) was fixed in between. **Next step:** Section 3 (iPhone and iPad). Its review starts from `68361543`.
 
 Read the plan index, then only your section's file, then the parts of the spec it covers. Line numbers drift; go by names.
 
@@ -29,13 +29,26 @@ Two rounds: fifteen findings, thirteen taken. The fixes after round two were not
 
 - `session-sdk.test.ts` can fail on a busy machine: "concurrency: moveSession racing…" waits on a 15 ms sleep, and slow tests hit the 5 s limit. Run it alone before looking for a bug.
 
+## What Section 2 left for the apps
+
+- The icon name `attention` is in `plugin-icons.ts`. Mobile lists its own in `scripts/pen-icons/mobile-manifest.ts` (`MOBILE_PLUGIN_ICONS`) and generates from that.
+- `packages/ui/src/components/sidebar/attention-rows.ts` is the desktop join: one `add` per session, the place text, then `sortByAttention`. Mobile's `session-lookup.ts` already has a task name helper.
+- An open overlay, tooltips included, holds the "seen" visit on desktop. The popup gave the focus back to its button, the tooltip opened, and the opened chat stayed in the list. Fixed with `onCloseAutoFocus`. The notifications popup has the same focus return, unfixed.
+- Archived projects' chats are listed on desktop, because `openSession` can open them.
+- Checks: all 179 UI test files, one process each (only the known `WebSocketProvider` timeout), typecheck, lint, `build:ui`.
+- Checked in headless Chrome against a sandboxed backend with four real chats: rows, order, times after a reload, a row leaving after a visit, the empty text, one dark and one light theme, every toolbar button at 180 px.
+
 ## Working notes
 
 - Check `uptime` first. The owner's other work can take the whole machine (load 60 on 12 cores on 2026-12-23); then run fewer checks at once.
 - Commit only when every check passed: `cmd & cmd & wait` hides exit codes, so collect them per process.
 - `findLast` isn't in the TypeScript target. Use `filter(…).at(-1)`.
+- `WebSocketProvider.test.tsx` can hit its 5 s limit on a busy machine; `--timeout 30000` settles it.
+- `bun test` needs the repo root as its folder, or the preload is missing and every UI test fails.
+- `bun run build:ui` and Vite rewrite the tracked `packages/ui/src/pen-icons.d.ts` when an icon is added: commit it.
+- zsh doesn't split `$FILES`: use `xargs`, or lint checks nothing.
 - Prove a new assertion by breaking the code once, then restore the file from a copy.
 
 ## Deviations
 
-None.
+- `AttentionRow.type` is `AgentType`, not `SessionRef["type"]`: only agents have SDK chats, and the row's icon needs an agent.
