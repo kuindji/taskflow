@@ -5,8 +5,9 @@
 - Spec and plan approved by the owner on 2026-12-23. Claude implements, Neon reviews, chained sessions ([chain.md](chain.md)).
 - Codex review round 1: 13 findings, 12 taken in. Round 2: 10 findings. Round 3: 5 findings, 4 taken in. Round 4: 6 small ones, all taken in and not reviewed again. See "Decided in review".
 - Section 1 done on 2026-12-23: `c9a6f2be` (types and helpers), `942448ee` (private files), `cdf29438` (file views and search), `2b36940a` (review fixes). Neon: round 1 had 5 problems worth fixing, round 2 was clean.
+- Section 2 done on 2026-12-23: `f3d7d89a` (requests in the chat), `f00ff54d` (trimmed transcripts keep open ones), `802a963a` (late answers), `095fb675` and `d75a8378` (review fixes). Neon: rounds 1 and 2 had 3 problems, all about a chat that closes while an answer is on its way; round 3 was clean.
 
-**Next step:** Section 2. Last reviewed commit: `2b36940a`.
+**Next step:** Section 3. Last reviewed commit: `d75a8378`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -22,6 +23,19 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 - Not taken in from the review: directories made through a symlink several missing levels deep, and a file named `SECRETS` created before the folder exists. No key is exposed.
 - Not tested on Windows: the search patterns there (drive letters in any case).
 
+## From Section 2
+
+- `SdkSessionManagerDeps.secretRequests` (`isWaiting`, `stopRequested`, `messageSent`, `closing`, `filesExist`) is optional and not wired in `src/index.ts` yet. That is Section 3's job.
+- `openSecretRequest` and `changeSecretRequest` reject for a chat that is closing or not live. If that hits the write in `handedOver`, the file still says `sending`, and the next resume makes it `unconfirmed`.
+- `messageSent` fires for every message that `sendPrompt` takes during a turn, queued or steered.
+- A request opened in a chat without any turn has `turnId: ""`.
+- `openSecretRequests` is also in the snapshots of closed chats that are only read.
+- Different from the plan: a failed write of `queued → unconfirmed` applies in memory too and is tried once more, otherwise a turn could start after a Stop. A failed write of `sending` makes the card `unconfirmed` instead of trying again without end.
+- Added for restarts: `registerLiveSession({ continues })` holds an answer back until the continue message is out; `stopWaitingToContinue` lets it go when the hand-over fails.
+- Writing `sending`, the last check and the driver call are one step of the chat's queue, so a chat that closes can't get in between. Keep it that way.
+- Tests: `sdk-secret-requests.test.ts` has helpers for cards, held writes and restarts; `QueueFakeHandle` moved to `__tests__/queue-fake-handle.ts`.
+- `bun fmt` on a folder also rewrites JSON fixtures: name the files.
+
 ## Facts
 
 - Measured on 2026-12-23 with a tool call held for 330 s: Claude 2.1.357 and Codex 0.179.0 wait with a raised limit, with plain JSON and with keep-alive. OpenCode 2.0.29 through our bridge: plain JSON dies at 303 s with `The operation timed out` (most likely Bun's own fetch limit), keep-alive works. Antigravity 1.6.3 ends every call at 180 s, keep-alive or not. Kimi 2.10.2 isn't signed in on this Mac and wasn't tested; its limit comes from `KIMI_MCP_TOOL_TIMEOUT_MS`.
@@ -32,7 +46,7 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 - Default config folder and default data folder are the same (`~/.config/taskflow`). Moving the data folder copies only the fixed list in `data-dir-migrator.ts`, so `secrets/` stays. Media links refuse both folders.
 - `markClosing` is only used when a chat is closed. A shutdown goes through `stopSession` without it.
 - t3code's source at `38ca159` is in `/private/tmp/tsk67-t3code/repo` (sparse). If it is gone: `git clone --depth 1 --filter=blob:none --sparse https://github.com/pingdotgg/t3code.git`.
-- oxlint ignores `.worktrees/`: lint with a copy of the config outside the ignore, or the run checks nothing.
+- oxlint ignores `.worktrees/`: lint with a copy of the config outside the ignore, or the run checks nothing. `sed '/\.worktrees/d' .oxlintrc.json > .oxlintrc.tsk67.json; bunx oxlint -c .oxlintrc.tsk67.json <files>; rm .oxlintrc.tsk67.json` works.
 - Run tests from the repo root. React component tests: one file at a time, `mock.module` leaks between files.
 - Failing before this work, both miss an `await` in the test: `startFlow > pauses and marks the action failed…` and `GitService > throws when the path is not a git repository`. With other sessions building, process, file-watcher and CLI tests time out; rerun those files alone before looking for a cause.
 - Known failing on main: one test each in `HtmlRender.test.tsx` and `ChatFeed.test.tsx` of `packages/mobile`. `packages/ui/src/stores` as one run fails `atomic rekey preserves an active simulator tab…`; it passes alone.
