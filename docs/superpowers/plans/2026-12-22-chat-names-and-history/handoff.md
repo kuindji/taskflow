@@ -14,10 +14,11 @@
 - 3 was reviewed eight times (3, 4, 4, 3, 3, 3, 3, 3 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `1dae8a40`, was not reviewed again: include it in the review of 4. The owner said to go on with 4 (2026-12-23).
 - **Section 4 (tasks 4.1–4.3): done 2026-12-23.** Commits `b408c9b9` merge of `main` (`64b2a0ba`), `fdc1e583` closed chat list, `71213229` iPad panel, `4ac45838` swipe, screen and menu, `1ef9adcf` and `249bb608` icon, and the review fixes `3a90a5c6`, `a9550ab1`, `7e42be78`, `c581ff96`, `57c75872`, `309c30a5`, `8766c48c`, `c242ecdb`. History works on iPhone and iPad.
 - 4 was reviewed five times (8, 4, 2, 3, 2 findings), section 3's last fix and the merge included. Every P1 and P2 is fixed or accepted (below), and nothing is left unreviewed.
-- Section 5: not started.
+- **Section 5: done 2026-12-23**, except that Kimi and Pi could not answer (not signed in). Fixes `a137dffb` deleted OpenCode and Antigravity chats, `e4a2a771` close and Shift+Enter, `ccb50037` phone, `1200ca23` TUI text. TSK-29 is in review.
+- The whole branch was reviewed in two halves (4 and 3 findings), then the fixes (4 findings). Everything is fixed or accepted (below).
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained Taskflow sessions. See `chain.md`.
 
-**Next step:** Section 5.
+**Next step:** none, the chain ends here. The owner tries it; merge, push, version and TestFlight are the owner's.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -154,6 +155,36 @@ Tried in the simulator, dark and light, against a sandboxed backend. iPad 12.9":
 
 Simulator notes: with a windowed iPad app, drive taps through an agent-device session on `com.apple.springboard` (screen coordinates); typing needs a session on the app. The old `com.kuindji.taskflow.mobile` build catches `taskflow://` links, so type the address and code. A seeded task without a `description` crashes the sidebar: bad data, not a bug.
 
+## Section 5: what was checked
+
+Real agents, 2026-12-23, sandboxed backend. Each chat was told a word, closed, restored, and asked to spell the word backwards.
+
+| Agent | SDK: name, restore, remembers | Terminal: name, restore, remembers | Conversation deleted, then restored |
+|---|---|---|---|
+| Claude 2.1.357 | yes | yes | SDK read-only, terminal stays in history, both with the reason |
+| Codex 0.179.0 | yes | yes | same |
+| OpenCode 2.0.29 | yes | yes | same; the terminal opened an empty chat before `a137dffb` |
+| Antigravity 1.6.3 | yes | yes | same; the terminal opened an empty chat before `a137dffb` |
+| Kimi 2.10.2 | not tried, login expired | name and restore yes, no answer possible | terminal stays in history |
+| Pi 0.74.2 | no SDK chat | name and restore yes, no answer possible (no API key) | terminal stays in history |
+
+- **Terminal cases:** all as planned. First Codex message a minute after launch; two Codex chats in one folder, one unused; Claude after `/clear`, with and without a new message; Claude and Codex closed while working.
+- **Older version and back:** the backend from `64b2a0ba` on the same data left the closed chats alone; Claude and Codex restored afterwards with their transcripts.
+- **Crash:** `kill -9` 1 to 60 ms into a close and a restore, five times each, with a 15 MB transcript: always in one place, transcript whole.
+- **Older clients:** the desktop UI of `64b2a0ba` in headless Chrome, and its `mobile-core` over a real pairing: closed chats are no tabs, no errors. The old iOS app itself was not run.
+- **Full checks:** typecheck and lint clean. The only failures are the known ones (`startFlow`, TUI `controller.test.ts`, mobile `ChatFeed` and `HtmlRender`), plus `wiki-index` once under load; it passes alone.
+
+A terminal chat whose first Enter only answered the agent's own question (trust this folder?) counts as used: it goes into history, and next to another used chat of that agent in the folder neither gets a conversation.
+
+Accepted in 5:
+
+- Two attached machines that share one data folder: the desktop keys workspaces by task id and takes the first machine that has it, before this branch too. There ⌘⇧T can restore the other machine's last chat. Nothing is lost.
+- A generated name is lost when another instance archives the task in the seconds the name takes.
+- When an agent's whole store is gone, nobody can tell whether the chat still exists, so the agent is started. OpenCode and Antigravity then open an empty chat.
+- Another instance archives the task in the same moment as a failing transcript read, or unarchives it within the close: the chat is hidden or on both lists until the next start.
+- A close that fails on the disk still drops the unsent draft.
+- The phone's Chats screen stays open when its task goes before the first load of everything has ended.
+
 ## Facts
 
 - `session-logs`, `sdk-media` and `sessions` are per instance (`config.ts`), but `tasks/` and `projects.json` are shared between instances. A `SessionRef` belongs to its `instance`.
@@ -182,5 +213,8 @@ Simulator notes: with a windowed iPad app, drive taps through an agent-device se
 - iPad in a narrow Split View reaches Chats as on iPhone.
 - An automated security review flagged that SDK sessions have no route limits (`router.ts`, `session-routes.ts`, `session-lifecycle.ts`), so an agent can start sessions with more access than its own. That is `main`'s code and the owner's decision of 2026-12-22.
 - A terminal restore that fails within 10 seconds goes back to history with the reason.
+
+- Kimi needs a new login and Pi an API key before their chats can be tried for real.
+- With two machines on one shared data folder, ⌘⇧T may restore the other machine's last chat.
 
 ## Log
