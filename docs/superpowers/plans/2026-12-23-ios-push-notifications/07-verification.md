@@ -3,7 +3,7 @@
 ### Task 7.1: Whole branch
 
 - [ ] Run each package's tests and type checks, and lint with the worktree copy of the config (see the handoff). Compare failures with `main`.
-- [ ] Codex review of the whole branch (`codex-review` skill, `-m gpt-6.2-sol`). Verify every finding, fix, and repeat until a round has no confirmed P1 or P2.
+- [ ] Neon reviews the whole branch (see `chain.md`). Verify every finding, fix, and repeat until a round has no confirmed P1 or P2.
 - [ ] Search the diff, the backend log and the data folder of a sandboxed run with a generated key for the key's text and base64. Expected: nothing.
 
 ### Task 7.2: On the iPhone, with the owner's key

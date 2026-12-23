@@ -4,9 +4,10 @@
 
 - Spec approved by the owner on 2026-12-23.
 - Plan written on 2026-12-23. Codex review round 1: 1 P1, 10 P2, 3 P3, all confirmed and fixed. Declined: refusing `action run` from an agent whose token was revoked meanwhile (the setting grants nothing; that route's access rules aren't part of this work). Round 2: no P1, 6 P2, 2 P3; all fixed except one accepted limit: a chat moved into a subtask or switched off within milliseconds of a send may still notify once, because closing that gap would mean holding the chat's queue while sending.  Round 3: no P1, 3 P2, all fixed; not reviewed again.
+- Plan approved by the owner on 2026-12-23, to run as chained Taskflow sessions: Opus implements, Neon reviews. See `chain.md`.
 - No code yet.
 
-**Next step:** the owner's approval of the plan and choice of how to run it.
+**Next step:** Section 1.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 

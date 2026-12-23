@@ -24,6 +24,8 @@
 | 6 | [06-phone-push.md](2026-12-23-ios-push-notifications/06-phone-push.md) | Permission, registration, taps, status line | 3, 5 |
 | 7 | [07-verification.md](2026-12-23-ios-push-notifications/07-verification.md) | Whole-branch review, simulator, iPhone with the owner's key | 1–6 |
 
+How sessions run and hand over: [chain.md](2026-12-23-ios-push-notifications/chain.md).
+
 State and facts for the next session: [handoff.md](2026-12-23-ios-push-notifications/handoff.md).
 
 ## Global Constraints
