@@ -3,6 +3,8 @@ import { useMobileStore } from "@taskflow/mobile-core";
 import { makeSdkSessionKey } from "@taskflow/session-ui/core";
 import type { Project, SessionRef } from "@taskflow/shared";
 
+// The stores must load with the React the component tests render with: all files share one process.
+import "../lib/test-react";
 import { createSecretSweeper } from "./secret-sweeper";
 import { sessionUi } from "./session-ui-store";
 
