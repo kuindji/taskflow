@@ -34,6 +34,7 @@ import type {
     SdkSessionDriver,
 } from "../services/sdk/types";
 import { MobileAuthService } from "../services/mobile-auth";
+import { createPushKeyStore } from "../services/push/push-key-store";
 import { createMediaAccess, mediaSessionHooks } from "../services/media/media-access";
 import { createMediaStore } from "../services/media/media-store";
 import { createPayloadSigner } from "../services/media/payload-signer";
@@ -443,7 +444,9 @@ async function createHarness(opts?: {
         tailscaleServe: tailscaleStub,
         mobileAuth,
         connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
-        pushKeys: { status: () => Promise.resolve({ state: "none" }) },
+        pushKeys: createPushKeyStore({ account: "test", platform: "linux" }),
+        apnsClient: { keyChanged: () => {} },
+        pushNotifier: { sendTest: () => Promise.resolve({ results: [] }) },
         getLocalPort: () => boundPort,
         devMobileLoopbackEnabled,
     });
@@ -1038,6 +1041,10 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
             MSG.MOBILE_DEVICES_LIST,
             MSG.MOBILE_DEVICE_REVOKE,
             MSG.MOBILE_DEVICES_REVOKE_ALL,
+            MSG.PUSH_KEY_STATUS,
+            MSG.PUSH_KEY_SET,
+            MSG.PUSH_KEY_REMOVE,
+            MSG.PUSH_TEST,
             MSG.BROWSER_TABS_LIST,
             MSG.DEV_SERVER_LIST,
             MSG.TASK_DELETE,

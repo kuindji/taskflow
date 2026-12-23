@@ -342,6 +342,10 @@ export const MSG = {
     MOBILE_DEVICE_REVOKE: "mobile:device-revoke",
     MOBILE_DEVICES_REVOKE_ALL: "mobile:devices-revoke-all",
     MOBILE_PUSH_REGISTER: "mobile:push-register",
+    PUSH_KEY_STATUS: "push-key:status",
+    PUSH_KEY_SET: "push-key:set",
+    PUSH_KEY_REMOVE: "push-key:remove",
+    PUSH_TEST: "push-key:test",
 
     // System
     SYSTEM_INFO: "system:info",

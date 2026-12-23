@@ -102,4 +102,15 @@ describe("mobile WS allowlist", () => {
     test("a phone may register for notifications", async () => {
         await guard(MSG.MOBILE_PUSH_REGISTER, {}, ctx);
     });
+
+    test("the push key is for the desktop only", async () => {
+        for (const type of [
+            MSG.PUSH_KEY_STATUS,
+            MSG.PUSH_KEY_SET,
+            MSG.PUSH_KEY_REMOVE,
+            MSG.PUSH_TEST,
+        ]) {
+            await expectRejects(guard(type, {}, ctx), /not permitted for mobile/);
+        }
+    });
 });

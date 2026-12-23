@@ -6,7 +6,10 @@ import {
     DEFAULT_PHONE_ALERT_SETTINGS,
     MSG,
     type MobilePushRegisterPayload,
+    type PushKeySetPayload,
     type PushKeyStatus,
+    type PushRegistration,
+    type PushTestResponse,
 } from "@taskflow/shared";
 import { expectRejects } from "../../../tests/expect-rejects";
 import { MobileAuthService } from "../../services/mobile-auth";
@@ -15,12 +18,13 @@ import { Router, type ClientContext } from "../../ws/router";
 import { registerMobileHandlers } from "../mobile";
 
 const DESKTOP: ClientContext = { clientId: "desktop", principal: "local" };
+const REGISTRATION: PushRegistration = {
+    token: "ab".repeat(32),
+    bundleId: "com.example.app",
+    environment: "development",
+};
 const PAYLOAD: MobilePushRegisterPayload = {
-    registration: {
-        token: "ab".repeat(32),
-        bundleId: "com.example.app",
-        environment: "development",
-    },
+    registration: REGISTRATION,
     alerts: { enabled: true, requests: true, finished: false },
 };
 
@@ -29,6 +33,10 @@ describe("mobile push handlers", () => {
     let auth: MobileAuthService;
     let router: Router;
     let keyStatus: PushKeyStatus;
+    let stored: PushKeySetPayload[];
+    let storeError: Error | null;
+    let keyChanges: number;
+    let sendTest: () => Promise<PushTestResponse>;
     let phone: ClientContext & { mobileSessionId: string };
 
     beforeEach(async () => {
@@ -36,13 +44,31 @@ describe("mobile push handlers", () => {
         auth = new MobileAuthService({ sessionsFile: join(tempDir, "sessions.json") });
         phone = await pairedPhone();
         keyStatus = { state: "none" };
+        stored = [];
+        storeError = null;
+        keyChanges = 0;
+        sendTest = () => Promise.resolve({ results: [] });
         router = new Router();
         registerMobileHandlers({
             router,
             tailscaleServe: {} as TailscaleServeService,
             mobileAuth: auth,
             connectedMobileSessionIds: () => new Set(),
-            pushKeys: { status: () => Promise.resolve(keyStatus) },
+            pushKeys: {
+                status: () => Promise.resolve(keyStatus),
+                read: () => Promise.resolve(null),
+                set: async (key) => {
+                    if (storeError) throw storeError;
+                    stored.push(key);
+                    keyStatus = { state: "set", keyId: key.keyId, teamId: key.teamId };
+                },
+                remove: async () => {
+                    if (storeError) throw storeError;
+                    keyStatus = { state: "none" };
+                },
+            },
+            apnsClient: { keyChanged: () => (keyChanges += 1) },
+            pushNotifier: { sendTest: () => sendTest() },
         });
     });
 
@@ -68,7 +94,7 @@ describe("mobile push handlers", () => {
                 {
                     mobileSessionId: phone.mobileSessionId,
                     deviceName: "iPhone",
-                    registration: { ...PAYLOAD.registration! },
+                    registration: REGISTRATION,
                     alerts: PAYLOAD.alerts,
                 },
             ]);
@@ -98,7 +124,8 @@ describe("mobile push handlers", () => {
             expect(await register(PAYLOAD)).toEqual({ key: "missing", lastError: null });
         });
 
-        const { registration, alerts } = PAYLOAD;
+        const registration = REGISTRATION;
+        const { alerts } = PAYLOAD;
         test.each<[string, unknown]>([
             ["nothing", undefined],
             ["no registration", { alerts }],
@@ -135,6 +162,70 @@ describe("mobile push handlers", () => {
                 register(PAYLOAD, { clientId: "phone", principal: "mobile" }),
                 "Only a paired phone can register",
             );
+        });
+    });
+
+    describe("the desktop's push key", () => {
+        const KEY: PushKeySetPayload = {
+            p8: "-----BEGIN PRIVATE KEY-----",
+            keyId: "ABC1234567",
+            teamId: "9SX8S58CA8",
+        };
+        const SET: PushKeyStatus = { state: "set", keyId: KEY.keyId, teamId: KEY.teamId };
+        const ask = (type: string, payload: unknown = {}) => router.handle(type, payload, DESKTOP);
+
+        test("is set, shown without the key itself, and removed", async () => {
+            expect(await ask(MSG.PUSH_KEY_STATUS)).toEqual({ state: "none" });
+            expect(keyChanges).toBe(0);
+            const answers = [await ask(MSG.PUSH_KEY_SET, KEY), await ask(MSG.PUSH_KEY_STATUS)];
+            expect(answers).toEqual([SET, SET]);
+            expect(JSON.stringify(answers)).not.toContain("PRIVATE KEY");
+            expect(stored).toEqual([KEY]);
+            expect(keyChanges).toBe(1);
+            expect(await ask(MSG.PUSH_KEY_REMOVE)).toEqual({ state: "none" });
+            expect(keyChanges).toBe(2);
+        });
+
+        test("shows why it couldn't be saved or removed, and drops what Apple was told", async () => {
+            storeError = new Error("Couldn't save the push key in the Keychain.");
+            await expectRejects(ask(MSG.PUSH_KEY_SET, KEY), "Couldn't save the push key");
+            await expectRejects(ask(MSG.PUSH_KEY_REMOVE), "Couldn't save the push key");
+            expect(keyChanges).toBe(2);
+        });
+
+        test.each<[string, unknown]>([
+            ["nothing", undefined],
+            ["no file", { keyId: KEY.keyId, teamId: KEY.teamId }],
+            ["a file that isn't text", { ...KEY, p8: { text: "x" } }],
+            ["no key ID", { ...KEY, keyId: 5 }],
+            ["no team ID", { ...KEY, teamId: null }],
+        ])("isn't set with %s", async (_name, payload) => {
+            await expectRejects(
+                ask(MSG.PUSH_KEY_SET, payload),
+                "A push key needs its file, key ID and team ID",
+            );
+            expect(stored).toEqual([]);
+        });
+
+        test("is tested", async () => {
+            const response = { results: [{ deviceName: "iPhone", ok: true, message: null }] };
+            sendTest = () => Promise.resolve(response);
+            expect(await ask(MSG.PUSH_TEST)).toEqual(response);
+            sendTest = () => Promise.reject(new Error("Add a push key first"));
+            await expectRejects(ask(MSG.PUSH_TEST), "Add a push key first");
+        });
+
+        test("is none of a phone's business", async () => {
+            for (const type of [
+                MSG.PUSH_KEY_STATUS,
+                MSG.PUSH_KEY_SET,
+                MSG.PUSH_KEY_REMOVE,
+                MSG.PUSH_TEST,
+            ]) {
+                await expectRejects(router.handle(type, KEY, phone), "local desktop session");
+            }
+            expect(stored).toEqual([]);
+            expect(keyChanges).toBe(0);
         });
     });
 });

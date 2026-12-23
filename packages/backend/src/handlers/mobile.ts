@@ -6,20 +6,40 @@ import {
     type MobileDevicesListResponse,
     type MobilePairCreateResponse,
     type MobilePushRegisterResponse,
+    type PushKeySetPayload,
+    type PushKeyStatus,
+    type PushTestResponse,
 } from "@taskflow/shared";
 import type { Router } from "../ws/router";
 import type { TailscaleServeService } from "../services/tailscale-serve";
 import { parsePushRegister, type MobileAuthService } from "../services/mobile-auth";
+import { isRecord } from "../services/cli-probe";
+import type { ApnsClient } from "../services/push/apns-client";
 import type { PushKeyStore } from "../services/push/push-key-store";
+import type { PushNotifier } from "../services/push/push-notifier";
 
 export interface MobileHandlerDeps {
     router: Router;
     tailscaleServe: TailscaleServeService;
     mobileAuth: MobileAuthService;
     connectedMobileSessionIds: () => ReadonlySet<string>;
-    pushKeys: Pick<PushKeyStore, "status">;
+    pushKeys: PushKeyStore;
+    apnsClient: Pick<ApnsClient, "keyChanged">;
+    pushNotifier: Pick<PushNotifier, "sendTest">;
     getLocalPort?: () => number;
     devMobileLoopbackEnabled?: boolean;
+}
+
+function parsePushKey(payload: unknown): PushKeySetPayload {
+    if (
+        !isRecord(payload) ||
+        typeof payload.p8 !== "string" ||
+        typeof payload.keyId !== "string" ||
+        typeof payload.teamId !== "string"
+    ) {
+        throw new Error("A push key needs its file, key ID and team ID");
+    }
+    return { p8: payload.p8, keyId: payload.keyId, teamId: payload.teamId };
 }
 
 export function registerMobileHandlers(deps: MobileHandlerDeps): void {
@@ -29,6 +49,8 @@ export function registerMobileHandlers(deps: MobileHandlerDeps): void {
         mobileAuth,
         connectedMobileSessionIds,
         pushKeys,
+        apnsClient,
+        pushNotifier,
         getLocalPort,
         devMobileLoopbackEnabled,
     } = deps;
@@ -86,6 +108,37 @@ export function registerMobileHandlers(deps: MobileHandlerDeps): void {
         assertLocal(ctx.principal);
         const revoked = await mobileAuth.revokeAll();
         return { revoked };
+    });
+
+    /** Also after a failure, which can leave another key than before. */
+    async function changeKey(change: () => Promise<void>): Promise<PushKeyStatus> {
+        try {
+            await change();
+        } finally {
+            apnsClient.keyChanged();
+        }
+        return pushKeys.status();
+    }
+
+    router.register(MSG.PUSH_KEY_STATUS, async (_payload, ctx): Promise<PushKeyStatus> => {
+        assertLocal(ctx.principal);
+        return pushKeys.status();
+    });
+
+    router.register(MSG.PUSH_KEY_SET, async (payload, ctx): Promise<PushKeyStatus> => {
+        assertLocal(ctx.principal);
+        const key = parsePushKey(payload);
+        return changeKey(() => pushKeys.set(key));
+    });
+
+    router.register(MSG.PUSH_KEY_REMOVE, async (_payload, ctx): Promise<PushKeyStatus> => {
+        assertLocal(ctx.principal);
+        return changeKey(() => pushKeys.remove());
+    });
+
+    router.register(MSG.PUSH_TEST, async (_payload, ctx): Promise<PushTestResponse> => {
+        assertLocal(ctx.principal);
+        return pushNotifier.sendTest();
     });
 
     router.register(

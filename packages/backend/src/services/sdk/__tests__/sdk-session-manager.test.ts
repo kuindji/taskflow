@@ -855,8 +855,8 @@ describe("SdkSessionManager", () => {
 
             test("nothing is pending or waiting in a chat that is closing", async () => {
                 const handle = new FakeHandle();
-                const gate = Promise.withResolvers<void>();
-                handle.closeGate = gate.promise;
+                let release = () => {};
+                handle.closeGate = new Promise((resolve) => (release = resolve));
                 const reg = start("s-closing", { handle });
                 runTurn(reg, "turn-1");
                 const outcome = outcomeOf("s-closing");
@@ -864,7 +864,7 @@ describe("SdkSessionManager", () => {
                 const stopping = manager.stopSession("s-closing");
                 expect(manager.hasPendingRequest("s-closing", "r1")).toBe(false);
                 expect(manager.isWaitingUnseen("s-closing", outcome)).toBe(false);
-                gate.resolve();
+                release();
                 await stopping;
                 expect(reported).toEqual([outcome]);
             });

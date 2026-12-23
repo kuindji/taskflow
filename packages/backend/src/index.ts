@@ -1005,6 +1005,8 @@ async function main() {
             mobileAuth,
             connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
             pushKeys,
+            apnsClient,
+            pushNotifier,
             getLocalPort: () => serverPort,
             devMobileLoopbackEnabled,
         });
