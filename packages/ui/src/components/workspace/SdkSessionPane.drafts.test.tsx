@@ -68,8 +68,14 @@ function queued(): SdkQueuedPrompt {
     return { id: "p1", revision: 1, text: "queued", createdAt: "2026-12-22T00:00:00.000Z" };
 }
 
-function said(id: string, text: string) {
-    return { id, turnId: "t", createdAt: "", kind: "user_message" as const, text };
+/** An image as the backend shows it. The first upload of a test is `att-1`. */
+function image(id: string) {
+    return { id, mimeType: "image/png" as const, sizeBytes: 4, name: `${id}.png` };
+}
+
+function said(id: string, text: string, images: string[] = []) {
+    const attachments = images.map(image);
+    return { id, turnId: "t", createdAt: "", kind: "user_message" as const, text, attachments };
 }
 
 function startMachine(id: string): void {
@@ -399,7 +405,7 @@ describe("unsent messages in the chat", () => {
         await relaunch();
         snapshotOf = () => ({
             ...snapshot(),
-            items: [said("u-1", "continue"), said("u-2", "continue")],
+            items: [said("u-1", "continue"), said("u-2", "continue", ["att-1"])],
         });
         await open("local");
         expect(input().value).toBe("");
@@ -412,7 +418,11 @@ describe("unsent messages in the chat", () => {
         act(() => chats().setDraft("local:s1", "do it"));
         await paste(png("a.png"));
         await pressEnter();
-        snapshotOf = () => ({ ...snapshot(), generation: "gen-2", items: [said("u-1", "do it")] });
+        snapshotOf = () => ({
+            ...snapshot(),
+            generation: "gen-2",
+            items: [said("u-1", "do it", ["att-1"])],
+        });
         servers.get("local")?.drop();
         await wait();
         // Until the chat is back, nobody knows whether it arrived.
@@ -538,7 +548,8 @@ describe("a restored queued edit", () => {
         await paste(png("edit.png"));
         await pressEnter();
         await relaunch();
-        snapshotOf = () => snapshot([{ ...queued(), revision: 2, text: "changed" }]);
+        const saved = { ...queued(), revision: 2, text: "changed" };
+        snapshotOf = () => snapshot([{ ...saved, attachments: [image("att-1")] }]);
         await open("local");
         expect(chats().queuedEditsBySession).toEqual({});
         expect(input().value).toBe("");
@@ -559,7 +570,7 @@ describe("a restored queued edit", () => {
         await relaunch();
         snapshotOf = () => ({
             ...snapshot(),
-            items: [said("u-1", "changed"), said("u-2", "changed")],
+            items: [said("u-1", "changed"), said("u-2", "changed", ["att-1"])],
         });
         await open("local");
         expect(chats().queuedEditsBySession).toEqual({});
@@ -626,12 +637,7 @@ describe("a restored queued edit", () => {
 
     test("leaves an image that no longer fits to the draft when it is saved", async () => {
         const attached = (count: number) =>
-            Array.from({ length: count }, (_, i) => ({
-                id: `old-${i}`,
-                mimeType: "image/png" as const,
-                sizeBytes: 4,
-                name: `old-${i}.png`,
-            }));
+            Array.from({ length: count }, (_, i) => image(`old-${i}`));
         const row = { ...queued(), attachments: attached(MEDIA_LIMITS.maxAttachments - 1) };
         snapshotOf = () => snapshot([row]);
         await open("local");
@@ -651,15 +657,34 @@ describe("a restored queued edit", () => {
     });
 
     test.each(["is still queued", "has gone out"])(
+        "keeps a new image whose save never arrived when the message %s with its old text",
+        async (now) => {
+            saveAnswer = () => new Promise(() => {});
+            snapshotOf = () => snapshot([queued()]);
+            await open("local");
+            await act(async () => chats().beginQueuedEdit("local:s1", queued()));
+            await wait();
+            await paste(png("edit.png"));
+            await pressEnter();
+            expect(savedEdits()).toMatchObject([{ attachments: ["att-1"] }]);
+            await relaunch();
+            // Another device had changed only its attachments.
+            const row = { ...queued(), revision: 2, attachments: [image("x-1")] };
+            snapshotOf = () =>
+                now === "has gone out"
+                    ? { ...snapshot(), items: [said("u-1", "queued", ["x-1"])] }
+                    : snapshot([row]);
+            await open("local");
+            expect(thumbnails()).toBeGreaterThan(0);
+            expect(disk.names()).toEqual(["edit.png"]);
+        },
+    );
+
+    test.each(["is still queued", "has gone out"])(
         "leaves an image that didn't fit to the draft when only the answer was lost and it %s",
         async (now) => {
             const attached = (count: number) =>
-                Array.from({ length: count }, (_, i) => ({
-                    id: `old-${i}`,
-                    mimeType: "image/png" as const,
-                    sizeBytes: 4,
-                    name: `old-${i}.png`,
-                }));
+                Array.from({ length: count }, (_, i) => image(`old-${i}`));
             const row = { ...queued(), attachments: attached(MEDIA_LIMITS.maxAttachments - 1) };
             const full = {
                 ...row,

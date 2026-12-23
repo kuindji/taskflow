@@ -60,6 +60,17 @@ export interface SdkOptimisticQueuedPrompt {
     ackRevision?: number;
 }
 
+/** What is needed to find a message again whose answer was lost. */
+export interface SdkSentMessage {
+    text: string;
+    /** The stored images sent with it. */
+    imageIds: string[];
+    /** The same images, as the backend knows them. */
+    attachmentIds: string[];
+    /** The chat's last item when it was sent. */
+    afterItemId: string | null;
+}
+
 export interface SdkQueuedEditDraft {
     promptId: string;
     promptRevision: number;
@@ -69,19 +80,14 @@ export interface SdkQueuedEditDraft {
     originalText: string;
     originalAttachmentIds: string[];
     /** The last save: still open, or its answer was lost. */
-    saved?: { text: string; imageIds: string[]; afterItemId: string | null; open: boolean };
+    saved?: SdkSentMessage & { open: boolean };
     /** Loaded from storage and not yet compared with the chat's queue. */
     restored?: boolean;
 }
 
 /** The last message sent from the chat's draft, until the backend confirmed it. */
-export interface SdkSubmittedDraft {
+interface SdkSubmittedDraft extends SdkSentMessage {
     clientMessageId: string;
-    text: string;
-    /** The stored images sent with it. */
-    imageIds: string[];
-    /** The chat's last item when it was sent. */
-    afterItemId: string | null;
     /** `unknown`: the connection broke or the app closed before the answer. */
     answer: "open" | "failed" | "unknown";
 }
@@ -151,9 +157,9 @@ export interface SdkSessionStoreState {
     submittedBySession: Record<string, SdkSubmittedDraft>;
     setDraft: (key: string, text: string) => void;
     /** Answers with the id to send the message with. */
-    beginSubmit: (key: string, text: string, imageIds: string[]) => string;
+    beginSubmit: (key: string, sent: Omit<SdkSentMessage, "afterItemId">) => string;
     endSubmit: (key: string, clientMessageId: string, outcome: SdkSubmitOutcome) => void;
-    beginEditSave: (key: string, text: string, imageIds: string[]) => void;
+    beginEditSave: (key: string, sent: Omit<SdkSentMessage, "afterItemId">) => void;
     endEditSave: (key: string, promptId: string, outcome: SdkSubmitOutcome) => void;
     clearDraftIfRevision: (key: string, expectedRevision: number) => void;
     beginQueuedEdit: (key: string, prompt: SdkQueuedPrompt) => void;
@@ -1362,15 +1368,14 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         queuedEditsBySession: {},
         submittedBySession: {},
 
-        beginSubmit(key, text, imageIds) {
+        beginSubmit(key, sent) {
             const clientMessageId = makeClientMessageId();
             set((state) => ({
                 submittedBySession: {
                     ...state.submittedBySession,
                     [key]: {
+                        ...sent,
                         clientMessageId,
-                        text,
-                        imageIds,
                         afterItemId: state.sessions[key]?.itemOrder.at(-1) ?? null,
                         answer: "open",
                     },
@@ -1395,7 +1400,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             });
         },
 
-        beginEditSave(key, text, imageIds) {
+        beginEditSave(key, sent) {
             set((state) => {
                 const edit = state.queuedEditsBySession[key];
                 if (!edit) return state;
@@ -1405,8 +1410,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                         [key]: {
                             ...edit,
                             saved: {
-                                text,
-                                imageIds,
+                                ...sent,
                                 afterItemId: state.sessions[key]?.itemOrder.at(-1) ?? null,
                                 open: true,
                             },

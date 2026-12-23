@@ -294,12 +294,17 @@ test("detaching keeps the newer text that couldn't be stored, and that it isn't"
 });
 
 test("the message being sent is noted at once, until the backend has taken it", async () => {
-    const id = chats().beginSubmit(KEY, "go", ["image-1"]);
+    const id = chats().beginSubmit(KEY, {
+        text: "go",
+        imageIds: ["image-1"],
+        attachmentIds: ["att-1"],
+    });
     await relaunch();
     expect(chats().submittedBySession[KEY]).toEqual({
         clientMessageId: id,
         text: "go",
         imageIds: ["image-1"],
+        attachmentIds: ["att-1"],
         afterItemId: null,
         answer: "unknown",
     });

@@ -10,6 +10,7 @@ import {
     type SdkPendingRequest,
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
+    type SdkUserMessageItem,
     formatSdkContextUsage,
 } from "@taskflow/shared";
 import {
@@ -18,7 +19,7 @@ import {
     type SdkOptimisticQueuedPrompt,
     type SdkSessionState,
     type SdkSubmitOutcome,
-    type SdkSubmittedDraft,
+    type SdkSentMessage,
 } from "../store/sdk-session-store";
 import { SdkMediaProvider } from "../media/MediaContext";
 import {
@@ -61,18 +62,26 @@ function outcomeOf(error: unknown): SdkSubmitOutcome {
     return error instanceof RequestRefusedError ? "failed" : "unknown";
 }
 
-/** Whether the chat shows this message as the owner's, after what was last there when it was sent. */
-function isSaidAfter(
-    session: SdkSessionState | undefined,
-    { text, afterItemId }: Pick<SdkSubmittedDraft, "text" | "afterItemId">,
+/** Whether these are the text and images that were sent. */
+function isSameMessage(
+    { text, attachments = [] }: Pick<SdkUserMessageItem, "text" | "attachments">,
+    sent: SdkSentMessage,
 ): boolean {
+    return (
+        text === sent.text && sent.attachmentIds.every((id) => attachments.some((a) => a.id === id))
+    );
+}
+
+/** Whether the chat shows this message as the owner's, after what was last there when it was sent. */
+function isSaidAfter(session: SdkSessionState | undefined, sent: SdkSentMessage): boolean {
     if (!session) return false;
+    const { afterItemId } = sent;
     const { itemOrder, itemsById } = session;
     // Not loaded any more: everything here is newer.
     const newer = afterItemId ? itemOrder.slice(itemOrder.indexOf(afterItemId) + 1) : itemOrder;
     return newer.some((id) => {
         const item = itemsById[id];
-        return item?.kind === "user_message" && item.text === text;
+        return item?.kind === "user_message" && isSameMessage(item, sent);
     });
 }
 
@@ -204,7 +213,7 @@ export const SdkSessionView = memo(function SdkSessionView({
             composerImages?.move(queuedEditImageScope(queuedEdit.promptId), DRAFT_IMAGE_SCOPE);
         if (row) {
             const changed = row.revision !== queuedEdit.promptRevision;
-            if (lostSave && changed && row.text === lostSave.text) {
+            if (lostSave && changed && isSameMessage(row, lostSave)) {
                 // The save went through; only its answer was lost.
                 composerImages?.remove(lostSave.imageIds);
                 store.endEditSave(sessionKey, row.id, "taken");
@@ -356,7 +365,11 @@ export const SdkSessionView = memo(function SdkSessionView({
             if (activeEdit) {
                 const { promptId, promptRevision, editRevision, existingAttachments } = activeEdit;
                 let outcome: SdkSubmitOutcome = "taken";
-                store.beginEditSave(targetKey, text, options?.imageIds ?? []);
+                store.beginEditSave(targetKey, {
+                    text,
+                    imageIds: options?.imageIds ?? [],
+                    attachmentIds: attachments,
+                });
                 try {
                     const res = await store.editQueuedPrompt(transport, {
                         sessionId,
@@ -414,7 +427,11 @@ export const SdkSessionView = memo(function SdkSessionView({
             }
 
             const submittedRevision = store.draftRevisionsBySession[targetKey] ?? 0;
-            const clientMessageId = store.beginSubmit(targetKey, text, options?.imageIds ?? []);
+            const clientMessageId = store.beginSubmit(targetKey, {
+                text,
+                imageIds: options?.imageIds ?? [],
+                attachmentIds: attachments,
+            });
             try {
                 await store.sendPrompt(transport, sessionId, text, attachments, {
                     sessionKey: targetKey,
