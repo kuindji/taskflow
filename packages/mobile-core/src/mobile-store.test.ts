@@ -479,6 +479,17 @@ describe("actions", () => {
         expect(useMobileStore.getState().actions).toEqual([]);
     });
 
+    test("an older answer that comes last doesn't bring back an old list", async () => {
+        const answers: ((res: { actions: ActionDefinition[] }) => void)[] = [];
+        const machine = machineWithActions(() => new Promise((r) => answers.push(r)));
+        const { refreshActions } = useMobileStore.getState();
+        const both = [refreshActions(machine), refreshActions(machine)];
+        answers[1]({ actions: [] });
+        answers[0]({ actions: [action] });
+        await Promise.all(both);
+        expect(useMobileStore.getState().actions).toEqual([]);
+    });
+
     test("a late answer of the earlier machine is dropped", async () => {
         let answer: (res: { actions: ActionDefinition[] }) => void = () => {};
         const { refreshActions, reset } = useMobileStore.getState();

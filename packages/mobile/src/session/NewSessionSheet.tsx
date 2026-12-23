@@ -62,6 +62,7 @@ export function NewSessionSheet(props: {
 
     const [agent, setAgent] = useState<SdkAgentType | null>(defaultAgent);
     const [showMore, setShowMore] = useState(false);
+    const [actionsCurrent, setActionsCurrent] = useState(false);
     const [creating, setCreating] = useState(false);
     /** The action being started, for its row; null while an agent is. */
     const [startingAction, setStartingAction] = useState<string | null>(null);
@@ -100,9 +101,18 @@ export function NewSessionSheet(props: {
         lastFailed.current = null;
     }, [open, defaultAgent, initialFailure, installed, more]);
 
-    // The machine doesn't announce changed actions, so each opening asks again.
+    // The machine doesn't announce changed actions, so each opening asks again. Until it has
+    // answered, a listed action may be gone or have another prompt.
     useEffect(() => {
-        if (open && transport) void refreshActions(transport);
+        setActionsCurrent(false);
+        if (!open || !transport) return;
+        let left = false;
+        void refreshActions(transport).then(() => {
+            if (!left) setActionsCurrent(true);
+        });
+        return () => {
+            left = true;
+        };
     }, [open, transport, refreshActions]);
 
     // Reconcile availability and desktop toolbar changes while the sheet is open.
@@ -362,15 +372,16 @@ export function NewSessionSheet(props: {
                                         accessibilityRole="button"
                                         accessibilityLabel={`Run ${action.name} with ${AGENT_DISPLAY_NAMES[action.sessionType]}`}
                                         accessibilityState={{
-                                            disabled: creating || !transport,
+                                            disabled: creating || !actionsCurrent,
                                             busy: startingAction === action.id,
                                         }}
-                                        disabled={creating || !transport}
+                                        disabled={creating || !actionsCurrent}
                                         onPress={() => startAction(action)}
                                         style={({ pressed }) => [
                                             styles.action,
                                             { backgroundColor: theme.card },
-                                            (pressed || creating) && styles.dimmed,
+                                            (pressed || creating || !actionsCurrent) &&
+                                                styles.dimmed,
                                         ]}>
                                         <PenIcon
                                             name={agentPenIconName(action.sessionType)}

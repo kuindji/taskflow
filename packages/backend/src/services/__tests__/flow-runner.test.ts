@@ -114,6 +114,7 @@ beforeEach(async () => {
     await flowStore.saveFlow(loopFlow);
 
     runner = new FlowRunner({
+        hasSession: async () => true,
         flowStore,
         spawnSession: async (opts) => {
             if (spawnError) {
@@ -585,6 +586,7 @@ describe("handleSessionExit", () => {
 
     test("a session that exits before its launch registers it still fails the action", async () => {
         const earlyRunner: FlowRunner = new FlowRunner({
+            hasSession: async () => true,
             flowStore,
             spawnSession: async () => {
                 // The PTY exits while the lifecycle is still persisting the session.

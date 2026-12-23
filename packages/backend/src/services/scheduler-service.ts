@@ -14,8 +14,11 @@ interface SchedulerDeps {
     scheduleStore: ScheduleStore;
     spawnSession: (schedule: Schedule) => Promise<SpawnResult>;
     checkCondition?: (schedule: Schedule, signal: AbortSignal) => Promise<boolean>;
-    /** With `self`, the session is asking for this in a request that isn't answered yet. */
-    closeSession: (sessionId: string, opts?: { self?: boolean }) => void;
+    /**
+     * Resolves once the session stopped, and never rejects. With `self`, the session is
+     * asking for this in a request that isn't answered yet.
+     */
+    closeSession: (sessionId: string, opts?: { self?: boolean }) => Promise<void>;
     broadcast: (event: WsEvent) => void;
     isOnline: () => boolean;
     enabled?: boolean;
@@ -361,7 +364,7 @@ class SchedulerService {
 
             const latest = await this.deps.scheduleStore.getById(scheduleId);
             if (this.stopped || !latest || !this.admitted.has(scheduleId)) {
-                this.deps.closeSession(result.sessionId);
+                void this.deps.closeSession(result.sessionId);
                 result = undefined;
                 return;
             }
@@ -406,7 +409,7 @@ class SchedulerService {
             if (result) {
                 this.clearTimeoutTimer(scheduleId);
                 this.runningSessions.delete(scheduleId);
-                this.deps.closeSession(result.sessionId);
+                void this.deps.closeSession(result.sessionId);
                 const sessionId = result.sessionId;
                 try {
                     if (await this.deps.scheduleStore.getById(scheduleId)) {
@@ -448,8 +451,8 @@ class SchedulerService {
         // Claim completion before closing the PTY; its exit callback must see no live run.
         this.runningSessions.delete(scheduleId);
         this.clearTimeoutTimer(scheduleId);
+        const closing = close === "first" ? this.deps.closeSession(sessionId) : undefined;
         try {
-            if (close === "first") this.deps.closeSession(sessionId);
             if (await this.deps.scheduleStore.getById(scheduleId)) {
                 const updated = await this.deps.scheduleStore.update(scheduleId, (current) =>
                     current.runningSessionId === sessionId
@@ -464,11 +467,31 @@ class SchedulerService {
                 this.broadcastUpdated(updated);
             }
         } finally {
-            this.admitted.delete(scheduleId);
-            // The session asked for this itself, and is still waiting for the answer.
-            if (close === "last") this.deps.closeSession(sessionId, { self: true });
+            if (close === "last") {
+                // Not awaited: the session asked for this itself, and waits for the answer.
+                this.ending(
+                    this.release(scheduleId, this.deps.closeSession(sessionId, { self: true })),
+                );
+            } else {
+                await this.release(scheduleId, closing);
+            }
         }
+    }
+
+    /** The next run may be due already, but two agents must not work in the project at once. */
+    private async release(scheduleId: string, stopped: Promise<void> | undefined): Promise<void> {
+        await stopped;
+        this.admitted.delete(scheduleId);
         await this.scheduleNext(scheduleId);
+    }
+
+    /** A chat's turn failed. Nobody sees a hidden chat to go on with it, so the run is over. */
+    async handleTurnFailed(sessionId: string, error: string): Promise<void> {
+        for (const [scheduleId, runInfo] of this.runningSessions) {
+            if (runInfo.sessionId !== sessionId) continue;
+            await this.finishRun(scheduleId, sessionId, error, "first");
+            return;
+        }
     }
 
     async handleComplete(sessionId: string): Promise<void> {
@@ -514,7 +537,7 @@ class SchedulerService {
         const sessionId = this.runningSessions.get(scheduleId)?.sessionId ?? runningSessionId;
         this.runningSessions.delete(scheduleId);
         this.admitted.delete(scheduleId);
-        if (sessionId) this.deps.closeSession(sessionId);
+        if (sessionId) void this.deps.closeSession(sessionId);
         const payload: ScheduleDeletePayload = { id: scheduleId };
         this.deps.broadcast({ type: MSG.SCHEDULE_DELETED, payload });
     }
@@ -550,7 +573,7 @@ class SchedulerService {
         this.runningSessions.clear();
         this.admitted.clear();
         this.deferredSchedules.clear();
-        for (const run of runs) this.deps.closeSession(run.sessionId);
+        for (const run of runs) void this.deps.closeSession(run.sessionId);
     }
 
     private clearTimer(scheduleId: string): void {

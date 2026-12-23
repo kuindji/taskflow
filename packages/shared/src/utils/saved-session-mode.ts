@@ -21,4 +21,3 @@ function savedModeLaunch(
 }
 
 export { savedModeLaunch };
-export type { SessionModeLaunch };

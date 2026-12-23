@@ -1,9 +1,9 @@
 ## Schedule commands
 `taskflow-cli schedule list` List schedules (filtered by current project if set)
-`taskflow-cli schedule create --expression "30m" --prompt "Check status"` Create a rate-based schedule (interval from last run start)
+`taskflow-cli schedule create --expression "rate(30 minutes)" --prompt "Check status"` Create a rate-based schedule (interval from last run start)
 `taskflow-cli schedule create --expression "0 9 * * *" --type cron --prompt "Morning check"` Create a cron schedule
-`taskflow-cli schedule create --expression "1h" --name "Hourly check" --timeout 10` With name and timeout (minutes, default: 30)
-`taskflow-cli schedule create --expression "1h" --prompt "Check status" --mode sdk` Run as an SDK chat
+`taskflow-cli schedule create --expression "rate(1 hour)" --name "Hourly check" --timeout 10` With name and timeout (minutes, default: 30)
+`taskflow-cli schedule create --expression "rate(1 hour)" --prompt "Check status" --mode sdk` Run as an SDK chat
 `taskflow-cli schedule update <id> --mode cli|sdk|default` Update how the schedule runs
 `taskflow-cli schedule update <id> --enable` Enable a schedule
 `taskflow-cli schedule update <id> --disable` Disable a schedule

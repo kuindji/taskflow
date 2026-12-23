@@ -278,6 +278,23 @@ describe("SDK flow steps", () => {
             expect((await run()).currentActionIndex).toBe(1);
         });
 
+        test("a resumed chat still knows how to complete its step", async () => {
+            const first = await restart();
+            await h.lifecycle.resumeSession(first);
+            expect(h.driver.last().ctx.systemPrompt).toContain("taskflow-cli action complete");
+        });
+
+        test("once its interrupted chat is closed, resuming the flow starts the step again", async () => {
+            const first = await restart();
+            await expectRejects(runner.resumeFlow(taskId, "flow-1"), "from its tab");
+            await h.router.handle(MSG.SESSION_CLOSE, { sessionId: first });
+            await runner.resumeFlow(taskId, "flow-1");
+            expect((await run()).status).toBe("running");
+            const again = await current();
+            expect(again).not.toBe(first);
+            expect((await refs()).map((ref) => ref.id)).toEqual([again]);
+        });
+
         test("a pause while the chat is being resumed ends paused, with nothing left waiting", async () => {
             const first = await restart();
             let release!: () => void;

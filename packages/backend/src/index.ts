@@ -604,6 +604,8 @@ async function main() {
                 shellPath: systemShellPath ?? undefined,
                 onExit: (sessionId, exitCode) =>
                     schedulerService.handleSessionExit(sessionId, exitCode),
+                onTurnFailed: (sessionId, error) =>
+                    schedulerService.handleTurnFailed(sessionId, error),
                 getActions: () => flowStore.getActions(),
                 getSettings: () => settingsStore.get(),
             }),

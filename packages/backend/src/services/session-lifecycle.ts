@@ -1,5 +1,6 @@
 import { realFolder } from "../utils/real-folder";
 import { ConflictError, ForbiddenError } from "./errors";
+import type { RecoveredFlowStep } from "./flow-runner";
 import type { HtmlRenderService } from "./html-render/html-render-service";
 import {
     MSG,
@@ -207,6 +208,8 @@ interface CreateSessionOpts {
     rows?: number;
     /** `stopped`: somebody closed the chat, so its agent did not end by itself. */
     onSessionExited?: (sessionId: string, exitCode: number, stopped?: boolean) => void;
+    /** Called when a turn of a chat ends in an error; the chat itself goes on. */
+    onTurnFailed?: (sessionId: string, error: string) => void;
     /** Called on every PTY data event for this session. */
     onSessionData?: (sessionId: string) => void;
     /** When true, the session is not registered as a tab in the UI. */
@@ -836,7 +839,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     let recoveredSessionExitHandler:
         ((session: SessionRef, owner: SessionOwner, exitCode: number) => void) | undefined;
     let recoveredSessionResumeHandler:
-        | ((session: SessionRef, owner: SessionOwner) => Promise<(() => Promise<void>) | undefined>)
+        | ((session: SessionRef, owner: SessionOwner) => Promise<RecoveredFlowStep | undefined>)
         | undefined;
     const resumingSessionIds = new Set<string>();
     /** SDK sessions being stopped: whoever stops one retires its chat, not the driver's exit. */
@@ -2079,6 +2082,15 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 // pre-publish exit or rollback leaves durable `.sdk.jsonl` unchanged.
                                 if (launch.published && liveRegistration) {
                                     liveRegistration.onEvent(event);
+                                    if (
+                                        event.type === "turn.completed" &&
+                                        event.status === "failed"
+                                    ) {
+                                        opts.onTurnFailed?.(
+                                            sessionId,
+                                            event.error ?? "The agent's turn failed",
+                                        );
+                                    }
                                 } else {
                                     earlyEvents.push(event);
                                 }
@@ -3430,7 +3442,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         resumeOpts: ResumeOpts = {},
     ): Promise<string> {
         const sessionId = reservation.session.id;
-        let rollback: (() => Promise<void>) | undefined;
+        let flowStep: RecoveredFlowStep | undefined;
         try {
             try {
                 await assertNoFailedStartupTeardown(sessionId);
@@ -3439,7 +3451,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     teardownErr instanceof Error ? teardownErr : new Error(String(teardownErr));
                 throw teardownErr;
             }
-            rollback = await recoveredSessionResumeHandler?.(
+            flowStep = await recoveredSessionResumeHandler?.(
                 reservation.session,
                 reservation.owner,
             );
@@ -3450,6 +3462,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 cwd: reservation.session.cwd,
                 agentOptions: reservation.session.agentOptions,
                 flow: reservation.session.flow,
+                // A terminal resumes with the command line it had, as it always did.
+                systemPrompt:
+                    reservation.session.mode === "sdk" ? flowStep?.systemPrompt : undefined,
                 cols,
                 rows,
                 resumeSession: reservation.session,
@@ -3466,7 +3481,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             if (reservation.session.mode === "sdk") {
                 sdkSessionManager?.endSessionLaunch(sessionId, { cleanupToken: true });
             }
-            await rollback?.();
+            await flowStep?.rollback();
             throw error;
         } finally {
             resumingSessionIds.delete(sessionId);
@@ -4089,7 +4104,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         handler: (
             session: SessionRef,
             owner: SessionOwner,
-        ) => Promise<(() => Promise<void>) | undefined>,
+        ) => Promise<RecoveredFlowStep | undefined>,
     ): void {
         recoveredSessionResumeHandler = handler;
     }

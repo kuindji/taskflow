@@ -30,6 +30,8 @@ interface FlowRunnerDeps {
     spawnSession: (opts: SpawnSessionOpts) => Promise<string>;
     /** `self`: the session asked for it, in a request that is about to be answered. */
     closeSession: (sessionId: string, opts?: { self?: boolean }) => void;
+    /** Whether the session still exists, live or interrupted. */
+    hasSession: (sessionId: string) => Promise<boolean>;
     /** Counts work nobody awaits, so a restart waits for it. */
     track?: (work: Promise<void>) => void;
     broadcast: (msg: { type: string; payload: unknown }) => void;
@@ -54,6 +56,12 @@ interface EndRunOptions {
     skipPending: boolean;
     // When true, the caller closes the current step's session itself
     callerCloses?: boolean;
+}
+
+interface RecoveredFlowStep {
+    /** The step's instructions, which a chat's agent forgets when it stops. */
+    systemPrompt: string;
+    rollback: () => Promise<void>;
 }
 
 class FlowRunner {
@@ -324,8 +332,13 @@ class FlowRunner {
             const run = await this.deps.flowStore.getFlowRun(ownerId, flowId);
             if (!run || run.status !== "paused") return;
             const pausedAction = run.actions[run.currentActionIndex];
-            if (pausedAction?.status === "running" && pausedAction.sessionId) {
-                throw new Error("Resume the interrupted agent session from its terminal tab");
+            // One that was closed since can't be resumed any more: then the step starts again.
+            if (
+                pausedAction?.status === "running" &&
+                pausedAction.sessionId &&
+                (await this.deps.hasSession(pausedAction.sessionId))
+            ) {
+                throw new Error("Resume the interrupted agent session from its tab");
             }
 
             run.status = "running";
@@ -459,9 +472,10 @@ class FlowRunner {
         }
     }
 
+    /** Sets the run going again. `rollback` pauses it, for when the session doesn't start. */
     async prepareInterruptedSessionResume(
         session: SessionRef,
-    ): Promise<(() => Promise<void>) | undefined> {
+    ): Promise<RecoveredFlowStep | undefined> {
         if (!session.flow || !isAgentType(session.type)) return undefined;
         const sessionType = session.type;
         const { flowId, actionEntryId } = session.flow;
@@ -499,7 +513,7 @@ class FlowRunner {
             this.broadcastUpdate(current);
         });
 
-        return async () => {
+        const rollback = async () => {
             await this.withOwnerLock(ownerId, async () => {
                 this.sessionFlowMap.delete(session.id);
                 const current = await this.deps.flowStore.getFlowRun(ownerId, flowId);
@@ -511,6 +525,12 @@ class FlowRunner {
                 }
             });
         };
+        try {
+            return { systemPrompt: await this.buildStepInstructions(owner, run), rollback };
+        } catch (error) {
+            await rollback();
+            throw error;
+        }
     }
 
     async saveArtifact(
@@ -706,14 +726,7 @@ class FlowRunner {
                 `Action "${resolved.name}" uses unsupported agent type: ${String(resolved.sessionType)}`,
             );
         }
-        const ownerDescription = await this.deps.getOwnerDescription(owner);
-        const { prompt, systemPrompt } = this.buildActionPrompt(
-            resolved.prompt,
-            ownerDescription,
-            resolved.sessionType,
-            !!owner.projectId,
-            run.loop ? (run.iteration ?? 1) : undefined,
-        );
+        const systemPrompt = await this.buildStepInstructions(owner, run);
 
         const ownerId = this.getOwnerId(owner);
         let sessionId: string;
@@ -723,7 +736,7 @@ class FlowRunner {
             sessionId = await this.deps.spawnSession({
                 owner,
                 sessionType: resolved.sessionType,
-                prompt,
+                prompt: resolved.prompt,
                 systemPrompt,
                 label: actionEntry.label ?? resolved.name,
                 agentOptions: resolved.agentOptions,
@@ -835,15 +848,9 @@ class FlowRunner {
         action.completedAt = undefined;
     }
 
-    private buildActionPrompt(
-        actionPrompt: string,
-        ownerDescription: string,
-        sessionType: SessionType,
-        isProjectScope: boolean,
-        // Defined only for a looped run; carries the iteration the agent is in.
-        loopIteration?: number,
-    ): { prompt: string; systemPrompt?: string } {
-        const descriptionHeader = isProjectScope ? "Project Description" : "Task Description";
+    private async buildStepInstructions(owner: FlowOwner, run: FlowRun): Promise<string> {
+        const ownerDescription = await this.deps.getOwnerDescription(owner);
+        const descriptionHeader = owner.projectId ? "Project Description" : "Task Description";
         const sections = [
             `## ${descriptionHeader}\n\n${ownerDescription}`,
             `## Taskflow CLI`,
@@ -855,11 +862,11 @@ class FlowRunner {
             `When you have completed this action, run \`taskflow-cli action complete\`.`,
         ];
 
-        if (loopIteration !== undefined) {
+        if (run.loop) {
             sections.push(
                 [
                     `## Loop`,
-                    `This flow is a loop. After its last action completes it restarts from the first action with the same inputs, and artifacts carry over between iterations. You are in iteration ${loopIteration}.`,
+                    `This flow is a loop. After its last action completes it restarts from the first action with the same inputs, and artifacts carry over between iterations. You are in iteration ${run.iteration ?? 1}.`,
                     `Run \`taskflow-cli action complete\` to finish this action and move to the next one.`,
                     `Run \`taskflow-cli flow complete\` to end the whole loop immediately.`,
                     `Reuse the same artifact \`<type>\` names on every iteration instead of inventing per-iteration names. Saving a \`<type>\` again replaces the previous value under that label, so a carried-over artifact is readable only until something overwrites it — fold anything you still need into the new value.`,
@@ -867,7 +874,7 @@ class FlowRunner {
             );
         }
 
-        return { prompt: actionPrompt, systemPrompt: sections.join("\n\n") };
+        return sections.join("\n\n");
     }
 
     private broadcastUpdate(run: FlowRun): void {
@@ -879,4 +886,4 @@ class FlowRunner {
 }
 
 export { FlowRunner };
-export type { SpawnSessionOpts, FlowRunnerDeps };
+export type { SpawnSessionOpts, FlowRunnerDeps, RecoveredFlowStep };

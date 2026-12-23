@@ -337,8 +337,9 @@ let loadGeneration = 0;
 let archivedLoadGeneration = 0;
 let archivedTaskBuffer: WsEvent[] | null = null;
 let taskRefreshGeneration = 0;
-/** Counts machines, not requests: one connection answers in order. */
-let actionsGeneration = 0;
+let actionsRequest = 0;
+/** The latest request whose answer is in the store, or was sent to an earlier machine. */
+let actionsAnswered = 0;
 let taskRefreshBuffer: WsEvent[] | null = null;
 
 interface InFlightBuffers {
@@ -448,13 +449,15 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
     },
 
     async refreshActions(transport) {
-        const gen = actionsGeneration;
+        const request = ++actionsRequest;
         try {
             const res = await transport.sendRequest<FlowActionsListResponse>(
                 MSG.FLOW_ACTIONS_LIST,
                 {},
             );
-            if (gen === actionsGeneration) set({ actions: res.actions ?? [] });
+            if (request <= actionsAnswered) return;
+            actionsAnswered = request;
+            set({ actions: res.actions ?? [] });
         } catch {
             // An older machine refuses the list, and a dropped connection reloads it.
         }
@@ -658,7 +661,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
         loadGeneration += 1;
         archivedLoadGeneration += 1;
         taskRefreshGeneration += 1;
-        actionsGeneration += 1;
+        actionsAnswered = actionsRequest;
         activeBuffers = null;
         archivedTaskBuffer = null;
         taskRefreshBuffer = null;

@@ -7,7 +7,11 @@ import type { createSessionLifecycle } from "./session-lifecycle";
 interface BackgroundSessionDeps {
     lifecycle: Pick<
         ReturnType<typeof createSessionLifecycle>,
-        "createSession" | "createSessionWithMeta" | "closeManagedSession" | "startInternalChat"
+        | "createSession"
+        | "createSessionWithMeta"
+        | "closeManagedSession"
+        | "startInternalChat"
+        | "findSession"
     >;
     /** Counts work nobody awaits, so a restart waits for it. */
     track: (work: Promise<void>) => void;
@@ -22,7 +26,7 @@ function flowSessions({
     track,
     shellPath,
     onExit,
-}: BackgroundSessionDeps): Pick<FlowRunnerDeps, "spawnSession" | "closeSession"> {
+}: BackgroundSessionDeps): Pick<FlowRunnerDeps, "spawnSession" | "closeSession" | "hasSession"> {
     return {
         spawnSession: ({ owner, sessionType, sessionMode, flowId, actionEntryId, ...launch }) =>
             lifecycle.createSession({
@@ -38,6 +42,7 @@ function flowSessions({
                 flow: { flowId, actionEntryId },
                 onSessionExited: (sessionId, exitCode) => track(onExit(sessionId, exitCode)),
             }),
+        hasSession: async (sessionId) => (await lifecycle.findSession(sessionId)) !== null,
         // Not awaited: the runner holds its owner lock, which the exit needs too.
         closeSession: (sessionId, opts) => track(lifecycle.closeManagedSession(sessionId, opts)),
     };
@@ -49,8 +54,11 @@ function scheduleSessions({
     track,
     shellPath,
     onExit,
+    onTurnFailed,
     ...launchDeps
-}: BackgroundSessionDeps & Parameters<typeof resolveScheduleLaunch>[1]): Pick<
+}: BackgroundSessionDeps & {
+    onTurnFailed: (sessionId: string, error: string) => Promise<void>;
+} & Parameters<typeof resolveScheduleLaunch>[1]): Pick<
     SchedulerDeps,
     "spawnSession" | "closeSession"
 > {
@@ -72,6 +80,7 @@ function scheduleSessions({
                 agentOptions,
                 internal: true,
                 onSessionExited: (id, exitCode) => track(onExit(id, exitCode)),
+                onTurnFailed: (id, error) => track(onTurnFailed(id, error)),
             });
             return {
                 sessionId,
@@ -82,7 +91,11 @@ function scheduleSessions({
                 }),
             };
         },
-        closeSession: (sessionId, opts) => track(lifecycle.closeManagedSession(sessionId, opts)),
+        closeSession: (sessionId, opts) => {
+            const closing = lifecycle.closeManagedSession(sessionId, opts);
+            track(closing);
+            return closing;
+        },
     };
 }
 

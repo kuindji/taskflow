@@ -87,11 +87,12 @@ const workspace: WorkspaceModel = {
 };
 
 let actions: ActionDefinition[] = [];
+let listing: Promise<void> = Promise.resolve();
 let launches: { payload: SessionCreatePayload; accept: () => void; lose: () => void }[] = [];
 const connection = {
     transport: {
         sendRequest: (type: string, payload: unknown) => {
-            if (type === MSG.FLOW_ACTIONS_LIST) return Promise.resolve({ actions });
+            if (type === MSG.FLOW_ACTIONS_LIST) return listing.then(() => ({ actions }));
             return new Promise((resolve, reject) => {
                 launches.push({
                     payload: payload as SessionCreatePayload,
@@ -137,6 +138,7 @@ const settle = (run: () => void) => act(async () => run());
 
 beforeEach(() => {
     actions = [action("review"), action("test")];
+    listing = Promise.resolve();
     launches = [];
     created = [];
     useMobileStore.setState({ agents: [agent("claude"), agent("codex")] });
@@ -176,6 +178,19 @@ test("a tap starts the action as a chat and holds everything else", async () => 
     expect(Array.from(container.querySelectorAll("button")).every((b) => b.disabled)).toBe(true);
     await settle(() => launches[0]?.accept());
     expect(created).toEqual(["s1"]);
+});
+
+test("an action from an earlier list can't start until the machine confirmed it", async () => {
+    const answer = Promise.withResolvers<undefined>();
+    listing = answer.promise;
+    useMobileStore.setState({ actions: [action("review", { prompt: "Old" }), action("gone")] });
+    actions = [action("review", { prompt: "New" })];
+    await render();
+    expect(button("Action review").disabled).toBe(true);
+    await settle(() => answer.resolve(undefined));
+    expect(container.textContent).not.toContain("Action gone");
+    await press("Action review");
+    expect(launches[0].payload.prompt).toBe("New");
 });
 
 test("Try again repeats a failed action under its launch id, even after it was edited", async () => {

@@ -28,7 +28,7 @@ beforeEach(async () => {
         spawnSession: async () => {
             throw new Error("Unexpected spawn");
         },
-        closeSession: () => {},
+        closeSession: async () => {},
         broadcast: (event) => {
             events.push(event);
         },

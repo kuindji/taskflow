@@ -236,6 +236,7 @@ describe("an SDK schedule", () => {
                 track,
                 shellPath: "/bin/sh",
                 onExit: (id, code) => scheduler.handleSessionExit(id, code),
+                onTurnFailed: (id, error) => scheduler.handleTurnFailed(id, error),
                 getActions: () => flowStore.getActions(),
                 getSettings: () => h.settingsStore.get(),
             }),
@@ -309,7 +310,7 @@ describe("an SDK schedule", () => {
         expect(seen).toEqual({ running: expect.any(String) as string, armed: true });
         expect(id === null || id === seen?.running).toBe(true);
         expect((await schedule()).lastError).toBeNull();
-        expect(scheduler.listRuns()).toEqual([]);
+        await until(() => scheduler.listRuns().length === 0);
     });
 
     test("a prompt the chat refuses ends the run at once", async () => {
@@ -354,6 +355,45 @@ describe("an SDK schedule", () => {
         expect((await schedule()).lastError).toBe("Timed out after 30 minutes");
         await until(() => history().length === 1);
         expect(history()[0].ref.id).toBe(id!);
+    });
+
+    test("a failed turn ends the run with its error, as nobody can answer it", async () => {
+        await run();
+        await startTurn();
+        h.driver.last().callbacks.onEvent({
+            type: "turn.completed",
+            turnId: "t1",
+            status: "failed",
+            finishedAt: now,
+            error: "Usage limit reached",
+        });
+        await ended();
+        expect((await schedule()).lastError).toBe("Usage limit reached");
+        await until(() => history().length === 1);
+    });
+
+    test.each([
+        ["completed", (id: string) => scheduler.handleComplete(id)],
+        ["timed out", async () => timers.get(30 * 60_000)!()],
+    ])("a run that %s is stopped before an overdue one starts", async (_name, end) => {
+        const stopped = Promise.withResolvers<undefined>();
+        h.driver.configureHandle = (handle) => {
+            const close = handle.close.bind(handle);
+            handle.close = async () => {
+                await stopped.promise;
+                return close();
+            };
+        };
+        const id = await run();
+        await startTurn();
+        h.driver.configureHandle = null;
+        await schedules.update("s1", (s) => ({ ...s, nextRunAt: new Date(0).toISOString() }));
+        await end(id!);
+        await ended();
+        await Bun.sleep(400);
+        expect(h.driver.instances).toHaveLength(1);
+        stopped.resolve(undefined);
+        await until(() => h.driver.instances.length === 2);
     });
 
     test("an agent that exits by itself is an error", async () => {
