@@ -65,12 +65,20 @@ interface RestartCoordinatorDeps {
     limits?: Partial<typeof DEFAULT_LIMITS>;
 }
 
+interface RestartCancelOptions {
+    /** An ordinary quit follows, so what is held must not go out right before it. */
+    quitting?: boolean;
+}
+
 interface RestartCoordinator {
     /** Holds new messages and due schedules until `cancel` or the restart. */
     begin(waitId: string): Promise<RestartWaitStatus>;
     status(): Promise<RestartWaitStatus>;
     /** Also for an id it never saw, so a `begin` or `commit` that arrives late is refused. */
-    cancel(waitId: string): Promise<{ outcome: "cancelled" | "committed" }>;
+    cancel(
+        waitId: string,
+        options?: RestartCancelOptions,
+    ): Promise<{ outcome: "cancelled" | "committed" }>;
     /** Saves the chats and starts the shutdown in one step. */
     commit(waitId: string, options: RestartCommitOptions): Promise<RestartCommitResult>;
     /** An ordinary quit, unless a commit already won. */
@@ -493,8 +501,9 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
 
         status,
 
-        async cancel(waitId) {
+        async cancel(waitId, options) {
             if (!hasCommitted()) {
+                if (options?.quitting) quitting = true;
                 retire(waitId);
                 if (running?.waitId === waitId) await running.ended;
                 applyHolds();

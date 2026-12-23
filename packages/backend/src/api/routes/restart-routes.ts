@@ -14,6 +14,7 @@ interface RestartRequest {
     waitId: string;
     force: boolean;
     withoutList: boolean;
+    quitting: boolean;
 }
 
 const COMMIT_STATUS: Record<RestartCommitResult["outcome"], number> = {
@@ -34,11 +35,17 @@ async function parseRequest(req: Request): Promise<RestartRequest | null> {
         return null;
     }
     if (typeof body !== "object" || body === null) return null;
-    const { action, waitId, force, withoutList } = body as Record<string, unknown>;
+    const { action, waitId, force, withoutList, quitting } = body as Record<string, unknown>;
     if (action !== "wait" && action !== "cancel" && action !== "commit") return null;
     if (typeof waitId !== "string" || waitId === "") return null;
-    if (!isOptionalFlag(force) || !isOptionalFlag(withoutList)) return null;
-    return { action, waitId, force: force ?? false, withoutList: withoutList ?? false };
+    if (![force, withoutList, quitting].every(isOptionalFlag)) return null;
+    return {
+        action,
+        waitId,
+        force: force === true,
+        withoutList: withoutList === true,
+        quitting: quitting === true,
+    };
 }
 
 /** How the desktop app waits for the chats before it restarts or updates Taskflow. */
@@ -54,8 +61,10 @@ function registerRestartRoutes({ apiRouter, restartCoordinator }: RestartRouteDe
         if (!isLocal(ctx)) return errorResponse("Forbidden", 403);
         const request = await parseRequest(req);
         if (!request) return errorResponse("Invalid restart request", 400);
-        const { action, waitId, force, withoutList } = request;
-        if (action === "cancel") return jsonResponse(await restartCoordinator.cancel(waitId));
+        const { action, waitId, force, withoutList, quitting } = request;
+        if (action === "cancel") {
+            return jsonResponse(await restartCoordinator.cancel(waitId, { quitting }));
+        }
         if (action === "commit") {
             const result = await restartCoordinator.commit(waitId, { force, withoutList });
             return jsonResponse(result, COMMIT_STATUS[result.outcome]);

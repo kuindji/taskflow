@@ -59,7 +59,8 @@ interface Commit extends ForceRestartOptions {
 }
 
 type BackendRequest =
-    | { action: "wait" | "cancel"; waitId: string }
+    | { action: "wait"; waitId: string }
+    | { action: "cancel"; waitId: string; quitting?: true }
     | { action: "commit"; waitId: string; force: boolean; withoutList: boolean };
 
 const POLL_MS = 1_000;
@@ -172,7 +173,9 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
     }
 
     function askToCancel(id: string) {
-        return ask({ action: "cancel", waitId: id }, REQUEST_LIMIT_MS, isCancelResult);
+        // A quit keeps the held messages back: they would go out right before it.
+        const quitting = quitAnswer ? { quitting: true as const } : {};
+        return ask({ action: "cancel", waitId: id, ...quitting }, REQUEST_LIMIT_MS, isCancelResult);
     }
 
     /** The ended waits come first: the backend refuses a commit while it holds another one. */

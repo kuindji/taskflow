@@ -651,6 +651,27 @@ describe("cancel and quit during a commit", () => {
         expect(await file.read()).toEqual(older);
     });
 
+    it("a cancel by a quit ends the commit but releases nothing", async () => {
+        addChat("a");
+        const write = deferred();
+        file.beforePending = () => write.promise;
+        await coordinator.begin("w1");
+        const commit = coordinator.commit("w1", FORCE);
+        await Bun.sleep(20);
+        expect(await coordinator.cancel("w1", { quitting: true })).toEqual({
+            outcome: "cancelled",
+        });
+        expect(await commit).toMatchObject({ outcome: "not-ready" });
+        write.resolve();
+        await Bun.sleep(20);
+        expect(log).not.toContain("sends free");
+        expect(await coordinator.commit("w1", FORCE)).toMatchObject({ outcome: "not-ready" });
+        coordinator.onShutdownRequest();
+        await coordinator.onSessionsStopped();
+        expect(log).not.toContain("sends free");
+        expect(await readdir(dir)).toEqual([]);
+    });
+
     it("a cancel doesn't wait for a look-up that hangs", async () => {
         addChat("a");
         await coordinator.begin("w1");

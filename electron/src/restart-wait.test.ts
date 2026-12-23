@@ -978,9 +978,21 @@ describe("quitting", () => {
         void f.wait.begin("update");
         await f.settle();
         expect(await f.wait.allowQuit()).toBe(true);
+        // Its held messages must not go out right before the quit.
+        expect(f.sent("cancel")).toMatchObject([{ quitting: true }]);
         await f.advance(60_000);
         expect(f.events).not.toContain("install");
         expect(f.events).not.toContain("stop");
+    });
+
+    test("a Cancel while committing gives the held messages back", async () => {
+        const f = setup();
+        f.reply("commit", "hang");
+        void f.wait.begin("update");
+        await f.settle();
+        await f.wait.cancel();
+        expect(f.sent("cancel")).toHaveLength(1);
+        expect(f.sent("cancel")[0]).not.toHaveProperty("quitting");
     });
 
     test("while committing: the backend exits first, so the restart finishes", async () => {
