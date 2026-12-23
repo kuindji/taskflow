@@ -12,10 +12,12 @@
 - 2 was reviewed eight times (9, 7, 7, 6, 5, 5, 5, 3 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `88884eb8`, was not reviewed again: include it in the review of 3. The owner said to go on with 3 (2026-12-22).
 - **Section 3 (tasks 3.1–3.3): done 2026-12-23.** Commits `478fe1d7`, `95dc8b18` tab names, `d8054271` Chats panel, `bb99d657` Reopen Closed Chat, `5e9e53d9`, `8ccd1021` activation, and the review fixes `d7258bd3`, `0ff53cfc`, `3fb0b553`, `d6121d7c`, `75214324`, `c4dea931`, `b625c7a0`, `1ad4ef2d`, `e8be50cd`, `1dae8a40`. History works on the desktop.
 - 3 was reviewed eight times (3, 4, 4, 3, 3, 3, 3, 3 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `1dae8a40`, was not reviewed again: include it in the review of 4. The owner said to go on with 4 (2026-12-23).
-- Sections 4 and 5: not started.
+- **Section 4 (tasks 4.1–4.3): done 2026-12-23.** Commits `b408c9b9` merge of `main` (`64b2a0ba`), `fdc1e583` closed chat list, `71213229` iPad panel, `4ac45838` swipe, screen and menu, `1ef9adcf` and `249bb608` icon, and the review fixes `3a90a5c6`, `a9550ab1`, `7e42be78`, `c581ff96`, `57c75872`, `309c30a5`, `8766c48c`, `c242ecdb`. History works on iPhone and iPad.
+- 4 was reviewed five times (8, 4, 2, 3, 2 findings), section 3's last fix and the merge included. Every P1 and P2 is fixed or accepted (below), and nothing is left unreviewed.
+- Section 5: not started.
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained Taskflow sessions. See `chain.md`.
 
-**Next step:** Section 4. Its gate is open: TSK-32/33 is in `main` (`6518a245`). `main` (`64b2a0ba`) is not in this branch yet; a trial merge on 2026-12-23 conflicted only in `packages/backend/tests/fake-sdk.ts` and `packages/ui/src/lib/test-ws-server.ts`. Then 5.
+**Next step:** Section 5.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -117,6 +119,41 @@ Accepted in 3:
 
 Tried in the desktop UI with real Claude chats, SDK and terminal: names, cut, tooltip, close, ⌘⇧T, panel, delete, light and dark. Not tried: the packaged Electron app and its menu item, the right split pane, two machines.
 
+## What section 4 left for the next ones
+
+- Closed chats on mobile: `mobile-core/src/closed-chats.ts` (list, restore, delete), `mobile/src/chats/` (`useClosedChats`, `ClosedChatList`, `ChatsPanel` for iPad, `ChatsScreen` for iPhone and narrow windows, `restore-chat.ts`).
+- `closed-chats.ts` in `@taskflow/shared` has the texts both clients show and `isClosedChatsOutdated`; `useToday` in session-ui regroups the days at midnight in both.
+- `layout.ts`: `chatsPanelMode(paneWidth)` says beside or over, `chatsEntry(windowWidth)` says panel or rows and menu.
+- `forget-session-state.ts` drops what the app keeps per chat id. A chat that closes or comes back goes through it.
+- `CLOSED_CHATS_CHANGED` has an optional `closedSessionId`, set when a chat goes into history. Phones need it: archiving a task closes its chats without a `SESSION_EXITED` that reaches them.
+- `sendRequest` takes an optional `timeoutMs`; a restore uses it.
+- `sidebar/SwipeRow.tsx` with `lib/swipe-row.ts` is a general swipe row. One is open at a time, through `SwipeGroupContext`.
+- `navigation/ChatsRoute.tsx` hands the screen over to the panel when the window widens. `openRestoredSession` (`navigation/open-session.ts`) puts the chat on the stack without the Chats screen or a second copy of the chat under it.
+- `sync-pen-icons.ts` can draw icons BearingKind never had, with the desktop's pen-icons config: add the name to `MOBILE_PLUGIN_ICONS`.
+
+Different from the plan:
+
+- `workspaceTarget` has `chats` (selects the task and opens the panel) and `restored` (a restore that ended after the screen had become the panel: selects the chat's tab, nothing else).
+- A quick flick to the right closes a swiped row wherever it is; the plan only had the flick that opens. The distance counts from where the finger went down.
+- The overlaid panel counts as covering the chat, so a reply under it stays unseen.
+- On the desktop, a stale row of a chat another client has restored leaves that chat's draft and transcript alone.
+- When a window widens, only the screen on top hands over. One under the Pair screen waits.
+- The list is drawn once the header's height is known. LegendList keeps its content in place when the top padding grows later, so it opened scrolled under the header.
+- `main` (`64b2a0ba`) was merged first (`b408c9b9`). `session-conversation-route.test.ts` no longer expects a 403: `main` removed the route limits of SDK sessions, by the owner's decision of 2026-12-22. An automated security review flagged that change in this branch too (`router.ts`, `session-routes.ts`, `session-lifecycle.ts`). It is `main`'s code and was left alone.
+
+Seen: a chat that restores leaves the list at once, so an only chat leaves an empty list for about a second.
+
+Accepted in 4:
+
+- An unsent draft on a phone that was offline when another client closed the chat stays, as on the desktop.
+- A restore that ends after the window became narrow selects the chat but doesn't open it: narrowing always shows the sidebar.
+- When another client closes a chat in the moment the phone restores it, the phone opens it, says "This session has ended." and goes back. When another client moves it in that moment, the iPad stays in the old task.
+- A deletion that fails after the list was left still shows its alert.
+
+Tried in the simulator, dark and light, against a sandboxed backend. iPad 12.9": portrait and landscape, panel beside and over, draft and scroll kept, restore, delete, a window made narrow and wide with the panel open. iPhone: swipe, one row open at a time, menu, restore from both ways in, Back. After the review fixes: slow swipes, close from the menu, swipe, restore and Back on the iPhone; the review's iPad fixes only have tests. Not tried: VoiceOver (the actions are there), Split View beside another app (window resizing instead), a "Can't be restored" row, a real device.
+
+Simulator notes: with a windowed iPad app, drive taps through an agent-device session on `com.apple.springboard` (screen coordinates); typing needs a session on the app. The old `com.kuindji.taskflow.mobile` build catches `taskflow://` links, so type the address and code. A seeded task without a `description` crashes the sidebar: bad data, not a bug.
+
 ## Facts
 
 - `session-logs`, `sdk-media` and `sessions` are per instance (`config.ts`), but `tasks/` and `projects.json` are shared between instances. A `SessionRef` belongs to its `instance`.
@@ -133,6 +170,7 @@ Tried in the desktop UI with real Claude chats, SDK and terminal: names, cut, to
 - When every new shell is slow (a stale `~/.pyenv/shims/.pyenv-shim` makes each one wait 60 seconds), the first session a test file starts times out: the backend asks a login shell for its PATH. Run the tests with `ZDOTDIR` set to an empty folder.
 - `packages/tui/src/sessions/controller.test.ts` ("returns to interrupted after a failed resume") fails on `main` too: the test doesn't await its rejection. `SdkSessionPane.test.tsx` and `menu-primitives.test.tsx` failed once each under load and pass alone.
 - Desktop UI over CDP: send real key-down and key-up events for ⌘ and ⇧, or the terminal stays blurred. Editing a test file makes Vite reload the page, and the task has to be opened again.
+- `ChatFeed.test.tsx` ("keeps expanded full-screen modal open…") and `HtmlRender.test.tsx` ("shows title and expand button…") in mobile fail on `main` (`64b2a0ba`) too.
 - `mock.module` leaks between test files: run React component tests one file at a time.
 - Never bring an app to the front while testing. One simulator at a time; shut it down after.
 
@@ -142,6 +180,7 @@ Tried in the desktop UI with real Claude chats, SDK and terminal: names, cut, to
 - Two terminal chats of one agent in one folder, both messaged before either is identified, can't be restored (not Claude, Pi or SDK).
 - Terminal Claude waits up to 2 seconds per message for the report hook; normally not noticeable.
 - iPad in a narrow Split View reaches Chats as on iPhone.
+- An automated security review flagged that SDK sessions have no route limits (`router.ts`, `session-routes.ts`, `session-lifecycle.ts`), so an agent can start sessions with more access than its own. That is `main`'s code and the owner's decision of 2026-12-22.
 - A terminal restore that fails within 10 seconds goes back to history with the reason.
 
 ## Log
