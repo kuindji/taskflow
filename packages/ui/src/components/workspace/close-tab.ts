@@ -4,7 +4,7 @@ import { destroyTerminal } from "@/components/panes/TerminalPane";
 import { terminalCache } from "@/components/panes/terminal/terminal-lifecycle";
 import { isEditorDirty, clearEditorDirty } from "@/components/panes/editor-dirty-state";
 import { workspaceBackendId } from "@/hooks/useActiveWorkspace";
-import { confirm } from "@/stores/dialog-store";
+import { alert, confirm } from "@/stores/dialog-store";
 
 /**
  * Close a workspace tab the way its close button does: an editor or markdown
@@ -29,7 +29,11 @@ function requestCloseTab(workspaceKey: string, tab: Tab): void {
                     if (terminalCache.get(tab.sessionId) === terminal)
                         destroyTerminal(tab.sessionId);
                 },
-                (error: unknown) => console.warn("Close tab failed; the tab stays", error),
+                (error: unknown) =>
+                    alert({
+                        title: `"${tab.label}" couldn't be closed`,
+                        description: error instanceof Error ? error.message : String(error),
+                    }),
             );
     };
 

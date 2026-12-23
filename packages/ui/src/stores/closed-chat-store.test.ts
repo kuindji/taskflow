@@ -334,6 +334,7 @@ describe("restore", () => {
             splitByWorkspace: { [KEY]: { open: true, ratio: 0.5, activePane: "right" } },
         });
         useSessionStore.setState({ lastTerminalSize: { cols: 101, rows: 41 } });
+        useProjectStore.setState({ showArchivedProjects: true });
         const restoring = store().restore(KEY, "a");
         expect(store().rows["a"]).toEqual({ backendId: BACKEND, busy: true });
         expect((await restoring)?.outcome).toBe("resumed");
@@ -346,6 +347,8 @@ describe("restore", () => {
         expect(ids()).toEqual([]);
         expect(store().rows["a"]).toBeUndefined();
         expect(useUIStore.getState().focusedPanel).toBe("workspace");
+        // The restored chat took the project out of the archive.
+        expect(useProjectStore.getState().showArchivedProjects).toBe(false);
         expect(useUIStore.getState().splitByWorkspace[KEY]?.activePane).toBe("left");
     });
 
@@ -702,6 +705,31 @@ describe("restoreLast", () => {
         history[KEY] = [chat("gone", { restorable: false }), chat("next")];
         await store().restoreLast(KEY);
         expect(restored()).toEqual(["next"]);
+    });
+
+    it("hides a tab while it closes, and shows it again when it can't be closed", async () => {
+        const state = () => useSessionStore.getState();
+        openChat("stays");
+        openChat("stuck");
+        state().setActiveTab(KEY, "stuck");
+        const held = gate();
+        answers[MSG.SESSION_CLOSE] = async () => {
+            await held.wait;
+            return new Error("Could not close");
+        };
+        const closing = state().closeTab(KEY, "stuck");
+        closing.catch(() => {});
+        expect(state().closingTabs).toEqual({ stuck: true });
+        expect(state().activeTabByWorkspace[KEY]).toBe("stays");
+        // Such as by its notification.
+        state().setActiveTab(KEY, "stuck");
+        expect(state().activeTabByWorkspace[KEY]).toBe("stays");
+        held.release();
+        expect(await failure(closing)).toBe("Could not close");
+        expect(state().closingTabs).toEqual({});
+        expect(tabIds()).toEqual(["stays", "stuck"]);
+        // What is in front by now stays there.
+        expect(state().activeTabByWorkspace[KEY]).toBe("stays");
     });
 
     it("is not blocked by a close that fails", async () => {

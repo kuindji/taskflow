@@ -129,6 +129,7 @@ interface CliLaunch {
 /** How long a restore waits for the chat's old process. */
 const CLOSING_TIMEOUT_MS = 5_000;
 const CLOSING_POLL_MS = 20;
+const STOP_ATTEMPTS = 3;
 /** Another instance writes a shared task file in place in a few milliseconds. */
 const UNREADABLE_OWNER_TIMEOUT_MS = 1_000;
 const UNREADABLE_OWNER_POLL_MS = 50;
@@ -4147,9 +4148,25 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
+    /**
+     * On a busy machine a stop can run out of time while the agent is still going down. The
+     * chat takes no more messages by then, so try again instead of handing back a dead one.
+     */
+    async function stopPersistently(sessionId: string): Promise<void> {
+        for (let attempt = 1; ; attempt += 1) {
+            try {
+                await sdkSessionManager?.stopSession(sessionId);
+                return;
+            } catch (error) {
+                if (attempt === STOP_ATTEMPTS) throw error;
+                console.warn(`[session] Stopping ${sessionId} failed, trying again:`, error);
+            }
+        }
+    }
+
     /** Phases 2 and 3 of `closeClientSession`: stop the SDK driver, then retire its chat. */
     async function stopAndRetire(sessionId: string, knownOwner?: SessionOwner): Promise<void> {
-        await sdkSessionManager?.stopSession(sessionId);
+        await stopPersistently(sessionId);
 
         // Phase 3 (inside sessionQueue): retire the chat, clear closing, broadcast.
         let closedOwner: SessionOwner | undefined;
