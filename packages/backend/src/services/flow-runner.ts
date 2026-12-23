@@ -6,6 +6,7 @@ import type {
     FlowActionEntry,
     FlowActionStatus,
     FlowArtifact,
+    SavedSessionMode,
     SessionType,
     SessionRef,
 } from "@taskflow/shared";
@@ -19,6 +20,7 @@ interface SpawnSessionOpts {
     systemPrompt?: string;
     label: string;
     agentOptions?: AgentLaunchOptions;
+    sessionMode?: SavedSessionMode;
     flowId: string;
     actionEntryId: string;
 }
@@ -26,7 +28,10 @@ interface SpawnSessionOpts {
 interface FlowRunnerDeps {
     flowStore: FlowStore;
     spawnSession: (opts: SpawnSessionOpts) => Promise<string>;
-    closeSession: (sessionId: string) => void;
+    /** `self`: the session asked for it, in a request that is about to be answered. */
+    closeSession: (sessionId: string, opts?: { self?: boolean }) => void;
+    /** Counts work nobody awaits, so a restart waits for it. */
+    track?: (work: Promise<void>) => void;
     broadcast: (msg: { type: string; payload: unknown }) => void;
     getOwnerDescription: (owner: FlowOwner) => Promise<string>;
 }
@@ -47,6 +52,8 @@ interface EndRunOptions {
     runningStepOutcome: Extract<FlowActionStatus, "completed" | "skipped" | "failed">;
     // When true, every still-pending step is marked skipped
     skipPending: boolean;
+    // When true, the caller closes the current step's session itself
+    callerCloses?: boolean;
 }
 
 class FlowRunner {
@@ -83,6 +90,26 @@ class FlowRunner {
             if (this.ownerLocks.get(ownerId) === queued) {
                 this.ownerLocks.delete(ownerId);
             }
+        }
+    }
+
+    // For a request from a step's own session. Once `accept` was called, that session
+    // is closed last, also when `fn` fails: closing it first would cut off its own
+    // request while the next step starts.
+    private async closingCaller(
+        sessionId: string,
+        ownerId: string,
+        fn: (accept: () => void) => Promise<void>,
+    ): Promise<void> {
+        let accepted = false;
+        try {
+            await this.withOwnerLock(ownerId, () =>
+                fn(() => {
+                    accepted = true;
+                }),
+            );
+        } finally {
+            if (accepted) this.deps.closeSession(sessionId, { self: true });
         }
     }
 
@@ -145,18 +172,18 @@ class FlowRunner {
     }
 
     async handleActionComplete(ownerId: string, flowId: string, sessionId: string): Promise<void> {
-        return this.withOwnerLock(ownerId, async () => {
+        return this.closingCaller(sessionId, ownerId, async (accept) => {
             const run = await this.deps.flowStore.getFlowRun(ownerId, flowId);
             if (!run || run.status !== "running") return;
 
             const currentAction = run.actions[run.currentActionIndex];
             if (!currentAction || currentAction.sessionId !== sessionId) return;
 
+            accept();
             currentAction.status = "completed";
             currentAction.completedAt = new Date().toISOString();
             this.sessionFlowMap.delete(sessionId);
             currentAction.sessionId = undefined;
-            this.deps.closeSession(sessionId);
 
             await this.advanceOrComplete(run);
         });
@@ -164,7 +191,7 @@ class FlowRunner {
 
     // Ends the run from any step, looped or not, and closes the calling session.
     async completeFlow(ownerId: string, flowId: string, sessionId: string): Promise<void> {
-        return this.withOwnerLock(ownerId, async () => {
+        return this.closingCaller(sessionId, ownerId, async (accept) => {
             const run = await this.deps.flowStore.getFlowRun(ownerId, flowId);
             if (!run) return;
 
@@ -177,8 +204,8 @@ class FlowRunner {
             // final session. Let that session clean itself up if it later calls
             // flow complete.
             if (run.status === "completed") {
+                accept();
                 this.sessionFlowMap.delete(sessionId);
-                this.deps.closeSession(sessionId);
                 currentAction.sessionId = undefined;
                 await this.deps.flowStore.saveFlowRun(run);
                 this.broadcastUpdate(run);
@@ -186,10 +213,12 @@ class FlowRunner {
             }
             if (run.status !== "running") return;
 
+            accept();
             await this.endRun(run, {
                 status: "completed",
                 runningStepOutcome: "completed",
                 skipPending: true,
+                callerCloses: true,
             });
         });
     }
@@ -588,7 +617,7 @@ class FlowRunner {
             // Drop the mapping before closing: handleSessionExit returns early
             // on a missing mapping, which makes the async exit inert.
             this.sessionFlowMap.delete(currentAction.sessionId);
-            this.deps.closeSession(currentAction.sessionId);
+            if (!opts.callerCloses) this.deps.closeSession(currentAction.sessionId);
             currentAction.sessionId = undefined;
         }
         if (currentAction?.status === "running") {
@@ -698,6 +727,7 @@ class FlowRunner {
                 systemPrompt,
                 label: actionEntry.label ?? resolved.name,
                 agentOptions: resolved.agentOptions,
+                sessionMode: resolved.sessionMode,
                 flowId: flow.id,
                 actionEntryId: actionEntry.id,
             });
@@ -719,7 +749,10 @@ class FlowRunner {
         this.broadcastUpdate(run);
         // Launches run under the owner lock, so the replay waits until the run
         // that records this session is saved.
-        if (earlyExitCode !== undefined) void this.handleSessionExit(sessionId, earlyExitCode);
+        if (earlyExitCode !== undefined) {
+            const replay = this.handleSessionExit(sessionId, earlyExitCode);
+            this.deps.track?.(replay);
+        }
     }
 
     private async launchActionWithRecovery(
@@ -756,6 +789,7 @@ class FlowRunner {
         prompt: string;
         sessionType: SessionType;
         agentOptions?: AgentLaunchOptions;
+        sessionMode?: SavedSessionMode;
     }> {
         if (entry.inline) {
             return entry.inline;

@@ -89,6 +89,7 @@ import { createBuiltinActions } from "./services/builtin-actions";
 import { createBuiltinActionRunner } from "./services/builtin-action-runner";
 import { createScheduleNameGenerator } from "./services/schedule-name";
 import { FlowRunner } from "./services/flow-runner";
+import { flowSessions } from "./services/background-sessions";
 import { createSessionLifecycle } from "./services/session-lifecycle";
 import { SdkSessionManager } from "./services/sdk/sdk-session-manager";
 import { ClaudeSdkDriver } from "./services/sdk/claude-driver";
@@ -408,6 +409,12 @@ async function main() {
         mobileRefs.tailscaleServe = tailscaleServe;
 
         const sessionQueue = new KeyedQueue();
+        /** What a session's end leaves to do, and nobody awaits. */
+        const trackSessionWork = (work: Promise<void>): void => {
+            dataDirGate.track(work, "Ending a session").catch((error: unknown) => {
+                console.error("[session] Failed to finish ending a session:", error);
+            });
+        };
         const chatNamer = createChatNamer({
             findChat: (sessionId) => sessionLifecycle.findChat(sessionId),
             applyLabel: (sessionId, label) =>
@@ -432,6 +439,7 @@ async function main() {
             mediaSinkFor: (sessionId) =>
                 createToolImageSink(mediaStore, sessionId, htmlRenderService.previewImages),
             chatNamer,
+            track: trackSessionWork,
         });
         mobileRefs.sessionLifecycle = sessionLifecycle;
         const claudeSdkStore = createClaudeSdkStore({
@@ -665,38 +673,17 @@ async function main() {
         const createWorktree: typeof worktreeSetup.createWorktreeForTask = (...args) =>
             dataDirGate.track(worktreeSetup.createWorktreeForTask(...args), "Creating a worktree");
 
-        // FlowRunner is referenced inside its own spawnSession callback (for
-        // handleSessionExit) — the closure captures the variable, not the value,
+        // FlowRunner is referenced inside its own onExit callback — the closure captures the variable, not the value,
         // so `const` is safe here since the callback is only invoked later.
-        const flowRunner = new FlowRunner({
+        const flowRunner: FlowRunner = new FlowRunner({
             flowStore,
-            spawnSession: async (opts) => {
-                const owner = opts.owner.taskId
-                    ? { taskId: opts.owner.taskId }
-                    : opts.owner.master
-                      ? { master: true as const }
-                      : { projectId: opts.owner.projectId };
-                return sessionLifecycle.createSession({
-                    owner,
-                    type: opts.sessionType,
-                    label: opts.label,
-                    prompt: opts.prompt,
-                    systemPrompt: opts.systemPrompt,
-                    shell:
-                        opts.sessionType === "shell" ? (systemShellPath ?? undefined) : undefined,
-                    agentOptions: opts.agentOptions,
-                    flow: {
-                        flowId: opts.flowId,
-                        actionEntryId: opts.actionEntryId,
-                    },
-                    onSessionExited: (sessionId, exitCode) => {
-                        void flowRunner.handleSessionExit(sessionId, exitCode);
-                    },
-                });
-            },
-            closeSession: (sessionId) => {
-                ptyManager.close(sessionId);
-            },
+            ...flowSessions({
+                lifecycle: sessionLifecycle,
+                track: trackSessionWork,
+                shellPath: systemShellPath ?? undefined,
+                onExit: (sessionId, exitCode) => flowRunner.handleSessionExit(sessionId, exitCode),
+            }),
+            track: trackSessionWork,
             broadcast: server.broadcast,
             getOwnerDescription: async (owner) => {
                 if (owner.taskId) {
@@ -734,7 +721,7 @@ async function main() {
             flowRunner.prepareInterruptedSessionResume(session),
         );
         sessionLifecycle.setRecoveredSessionExitHandler((_session, _owner, exitCode) => {
-            void flowRunner.handleSessionExit(_session.id, exitCode);
+            trackSessionWork(flowRunner.handleSessionExit(_session.id, exitCode));
         });
 
         registerProjectHandlers(

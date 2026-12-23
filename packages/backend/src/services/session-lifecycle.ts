@@ -127,6 +127,8 @@ interface CliLaunch {
 }
 
 /** How long a restore waits for the chat's old process. */
+/** Lets the answer reach a session that closes itself before its process stops. */
+const SELF_CLOSE_DELAY_MS = 300;
 const CLOSING_TIMEOUT_MS = 5_000;
 const CLOSING_POLL_MS = 20;
 const STOP_ATTEMPTS = 3;
@@ -264,6 +266,8 @@ interface SessionLifecycleDeps {
     nativeSessionDiscovery?: NativeSessionDiscovery;
     /** Tests answer this without the real agent homes. */
     nativeConversationExists?: typeof nativeConversationExists;
+    /** Work nobody awaits that a restart must still wait for. */
+    track?: (work: Promise<void>) => void;
     /** Names new chats. Without it they keep their default name. */
     chatNamer?: ChatNamer;
 }
@@ -836,6 +840,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const resumingSessionIds = new Set<string>();
     /** SDK sessions being stopped: whoever stops one retires its chat, not the driver's exit. */
     const stoppingSessions = new Set<string>();
+    /**
+     * Tell whoever started a chat that it ended. A driver stays silent when it was
+     * told to close, so whoever stops the chat calls this.
+     */
+    const exitReporters = new Map<string, (exitCode: number) => void>();
+    function reportStopped(sessionId: string): void {
+        exitReporters.get(sessionId)?.(0);
+    }
     const cliLaunches = new Map<string, CliLaunch>();
     /** The last launch of each terminal chat, also after its process ended. */
     const lastLaunchIds = new Map<string, string>();
@@ -1535,7 +1547,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         const forcedCli =
             opts.type === "shell" ||
             opts.type === "editor" ||
-            Boolean(opts.flow) ||
             Boolean(opts.remoteControl) ||
             Boolean(opts.internal);
         if (forcedCli) {
@@ -1950,7 +1961,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 }
 
                 const skillPath = await ensureInternalAgentSkillFile(config.agentSkillsDir);
-                const basePrompt = buildSystemPrompt(!task);
+                const basePrompt = buildSystemPrompt(!task, !!flow);
                 const fullSystemPrompt = effectiveSystemPrompt
                     ? `${basePrompt}\n\n${effectiveSystemPrompt}`
                     : basePrompt;
@@ -1976,6 +1987,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 };
                 if (task) sdkEnv.TASKFLOW_TASK_ID = task.id;
                 if (project) sdkEnv.TASKFLOW_PROJECT_ID = project.id;
+                if (flow) {
+                    sdkEnv.TASKFLOW_FLOW_ID = flow.flowId;
+                    sdkEnv.TASKFLOW_ACTION_ENTRY_ID = flow.actionEntryId;
+                }
 
                 if (!opts.internal && !opts.trayExclude) {
                     trayStateTracker.registerSession(sessionId, type);
@@ -1988,6 +2003,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     published: false,
                     exitedBeforePublish: false,
                     aborted: false,
+                };
+                let exitReported = false;
+                const reportExit = (exitCode: number) => {
+                    if (exitReported) return;
+                    exitReported = true;
+                    if (exitReporters.get(sessionId) === reportExit)
+                        exitReporters.delete(sessionId);
+                    onSessionExited?.(sessionId, exitCode);
                 };
 
                 let liveRegistration: ReturnType<SdkSessionManager["registerLiveSession"]> | null =
@@ -2124,10 +2147,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 if (stoppingSessions.has(sessionId)) {
                                     // Its last events are still being written. Whoever stops it
                                     // retires the chat and tells the clients.
-                                    if (launch.published) onSessionExited?.(sessionId, exitCode);
+                                    if (launch.published) reportExit(exitCode);
                                     return;
                                 }
-                                void sessionQueue
+                                const retired = sessionQueue
                                     .run(sessionId, async () => {
                                         // Must re-check inside queued closure so an aborted or
                                         // pre-publish exit never deletes a rolled-back interrupted ref or .sdk.jsonl.
@@ -2150,6 +2173,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                             err,
                                         );
                                     });
+                                deps.track?.(retired);
                                 if (launch.published && !opts.internal) {
                                     const exitingOwner = ownerNow();
                                     const mobileVisible =
@@ -2166,7 +2190,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                     } finally {
                                         exitingMobileEligibleSessionIds.delete(sessionId);
                                     }
-                                    onSessionExited?.(sessionId, exitCode);
+                                    reportExit(exitCode);
                                 }
                             },
                         },
@@ -2325,6 +2349,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     cwd,
                     ...(effectiveAgentOptions && { agentOptions: effectiveAgentOptions }),
                     ...(accountHomeDir && { agentHomeDir: accountHomeDir }),
+                    ...(flow && { flow }),
                     ...(capturedNativeSessionId && { nativeSessionId: capturedNativeSessionId }),
                     ...(opts.trayExclude && { trayExclude: true }),
                 };
@@ -2443,6 +2468,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 ownerKey: targetOwnerKey,
                             });
                             owners.set(sessionId, spawnOwner);
+                            exitReporters.set(sessionId, reportExit);
                             startingOwners.delete(sessionId);
                             priorInterruptedRefs.delete(sessionId);
                             inFlight.settledSessionId = sessionId;
@@ -3683,6 +3709,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             publishedLiveGenerations.delete(sessionId);
             owners.delete(sessionId);
             startingOwners.delete(sessionId);
+            reportStopped(sessionId);
             if (wasPublished) {
                 broadcast({
                     type: MSG.SESSION_EXITED,
@@ -4163,6 +4190,28 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /**
+     * End a session Taskflow itself started, terminal or chat. Never rejects. With
+     * `self`, the session is asking for it in a request that is about to be answered.
+     * From the first step of a shutdown on, chats stay, to be resumed.
+     */
+    async function closeManagedSession(
+        sessionId: string,
+        { self = false }: { self?: boolean } = {},
+    ): Promise<void> {
+        try {
+            if (ptyManager.has(sessionId)) {
+                ptyManager.close(sessionId);
+                return;
+            }
+            if (self) await Bun.sleep(SELF_CLOSE_DELAY_MS);
+            if (!acceptingLaunches || !(await isSdkSession(sessionId))) return;
+            await closeClientSession(sessionId);
+        } catch (error) {
+            console.error(`[session] Failed to close ${sessionId}:`, error);
+        }
+    }
+
+    /**
      * On a busy machine a stop can run out of time while the agent is still going down. The
      * chat takes no more messages by then, so try again instead of handing back a dead one.
      */
@@ -4197,6 +4246,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             priorInterruptedRefs.delete(sessionId);
             // The process is gone either way, so clients hear that first.
             const result = await Promise.allSettled([retireQueued(sessionId, owner)]);
+            // While it still counts as closing: nobody mistakes this for a crash.
+            reportStopped(sessionId);
             sdkSessionManager?.clearClosing(sessionId);
             return result[0];
         });
@@ -4530,6 +4581,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         readSessionHistory,
         drainSessionOutput,
         closeClientSession,
+        closeManagedSession,
         stopSession,
         drainOwnerSessionsForRemoval,
         withDrainedOwnersForRemoval,
@@ -4567,6 +4619,7 @@ function shellName(shellPath: string): string {
 }
 
 export {
+    SELF_CLOSE_DELAY_MS,
     createSessionLifecycle,
     collectDrainSessionIds,
     extractLastSdkSessionConfig,
