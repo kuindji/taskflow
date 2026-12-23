@@ -11,6 +11,10 @@ class FakeWindow {
     webContents = {
         on: (event: string, listener: Listener) => void this.contentListeners.set(event, listener),
         send: () => undefined,
+        isCrashed: () => this.crashed,
+        reload: () => {
+            this.crashed = false;
+        },
     };
     emitFromContent(event: string, ...args: unknown[]): void {
         this.contentListeners.get(event)?.(...args);
@@ -24,6 +28,7 @@ class FakeWindow {
     emit(event: string): void {
         for (const listener of this.listeners.get(event) ?? []) listener();
     }
+    crashed = false;
     private maximized = false;
     maximize() {
         this.maximized = true;
@@ -68,6 +73,8 @@ let releaseSettings: () => void;
 let backendPort: number | null;
 let settingsBody: string;
 let keyPresses: number;
+let gone: string[];
+let pageErrors: string[];
 
 beforeEach(() => {
     created.length = 0;
@@ -75,6 +82,8 @@ beforeEach(() => {
     backendPort = 4100;
     settingsBody = "{}";
     keyPresses = 0;
+    gone = [];
+    pageErrors = [];
     const settingsGate = new Promise<void>((resolve) => {
         releaseSettings = resolve;
     });
@@ -97,6 +106,12 @@ beforeEach(() => {
         onKeyPress: () => {
             keyPresses++;
         },
+        onRendererGone: (details) => {
+            gone.push(details.reason);
+        },
+        onPageError: (text) => {
+            pageErrors.push(text);
+        },
     });
 });
 
@@ -107,6 +122,34 @@ test("reports key presses, not key releases, in the window and in its browser ta
         content.emitFromContent("before-input-event", {}, { type: "keyUp" });
     }
     expect(keyPresses).toBe(2);
+});
+
+test("reports a dead renderer and the errors in the page's console", async () => {
+    const opened = createWindow();
+    releaseSettings();
+    await opened;
+    const page = created[0];
+    page.emitFromContent("console-message", {
+        level: "error",
+        message: "a",
+        sourceId: "x.js",
+        lineNumber: 3,
+    });
+    page.emitFromContent("console-message", {
+        level: "info",
+        message: "b",
+        sourceId: "x.js",
+        lineNumber: 4,
+    });
+    page.emitFromContent("render-process-gone", {}, { reason: "oom", exitCode: 5 });
+    expect(pageErrors).toEqual(["a (x.js:3)"]);
+    expect(gone).toEqual(["oom"]);
+
+    // Left dead after a crash loop, it is loaded again when it is opened.
+    page.crashed = true;
+    await showMainWindow();
+    expect(page.crashed).toBe(false);
+    page.emit("closed");
 });
 
 test("overlapping opens share one window", async () => {

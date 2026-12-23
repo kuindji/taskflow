@@ -7,6 +7,8 @@ import type {
     RestartReason,
     RestartView,
     TunnelFailure,
+    UiErrorDetails,
+    UiErrorOutcome,
     UnsavedReport,
 } from "@taskflow/shared";
 import type { Bounds, HostedView } from "./browser-host/tab-host";
@@ -264,6 +266,9 @@ contextBridge.exposeInMainWorld("taskflow", {
             if (coverPage === handler) coverPage = null;
         };
     },
+    reportUiError: (details: UiErrorDetails): Promise<UiErrorOutcome | null> =>
+        ipcRenderer.invoke("report-ui-error", details),
+    takeUiCrashReport: (): Promise<string | null> => ipcRenderer.invoke("take-ui-crash-report"),
     onReleaseWindow: (handler: () => void) => {
         const listener = () => handler();
         ipcRenderer.on("release-window", listener);

@@ -14,6 +14,7 @@ import { backendOrigin } from "./backend-url";
 import type { NotificationClickPayload } from "./notification-poller";
 import type { RestartWait } from "./restart-wait";
 import type { TrayState } from "./tray-manager";
+import type { UiCrash } from "./ui-crash";
 import { isUnsavedReport, type WindowFreeze } from "./window-freeze";
 
 interface IpcHandlersDeps {
@@ -35,6 +36,7 @@ interface IpcHandlersDeps {
     updateController: UpdateController;
     restartWait: RestartWait;
     windowFreeze: WindowFreeze;
+    uiCrash: UiCrash;
     takePendingNotificationClick: () => NotificationClickPayload | null;
 }
 
@@ -195,6 +197,11 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
     ipcMain.on("window-frozen", (_event, id: unknown, report: unknown) => {
         deps.windowFreeze.answered(id, report);
     });
+
+    ipcMain.handle("report-ui-error", (_event, details: unknown) =>
+        deps.uiCrash.pageError(details),
+    );
+    ipcMain.handle("take-ui-crash-report", () => deps.uiCrash.takeReport());
 
     // One tracker per dialog, so picking a theme file doesn't move where the
     // project picker opens.
