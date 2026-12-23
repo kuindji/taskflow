@@ -43,14 +43,16 @@ await mock.module("react-native", () => ({
         props.visible ? createElement("div", { "data-testid": "modal" }, props.children) : null,
     Platform: { OS: "ios" },
     Pressable: (props: {
-        children?: ReactNode;
+        children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
         onPress?: () => void;
         accessibilityLabel?: string;
     }) =>
         createElement(
             "button",
             { type: "button", "aria-label": props.accessibilityLabel, onClick: props.onPress },
-            props.children,
+            typeof props.children === "function"
+                ? props.children({ pressed: false })
+                : props.children,
         ),
     StyleSheet: {
         create: <T extends Record<string, unknown>>(styles: T): T => styles,
