@@ -520,6 +520,17 @@ describe("restore", () => {
         expect(useSdkSessionStore.getState().draftsBySession[draftKey]).toBeUndefined();
     });
 
+    it("leaves a chat alone that another client has restored already", async () => {
+        const draftKey = makeSdkSessionKey(BACKEND, "a");
+        openChat("a");
+        history[KEY] = [chat("a")];
+        useSdkSessionStore.getState().setDraft(draftKey, "being typed");
+        useMarkdownInputStore.getState().setBuffer("a", "being typed");
+        await store().restore(KEY, "a");
+        expect(useSdkSessionStore.getState().draftsBySession[draftKey]).toBe("being typed");
+        expect(useMarkdownInputStore.getState().editors["a"]?.buffer).toBe("being typed");
+    });
+
     it("brings no unsent draft back", async () => {
         const { setBuffer } = useMarkdownInputStore.getState();
         const draft = (id: string) => useMarkdownInputStore.getState().editors[id]?.buffer;

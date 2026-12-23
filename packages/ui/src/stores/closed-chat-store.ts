@@ -193,9 +193,12 @@ async function restoreNow(
     try {
         // A close still finishing would take the restored tab away: it has the same id.
         await runningClosesSettled(workspaceKey, sessionId);
-        // As when it closes, which this client may have missed. Drafts are not kept.
-        useMarkdownInputStore.getState().cleanup(sessionId);
-        useSdkSessionStore.getState().forgetSession(backendId, sessionId);
+        // As when it closes, which this client may have missed. Drafts are not kept. Not for a
+        // chat another client has restored meanwhile: it may be in use here.
+        if (!findSessionTab(sessionId)) {
+            useMarkdownInputStore.getState().cleanup(sessionId);
+            useSdkSessionStore.getState().forgetSession(backendId, sessionId);
+        }
         const size = useSessionStore.getState().lastTerminalSize;
         const payload: ClosedChatRestorePayload = { sessionId, ...size };
         activation = activateWhenOpen(sessionId);
