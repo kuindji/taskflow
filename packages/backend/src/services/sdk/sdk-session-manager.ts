@@ -4964,11 +4964,13 @@ export class SdkSessionManager {
         session.stoppingCount += 1;
         session.stopGeneration += 1;
         try {
+            // Also when it is held already: a pending change may be about to release it.
             if (
-                (session.queuedPrompts.length > 0 || session.pendingQueueMutations > 0) &&
-                !session.queueHeld
+                session.pendingQueueMutations > 0 ||
+                (session.queuedPrompts.length > 0 && !session.queueHeld)
             ) {
-                await this.commitQueueChange(
+                const isHeld = session.queueHeld;
+                const holding = this.commitQueueChange(
                     session,
                     (cur) => ({
                         queuedPrompts: cur.queuedPrompts,
@@ -4982,12 +4984,14 @@ export class SdkSessionManager {
                         callerCtx,
                     },
                 ).catch((err: unknown) => {
-                    if (err instanceof MobileAuthorizationError) throw err;
+                    if (err instanceof MobileAuthorizationError && !isHeld) throw err;
                     console.error(
                         `[sdk] Failed to persist queue hold on interrupt for ${sessionId}:`,
                         err,
                     );
                 });
+                // The hold counts from now on, so a held queue needn't delay the stop.
+                if (!isHeld) await holding;
             }
             if (callerCtx?.principal === "mobile") {
                 this.assertMobileMutationSync(sessionId, callerCtx);

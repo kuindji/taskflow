@@ -2860,6 +2860,24 @@ describe("SdkSessionManager queued prompts and steering", () => {
             }
         });
 
+        test("Stop while a busy chat's release is being saved keeps the queue on hold", async () => {
+            const { handle, finishTurn } = resumeWithQueue("r-busy-save", AB);
+            await manager.sendPrompt("r-busy-save", "hello");
+            const writes = pauseQueueWrites();
+            const continuing = manager.continueAfterRestart("r-busy-save", {
+                ...defaults,
+                message: "go on",
+                releaseQueue: true,
+            });
+            await Bun.sleep(1);
+            const stop = manager.interrupt("r-busy-save");
+            writes.release();
+            await Promise.all([continuing, stop]);
+            await finishTurn();
+            expect(texts(handle)).toEqual(["hello"]);
+            await expectOnHold("r-busy-save", ["go on", "A", "B"]);
+        });
+
         test("the turn the restart itself cut off doesn't keep the queue on hold", async () => {
             const { reg } = startSession("r-cut");
             startTurn(reg);
