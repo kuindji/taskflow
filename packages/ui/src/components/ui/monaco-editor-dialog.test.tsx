@@ -1,6 +1,7 @@
 import { expect, test, beforeEach, afterEach, mock } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { finishGhosts, stubGhostAnimation } from "@/lib/test-exit-ghost";
 
 /**
  * The expanded editor of a task field stays open while an agent or another
@@ -10,15 +11,24 @@ import { createRoot, type Root } from "react-dom/client";
  */
 
 let editorText = "";
+let changeContent: () => void = () => {};
+let disposed = 0;
 await mock.module("monaco-editor", () => ({
     editor: {
         defineTheme: () => {},
-        create: (_node: HTMLElement, options: { value: string }) => {
+        create: (node: HTMLElement, options: { value: string }) => {
             editorText = options.value;
+            node.textContent = options.value;
             return {
                 getValue: () => editorText,
                 focus: () => {},
-                dispose: () => {},
+                dispose: () => {
+                    disposed += 1;
+                    node.textContent = "";
+                },
+                onDidChangeModelContent: (listener: () => void) => {
+                    changeContent = listener;
+                },
             };
         },
     },
@@ -29,6 +39,7 @@ const { MonacoEditorDialog } = await import("./monaco-editor-dialog");
 let container: HTMLDivElement;
 let root: Root;
 let closed: string[];
+let edits: string[];
 
 function render(value: string, open: boolean) {
     act(() => {
@@ -38,6 +49,7 @@ function render(value: string, open: boolean) {
                 onOpenChange={() => {}}
                 value={value}
                 onClose={(next) => closed.push(next)}
+                onEdit={(next) => edits.push(next)}
             />,
         );
     });
@@ -59,7 +71,9 @@ beforeEach(() => {
     document.body.appendChild(container);
     root = createRoot(container);
     closed = [];
+    edits = [];
     editorText = "";
+    disposed = 0;
 });
 
 afterEach(() => {
@@ -78,6 +92,33 @@ test("closing untouched after the value changed reports nothing", () => {
 test("closing after an edit reports the edited text", () => {
     render("Original description", true);
     editorText = "User edit";
+    changeContent();
+    expect(edits).toEqual(["User edit"]);
+    expect(closed).toEqual([]);
     clickClose();
     expect(closed).toEqual(["User edit"]);
+});
+
+test("the text stays while the dialog fades, and the editor is disposed of", async () => {
+    const restore = stubGhostAnimation();
+    try {
+        render("Original description", true);
+        await act(async () => {
+            clickClose();
+            root.render(
+                <MonacoEditorDialog
+                    open={false}
+                    onOpenChange={() => {}}
+                    value=""
+                    onClose={() => {}}
+                />,
+            );
+        });
+        const ghost = document.querySelector("[data-exit-ghost][role=dialog]");
+        expect(ghost?.textContent).toContain("Original description");
+        expect(disposed).toBe(1);
+    } finally {
+        finishGhosts();
+        restore();
+    }
 });

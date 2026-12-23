@@ -39,6 +39,7 @@ import { filterMasterSessions } from "../services/instance-filter";
 import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/launch-dedupe";
 import { config } from "../config";
 import type { MediaAccess, MintPrincipal } from "../services/media/media-access";
+import type { RestartResumer } from "../services/restart-resumer";
 import type { AttachmentStore } from "../services/media/attachments";
 
 interface SessionHandlerDeps {
@@ -49,6 +50,7 @@ interface SessionHandlerDeps {
     sdkSessionManager?: SdkSessionManager;
     mediaAccess?: MediaAccess;
     attachments?: AttachmentStore;
+    restartResumer?: Pick<RestartResumer, "resumeNow">;
 }
 
 /** At most this many ids per discard request. */
@@ -139,6 +141,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         sdkSessionManager,
         mediaAccess,
         attachments,
+        restartResumer,
     } = deps;
     const sessionLaunches = createLaunchDedupe<{ sessionId: string; mode: SessionMode }>({
         ttlMs: 10 * 60_000,
@@ -251,7 +254,10 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
 
     router.register(MSG.SESSION_RESUME, async (payload, ctx) => {
         const { sessionId, cols, rows } = payload as SessionResumePayload;
-        return { sessionId: await sessionLifecycle.resumeSession(sessionId, cols, rows, ctx) };
+        return {
+            sessionId: await (restartResumer?.resumeNow(sessionId, cols, rows, ctx) ??
+                sessionLifecycle.resumeSession(sessionId, cols, rows, ctx)),
+        };
     });
 
     router.register(MSG.SESSION_CLOSE, async (payload, ctx) => {

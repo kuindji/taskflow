@@ -1,5 +1,6 @@
 import type { ApiRouter } from "../router";
 import type { NotificationStore } from "../../services/notification-store";
+import { notify } from "../../services/notify";
 import type { NotificationDeletedEvent, WsEvent } from "@taskflow/shared";
 import { MSG } from "@taskflow/shared";
 import { jsonResponse, errorResponse } from "./response-helpers";
@@ -41,13 +42,12 @@ function registerNotificationRoutes(deps: NotificationRouteDeps): void {
             return errorResponse("Field 'message' is required and must be a non-empty string", 400);
         }
 
-        const notification = await notificationStore.create(
+        const notification = await notify(notificationStore, broadcast, {
             projectId,
             sessionId,
-            body.message.trim(),
+            message: body.message.trim(),
             taskId,
-        );
-        broadcast({ type: MSG.NOTIFICATION_CREATED, payload: { notification } });
+        });
         return jsonResponse(notification, 201);
     });
 

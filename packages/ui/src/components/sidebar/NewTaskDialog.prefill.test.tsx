@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Project } from "@taskflow/shared";
+import type { MonacoEditorDialogProps } from "@/components/ui/monaco-editor-dialog";
 import type { DroppedTask } from "@/lib/dropped-task";
+import { unsavedReport } from "@/lib/unsaved-work";
 
 // The description field is an ExpandableTextarea, which imports the monaco
 // editor dialog, which loads monaco at import time. Monaco attaches
@@ -10,8 +12,14 @@ import type { DroppedTask } from "@/lib/dropped-task";
 // document across test files — so leaving it in breaks whichever component test
 // runs next, not this one. `FlowEditor.loop.test.tsx` stubs its own route to
 // monaco for the same reason; this is the other route in.
+let editExpanded: ((value: string) => void) | undefined;
+let closeExpanded: () => void = () => {};
 await mock.module("@/components/ui/monaco-editor-dialog", () => ({
-    MonacoEditorDialog: () => null,
+    MonacoEditorDialog: (props: MonacoEditorDialogProps) => {
+        editExpanded = props.onEdit;
+        closeExpanded = () => props.onOpenChange(false);
+        return null;
+    },
 }));
 
 const { NewTaskDialog } = await import("./NewTaskDialog");
@@ -127,5 +135,32 @@ describe("new task dialog defaults", () => {
         render(true, null);
 
         expect(field("new-task-worktree").getAttribute("aria-checked")).toBe("true");
+    });
+});
+
+describe("new task dialog and a restart", () => {
+    const unsaved = () => unsavedReport().items.map((item) => item.label);
+
+    it("is unsaved work while it is open with text in it", () => {
+        render(false, null);
+        render(true, null);
+        expect(unsaved()).toEqual([]);
+        render(false, null);
+        render(true, { description: "Rip out the modal." });
+        expect(unsaved()).toEqual(["New task"]);
+        render(false, null);
+        expect(unsaved()).toEqual([]);
+    });
+
+    it("counts text in the expanded editor before that closes", () => {
+        render(false, null);
+        render(true, null);
+        act(() => editExpanded?.("Half a thought"));
+        expect(unsaved()).toEqual(["New task"]);
+        const { revision } = unsavedReport();
+        act(() => editExpanded?.("Half a thought more"));
+        expect(unsavedReport().revision).toBeGreaterThan(revision);
+        act(() => closeExpanded());
+        expect(unsaved()).toEqual([]);
     });
 });

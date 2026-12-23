@@ -491,6 +491,34 @@ describe("AcpDriver", () => {
         await handle.close();
     });
 
+    test("only the start may be given more time than the driver's own limit", async () => {
+        const limits: Array<[string, number | undefined]> = [];
+        const driver = new AcpDriver("kimi", {
+            resolveExecutable: () => "/usr/local/bin/kimi",
+            buildPath: () => "/usr/local/bin",
+            createRpcClient: (options) =>
+                new FakeAcpRpcPeer(options, {
+                    onRequest: (method, _params, _peer, opts) => {
+                        limits.push([method, opts?.timeoutMs]);
+                        if (method === "initialize")
+                            return acpFixtures.agents.kimi.initializeResult;
+                        return acpFixtures.agents.kimi.newSessionResult;
+                    },
+                }),
+        });
+        const handle = await driver.start(
+            makeStartCtx({ agentType: "kimi", startTimeoutMs: 60_000 }),
+            { onEvent: () => {}, onNativeSessionId: () => {}, onExit: () => {} },
+        );
+        expect(limits.length).toBeGreaterThan(1);
+        expect(limits.every(([, limit]) => limit === 60_000)).toBe(true);
+        limits.length = 0;
+        await handle.setConfig?.({ permissionMode: "auto" });
+        expect(limits.length).toBeGreaterThan(0);
+        expect(limits.every(([, limit]) => limit === 20_000)).toBe(true);
+        await handle.close();
+    });
+
     test("v2 session/resume suppresses isReplay and turns complete when state_update idle arrives before OR after prompt ack (with or without stopReason)", async () => {
         let peer!: FakeAcpRpcPeer;
         const events: SdkStreamEvent[] = [];
@@ -3762,6 +3790,51 @@ describe("AcpDriver", () => {
         )?.prompt[0]?.text;
         expect(sentPrompt?.startsWith("/ship now\n\n<taskflow-context>\n")).toBe(true);
         await kimiHandle.close();
+    });
+
+    test("a close before a waiting skill prompt went out rejects it, an interrupt doesn't", async () => {
+        const start = async () => {
+            let peer!: FakeAcpRpcPeer;
+            const events: SdkStreamEvent[] = [];
+            const driver = new AcpDriver("kimi", {
+                resolveExecutable: () => "/usr/local/bin/kimi",
+                buildPath: () => "/usr/local/bin",
+                kimiCommandsWaitTimeoutMs: 5_000,
+                createRpcClient: (options) => {
+                    peer = new FakeAcpRpcPeer(options, {
+                        onRequest: (method) => {
+                            const { initializeResult, newSessionResult } = acpFixtures.agents.kimi;
+                            if (method === "initialize") return initializeResult;
+                            if (method === "session/new") return newSessionResult;
+                            return { configOptions: newSessionResult.configOptions };
+                        },
+                    });
+                    return peer;
+                },
+            });
+            const handle = await driver.start(makeStartCtx({ agentType: "kimi" }), {
+                onEvent: (event) => events.push(event),
+                onNativeSessionId: () => {},
+                onExit: () => {},
+            });
+            const sent = handle.sendPrompt("/ship now").then(
+                () => "sent",
+                (error: unknown) => (error instanceof Error ? error.message : "?"),
+            );
+            await waitFor(() => events.some((event) => event.type === "turn.started"));
+            return { handle, sent, prompts: () => peer.calls.map((call) => call.method) };
+        };
+
+        const closed = await start();
+        await closed.handle.close();
+        expect(await closed.sent).toContain("closed before the prompt was sent");
+        expect(closed.prompts()).not.toContain("session/prompt");
+
+        const interrupted = await start();
+        await interrupted.handle.interrupt();
+        expect(await interrupted.sent).toBe("sent");
+        expect(interrupted.prompts()).not.toContain("session/prompt");
+        await interrupted.handle.close();
     });
 
     test("requires OpenCode approval plugin activation, seeds resumed session usage, clears stale effort, and remembers Kimi skill context on resume", async () => {

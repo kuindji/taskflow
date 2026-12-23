@@ -27,8 +27,10 @@ import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { AgentOptionsPanel } from "@/components/workspace/AgentOptionsPanel";
 import { useAgentAvailability, isAgentAvailable } from "@/hooks/useAgentAvailability";
+import { useLastValue } from "@/hooks/useLastValue";
 import type { DroppedTask } from "@/lib/dropped-task";
 import { activeProjects, selectableProjectId } from "@/lib/project-visibility";
+import { setUnsavedWork, unsavedId } from "@/lib/unsaved-work";
 import { settingsFor } from "@/stores/settings-store";
 
 export interface NewTaskSubmission {
@@ -57,6 +59,8 @@ interface NewTaskDialogProps {
     onSubmit: (data: NewTaskSubmission) => Promise<void>;
 }
 
+const UNSAVED_ID = unsavedId({ kind: "new-task" });
+
 /**
  * The options with their account dropped unless the machine knows it: an
  * account is the machine's own, and the launch fails on a machine without it.
@@ -84,7 +88,8 @@ export function NewTaskDialog({
     prefill,
     onSubmit,
 }: NewTaskDialogProps) {
-    const isSubtask = !!parentId;
+    // The owner forgets the parent along with closing, and the form fades out as it was.
+    const isSubtask = useLastValue(open ? !!parentId : null) ?? !!parentId;
     const defaultSelection = isSubtask
         ? defaultProjectId
         : selectableProjectId(projects, defaultProjectId);
@@ -94,6 +99,7 @@ export function NewTaskDialog({
     const [title, setTitle] = useState("");
     const [worktree, setWorktree] = useState(true);
     const [initCommand, setInitCommand] = useState("");
+    const [expandedDescription, setExpandedDescription] = useState<string | null>(null);
     const [startWith, setStartWith] = useState("none");
     const [agentOptions, setAgentOptions] = useState<AgentLaunchOptions | undefined>(undefined);
     const [startWithFlowId, setStartWithFlowId] = useState("");
@@ -102,6 +108,19 @@ export function NewTaskDialog({
     const [submitError, setSubmitError] = useState<string | null>(null);
     const submission = useRef(0);
     const descriptionRef = useRef<HTMLTextAreaElement>(null);
+
+    const resetForm = useCallback(() => {
+        setDescription("");
+        setTitle("");
+        setWorktree(true);
+        setInitCommand("");
+        setExpandedDescription(null);
+        setStartWith("none");
+        setAgentOptions(undefined);
+        setStartWithFlowId("");
+        setAgentOptionsOpen(false);
+        setSubmitError(null);
+    }, []);
 
     // Seeded on the false -> true edge only, and never afterwards.
     //
@@ -130,9 +149,19 @@ export function NewTaskDialog({
             // reply must not close or clear the next draft.
             submission.current += 1;
             setSubmitting(false);
+            // Not in the close handler: the dialog fades out with what it showed last.
+            resetForm();
         }
         wasOpen.current = open;
-    }, [open, prefill, defaultSelection]);
+    }, [open, prefill, defaultSelection, resetForm]);
+
+    // The text is only here, so a restart would lose it. Runs on every edit.
+    useEffect(() => {
+        const texts = [title, description, initCommand, expandedDescription ?? ""];
+        const hasText = open && texts.some((text) => text.trim() !== "");
+        setUnsavedWork(UNSAVED_ID, hasText ? "New task" : null);
+    }, [open, title, description, initCommand, expandedDescription]);
+    useEffect(() => () => setUnsavedWork(UNSAVED_ID, null), []);
 
     // The machine the task will run on: its installed agents are the ones on offer.
     const agents = useAgentAvailability(
@@ -150,18 +179,6 @@ export function NewTaskDialog({
             projects.find((project) => project.id === targetProjectId)?.defaultInitCommand ?? "",
         [projects],
     );
-
-    const resetForm = useCallback(() => {
-        setDescription("");
-        setTitle("");
-        setWorktree(true);
-        setInitCommand("");
-        setStartWith("none");
-        setAgentOptions(undefined);
-        setStartWithFlowId("");
-        setAgentOptionsOpen(false);
-        setSubmitError(null);
-    }, []);
 
     const handleProjectChange = useCallback(
         (nextProjectId: string) => {
@@ -188,7 +205,6 @@ export function NewTaskDialog({
 
     const handleOpenChange = useCallback(
         (nextOpen: boolean) => {
-            if (!nextOpen) resetForm();
             if (nextOpen) {
                 const nextProjectId = defaultSelection ?? "";
                 setProjectId(nextProjectId);
@@ -196,7 +212,7 @@ export function NewTaskDialog({
             }
             onOpenChange(nextOpen);
         },
-        [defaultSelection, onOpenChange, resetForm],
+        [defaultSelection, onOpenChange],
     );
 
     const flows = useMemo(() => flowsFor(projectId), [flowsFor, projectId]);
@@ -243,7 +259,6 @@ export function NewTaskDialog({
         }
         if (current !== submission.current) return;
         setSubmitting(false);
-        resetForm();
         onOpenChange(false);
     }, [
         canSubmit,
@@ -258,7 +273,6 @@ export function NewTaskDialog({
         flowId,
         initCommand,
         onSubmit,
-        resetForm,
         onOpenChange,
     ]);
 
@@ -287,12 +301,12 @@ export function NewTaskDialog({
                     <DialogTitle>{isSubtask ? "New Subtask" : "New Task"}</DialogTitle>
                 </DialogHeader>
 
-                <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto pr-1">
+                <div className="-mx-1 flex max-h-[60vh] flex-col gap-3 overflow-y-auto px-1">
                     {!isSubtask && (
                         <div className="flex flex-col gap-1.5">
                             <Label htmlFor="new-task-project">Project</Label>
                             <Select value={projectId} onValueChange={handleProjectChange}>
-                                <SelectTrigger id="new-task-project" size="sm" className="w-full">
+                                <SelectTrigger id="new-task-project" className="w-full">
                                     <SelectValue placeholder="Select a project" />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -316,6 +330,7 @@ export function NewTaskDialog({
                             onChange={(e) => setDescription(e.target.value)}
                             className="max-h-40 min-h-20"
                             dialogTitle="Task Description"
+                            onExpandedEdit={setExpandedDescription}
                         />
                     </div>
 
@@ -326,7 +341,7 @@ export function NewTaskDialog({
                                 <TooltipTrigger>
                                     <PenIcon
                                         name="info"
-                                        className="text-muted-foreground h-3 w-3 shrink-0"
+                                        className="text-ansi-comment h-3 w-3 shrink-0"
                                     />
                                 </TooltipTrigger>
                                 <TooltipContent side="top">
@@ -336,7 +351,6 @@ export function NewTaskDialog({
                         </div>
                         <Input
                             id="new-task-title"
-                            size="sm"
                             placeholder="Short task name..."
                             value={title}
                             onChange={(e) => setTitle(e.target.value)}
@@ -350,9 +364,7 @@ export function NewTaskDialog({
                                 checked={worktree}
                                 onCheckedChange={setWorktree}
                             />
-                            <Label
-                                htmlFor="new-task-worktree"
-                                className="cursor-pointer tracking-normal normal-case">
+                            <Label htmlFor="new-task-worktree" className="cursor-pointer">
                                 Use git worktree
                             </Label>
                         </div>
@@ -366,7 +378,7 @@ export function NewTaskDialog({
                                     <TooltipTrigger>
                                         <PenIcon
                                             name="info"
-                                            className="text-muted-foreground h-3 w-3 shrink-0"
+                                            className="text-ansi-comment h-3 w-3 shrink-0"
                                         />
                                     </TooltipTrigger>
                                     <TooltipContent side="top">
@@ -376,7 +388,6 @@ export function NewTaskDialog({
                             </div>
                             <Input
                                 id="new-task-init-command"
-                                size="sm"
                                 placeholder={defaultInitCommandPlaceholder}
                                 value={initCommand}
                                 onChange={(e) => setInitCommand(e.target.value)}
@@ -387,7 +398,7 @@ export function NewTaskDialog({
                     <div className="flex flex-col gap-1.5">
                         <Label htmlFor="new-task-start-with">Start immediately with</Label>
                         <Select value={startWithChoice} onValueChange={handleStartWithChange}>
-                            <SelectTrigger id="new-task-start-with" size="sm" className="w-full">
+                            <SelectTrigger id="new-task-start-with" className="w-full">
                                 <SelectValue placeholder="Don't start" />
                             </SelectTrigger>
                             <SelectContent>
@@ -423,7 +434,7 @@ export function NewTaskDialog({
                                     <TooltipTrigger>
                                         <PenIcon
                                             name="info"
-                                            className="text-muted-foreground h-3 w-3 shrink-0"
+                                            className="text-ansi-comment h-3 w-3 shrink-0"
                                         />
                                     </TooltipTrigger>
                                     <TooltipContent side="top">
@@ -432,7 +443,7 @@ export function NewTaskDialog({
                                 </Tooltip>
                             </div>
                             <Select value={flowId} onValueChange={setStartWithFlowId}>
-                                <SelectTrigger id="new-task-flow" size="sm" className="w-full">
+                                <SelectTrigger id="new-task-flow" className="w-full">
                                     <SelectValue placeholder="Select a flow" />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -448,15 +459,15 @@ export function NewTaskDialog({
 
                     {isAgentType(startWithChoice) && (
                         <Collapsible open={agentOptionsOpen} onOpenChange={setAgentOptionsOpen}>
-                            <CollapsibleTrigger className="text-muted-foreground hover:text-foreground flex w-full items-center gap-1 text-sm transition-colors">
+                            <CollapsibleTrigger className="text-ansi-comment hover:text-foreground flex w-full items-center gap-1 text-xs transition-colors">
                                 <PenIcon
                                     name="chevron"
-                                    className={`h-4 w-4 transition-transform ${agentOptionsOpen ? "rotate-90" : ""}`}
+                                    className={`size-[13px] transition-transform ${agentOptionsOpen ? "rotate-90" : ""}`}
                                 />
                                 Agent Options
                             </CollapsibleTrigger>
                             <CollapsibleContent>
-                                <div className="border-border mt-1.5 rounded-md border p-3">
+                                <div className="border-foreground/11 mt-1.5 rounded-md border p-3">
                                     <AgentOptionsPanel
                                         projectId={projectId}
                                         backendId={
@@ -472,17 +483,13 @@ export function NewTaskDialog({
                     )}
                 </div>
 
-                {submitError && <p className="text-destructive text-xs">{submitError}</p>}
+                {submitError && <p className="text-destructive-text text-xs">{submitError}</p>}
 
                 <DialogFooter>
                     <Button variant="secondary" size="sm" onClick={() => handleOpenChange(false)}>
                         Cancel
                     </Button>
-                    <Button
-                        size="sm"
-                        onClick={() => void handleSubmit()}
-                        disabled={!canSubmit}
-                        className="bg-accent text-accent-foreground hover:bg-accent/90">
+                    <Button size="sm" onClick={() => void handleSubmit()} disabled={!canSubmit}>
                         {isSubtask ? "Create Subtask" : "Create Task"}
                     </Button>
                 </DialogFooter>

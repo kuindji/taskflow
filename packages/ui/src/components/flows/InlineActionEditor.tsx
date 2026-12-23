@@ -47,7 +47,6 @@ function InlineActionEditor({
     return (
         <div className="border-border mt-3 flex flex-col gap-2 border-t pt-3">
             <Input
-                size="sm"
                 value={inline.name}
                 onChange={(e) => onUpdate(entryId, { name: e.target.value })}
                 placeholder="Inline action name"
@@ -55,7 +54,7 @@ function InlineActionEditor({
             <Select
                 value={inline.sessionType}
                 onValueChange={(value) => onSessionTypeChange(entryId, value)}>
-                <SelectTrigger size="sm">
+                <SelectTrigger>
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -76,7 +75,7 @@ function InlineActionEditor({
                         ? "Command to run in the terminal..."
                         : "Inline action prompt"
                 }
-                className="min-h-[120px] text-sm"
+                className="min-h-[120px]"
                 dialogTitle="Inline Action Prompt"
             />
             {inline.sessionType !== "shell" &&

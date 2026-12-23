@@ -16,6 +16,7 @@ export {
     type SdkConnectionState,
     type SdkSessionState,
     type SdkSessionStoreState,
+    type SdkStoredDrafts,
     type SdkSubscribeOptions,
 } from "./store/sdk-session-store";
 

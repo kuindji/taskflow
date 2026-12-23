@@ -381,16 +381,14 @@ export function TaskCard({
                             />
                             <Label
                                 htmlFor={`delete-worktree-${task.id}`}
-                                className="text-muted-foreground cursor-pointer text-sm tracking-normal normal-case">
+                                className="cursor-pointer">
                                 Also delete worktree and branch ({task.worktree.branch})
                             </Label>
                         </div>
                     )}
                     <AlertDialogFooter>
                         <AlertDialogCancel>Cancel</AlertDialogCancel>
-                        <AlertDialogAction
-                            onClick={handleDeleteConfirm}
-                            className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                        <AlertDialogAction onClick={handleDeleteConfirm} variant="destructive">
                             Delete
                         </AlertDialogAction>
                     </AlertDialogFooter>

@@ -107,7 +107,7 @@ function BackendRow({ entry, isPrimary, onError }: BackendRowProps) {
 
     return (
         <li className="flex flex-col gap-1.5 py-3">
-            <div className="text-muted-foreground truncate text-xs" title={entry.id}>
+            <div className="text-ansi-comment truncate text-xs" title={entry.id}>
                 {entry.host}
                 {entry.instanceId !== "main" && ` · ${entry.instanceId}`}
             </div>
@@ -141,16 +141,14 @@ function BackendRow({ entry, isPrimary, onError }: BackendRowProps) {
                     onChange={(e) => setToken(e.target.value)}
                 />
                 <Button
-                    size="sm"
                     variant="secondary"
                     disabled={busy || !dirty}
                     onClick={() => void handleSave()}>
                     Save
                 </Button>
                 <Button
-                    size="sm"
                     variant="ghost"
-                    className="text-destructive"
+                    className="text-destructive-text"
                     disabled={busy || isPrimary}
                     title={isPrimary ? "This is the machine you are working as" : undefined}
                     onClick={() => void handleRemove()}>
@@ -177,18 +175,16 @@ function ManageBackendsDialog({ open, onOpenChange }: ManageBackendsDialogProps)
     // Saves and removals come back as `backends-changed`, as does a first
     // handshake renaming a record onto its uid.
     useEffect(() => {
-        if (!open) return;
+        if (!open) {
+            setError(null);
+            return;
+        }
         load();
         return window.taskflow?.onBackendsChanged(load);
     }, [open, load]);
 
     return (
-        <Dialog
-            open={open}
-            onOpenChange={(next) => {
-                if (!next) setError(null);
-                onOpenChange(next);
-            }}>
+        <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="sm:max-w-2xl">
                 <DialogHeader>
                     <DialogTitle>Manage backends</DialogTitle>
@@ -197,9 +193,9 @@ function ManageBackendsDialog({ open, onOpenChange }: ManageBackendsDialogProps)
                     </DialogDescription>
                 </DialogHeader>
                 {entries.length === 0 ? (
-                    <p className="text-muted-foreground text-sm">No saved machines.</p>
+                    <p className="text-ansi-comment text-xs">No saved machines.</p>
                 ) : (
-                    <ul className="divide-border divide-y">
+                    <ul className="divide-foreground/11 divide-y">
                         {entries.map((entry) => (
                             <BackendRow
                                 key={entry.id}
@@ -210,7 +206,7 @@ function ManageBackendsDialog({ open, onOpenChange }: ManageBackendsDialogProps)
                         ))}
                     </ul>
                 )}
-                {error && <p className="text-destructive text-xs">{error}</p>}
+                {error && <p className="text-destructive-text text-xs">{error}</p>}
             </DialogContent>
         </Dialog>
     );

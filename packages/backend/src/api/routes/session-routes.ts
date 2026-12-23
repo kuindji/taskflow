@@ -2,6 +2,7 @@ import type { ApiRouter } from "../router";
 import type { TaskStore } from "../../services/task-store";
 import type { PtyManager } from "../../services/pty-manager";
 import type { SettingsStore } from "../../services/settings-store";
+import type { RestartResumer } from "../../services/restart-resumer";
 import type { TrayStateTracker } from "../../services/tray-state-tracker";
 import type {
     AgentAvailability,
@@ -17,6 +18,9 @@ import { ForbiddenError } from "../../services/errors";
 import { jsonResponse, errorResponse } from "./response-helpers";
 import { isUuid } from "../../utils/uuid";
 
+const HELD_NOTICE =
+    "Taskflow is about to restart. The new chat starts afterwards. End your turn now instead of waiting for it.";
+
 /** Lets the answer reach a session that closes itself before its process stops. */
 const SELF_CLOSE_DELAY_MS = 300;
 
@@ -27,7 +31,7 @@ interface SessionRouteLifecycle {
         cols?: number,
         rows?: number,
         callerCtx?: undefined,
-        startedBySessionId?: string,
+        opts?: { startedBySessionId?: string },
     ) => Promise<string>;
     moveSession: (sessionId: string, target: SessionOwnerRef) => Promise<void>;
     renameSession: (sessionId: string, label: string) => Promise<boolean>;
@@ -51,6 +55,9 @@ interface SessionRouteDeps {
     trayStateTracker: TrayStateTracker;
     agents: AgentAvailability[];
     sessionLifecycle: SessionRouteLifecycle;
+    /** Whether new chats and messages wait for a restart. */
+    isSendingHeld?: () => boolean;
+    restartResumer?: Pick<RestartResumer, "resumeNow">;
 }
 
 function registerSessionRoutes(deps: SessionRouteDeps): void {
@@ -63,6 +70,8 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         trayStateTracker,
         agents,
         sessionLifecycle,
+        isSendingHeld,
+        restartResumer,
     } = deps;
 
     const allowedSessionStatuses = new Set<SessionStatus>(["working", "attention", "initializing"]);
@@ -262,7 +271,10 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
                         : undefined,
             });
 
-            return jsonResponse({ sessionId }, 201);
+            // An agent could otherwise wait for this chat, and the restart for the agent.
+            const isHeld = startedBySessionId && resolvedMode === "sdk" && isSendingHeld?.();
+            const notice = isHeld ? HELD_NOTICE : undefined;
+            return jsonResponse({ sessionId, ...(notice && { notice }) }, 201);
         } catch (err) {
             if (err instanceof ForbiddenError) return errorResponse(err.message, 403);
             const message = err instanceof Error ? err.message : "Unknown error";
@@ -272,15 +284,23 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
     });
 
     apiRouter.register("POST", "/api/sessions/:sessionId/resume", async (_req, params, ctx) => {
+        const startedBySessionId = ctx?.principal === "sdk-agent" ? ctx.sessionId : undefined;
         try {
             return jsonResponse({
-                sessionId: await sessionLifecycle.resumeSession(
+                sessionId: await (restartResumer?.resumeNow(
                     params.sessionId,
                     undefined,
                     undefined,
                     undefined,
-                    ctx?.principal === "sdk-agent" ? ctx.sessionId : undefined,
-                ),
+                    startedBySessionId,
+                ) ??
+                    sessionLifecycle.resumeSession(
+                        params.sessionId,
+                        undefined,
+                        undefined,
+                        undefined,
+                        { startedBySessionId },
+                    )),
             });
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtemp, readFile, rm } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -713,3 +713,81 @@ it.skipIf(process.platform === "win32")(
         expect(spawned).toHaveLength(1);
     },
 );
+
+describe("while held for a restart", () => {
+    it("leaves a due schedule as it was and runs it once after the release", async () => {
+        await save({ lastError: "earlier" });
+        await service.init();
+        service.setHeld(true);
+        now += 60_000;
+        await fireAndDrain(timer(60_000));
+
+        expect(spawned).toHaveLength(0);
+        expect(await record()).toMatchObject({
+            nextRunAt: new Date(start + 60_000).toISOString(),
+            lastError: "earlier",
+        });
+        expect(service.listRuns()).toEqual([]);
+
+        service.setHeld(false);
+        await waitForSpawn();
+        await drain();
+        expect(spawned).toHaveLength(1);
+    });
+
+    it("refuses Run now", async () => {
+        await save();
+        await service.init();
+        service.setHeld(true);
+        await expectRejects(
+            service.triggerNow("s1"),
+            "Taskflow is about to restart. Run it again afterwards.",
+        );
+        expect(spawned).toHaveLength(0);
+    });
+
+    it("lists a run from its condition check to its end and lets it finish", async () => {
+        const check = Promise.withResolvers<boolean>();
+        checkCondition = () => check.promise;
+        const pending = pendingSpawn();
+        await save({ conditionScript: "test -f x" });
+        await service.init();
+        const run = service.triggerNow("s1");
+        const since = new Date(start).toISOString();
+        expect(service.listRuns()).toEqual([{ scheduleId: "s1", sessionId: null, since }]);
+
+        service.setHeld(true);
+        check.resolve(true);
+        await waitForSpawn();
+        expect(service.listRuns()).toEqual([{ scheduleId: "s1", sessionId: null, since }]);
+        pending.resolve({ sessionId: "run1", isShell: false });
+        await run;
+        expect(service.listRuns()).toEqual([{ scheduleId: "s1", sessionId: "run1", since }]);
+
+        await service.handleComplete("run1");
+        expect(service.listRuns()).toEqual([]);
+        expect((await record()).lastError).toBeNull();
+    });
+
+    it("lets the next start run what came due", async () => {
+        await save();
+        await service.init();
+        service.setHeld(true);
+        now += 60_000;
+        await fireAndDrain(timer(60_000));
+        service.shutdown();
+        expect(spawned).toHaveLength(0);
+
+        service = makeService();
+        await service.init();
+        await waitForSpawn();
+    });
+
+    it("starts nothing on a release before it was initialized", async () => {
+        await save({ nextRunAt: new Date(start).toISOString() });
+        service.setHeld(true);
+        service.setHeld(false);
+        await drain();
+        expect(spawned).toHaveLength(0);
+    });
+});

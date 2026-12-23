@@ -1,9 +1,16 @@
 import { BrowserWindow, Menu } from "electron";
+import { restartMenuItems, type RestartMenuItem } from "./restart-menu";
 import type { UpdateController } from "./update-controller";
 
 interface AppMenuDeps {
     getMainWindow: () => BrowserWindow | null;
     updateController: UpdateController;
+    /** A restart or update is waiting for the chats, or on its way. */
+    isRestarting: () => boolean;
+    /** What the items that restart Taskflow do. */
+    beginUpdate: () => void;
+    askToRestart: () => void;
+    showRestartWait: () => void;
 }
 
 let showArchiveChecked = false;
@@ -80,26 +87,14 @@ function sendToMainWindow(channel: string): void {
 }
 
 function buildAppMenu(): void {
-    const state = deps.updateController.getState();
-    const busy =
-        state.status === "checking" ||
-        state.status === "downloading" ||
-        state.status === "installing";
-    const retryDownload = state.errorContext === "download" && state.canRetry;
-    const retryInstall = state.errorContext === "install" && state.canRetry;
-    const updateLabel = retryDownload
-        ? "Retry Update Download"
-        : retryInstall
-          ? "Retry Update Installation"
-          : state.status === "ready" && state.downloadedVersion !== null
-            ? `Restart to Update to v${state.downloadedVersion}`
-            : state.status === "downloading"
-              ? `Downloading v${state.availableVersion ?? ""}…`
-              : state.status === "checking"
-                ? "Checking for Updates…"
-                : state.status === "installing"
-                  ? "Installing Update…"
-                  : "Check for Updates…";
+    const restartActions: Record<RestartMenuItem["action"], () => void> = {
+        check: () => void deps.updateController.check(true),
+        retry: () => void deps.updateController.retry(),
+        update: deps.beginUpdate,
+        restart: deps.askToRestart,
+        "show-wait": deps.showRestartWait,
+    };
+    const restartItems = restartMenuItems(deps.updateController.getState(), deps.isRestarting());
     const template: Electron.MenuItemConstructorOptions[] = [
         {
             role: "appMenu",
@@ -132,17 +127,12 @@ function buildAppMenu(): void {
                     },
                 },
                 { type: "separator" },
-                {
-                    id: "check-for-updates",
-                    label: updateLabel,
-                    enabled: !busy,
-                    click: () => {
-                        if (retryDownload || retryInstall) void deps.updateController.retry();
-                        else if (state.status === "ready" && state.downloadedVersion !== null)
-                            deps.updateController.install();
-                        else void deps.updateController.check(true);
-                    },
-                },
+                ...restartItems.map(({ id, label, enabled, action }) => ({
+                    id,
+                    label,
+                    enabled,
+                    click: restartActions[action],
+                })),
                 { type: "separator" },
                 { role: "services" },
                 { type: "separator" },

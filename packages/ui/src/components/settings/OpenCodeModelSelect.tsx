@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
+import { pickerTrigger } from "@/components/settings/picker-styles";
 import { Input } from "@/components/ui/input";
 import { SettingInput } from "@/components/settings/SettingInput";
 import { ModelDefaultOption } from "@/components/settings/ModelDefaultOption";
@@ -8,6 +9,8 @@ import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { sendRequest } from "@/lib/connection-registry";
 import { MSG } from "@taskflow/shared";
 import type { OpenCodeModelInfo, OpenCodeModelsResponse } from "@taskflow/shared";
+import { popoverRow, popoverRowSelected } from "@/components/ui/overlay-styles";
+import { cn } from "@/lib/utils";
 
 interface OpenCodeModelSelectProps {
     /** The machine whose OpenCode CLI lists the models. */
@@ -104,8 +107,6 @@ function OpenCodeModelSelect({
                 value={value}
                 placeholder={inheritedLabel ?? "e.g. anthropic/claude-sonnet-4-20250514"}
                 onChange={(e) => onChange(e.target.value)}
-                size="sm"
-                className="text-[13px]"
             />
         );
     }
@@ -114,18 +115,11 @@ function OpenCodeModelSelect({
         <div ref={containerRef} className="min-w-0">
             <Popover open={open} onOpenChange={handleOpenChange}>
                 <PopoverTrigger asChild>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="w-full min-w-0 justify-between overflow-hidden text-[13px] font-normal">
+                    <Button variant="outline" className={pickerTrigger}>
                         <span className="min-w-0 flex-1 truncate text-left">
                             {displayLabel || inheritedLabel || "Select model..."}
                         </span>
-                        <PenIcon
-                            name="chevron"
-                            turn="down"
-                            className="ml-2 size-4 shrink-0 opacity-50"
-                        />
+                        <PenIcon name="chevron" turn="down" className="text-ansi-comment" />
                     </Button>
                 </PopoverTrigger>
                 <PopoverContent
@@ -139,7 +133,6 @@ function OpenCodeModelSelect({
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             onKeyDown={handleKeyDown}
-                            className="h-7 text-sm"
                         />
                     </div>
                     <div className="max-h-60 overflow-y-auto p-1">
@@ -152,15 +145,15 @@ function OpenCodeModelSelect({
                             />
                         )}
                         {models === null ? (
-                            <div className="text-muted-foreground px-2 py-4 text-center text-sm">
+                            <div className="text-ansi-comment px-2 py-4 text-center text-xs">
                                 Loading models...
                             </div>
                         ) : models.length === 0 ? (
-                            <div className="text-muted-foreground px-2 py-4 text-center text-sm">
+                            <div className="text-ansi-comment px-2 py-4 text-center text-xs">
                                 No models available
                             </div>
                         ) : filtered.length === 0 ? (
-                            <div className="text-muted-foreground px-2 py-4 text-center text-sm">
+                            <div className="text-ansi-comment px-2 py-4 text-center text-xs">
                                 No matches — press Enter to use custom value
                             </div>
                         ) : (
@@ -168,9 +161,7 @@ function OpenCodeModelSelect({
                                 <button
                                     key={m.id}
                                     type="button"
-                                    className={`hover:bg-accent hover:text-accent-foreground flex w-full cursor-default items-center rounded-sm px-2 py-1.5 text-left text-sm outline-hidden ${
-                                        m.id === value ? "bg-accent text-accent-foreground" : ""
-                                    }`}
+                                    className={cn(popoverRow, m.id === value && popoverRowSelected)}
                                     onClick={() => handleSelect(m.id)}>
                                     <span className="truncate">{m.id}</span>
                                 </button>

@@ -71,22 +71,25 @@ export function MissingLocationDialog({ project, open, onOpenChange }: MissingLo
                         </DialogDescription>
                     </DialogHeader>
 
-                    <code className="bg-muted text-muted-foreground rounded px-2 py-1 text-xs break-all">
+                    <code className="bg-foreground/8 text-foreground rounded-md px-2 py-1 text-xs break-all">
                         {project.path}
                     </code>
 
-                    {error && <p className="text-destructive text-xs">{error}</p>}
+                    {error && <p className="text-destructive-text text-xs">{error}</p>}
 
                     <DialogFooter>
-                        <Button variant="destructive" onClick={() => setConfirmRemoveOpen(true)}>
+                        <Button
+                            variant="destructive"
+                            size="sm"
+                            onClick={() => setConfirmRemoveOpen(true)}>
                             Remove Project
                         </Button>
                         {/* A disabled button takes no pointer events, so the wrapper carries the tooltip. */}
                         <span title={localOnlyHint ?? undefined}>
                             <Button
+                                size="sm"
                                 onClick={() => void handleChangeLocation()}
-                                disabled={localOnlyHint !== null}
-                                className="bg-accent text-accent-foreground hover:bg-accent/90 gap-2">
+                                disabled={localOnlyHint !== null}>
                                 <PenIcon name="folder-open" className="h-4 w-4" />
                                 Change Location
                             </Button>
@@ -108,7 +111,7 @@ export function MissingLocationDialog({ project, open, onOpenChange }: MissingLo
                         <AlertDialogCancel>Cancel</AlertDialogCancel>
                         <AlertDialogAction
                             onClick={() => void handleRemove()}
-                            className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                            variant="destructive">
                             Remove
                         </AlertDialogAction>
                     </AlertDialogFooter>

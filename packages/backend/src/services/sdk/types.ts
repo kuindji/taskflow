@@ -66,7 +66,8 @@ export interface SdkDriverStartContext {
      * When resuming an existing SDK session, indicates whether Taskflow's persisted
      * `.sdk.jsonl` transcript contains at least one prior turn/item. When explicitly
      * `false`, drivers whose backend defers native thread persistence until the first
-     * turn (e.g. Codex) may recover from a missing native rollout by starting a fresh thread.
+     * turn start a fresh thread: Codex when the native rollout is missing, Claude always
+     * (under the same id).
      */
     resumeHasPriorTurns?: boolean;
     /**
@@ -100,6 +101,8 @@ export interface SdkDriverStartContext {
     htmlRenders: { take(query: HtmlRenderTakeQuery): SdkHtmlRender | null };
     /** Aborted when owner removal or shutdown cancels startup before `start()` resolves. */
     signal?: AbortSignal;
+    /** How long each step of the start may take, instead of the driver's own limit. */
+    startTimeoutMs?: number;
 }
 
 export interface SdkDriverCallbacks {
@@ -142,6 +145,14 @@ export class SdkSteerUnsupportedError extends SdkDefinitivePreDeliveryError {
     }
 }
 
+/** Work an agent left running outside its turns. */
+export interface SdkBackgroundWork {
+    /** Shell commands; a dev server started by the agent is one of these. */
+    commands: number;
+    /** Everything else, such as background subagents. */
+    other: number;
+}
+
 export interface SdkDriverHandle {
     /**
      * When true, `interrupt({ force: true })` and `close()` own full process-tree
@@ -179,6 +190,8 @@ export interface SdkDriverHandle {
     /** Returns true while process-tree discovery or termination signaling is actively in flight. */
     hasPendingSignals?(): boolean;
     getPid?(): number | null;
+    /** Background work running right now. Absent = the agent can't tell. */
+    backgroundWork?(): SdkBackgroundWork;
 }
 
 export interface SdkSessionDriver {

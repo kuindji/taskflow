@@ -214,6 +214,8 @@ export const config = {
      * data dir can be moved or synced.
      */
     devServersFile: join(BASE_DIR, `dev-servers-${instanceId}.json`),
+    /** Chats to resume after a planned restart. Local, because the data dir can be synced. */
+    restartResumeFile: join(BASE_DIR, `restart-resume-${instanceId}.json`),
     browserTabsFile: join(BASE_DIR, `browser-tabs-${instanceId}.json`),
     tailscaleOwnershipFile: join(BASE_DIR, `tailscale-serve-${instanceId}.json`),
     /** Shared by every backend on this machine: they update the same agent CLIs. */

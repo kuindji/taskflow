@@ -20,6 +20,7 @@ import {
     setBackendToken,
     getBackendToken,
     getBackendStderrBuffer,
+    hasBackendExited,
     stopBackendGracefully,
     getUIDevServerURL,
     getUIPath,
@@ -55,7 +56,15 @@ import {
     setTaskInfoChecked,
     setWordWrapChecked,
 } from "./app-menu";
-import { initAutoUpdater, clearUpdaterCache, setupAutoUpdater } from "./auto-updater";
+import {
+    initAutoUpdater,
+    clearUpdaterCache,
+    setupAutoUpdater,
+    skipInstallOnQuit,
+} from "./auto-updater";
+import { relaunchOptions, UPDATE_INSTALL_FAILED_ARG } from "./relaunch-options";
+import { createRestartWait } from "./restart-wait";
+import { createWindowFreeze, NOTHING_UNSAVED } from "./window-freeze";
 import { installRemoteWakeup } from "./remote-wakeup";
 import {
     createNotificationPoller,
@@ -64,6 +73,7 @@ import {
 } from "./notification-poller";
 import { registerIpcHandlers } from "./ipc-handlers";
 import { createBackendFetch } from "./backend-fetch";
+import { backendOrigin } from "./backend-url";
 import { LOCAL_BACKEND_ID, listAttachedBackends } from "./attached-backends";
 import * as browserHost from "./browser-host";
 import { devUserDataPath } from "./dev-user-data";
@@ -74,6 +84,8 @@ declare const BUILD_GIT_BRANCH: string;
 let disposeRemoteWakeup: (() => void) | undefined;
 let confirmBeforeExit = false;
 let exitConfirmed = false;
+let relaunching = false;
+let lastKeyPressAt = 0;
 let devBranch: string | null = null;
 /** A notification click that reopened the window; its renderer takes it once subscribed. */
 let pendingNotificationClick: NotificationClickPayload | null = null;
@@ -122,6 +134,8 @@ initWindowManager({
     getUIPath,
     onWindowClosed: () => {
         pendingNotificationClick = null;
+        windowFreeze.windowClosed();
+        restartWait.setUnsaved(NOTHING_UNSAVED);
         resetRendererTraySync();
         trayOnWindowClosed();
         // The browser host's park window keeps "window-all-closed" from firing; with no
@@ -130,6 +144,9 @@ initWindowManager({
         if (windows.length > 0 && windows.every(browserHost.isParkWindow)) {
             onAllAppWindowsClosed();
         }
+    },
+    onKeyPress: () => {
+        lastKeyPressAt = Date.now();
     },
 });
 
@@ -148,9 +165,95 @@ const updateController = initAutoUpdater({
     setExitConfirmed: (value) => {
         exitConfirmed = value;
     },
+    onInstallFailed: () => restartWait.installFailed(),
 });
 
-initAppMenu({ getMainWindow, updateController });
+const windowFreeze = createWindowFreeze({
+    getWindow: getMainWindow,
+    saveBounds: saveWindowState,
+});
+
+const restartWait = createRestartWait({
+    fetchBackend: async (path, init) => {
+        const port = getBackendPort();
+        if (port === null) throw new Error("The backend isn't running");
+        return backendFetch(backendOrigin(port), path, init);
+    },
+    freezeWindow: windowFreeze.freeze,
+    releaseWindow: windowFreeze.release,
+    stopBackend: stopBackendGracefully,
+    backendExited: hasBackendExited,
+    canInstall: updateController.canInstall,
+    install: updateController.install,
+    relaunch,
+    confirmUnresponsive: async () => {
+        // Not on the window: it doesn't answer.
+        const { response } = await dialog.showMessageBox({
+            type: "warning",
+            message: "The Taskflow window isn't responding. Unsaved changes may be lost.",
+            buttons: ["Restart anyway", "Cancel"],
+            defaultId: 1,
+            cancelId: 1,
+        });
+        return response === 0;
+    },
+    publish: (view) => {
+        getMainWindow()?.webContents.send("restart-view", view);
+        if (view.phase === menuPhase) return;
+        menuPhase = view.phase;
+        buildAppMenu();
+    },
+    lastKeyPressAt: () => lastKeyPressAt,
+    now: () => Date.now(),
+    schedule: (run, ms) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+    },
+});
+let menuPhase = restartWait.getView().phase;
+
+initAppMenu({
+    getMainWindow,
+    updateController,
+    isRestarting: () => restartWait.getView().phase !== "idle",
+    beginUpdate: () => void restartWait.begin("update"),
+    askToRestart: () => void askToRestart(),
+    showRestartWait: () => {
+        void showMainWindow().then(() => getMainWindow()?.webContents.send("open-restart-dialog"));
+    },
+});
+
+async function askToRestart(): Promise<void> {
+    const { response } = await showMessage({
+        type: "question",
+        message: "Restart Taskflow?",
+        detail: "Chats finish their current turn first, then resume by themselves.",
+        buttons: ["Restart", "Cancel"],
+        defaultId: 0,
+        cancelId: 1,
+    });
+    if (response === 0) await restartWait.begin("restart");
+}
+
+/** Quits and starts the app again. */
+function relaunch({ installFailed } = { installFailed: false }): void {
+    exitConfirmed = true;
+    // Each call would start one more instance.
+    if (!relaunching) {
+        relaunching = true;
+        skipInstallOnQuit();
+        app.relaunch(relaunchOptions(process.argv, process.env, installFailed));
+    }
+    app.quit();
+}
+
+/** On the main window if it can be seen: on a hidden one nobody would answer. */
+function showMessage(options: Electron.MessageBoxOptions): Promise<Electron.MessageBoxReturnValue> {
+    const mainWindow = getMainWindow();
+    return mainWindow?.isVisible()
+        ? dialog.showMessageBox(mainWindow, options)
+        : dialog.showMessageBox(options);
+}
 
 // Created here so the IPC handlers can hold it; nothing is read or bound until
 // `init()` runs in `whenReady`. `userData` is final by now (dev mode sets it above).
@@ -235,6 +338,8 @@ registerIpcHandlers({
         confirmBeforeExit = value;
     },
     updateController,
+    restartWait,
+    windowFreeze,
     takePendingNotificationClick: () => {
         const payload = pendingNotificationClick;
         pendingNotificationClick = null;
@@ -247,7 +352,7 @@ async function chooseWebAuthnAccount(
     relyingPartyId: string,
     labels: string[],
 ): Promise<number | null> {
-    const options: Electron.MessageBoxOptions = {
+    const { response } = await showMessage({
         type: "question",
         message: "Choose a passkey",
         detail: `Sign in to ${relyingPartyId} as:`,
@@ -255,12 +360,7 @@ async function chooseWebAuthnAccount(
         cancelId: labels.length,
         defaultId: 0,
         noLink: true,
-    };
-    // A sheet on a hidden window would never be seen, and the request would hang.
-    const mainWindow = getMainWindow();
-    const { response } = mainWindow?.isVisible()
-        ? await dialog.showMessageBox(mainWindow, options)
-        : await dialog.showMessageBox(options);
+    });
     return response < labels.length ? response : null;
 }
 
@@ -293,11 +393,7 @@ void app.whenReady().then(async () => {
     try {
         // Its stores keep the folder they opened with, so a data folder change
         // ends in a relaunch that reopens them all on the new one.
-        const { port, token } = await startBackend(devBranch, () => {
-            exitConfirmed = true;
-            app.relaunch();
-            app.quit();
-        });
+        const { port, token } = await startBackend(devBranch, restartWait.dataFolderChanged);
         setBackendPort(port);
         setBackendToken(token);
         await browserHost.initBrowserHost({ getBackendPort, getMainWindow, backendFetch });
@@ -310,6 +406,13 @@ void app.whenReady().then(async () => {
         await createWindow();
         buildAppMenu();
         setupMenuBarTray();
+        if (process.argv.includes(UPDATE_INSTALL_FAILED_ARG)) {
+            void showMessage({
+                type: "warning",
+                message: "The update couldn't be installed.",
+                detail: "Taskflow is running the previous version and will offer the update again.",
+            });
+        }
         await clearUpdaterCache();
         setupAutoUpdater();
     } catch (err) {
@@ -340,6 +443,8 @@ app.on("activate", () => {
 const handleBeforeQuit = createBeforeQuitCoordinator({
     confirmQuit: () => {
         if (!confirmBeforeExit || exitConfirmed) return true;
+        // Quits by itself as soon as it can.
+        if (restartWait.getView().phase === "restarting") return true;
         const mainWindow = getMainWindow();
         const result = mainWindow
             ? dialog.showMessageBoxSync(mainWindow, {
@@ -364,6 +469,7 @@ const handleBeforeQuit = createBeforeQuitCoordinator({
         exitConfirmed = true;
         return true;
     },
+    allowQuit: restartWait.allowQuit,
     cleanup: async () => {
         disposeRemoteWakeup?.();
         disposeRemoteWakeup = undefined;
@@ -383,7 +489,8 @@ const handleBeforeQuit = createBeforeQuitCoordinator({
         }
         registry.stop();
         tunnels.closeAllTunnels();
-        await stopBackendGracefully();
+        // An installer must not replace a backend that still runs.
+        if (!(await stopBackendGracefully())) skipInstallOnQuit();
         await cleanupBackendArtifacts();
     },
     quit: () => {

@@ -19,6 +19,7 @@ function fixture() {
     const checkFailures: string[] = [];
     let installs = 0;
     let noUpdates = 0;
+    let installFailures = 0;
     let installEffect = () => {};
     const deps: UpdateControllerDeps = {
         checkForUpdates: () => {
@@ -42,6 +43,9 @@ function fixture() {
             noUpdates++;
         },
         showCheckFailure: (message) => checkFailures.push(message),
+        onInstallFailed: () => {
+            installFailures++;
+        },
     };
     const controller = createUpdateController(deps);
     const available = (version = "1.1.0") =>
@@ -70,6 +74,9 @@ function fixture() {
         ready,
         get installs() {
             return installs;
+        },
+        get installFailures() {
+            return installFailures;
         },
         get noUpdates() {
             return noUpdates;
@@ -220,7 +227,7 @@ test("download retry does not call quitAndInstall", async () => {
     expect(f.controller.getState().status).toBe("ready");
 });
 
-test("install retry uses the downloaded update without downloading again", async () => {
+test("installing again after a failure uses the downloaded update", async () => {
     const f = fixture();
     await f.ready();
     f.setInstallEffect(() => {
@@ -234,7 +241,10 @@ test("install retry uses the downloaded update without downloading again", async
         canRetry: true,
     });
     f.setInstallEffect(() => {});
+    // Only through the wait for the chats.
     await f.controller.retry();
+    expect(f.installs).toBe(1);
+    f.controller.install();
     expect(f.installs).toBe(2);
     expect(f.downloads).toHaveLength(1);
     expect(f.checks).toHaveLength(1);
@@ -262,6 +272,38 @@ test("synchronous and emitted install failures restore exit confirmation", async
     f.controller.receiveError("late install failure");
     expect(f.exitConfirmed).toEqual([true, false]);
     expect(f.controller.getState().errorContext).toBe("install");
+});
+
+test("install tells whether it started, and canInstall whether it could", async () => {
+    const f = fixture();
+    expect(f.controller.canInstall()).toBe(false);
+    expect(f.controller.install()).toBe(false);
+    await f.ready();
+    expect(f.controller.canInstall()).toBe(true);
+    f.setInstallEffect(() => {
+        throw new Error("no");
+    });
+    expect(f.controller.install()).toBe(false);
+    expect(f.controller.canInstall()).toBe(true);
+    f.setInstallEffect(() => {});
+    expect(f.controller.install()).toBe(true);
+    expect(f.controller.canInstall()).toBe(false);
+});
+
+test("only a failed install is reported as one, after the exit confirmation is back", async () => {
+    const f = fixture();
+    const checking = f.controller.check();
+    f.controller.receiveError("offline");
+    f.checks[0].resolve();
+    await checking;
+    expect(f.installFailures).toBe(0);
+    const g = fixture();
+    await g.ready();
+    g.controller.install();
+    expect(g.installFailures).toBe(0);
+    g.controller.receiveError("late install failure");
+    expect(g.installFailures).toBe(1);
+    expect(g.exitConfirmed.at(-1)).toBe(false);
 });
 
 test("install cannot run twice concurrently", async () => {

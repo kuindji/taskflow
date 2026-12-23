@@ -40,6 +40,7 @@ import {
     type SessionStatus,
     type WsEvent,
     pickSdkContextUsage,
+    type ChatBusyState,
 } from "@taskflow/shared";
 import { ForbiddenError } from "../errors";
 import type { ClientContext, WsPrincipal } from "../../ws/router";
@@ -57,6 +58,7 @@ import {
     promptImageAttachment,
     SdkDefinitivePreDeliveryError,
     SdkSteerUnsupportedError,
+    type SdkBackgroundWork,
     type SdkDriverHandle,
     type SdkPromptImage,
     type SdkSessionDriver,
@@ -67,6 +69,8 @@ import {
 export const SDK_MAX_FIELD_BYTES = 64 * 1024;
 export const SDK_MAX_LIVE_EVENT_BYTES = 256 * 1024;
 export const SDK_MAX_SNAPSHOT_BYTES = 1024 * 1024;
+/** For queue saves that must not fail: unconfirmed messages can come on top of a full queue. */
+const SDK_MAX_RECOVERY_QUEUE_BYTES = SDK_MAX_SNAPSHOT_BYTES / 2;
 export const SDK_DEFAULT_ITEM_DETAIL_LIMIT = 128 * 1024;
 export const SDK_MAX_RING_EVENTS = 128;
 export const SDK_MAX_RING_BYTES = 512 * 1024;
@@ -130,6 +134,39 @@ interface InFlightQueueOp {
     stopGeneration: number;
 }
 
+/** A message sent past the queue, from the driver call until the driver answers. */
+interface DirectSend {
+    entry: SdkQueuedPrompt;
+    /** Where the message belongs if a stop cuts it off. */
+    position: "first" | "last";
+    /** A stop put the message in the queue as `uncertain`. */
+    keptInQueue: boolean;
+}
+
+/** What a chat is doing, for deciding whether Taskflow can restart. */
+export interface ChatActivity {
+    sessionId: string;
+    /** Ignores background work; the caller decides what that means. Null = nothing running. */
+    state: Exclude<ChatBusyState, "background"> | null;
+    /** ISO start of the running turn. */
+    since: string | null;
+    /** A turn is running or a request is open; queue writes alone don't count. */
+    turnActive: boolean;
+    /** A driver send was issued and hasn't settled. */
+    sendUnconfirmed: boolean;
+    hasTurns: boolean;
+    /** True from the moment a hold is wanted, also while its save is pending. */
+    queueHeld: boolean;
+    queued: boolean;
+    /** It finished or failed and nobody has viewed it yet. */
+    unread: boolean;
+    /** The owner pressed Stop since this process started or resumed the chat. */
+    stopped: boolean;
+    /** A turn failed or was interrupted since then. */
+    turnFailed: boolean;
+    background: SdkBackgroundWork;
+}
+
 interface LiveSdkSession extends SdkSessionState {
     generation: string;
     handle: SdkDriverHandle;
@@ -150,8 +187,10 @@ interface LiveSdkSession extends SdkSessionState {
     steeringPaused: boolean;
     /** True while a foreground `handle.sendPrompt` call is in flight. */
     dispatchingPrompt: boolean;
-    /** Number of direct `handle.steerPrompt` calls in flight (defers queue drain until settled). */
+    /** Number of `handle.steerPrompt` calls in flight (defers queue drain until settled). */
     steeringPromptCount: number;
+    /** Direct sends and steers the driver hasn't answered yet. */
+    directSends: Set<DirectSend>;
     /** Number of concurrent `interrupt()` calls in flight. */
     stoppingCount: number;
     /** Monotonic counter incremented every time `interrupt()` begins. */
@@ -160,12 +199,18 @@ interface LiveSdkSession extends SdkSessionState {
     inFlightQueueOp: InFlightQueueOp | null;
     /** Prompt id currently handed off to the driver (stamped `uncertain` on disk checkpoints until settled). */
     dispatchingQueuePromptId: string | null;
+    /** `continueAfterRestart` is handing over its message: the queue comes after it. */
+    recoveryHold: boolean;
+    /** A turn failed or was interrupted since this process started or resumed the chat. */
+    turnFailed: boolean;
     /** Prevents scheduling redundant drain microtasks. */
     drainScheduled: boolean;
     /** Serializes all queue checkpoint writes and state commits for this session. */
     queueMutationChain: Promise<void>;
     /** Number of queued/in-flight `commitQueueChange` operations (blocks auto-drain until settled). */
     pendingQueueMutations: number;
+    /** How many of those put the queue on hold. */
+    pendingQueueHolds: number;
     /** Cached claimed images by queued prompt id; falls back to disk resolution after resume. */
     promptImagesById: Map<string, SdkPromptImage[]>;
     /**
@@ -181,6 +226,8 @@ interface PublishedSdkStatus {
     status: SessionStatus | null;
     outcome: string | null;
 }
+
+const SENDING_HELD_MESSAGE = "Taskflow is about to restart. This message will be sent afterwards.";
 
 export interface SdkSessionManagerDeps {
     taskStore: TaskStore;
@@ -229,6 +276,18 @@ class MobileAuthorizationError extends Error {
         super(message);
         this.name = "MobileAuthorizationError";
     }
+}
+
+/** A stop cut off a direct send; `keepCutOffSends` keeps the message. */
+class SendCutOffError extends Error {
+    constructor(cause: unknown) {
+        super(unconfirmedDeliveryMessage("message", cause), { cause });
+        this.name = "SendCutOffError";
+    }
+}
+
+function unconfirmedDeliveryMessage(what: string, err: unknown): string {
+    return `Couldn't confirm whether the ${what} was delivered (${err instanceof Error ? err.message : String(err)}). Check the transcript before sending again or removing it.`;
 }
 
 interface PersistedSdkRecord {
@@ -1046,6 +1105,10 @@ export class SdkSessionManager {
     private readonly closingSessionIds = new Set<string>();
     private readonly associatedMobileSessionIds = new Map<string, Set<string>>();
     /** Session id → the SDK session that started it. */
+    private readonly startedBySessionIds = new Map<string, string>();
+    private sendingHeld = false;
+    private stopping = false;
+    private readonly turnStartedWhileStoppingIds = new Set<string>();
     private readonly agentTokenBySession = new Map<string, string>();
     private readonly agentSessionByToken = new Map<string, string>();
     private readonly agentTokenGenerationBySession = new Map<string, string>();
@@ -1110,6 +1173,120 @@ export class SdkSessionManager {
         return ids.size;
     }
 
+    /**
+     * While held, no message goes to an agent: prompts are queued and queues don't move.
+     * A send that was already reserved may still go out. `queueHeld` is not involved.
+     */
+    setSendingHeld(held: boolean): void {
+        this.sendingHeld = held || this.stopping;
+        if (this.sendingHeld) return;
+        for (const session of this.liveSessions.values()) this.scheduleQueueDrain(session);
+    }
+
+    /**
+     * Waits until no queue is being saved and no message is on its way to an agent, but no
+     * longer than `timeoutMs`.
+     */
+    async settleSends(timeoutMs: number): Promise<void> {
+        const deadline = Date.now() + timeoutMs;
+        const unsettled = () =>
+            [...this.liveSessions.values()].some(
+                (session) =>
+                    session.pendingQueueMutations > 0 ||
+                    session.dispatchingPrompt ||
+                    session.steeringPromptCount > 0 ||
+                    session.inFlightQueueOp !== null,
+            );
+        while (unsettled() && Date.now() < deadline) await Bun.sleep(20);
+    }
+
+    isSendingHeld(): boolean {
+        return this.sendingHeld;
+    }
+
+    private assertSendingNotHeld(): void {
+        if (this.sendingHeld) throw new Error(SENDING_HELD_MESSAGE);
+    }
+
+    /**
+     * Every chat that is starting, live or closing. One whose process couldn't be stopped
+     * is none of these.
+     */
+    listActivity(): ChatActivity[] {
+        const ids = new Set([
+            ...this.startingSessionIds,
+            ...this.liveSessions.keys(),
+            ...this.closingSessionIds,
+        ]);
+        return [...ids]
+            .filter((id) => !this.liveSessions.get(id)?.closed || this.closingSessionIds.has(id))
+            .map((id) => this.activityOf(id));
+    }
+
+    private activityOf(sessionId: string): ChatActivity {
+        const session = this.liveSessions.get(sessionId);
+        if (!session) {
+            return {
+                sessionId,
+                state: "starting",
+                since: null,
+                turnActive: false,
+                sendUnconfirmed: false,
+                hasTurns: false,
+                queueHeld: false,
+                queued: false,
+                unread: false,
+                stopped: false,
+                turnFailed: false,
+                background: { commands: 0, other: 0 },
+            };
+        }
+        const turnActive = session.activeTurnId !== null || session.pendingRequests.size > 0;
+        const sendUnconfirmed = session.dispatchingPrompt || session.steeringPromptCount > 0;
+        let state: ChatActivity["state"] = null;
+        if (!session.published || this.closingSessionIds.has(sessionId)) {
+            state = "starting";
+        } else if (session.pendingRequests.size > 0) {
+            state = "needs-you";
+        } else if (
+            turnActive ||
+            sendUnconfirmed ||
+            session.inFlightQueueOp !== null ||
+            session.pendingQueueMutations > 0
+        ) {
+            state = "working";
+        }
+        const activeTurn = session.turns.find((turn) => turn.turnId === session.activeTurnId);
+        return {
+            sessionId,
+            state,
+            since: activeTurn?.startedAt ?? null,
+            turnActive,
+            sendUnconfirmed,
+            hasTurns: session.turns.length > 0,
+            queueHeld: session.queueHeld || session.pendingQueueHolds > 0,
+            queued: session.queuedPrompts.length > 0,
+            unread: session.unseenOutcomeId !== null,
+            stopped: session.stopGeneration > 0,
+            turnFailed: session.turnFailed,
+            background: session.handle.backgroundWork?.() ?? { commands: 0, other: 0 },
+        };
+    }
+
+    /**
+     * Shutdown has begun. Nothing more goes to an agent, also not a send that was reserved,
+     * and a turn that starts anyway will be cut off.
+     */
+    beginStopping(): void {
+        this.stopping = true;
+        this.setSendingHeld(true);
+    }
+
+    /** Chats whose turn started after `beginStopping()`. */
+    turnsStartedWhileStopping(): string[] {
+        return [...this.turnStartedWhileStoppingIds];
+    }
+
     listLiveSessionIds(): string[] {
         return [...this.liveSessions.keys()];
     }
@@ -1136,10 +1313,16 @@ export class SdkSessionManager {
 
     // --- Launch tracking & per-session sdk-agent tokens ---
 
-    beginSessionLaunch(sessionId: string, opts?: { mobileSessionIds?: readonly string[] }): void {
+    beginSessionLaunch(
+        sessionId: string,
+        opts?: { mobileSessionIds?: readonly string[]; startedBySessionId?: string },
+    ): void {
         this.startingSessionIds.add(sessionId);
         for (const mobileSessionId of opts?.mobileSessionIds ?? []) {
             this.recordAssociatedMobileSession(sessionId, mobileSessionId);
+        }
+        if (opts?.startedBySessionId) {
+            this.startedBySessionIds.set(sessionId, opts.startedBySessionId);
         }
     }
 
@@ -1157,11 +1340,26 @@ export class SdkSessionManager {
         return this.agentTokenBySession.has(sessionId);
     }
 
+    /** The SDK session that started this one, while both are known. */
+    getStartedBy(sessionId: string): string | null {
+        return this.startedBySessionIds.get(sessionId) ?? null;
+    }
+
+    /** After a resume: links a chat to the one that started it, which may not be live yet. */
+    restoreStartedBy(sessionId: string, startedBySessionId: string): void {
+        this.startedBySessionIds.set(sessionId, startedBySessionId);
+    }
+
+    private forgetLaunchLinks(sessionId: string): void {
+        this.associatedMobileSessionIds.delete(sessionId);
+        this.startedBySessionIds.delete(sessionId);
+    }
+
     endSessionLaunch(sessionId: string, opts?: { cleanupToken?: boolean }): void {
         this.startingSessionIds.delete(sessionId);
         if (opts?.cleanupToken && !this.liveSessions.has(sessionId)) {
             this.revokeAgentToken(sessionId);
-            this.associatedMobileSessionIds.delete(sessionId);
+            this.forgetLaunchLinks(sessionId);
         }
     }
 
@@ -1305,13 +1503,17 @@ export class SdkSessionManager {
             steeringPaused: false,
             dispatchingPrompt: false,
             steeringPromptCount: 0,
+            directSends: new Set(),
             stoppingCount: 0,
             stopGeneration: 0,
             inFlightQueueOp: null,
             dispatchingQueuePromptId: null,
+            recoveryHold: false,
+            turnFailed: false,
             drainScheduled: false,
             queueMutationChain: Promise.resolve(),
             pendingQueueMutations: 0,
+            pendingQueueHolds: 0,
             promptImagesById: new Map(),
             unseenOutcomeId: null,
             lastPublished: undefined,
@@ -1590,30 +1792,15 @@ export class SdkSessionManager {
             this.deps.onUserMessage?.(session.sessionId, effectiveEvent.item.text);
         }
 
+        if (effectiveEvent.type === "turn.started" && this.stopping) {
+            this.turnStartedWhileStoppingIds.add(session.sessionId);
+        }
         if (effectiveEvent.type === "turn.completed") {
             if (effectiveEvent.status === "completed") {
                 this.scheduleQueueDrain(session);
-            } else if (
-                (session.queuedPrompts.length > 0 || session.pendingQueueMutations > 0) &&
-                !session.queueHeld
-            ) {
-                void this.commitQueueChange(
-                    session,
-                    (cur) => ({
-                        queuedPrompts: cur.queuedPrompts,
-                        queueHeld: cur.queuedPrompts.length > 0 ? true : cur.queueHeld,
-                    }),
-                    {
-                        bypassAdmissionCap: true,
-                        commitInMemoryOnPersistFailure: true,
-                        skipIfUnchanged: true,
-                    },
-                ).catch((err: unknown) => {
-                    console.error(
-                        `[sdk] Failed to persist queue hold after ${effectiveEvent.status} turn for ${session.sessionId}:`,
-                        err,
-                    );
-                });
+            } else {
+                session.turnFailed = true;
+                this.holdQueueAfterFailedTurn(session, effectiveEvent.status);
             }
         } else if (
             effectiveEvent.type === "request.resolved" &&
@@ -2482,6 +2669,10 @@ export class SdkSessionManager {
             callerCtx?: ClientContext;
             setDispatchingQueuePromptId?: string | null;
             silentLive?: boolean;
+            /** This change puts the queue on hold; reported before it is saved. */
+            wantsHold?: boolean;
+            /** Where to save if the chat's owner is no longer registered. */
+            lastKnownOwner?: SessionOwnerRef | null;
         },
     ): Promise<void> {
         const buildDiskRecord = (
@@ -2505,7 +2696,10 @@ export class SdkSessionManager {
                 queueHeld: hasInFlight ? true : held,
             };
         };
+        const ownerNow = () =>
+            this.deps.getLiveOrStartingOwner(session.sessionId) ?? opts?.lastKnownOwner ?? null;
         session.pendingQueueMutations += 1;
+        if (opts?.wantsHold) session.pendingQueueHolds += 1;
         const run = async (): Promise<void> => {
             if (
                 session.closed ||
@@ -2533,7 +2727,8 @@ export class SdkSessionManager {
                 return;
             }
 
-            if (!opts?.bypassAdmissionCap) {
+            let mustFit = opts?.bypassAdmissionCap === true;
+            if (!mustFit) {
                 const currentCount = session.queuedPrompts.length;
                 const currentBytes = jsonByteLength({
                     queuedPrompts: session.queuedPrompts,
@@ -2553,15 +2748,18 @@ export class SdkSessionManager {
                 if (nextBytes > SDK_MAX_QUEUE_BYTES && !allowNonGrowing) {
                     throw new Error("Queued messages exceed the maximum queue size");
                 }
+                mustFit = allowNonGrowing;
             }
 
             const nextDispatchingId =
                 opts?.setDispatchingQueuePromptId !== undefined
                     ? opts.setDispatchingQueuePromptId
                     : session.dispatchingQueuePromptId;
-            const record = buildDiskRecord(nextPrompts, nextHeld, nextDispatchingId);
-            const line = JSON.stringify(record);
-            if (Buffer.byteLength(line, "utf-8") > SDK_MAX_LIVE_EVENT_BYTES - 4096) {
+            const line = JSON.stringify(buildDiskRecord(nextPrompts, nextHeld, nextDispatchingId));
+            const maxBytes = mustFit
+                ? SDK_MAX_RECOVERY_QUEUE_BYTES
+                : SDK_MAX_LIVE_EVENT_BYTES - 4096;
+            if (Buffer.byteLength(line, "utf-8") > maxBytes) {
                 throw new Error("Queued messages exceed the maximum queue size");
             }
 
@@ -2605,7 +2803,7 @@ export class SdkSessionManager {
                     if (opts?.callerCtx?.principal === "mobile") {
                         this.assertMobileMutationSync(session.sessionId, opts.callerCtx);
                     }
-                    const owner = this.deps.getLiveOrStartingOwner(session.sessionId);
+                    const owner = ownerNow();
                     if (!owner) return;
                     await this.deps.taskStore.appendSdkSessionEvents(
                         ownerIdOf(owner),
@@ -2623,7 +2821,7 @@ export class SdkSessionManager {
                     applyLive();
                     void this.deps.sessionQueue
                         .run(session.sessionId, async () => {
-                            const owner = this.deps.getLiveOrStartingOwner(session.sessionId);
+                            const owner = ownerNow();
                             if (!owner) return;
                             const retryLine = JSON.stringify(
                                 buildDiskRecord(
@@ -2648,6 +2846,7 @@ export class SdkSessionManager {
 
         const chained = session.queueMutationChain.then(run, run).finally(() => {
             session.pendingQueueMutations = Math.max(0, session.pendingQueueMutations - 1);
+            if (opts?.wantsHold) session.pendingQueueHolds -= 1;
             if (session.pendingQueueMutations === 0) {
                 this.scheduleQueueDrain(session);
             }
@@ -2659,8 +2858,36 @@ export class SdkSessionManager {
         return chained;
     }
 
+    private holdQueueAfterFailedTurn(session: LiveSdkSession, status: string): void {
+        // Also when it is held already: a pending change may be about to release it.
+        const needed =
+            session.pendingQueueMutations > 0 ||
+            (session.queuedPrompts.length > 0 && !session.queueHeld);
+        if (!needed) return;
+        void this.commitQueueChange(
+            session,
+            (cur) => ({
+                queuedPrompts: cur.queuedPrompts,
+                queueHeld: cur.queuedPrompts.length > 0 ? true : cur.queueHeld,
+            }),
+            {
+                wantsHold: true,
+                bypassAdmissionCap: true,
+                commitInMemoryOnPersistFailure: true,
+                skipIfUnchanged: true,
+            },
+        ).catch((err: unknown) => {
+            console.error(
+                `[sdk] Failed to persist queue hold after ${status} turn for ${session.sessionId}:`,
+                err,
+            );
+        });
+    }
+
     private canAutoDrain(session: LiveSdkSession): boolean {
         return (
+            !this.sendingHeld &&
+            !session.recoveryHold &&
             !session.closed &&
             !session.ingestionClosed &&
             !this.closingSessionIds.has(session.sessionId) &&
@@ -2688,6 +2915,8 @@ export class SdkSessionManager {
             (ignoreReservationForPromptId !== undefined &&
                 session.inFlightQueueOp.promptId === ignoreReservationForPromptId);
         return (
+            !this.sendingHeld &&
+            !session.recoveryHold &&
             session.activeSteering &&
             session.handle.steeringPaused?.() !== true &&
             typeof session.handle.steerPrompt === "function" &&
@@ -2767,6 +2996,7 @@ export class SdkSessionManager {
 
     private scheduleQueueDrain(session: LiveSdkSession): void {
         if (
+            !this.sendingHeld &&
             !session.closed &&
             !session.ingestionClosed &&
             !this.closingSessionIds.has(session.sessionId) &&
@@ -2788,7 +3018,11 @@ export class SdkSessionManager {
                     queuedPrompts: cur.queuedPrompts,
                     queueHeld: cur.queuedPrompts.length > 0,
                 }),
-                { bypassAdmissionCap: true, commitInMemoryOnPersistFailure: true },
+                {
+                    bypassAdmissionCap: true,
+                    commitInMemoryOnPersistFailure: true,
+                    wantsHold: true,
+                },
             ).catch(() => undefined);
             return;
         }
@@ -2882,7 +3116,11 @@ export class SdkSessionManager {
                         queuedPrompts: cur.queuedPrompts,
                         queueHeld: cur.queuedPrompts.length > 0,
                     }),
-                    { bypassAdmissionCap: true, commitInMemoryOnPersistFailure: true },
+                    {
+                        wantsHold: true,
+                        bypassAdmissionCap: true,
+                        commitInMemoryOnPersistFailure: true,
+                    },
                 ).catch(() => undefined);
                 if (opts?.throwOnError) throw err;
                 this.reportSessionError(session.sessionId, message);
@@ -2904,7 +3142,11 @@ export class SdkSessionManager {
                         queuedPrompts: cur.queuedPrompts,
                         queueHeld: cur.queuedPrompts.length > 0,
                     }),
-                    { bypassAdmissionCap: true, commitInMemoryOnPersistFailure: true },
+                    {
+                        wantsHold: true,
+                        bypassAdmissionCap: true,
+                        commitInMemoryOnPersistFailure: true,
+                    },
                 ).catch(() => undefined);
                 return;
             }
@@ -2929,7 +3171,11 @@ export class SdkSessionManager {
                         queuedPrompts: cur.queuedPrompts,
                         queueHeld: cur.queuedPrompts.length > 0,
                     }),
-                    { bypassAdmissionCap: true, commitInMemoryOnPersistFailure: true },
+                    {
+                        wantsHold: true,
+                        bypassAdmissionCap: true,
+                        commitInMemoryOnPersistFailure: true,
+                    },
                 ).catch(() => undefined);
                 if (opts?.throwOnError) throw err;
                 this.reportSessionError(session.sessionId, message);
@@ -2952,6 +3198,7 @@ export class SdkSessionManager {
                         queueHeld: cur.queuedPrompts.length > 0,
                     }),
                     {
+                        wantsHold: true,
                         bypassAdmissionCap: true,
                         commitInMemoryOnPersistFailure: true,
                         setDispatchingQueuePromptId: null,
@@ -2984,6 +3231,7 @@ export class SdkSessionManager {
                             queueHeld: cur.queuedPrompts.length > 0,
                         }),
                         {
+                            wantsHold: true,
                             bypassAdmissionCap: true,
                             commitInMemoryOnPersistFailure: true,
                             setDispatchingQueuePromptId: null,
@@ -3001,6 +3249,7 @@ export class SdkSessionManager {
                         queueHeld: cur.queuedPrompts.length > 0,
                     }),
                     {
+                        wantsHold: true,
                         bypassAdmissionCap: true,
                         commitInMemoryOnPersistFailure: true,
                         setDispatchingQueuePromptId: null,
@@ -3012,8 +3261,10 @@ export class SdkSessionManager {
                 return;
             }
             if (
+                this.stopping ||
                 session.activeTurnId !== null ||
                 session.queueHeld ||
+                session.pendingQueueHolds > 0 ||
                 session.pendingRequests.size > 0 ||
                 !headAfterPreDispatch ||
                 headAfterPreDispatch.id !== promptId ||
@@ -3042,7 +3293,7 @@ export class SdkSessionManager {
                 const definitive = err instanceof SdkDefinitivePreDeliveryError;
                 const message = definitive
                     ? err.message
-                    : `Couldn't confirm whether the queued message was delivered (${err instanceof Error ? err.message : String(err)}). Check the transcript before sending again or removing it.`;
+                    : unconfirmedDeliveryMessage("queued message", err);
                 await this.commitQueueChange(
                     session,
                     (cur) => ({
@@ -3054,6 +3305,7 @@ export class SdkSessionManager {
                         queueHeld: cur.queuedPrompts.length > 0,
                     }),
                     {
+                        wantsHold: true,
                         bypassAdmissionCap: true,
                         commitInMemoryOnPersistFailure: true,
                         setDispatchingQueuePromptId: null,
@@ -3477,7 +3729,7 @@ export class SdkSessionManager {
             session.dispatchingPrompt ||
             session.inFlightQueueOp !== null ||
             session.pendingQueueMutations > 0;
-        if (isLegacyWsClient && preBusy) {
+        if (isLegacyWsClient && preBusy && !this.sendingHeld) {
             throw new Error(
                 "This session is busy. Wait for the current turn to finish or update the app to queue follow-up messages.",
             );
@@ -3490,7 +3742,9 @@ export class SdkSessionManager {
             session.queueHeld || session.queuedPrompts[0]?.deliveryState === "uncertain";
         const willQueuePre =
             !willSteerPre &&
-            (preBusy || (preQueuePaused ? !isLegacyWsClient : session.queuedPrompts.length > 0));
+            (this.sendingHeld ||
+                preBusy ||
+                (preQueuePaused ? !isLegacyWsClient : session.queuedPrompts.length > 0));
         if (willQueuePre) {
             if (session.queuedPrompts.length >= SDK_MAX_QUEUED_PROMPTS) {
                 throw new Error(`Queue is full (up to ${SDK_MAX_QUEUED_PROMPTS} messages)`);
@@ -3546,22 +3800,24 @@ export class SdkSessionManager {
         const promptAttachments =
             images && images.length > 0 ? images.map(promptImageAttachment) : undefined;
 
+        const buildEntry = (deliveryState?: "uncertain"): SdkQueuedPrompt => ({
+            id: randomUUID(),
+            revision: 1,
+            text,
+            createdAt: new Date().toISOString(),
+            ...(promptAttachments ? { attachments: promptAttachments } : {}),
+            ...(opts?.clientMessageId ? { clientMessageId: opts.clientMessageId } : {}),
+            ...(deliveryState ? { deliveryState } : {}),
+        });
+
         const enqueuePrompt = async (extraOpts?: {
             deliveryState?: "uncertain";
             forceHold?: boolean;
             bypassAdmissionCap?: boolean;
             commitInMemoryOnPersistFailure?: boolean;
         }): Promise<SdkSessionPromptResponse> => {
-            const id = randomUUID();
-            const entry: SdkQueuedPrompt = {
-                id,
-                revision: 1,
-                text,
-                createdAt: new Date().toISOString(),
-                ...(promptAttachments ? { attachments: promptAttachments } : {}),
-                ...(opts?.clientMessageId ? { clientMessageId: opts.clientMessageId } : {}),
-                ...(extraOpts?.deliveryState ? { deliveryState: extraOpts.deliveryState } : {}),
-            };
+            const entry = buildEntry(extraOpts?.deliveryState);
+            const { id } = entry;
             try {
                 await this.commitQueueChange(
                     session,
@@ -3576,6 +3832,7 @@ export class SdkSessionManager {
                     {
                         bypassAdmissionCap: extraOpts?.bypassAdmissionCap,
                         commitInMemoryOnPersistFailure: extraOpts?.commitInMemoryOnPersistFailure,
+                        wantsHold: extraOpts?.forceHold,
                         callerCtx,
                         ...(images && images.length > 0
                             ? { updatePromptImages: { promptId: id, images } }
@@ -3616,7 +3873,9 @@ export class SdkSessionManager {
             this.assertMobileMutationSync(sessionId, callerCtx);
             session.dispatchingPrompt = true;
             try {
-                await session.handle.sendPrompt(text, images);
+                await this.sendDirect(session, buildEntry("uncertain"), "first", () =>
+                    session.handle.sendPrompt(text, images),
+                );
             } finally {
                 session.dispatchingPrompt = false;
                 this.scheduleQueueDrain(session);
@@ -3630,25 +3889,14 @@ export class SdkSessionManager {
 
         // Steer into active turn when explicitly requested and eligible.
         if (!stopRaced && opts?.mode === "steer" && this.canSteerNow(session, text)) {
-            if (typeof session.handle.steerPrompt === "function") {
+            const { steerPrompt } = session.handle;
+            if (typeof steerPrompt === "function") {
+                const steerEntry = buildEntry("uncertain");
                 const recoveryCheckRecord: PersistedSdkQueueRecord = {
                     v: 1,
                     timestamp: new Date().toISOString(),
                     kind: "queue.checkpoint",
-                    queuedPrompts: [
-                        ...session.queuedPrompts,
-                        {
-                            id: "00000000-0000-0000-0000-000000000000",
-                            revision: 1,
-                            text,
-                            createdAt: "2026-01-01T00:00:00.000Z",
-                            ...(promptAttachments ? { attachments: promptAttachments } : {}),
-                            ...(opts?.clientMessageId
-                                ? { clientMessageId: opts.clientMessageId }
-                                : {}),
-                            deliveryState: "uncertain",
-                        },
-                    ],
+                    queuedPrompts: [...session.queuedPrompts, steerEntry],
                     queueHeld: true,
                 };
                 if (
@@ -3666,13 +3914,16 @@ export class SdkSessionManager {
                 const steerOwnerSnapshot = this.deps.getLiveOrStartingOwner(sessionId);
                 session.steeringPromptCount += 1;
                 try {
-                    await session.handle.steerPrompt(text, images);
+                    await this.sendDirect(session, steerEntry, "last", () =>
+                        steerPrompt.call(session.handle, text, images),
+                    );
                     return {
                         success: true,
                         disposition: "steered",
                         queueRevision: session.queueRevision,
                     };
                 } catch (err) {
+                    if (err instanceof SendCutOffError) throw err;
                     if (err instanceof SdkSteerUnsupportedError) {
                         await this.commitQueueChange(
                             session,
@@ -3684,6 +3935,7 @@ export class SdkSessionManager {
                             { bypassAdmissionCap: true },
                         ).catch(() => undefined);
                         if (
+                            !this.sendingHeld &&
                             session.activeTurnId === null &&
                             !session.dispatchingPrompt &&
                             session.inFlightQueueOp === null &&
@@ -3699,6 +3951,7 @@ export class SdkSessionManager {
                     }
                     if (err instanceof SdkDefinitivePreDeliveryError) {
                         if (
+                            !this.sendingHeld &&
                             session.activeTurnId === null &&
                             !session.dispatchingPrompt &&
                             session.inFlightQueueOp === null &&
@@ -3710,6 +3963,7 @@ export class SdkSessionManager {
                         ) {
                             return await startImmediately();
                         }
+                        if (this.sendingHeld) return await enqueuePrompt();
                         throw err;
                     }
                     // Uncertain steer failure: record as uncertain + held so it's neither lost
@@ -3732,24 +3986,13 @@ export class SdkSessionManager {
                         const fallbackOwner =
                             this.deps.getLiveOrStartingOwner(sessionId) ?? steerOwnerSnapshot;
                         if (sessionEnded && fallbackOwner) {
-                            const fallbackEntry: SdkQueuedPrompt = {
-                                id: randomUUID(),
-                                revision: 1,
-                                text,
-                                createdAt: new Date().toISOString(),
-                                ...(promptAttachments ? { attachments: promptAttachments } : {}),
-                                ...(opts?.clientMessageId
-                                    ? { clientMessageId: opts.clientMessageId }
-                                    : {}),
-                                deliveryState: "uncertain",
-                            };
                             const fallbackRecord: PersistedSdkQueueRecord = {
                                 v: 1,
                                 timestamp: new Date().toISOString(),
                                 kind: "queue.checkpoint",
                                 queuedPrompts: [
                                     ...session.queuedPrompts.map(cloneQueuedPrompt),
-                                    fallbackEntry,
+                                    steerEntry,
                                 ],
                                 queueHeld: true,
                             };
@@ -3764,10 +4007,9 @@ export class SdkSessionManager {
                                 .catch(() => undefined);
                         }
                     }
-                    throw new Error(
-                        `Couldn't confirm whether the steered message was delivered (${err instanceof Error ? err.message : String(err)}). Check the transcript before sending again or removing it.`,
-                        { cause: err },
-                    );
+                    throw new Error(unconfirmedDeliveryMessage("steered message", err), {
+                        cause: err,
+                    });
                 } finally {
                     session.steeringPromptCount = Math.max(0, session.steeringPromptCount - 1);
                     this.scheduleQueueDrain(session);
@@ -3784,7 +4026,7 @@ export class SdkSessionManager {
             session.dispatchingPrompt ||
             session.inFlightQueueOp !== null ||
             session.pendingQueueMutations > 0;
-        if (isLegacyWsClient && postBusy) {
+        if (isLegacyWsClient && postBusy && !this.sendingHeld) {
             if (images && images.length > 0) {
                 this.restoreOrReclaimAttachments(
                     session,
@@ -3799,13 +4041,151 @@ export class SdkSessionManager {
         const queuePaused =
             session.queueHeld || session.queuedPrompts[0]?.deliveryState === "uncertain";
         const shouldQueue =
-            postBusy || (queuePaused ? !isLegacyClient : session.queuedPrompts.length > 0);
+            this.sendingHeld ||
+            postBusy ||
+            (queuePaused ? !isLegacyClient : session.queuedPrompts.length > 0);
 
         if (shouldQueue) {
             return enqueuePrompt({ forceHold: stopRaced });
         }
 
         return startImmediately();
+    }
+
+    /**
+     * Hands a message to the driver without a queue entry. If the chat is stopped before the
+     * driver answers, `keepCutOffSends` keeps `entry` and this rejects with `SendCutOffError`.
+     */
+    private async sendDirect(
+        session: LiveSdkSession,
+        entry: SdkQueuedPrompt,
+        position: DirectSend["position"],
+        call: () => Promise<void>,
+    ): Promise<void> {
+        const send: DirectSend = { entry, position, keptInQueue: false };
+        session.directSends.add(send);
+        try {
+            await call();
+        } catch (err) {
+            const stopping =
+                this.stopping ||
+                session.stopPromise !== null ||
+                this.closingSessionIds.has(session.sessionId);
+            if (send.keptInQueue || (stopping && !(err instanceof SdkDefinitivePreDeliveryError))) {
+                throw new SendCutOffError(err);
+            }
+            session.directSends.delete(send);
+            throw err;
+        }
+        session.directSends.delete(send);
+    }
+
+    /**
+     * Lets a chat that was resumed after a restart go on: hands `message` to the agent ahead
+     * of the queue, then releases the queue. "paused" means nothing was sent or released,
+     * because of `mayHandOff` or because sending is held for the next restart. In a chat that
+     * is busy again, the message becomes the first one in the queue.
+     */
+    async continueAfterRestart(
+        sessionId: string,
+        opts: {
+            message: string | null;
+            /** False keeps the queue on hold. */
+            releaseQueue: boolean;
+            /** Sets the "finished, not read yet" mark. */
+            unread: boolean;
+            /** Asked in the tick of the hand-off. */
+            mayHandOff: () => boolean;
+        },
+    ): Promise<"done" | "paused"> {
+        const session = this.requireMutableSession(sessionId);
+        while (session.pendingQueueMutations > 0) {
+            await session.queueMutationChain;
+        }
+        if (this.requireMutableSession(sessionId) !== session) {
+            throw new Error(`SDK session restarted: ${sessionId}`);
+        }
+
+        // No `await` from here until the driver call.
+        if (this.sendingHeld || !opts.mayHandOff()) return "paused";
+        // The owner pressed Stop since the resume.
+        if (session.stopGeneration > 0) return "done";
+        if (opts.unread) {
+            session.unseenOutcomeId = randomUUID();
+            this.publishStatus(session);
+        }
+        const releases =
+            opts.releaseQueue &&
+            session.queueHeld &&
+            !session.turnFailed &&
+            session.queuedPrompts[0]?.deliveryState !== "uncertain";
+        const { message } = opts;
+        if (message === null && !releases) return "done";
+
+        if (message !== null && this.activityOf(sessionId).state !== null) {
+            // The owner is already using the chat. Codex would take the message now, but keep it
+            // to itself until the turn ends, and lose it in a stop.
+            await this.commitQueueChange(
+                session,
+                (cur) => ({
+                    queuedPrompts: [
+                        {
+                            id: randomUUID(),
+                            revision: 1,
+                            text: message,
+                            createdAt: new Date().toISOString(),
+                        },
+                        ...cur.queuedPrompts,
+                    ],
+                    queueHeld: cur.queueHeld && !(releases && session.stopGeneration === 0),
+                }),
+                { bypassAdmissionCap: true },
+            );
+            return "done";
+        }
+
+        // Released in memory only, so a Stop or a failed turn from now on sets the hold again.
+        // Nothing needs saving first: after a crash the queue comes back on hold anyway.
+        session.recoveryHold = true;
+        if (releases) session.queueHeld = false;
+        try {
+            if (message !== null) {
+                session.dispatchingPrompt = true;
+                try {
+                    await session.handle.sendPrompt(message);
+                } catch (err) {
+                    await this.commitQueueChange(
+                        session,
+                        (cur) => ({
+                            queuedPrompts: cur.queuedPrompts,
+                            queueHeld: cur.queuedPrompts.length > 0,
+                        }),
+                        {
+                            wantsHold: true,
+                            bypassAdmissionCap: true,
+                            commitInMemoryOnPersistFailure: true,
+                            skipIfUnchanged: true,
+                        },
+                    ).catch(() => undefined);
+                    throw err;
+                } finally {
+                    session.dispatchingPrompt = false;
+                }
+            }
+        } finally {
+            if (releases) {
+                await this.commitQueueChange(session, (cur) => cur, {
+                    bypassAdmissionCap: true,
+                    commitInMemoryOnPersistFailure: true,
+                    skipIfUnchanged: true,
+                }).catch((err: unknown) => {
+                    console.error(`[sdk] Failed to save the queue of ${sessionId}:`, err);
+                });
+            }
+            session.recoveryHold = false;
+            this.scheduleQueueDrain(session);
+        }
+        return "done";
     }
 
     async editQueuedPrompt(
@@ -3924,6 +4304,7 @@ export class SdkSessionManager {
         let nextAttachments: SdkImageAttachment[] | undefined;
         let wantsPromote = false;
         let promoteStoppedByInterrupt = false;
+        let promoteStoppedByRestart = false;
         let canPromoteIdle = false;
 
         try {
@@ -3961,7 +4342,8 @@ export class SdkSessionManager {
                 combinedImages.length > 0 ? combinedImages.map(promptImageAttachment) : undefined;
             const stopRaced = session.stoppingCount > 0 || session.stopGeneration !== entryStopGen;
             promoteStoppedByInterrupt = payload.promote === true && stopRaced;
-            wantsPromote = payload.promote === true && !stopRaced;
+            promoteStoppedByRestart = payload.promote === true && !stopRaced && this.sendingHeld;
+            wantsPromote = payload.promote === true && !stopRaced && !this.sendingHeld;
             canPromoteIdle =
                 session.activeTurnId === null &&
                 !session.dispatchingPrompt &&
@@ -4036,6 +4418,7 @@ export class SdkSessionManager {
                             promptId: payload.promptId,
                             images: combinedImages,
                         },
+                        wantsHold: promoteStoppedByInterrupt,
                     },
                 );
             } catch (err) {
@@ -4056,7 +4439,11 @@ export class SdkSessionManager {
             }
 
             if (!wantsPromote) {
-                return { success: true, committedRevision: nextRevision };
+                return {
+                    success: true,
+                    committedRevision: nextRevision,
+                    ...(promoteStoppedByRestart ? { promoteError: SENDING_HELD_MESSAGE } : {}),
+                };
             }
 
             try {
@@ -4207,6 +4594,7 @@ export class SdkSessionManager {
             throw new Error(`SDK session restarted: ${sessionId}`);
         }
         this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+        this.assertSendingNotHeld();
 
         if (session.stoppingCount > 0 || session.stopGeneration !== entryStopGen) {
             throw new Error("Session was interrupted");
@@ -4344,6 +4732,7 @@ export class SdkSessionManager {
                         commitInMemoryOnPersistFailure: true,
                         setDispatchingQueuePromptId: null,
                         silentLive: !holdQueue,
+                        wantsHold: holdQueue,
                     },
                 ).catch(() => undefined);
                 throw new Error(message);
@@ -4402,7 +4791,12 @@ export class SdkSessionManager {
             }
 
             try {
-                await session.handle.steerPrompt(currentTarget.text, images);
+                session.steeringPromptCount += 1;
+                try {
+                    await session.handle.steerPrompt(currentTarget.text, images);
+                } finally {
+                    session.steeringPromptCount -= 1;
+                }
             } catch (err) {
                 if (err instanceof SdkSteerUnsupportedError) {
                     await this.commitQueueChange(
@@ -4447,15 +4841,15 @@ export class SdkSessionManager {
                         queueHeld: cur.queuedPrompts.length > 0,
                     }),
                     {
+                        wantsHold: true,
                         bypassAdmissionCap: true,
                         commitInMemoryOnPersistFailure: true,
                         setDispatchingQueuePromptId: null,
                     },
                 ).catch(() => undefined);
-                throw new Error(
-                    `Couldn't confirm whether the steered message was delivered (${err instanceof Error ? err.message : String(err)}). Check the transcript before sending again or removing it.`,
-                    { cause: err },
-                );
+                throw new Error(unconfirmedDeliveryMessage("steered message", err), {
+                    cause: err,
+                });
             }
 
             await this.commitQueueChange(
@@ -4500,6 +4894,7 @@ export class SdkSessionManager {
             throw new Error(`SDK session restarted: ${sessionId}`);
         }
         this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+        this.assertSendingNotHeld();
 
         if (session.stoppingCount > 0 || session.stopGeneration !== entryStopGen) {
             throw new Error("Session was interrupted");
@@ -4611,29 +5006,34 @@ export class SdkSessionManager {
         session.stoppingCount += 1;
         session.stopGeneration += 1;
         try {
+            // Also when it is held already: a pending change may be about to release it.
             if (
-                (session.queuedPrompts.length > 0 || session.pendingQueueMutations > 0) &&
-                !session.queueHeld
+                session.pendingQueueMutations > 0 ||
+                (session.queuedPrompts.length > 0 && !session.queueHeld)
             ) {
-                await this.commitQueueChange(
+                const isHeld = session.queueHeld;
+                const holding = this.commitQueueChange(
                     session,
                     (cur) => ({
                         queuedPrompts: cur.queuedPrompts,
                         queueHeld: cur.queuedPrompts.length > 0,
                     }),
                     {
+                        wantsHold: true,
                         bypassAdmissionCap: true,
                         commitInMemoryOnPersistFailure: true,
                         skipIfUnchanged: true,
                         callerCtx,
                     },
                 ).catch((err: unknown) => {
-                    if (err instanceof MobileAuthorizationError) throw err;
+                    if (err instanceof MobileAuthorizationError && !isHeld) throw err;
                     console.error(
                         `[sdk] Failed to persist queue hold on interrupt for ${sessionId}:`,
                         err,
                     );
                 });
+                // The hold counts from now on, so a held queue needn't delay the stop.
+                if (!isHeld) await holding;
             }
             if (callerCtx?.principal === "mobile") {
                 this.assertMobileMutationSync(sessionId, callerCtx);
@@ -4848,7 +5248,7 @@ export class SdkSessionManager {
             this.closingSessionIds.add(sessionId);
             this.revokeAgentToken(sessionId);
             this.startingSessionIds.delete(sessionId);
-            this.associatedMobileSessionIds.delete(sessionId);
+            this.forgetLaunchLinks(sessionId);
             this.deps.trayStateTracker.clearSession(sessionId);
             try {
                 await this.deps.sessionQueue.run(sessionId, async () => {});
@@ -4863,6 +5263,12 @@ export class SdkSessionManager {
 
         const runStop = async () => {
             this.closingSessionIds.add(sessionId);
+            const owner = this.deps.getLiveOrStartingOwner(sessionId);
+            // From here on, a queued message that is reserved but not with the driver stays put.
+            const sendNotIssued =
+                session.inFlightQueueOp !== null &&
+                !session.dispatchingPrompt &&
+                session.steeringPromptCount === 0;
             this.revokeAgentToken(sessionId);
             session.coalescer.flush();
             this.flushUnpersistedDeltas(session, new Date().toISOString());
@@ -5057,6 +5463,8 @@ export class SdkSessionManager {
                 }
             }
 
+            await this.keepCutOffSends(session, owner, sendNotIssued);
+
             // Flush any final output or turn-completion events emitted during handle.close().
             session.coalescer.flush();
             this.flushUnpersistedDeltas(session, new Date().toISOString());
@@ -5083,7 +5491,7 @@ export class SdkSessionManager {
             session.ingestionClosed = true;
             session.coalescer.dispose();
             this.liveSessions.delete(sessionId);
-            this.associatedMobileSessionIds.delete(sessionId);
+            this.forgetLaunchLinks(sessionId);
             session.subscribers.clear();
             this.deps.trayStateTracker.clearSession(sessionId);
             this.closingSessionIds.delete(sessionId);
@@ -5106,7 +5514,7 @@ export class SdkSessionManager {
                 // generation owns the current token (never revoking a later retry's token).
                 if (this.agentTokenGenerationBySession.get(sessionId) === generation) {
                     this.revokeAgentToken(sessionId);
-                    this.associatedMobileSessionIds.delete(sessionId);
+                    this.forgetLaunchLinks(sessionId);
                 }
                 return;
             }
@@ -5116,7 +5524,7 @@ export class SdkSessionManager {
         }
         this.revokeAgentToken(sessionId);
         if (!session) {
-            this.associatedMobileSessionIds.delete(sessionId);
+            this.forgetLaunchLinks(sessionId);
             return;
         }
         if (session.stopPromise || this.closingSessionIds.has(sessionId)) {
@@ -5125,13 +5533,20 @@ export class SdkSessionManager {
             // writes finish so concurrent stop calls await teardown and final events persist.
             return;
         }
+        if (this.stopping && session.published) {
+            // The chat is resumed later: take the way out that keeps its messages.
+            void this.stopSession(sessionId).catch((err: unknown) => {
+                console.error(`[sdk] Failed to close exited session ${sessionId}:`, err);
+            });
+            return;
+        }
         session.coalescer.flush();
         this.flushUnpersistedDeltas(session, new Date().toISOString());
         this.cancelPendingRequests(session);
         session.closed = true;
         session.ingestionClosed = true;
         session.coalescer.dispose();
-        this.associatedMobileSessionIds.delete(sessionId);
+        this.forgetLaunchLinks(sessionId);
         session.subscribers.clear();
         if (!session.published) {
             // Keep the unpublished session entry registered so publication rollback's
@@ -5162,7 +5577,46 @@ export class SdkSessionManager {
         return false;
     }
 
+    /**
+     * The chat is stopping and the driver never confirmed these messages: keep them in the
+     * queue, on hold and `uncertain`, so they are neither lost nor sent twice. With
+     * `sendNotIssued`, a queued message was marked `uncertain` on disk for a send that never
+     * began; saving the queue again takes that back.
+     */
+    private async keepCutOffSends(
+        session: LiveSdkSession,
+        owner: SessionOwnerRef | null,
+        sendNotIssued: boolean,
+    ): Promise<void> {
+        const sends = [...session.directSends];
+        if (sends.length === 0 && !sendNotIssued) return;
+        for (const send of sends) send.keptInQueue = true;
+        session.directSends.clear();
+        const entriesAt = (position: DirectSend["position"]) =>
+            sends.filter((send) => send.position === position).map((send) => send.entry);
+        await this.commitQueueChange(
+            session,
+            (cur) => ({
+                queuedPrompts: [...entriesAt("first"), ...cur.queuedPrompts, ...entriesAt("last")],
+                queueHeld: sends.length > 0 || cur.queueHeld,
+            }),
+            {
+                bypassAdmissionCap: true,
+                commitInMemoryOnPersistFailure: true,
+                wantsHold: sends.length > 0,
+                setDispatchingQueuePromptId: null,
+                lastKnownOwner: owner,
+            },
+        ).catch((err: unknown) => {
+            console.error(
+                `[sdk] Failed to save the queue of ${session.sessionId} while closing it:`,
+                err,
+            );
+        });
+    }
+
     async stopAllSessions(budgetMs?: number): Promise<void> {
+        this.beginStopping();
         const effectiveBudgetMs =
             budgetMs ?? Math.min(8_000, Math.max(this.managedStopTimeoutMs * 2, 100));
         const deadline = Date.now() + Math.max(0, effectiveBudgetMs);

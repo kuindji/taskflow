@@ -217,9 +217,16 @@ interface CreateSessionOpts {
     callerCtx?: ClientContext;
     /** The SDK session that asked for this one; the new session inherits its phones. */
     startedBySessionId?: string;
+    /** How long the agent may take to start, instead of the driver's own limit. */
+    startTimeoutMs?: number;
     /** Internal pre-registered launch handle from Phase 1 of `resumeSession`. */
     _preRegisteredLaunch?: InFlightLaunch;
 }
+
+type ResumeOpts = Pick<
+    CreateSessionOpts,
+    "onSessionExited" | "startTimeoutMs" | "startedBySessionId"
+>;
 
 function isAutonomousAgent(opts: AgentLaunchOptions | undefined, type: string): boolean {
     if (!opts || type === "claude") return false;
@@ -815,6 +822,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     });
     let preservingSessionsForShutdown = false;
     let acceptingLaunches = true;
+    let launchFence = false;
     let acceptingMoves = true;
     const movesInFlight = new Set<Promise<SessionOwner>>();
     let recoveredSessionExitHandler:
@@ -861,6 +869,24 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             ownerKeys: string[];
         }
     >();
+
+    /**
+     * While on, a launch that isn't published yet fails its checks as in a shutdown. A chat
+     * that is already running isn't affected.
+     */
+    function setLaunchFence(on: boolean): void {
+        launchFence = on;
+    }
+
+    function launchesRefused(): boolean {
+        return launchFence || !acceptingLaunches;
+    }
+
+    /** Refuses a launch before it has done anything. */
+    function assertLaunchesAccepted(): void {
+        if (!acceptingLaunches) throw new Error("Taskflow is shutting down");
+        if (launchFence) throw new Error("Taskflow is restarting. Try again in a moment.");
+    }
 
     function isShutdownSignaling(): boolean {
         if (sdkSessionManager?.hasPendingSignals()) return true;
@@ -1575,9 +1601,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         const mobileSessionIds = phonesBehind(callerCtx, opts.startedBySessionId);
         const arePhonesPaired = () => mobileSessionIds.every((id) => isMobilePairingActive(id));
 
-        if (!acceptingLaunches) {
-            throw new Error("Taskflow is shutting down");
-        }
+        assertLaunchesAccepted();
         if ((taskId ? 1 : 0) + (projectId ? 1 : 0) + (master ? 1 : 0) !== 1) {
             throw new Error("Exactly one of taskId, projectId, or master is required");
         }
@@ -1617,9 +1641,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 extraFenceKeys.length > 0 ? extraFenceKeys : undefined,
             );
             await taskStore.withOwnerLocks(fenceKeys, async () => {
-                if (!acceptingLaunches) {
-                    throw new Error("Taskflow is shutting down");
-                }
+                assertLaunchesAccepted();
                 if (isAnyTargetRemoving()) {
                     throw new Error("Owner is being removed");
                 }
@@ -1901,6 +1923,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
                 manager.beginSessionLaunch(sessionId, {
                     mobileSessionIds,
+                    // Resuming a chat doesn't make it one that the caller started.
+                    startedBySessionId: opts.resumeSession ? undefined : opts.startedBySessionId,
                 });
                 sdkLaunchRegistered = true;
 
@@ -1922,7 +1946,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     ? await taskStore.readSdkSessionEvents(ownerId, sessionId)
                     : [];
 
-                if (inFlight.cancelled || isAnyTargetRemoving() || !acceptingLaunches) {
+                if (inFlight.cancelled || isAnyTargetRemoving() || launchesRefused()) {
                     throw new Error("Session launch was cancelled");
                 }
 
@@ -2003,14 +2027,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                           resumeProposedPlans:
                                               extractOpenSdkProposedPlans(priorRecords),
                                       }
-                                    : sdkAgentType === "codex"
-                                      ? {
-                                            resumeHasPriorTurns: hasPriorSdkTurns(priorRecords),
-                                        }
-                                      : {}
+                                    : {
+                                          resumeHasPriorTurns: hasPriorSdkTurns(priorRecords),
+                                      }
                                 : {}),
                             initialNativeSessionId: newNativeSessionId,
                             signal: startAbort.signal,
+                            startTimeoutMs: opts.startTimeoutMs,
                         },
                         {
                             onEvent(event) {
@@ -2070,7 +2093,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 // Scope exit cleanup to this launch's generation so a delayed
                                 // exit from an aborted launch never tears down a replacement.
                                 manager.handleNaturalExit(sessionId, launch.generation);
-                                if (preservingSessionsForShutdown) {
+                                // From the first step of a shutdown on, a chat is kept to be resumed.
+                                if (!acceptingLaunches) {
                                     void sessionQueue.run(sessionId, async () => {
                                         if (!isPublishedGeneration(sessionId, launch.generation)) {
                                             return;
@@ -2294,7 +2318,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     if (launch.exitedBeforePublish) {
                         return "SDK driver exited before session was published";
                     }
-                    if (inFlight.cancelled || !acceptingLaunches || manager.isClosing(sessionId)) {
+                    if (inFlight.cancelled || launchesRefused() || manager.isClosing(sessionId)) {
                         return "Session launch was cancelled";
                     }
                     if (isAnyTargetRemoving()) {
@@ -2321,7 +2345,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     if (launch.exitedBeforePublish) {
                         return "SDK driver exited before session was published";
                     }
-                    if (inFlight.cancelled || !acceptingLaunches || manager.isClosing(sessionId)) {
+                    if (inFlight.cancelled || launchesRefused() || manager.isClosing(sessionId)) {
                         return "Session launch was cancelled";
                     }
                     if (isAnyTargetRemoving()) {
@@ -2486,6 +2510,25 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         sessionId,
                         "Mobile session was revoked before the first prompt was sent",
                     );
+                } else if (prompt && !opts.resumeSession && manager.isSendingHeld()) {
+                    // The caller is told that the chat starts later, so the prompt must be safe.
+                    try {
+                        await manager.sendPrompt(sessionId, prompt, callerCtx, {
+                            skipAsyncEligibilityCheck: true,
+                        });
+                    } catch (err) {
+                        await closeClientSession(sessionId).catch((closeErr: unknown) => {
+                            console.error(
+                                `[sdk] Failed to remove session ${sessionId} after its first prompt couldn't be queued:`,
+                                closeErr,
+                            );
+                        });
+                        throw err;
+                    }
+                    // The exit handler removes such a chat. A shutdown keeps it, with its prompt.
+                    if (!manager.isLive(sessionId) && acceptingLaunches) {
+                        throw new Error("The agent exited before its first message was saved");
+                    }
                 } else if (prompt && !opts.resumeSession) {
                     void manager
                         .sendPrompt(sessionId, prompt, callerCtx, {
@@ -2538,7 +2581,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 !opts.resumeSession && isAgentType(type) && newNativeSessionId === undefined;
             let acquiredNativeLaunchLock: (() => Promise<void>) | null = null;
             if (needsNativeDiscovery) {
-                if (inFlight.cancelled || isAnyTargetRemoving() || !acceptingLaunches) {
+                if (inFlight.cancelled || isAnyTargetRemoving() || launchesRefused()) {
                     throw new Error("Session launch was cancelled");
                 }
                 // Make native-session lock waits cancellation-aware so graceful shutdown
@@ -2603,7 +2646,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         accountHomeDir,
                     );
                 }
-                if (inFlight.cancelled || isAnyTargetRemoving() || !acceptingLaunches) {
+                if (inFlight.cancelled || isAnyTargetRemoving() || launchesRefused()) {
                     throw new Error("Session launch was cancelled");
                 }
                 // A CLI session's token can't be revoked, so this is the last chance to refuse.
@@ -2766,9 +2809,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 if (!opts.internal) {
                     await sessionQueue.run(sessionId, async () => {
                         await taskStore.withOwnerLocks(fenceKeys, async () => {
-                            if (!acceptingLaunches) {
-                                throw new Error("Taskflow is shutting down");
-                            }
+                            assertLaunchesAccepted();
                             if (inFlight.cancelled) {
                                 throw new Error("Session launch was cancelled");
                             }
@@ -2997,6 +3038,29 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return master ? { session: master, owner: { master: true } } : null;
     }
 
+    /**
+     * The saved ref of a chat that is live or can be resumed; a chat that is still being
+     * resumed has the ref it had before. Null for one that is being created.
+     */
+    async function getResumableChat(
+        sessionId: string,
+        owner: SessionOwner,
+    ): Promise<SessionRef | null> {
+        const prior = priorInterruptedRefs.get(sessionId);
+        if (prior) return prior.ref;
+        const sessions = owner.taskId
+            ? (await taskStore.getTask(owner.taskId))?.sessions
+            : owner.projectId
+              ? (await taskStore.getProject(owner.projectId))?.sessions
+              : taskStore.getMasterSessions();
+        const ref =
+            sessions?.find((session) => session.id === sessionId) ??
+            // It may just have been moved: it joins its new owner before it leaves the old one.
+            (await findSession(sessionId))?.session;
+        if (ref?.mode !== "sdk") return null;
+        return ref.state === "interrupted" || publishedLiveGenerations.has(sessionId) ? ref : null;
+    }
+
     async function isSdkSession(sessionId: string): Promise<boolean> {
         if (sdkSessionManager?.has(sessionId)) return true;
         const found = await findSession(sessionId);
@@ -3199,6 +3263,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         assertPaired();
     }
 
+    /** The mobile checks of `resumeSession`, for a caller that must know before it begins. */
+    async function assertResumableFromMobile(sessionId: string, ctx: ClientContext): Promise<void> {
+        const found = await findSession(sessionId);
+        if (!found) throw new Error(`Session not found: ${sessionId}`);
+        await assertMobileChatAccess(ctx, found.session, found.owner, "resumed");
+    }
+
     /**
      * Resume an interrupted session, in three phases that never nest a queue:
      * 1. In the session's queue: find the ref and reserve the launch (`reserveResume`).
@@ -3210,18 +3281,19 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         cols?: number,
         rows?: number,
         callerCtx?: ClientContext,
-        startedBySessionId?: string,
+        resumeOpts: ResumeOpts = {},
     ): Promise<string> {
-        const mobileSessionIds = phonesBehind(callerCtx, startedBySessionId);
+        const mobileSessionIds = phonesBehind(callerCtx, resumeOpts.startedBySessionId);
         // A close would take the chat, or this launch, with it when it ends.
         const reservation = await runOnceClosed(sessionId, async () => {
+            assertLaunchesAccepted();
             const found = await findSession(sessionId);
             if (!found) throw new Error(`Session not found: ${sessionId}`);
             await assertMobileChatAccess(callerCtx, found.session, found.owner, "resumed");
             await settleInterrupted(found.session, found.owner);
             return reserveResume(found, mobileSessionIds, callerCtx);
         });
-        return launchReserved(reservation, { cols, rows, callerCtx }, startedBySessionId);
+        return launchReserved(reservation, { cols, rows, callerCtx }, resumeOpts);
     }
 
     /** Run `work` in the session's queue when no close of it is running any more. */
@@ -3266,9 +3338,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         const extraFenceKeys = taskForOwner ? taskAncestorFenceKeys(taskForOwner) : [];
         await assertMobileChatAccess(callerCtx, session, owner, "resumed");
         // Nothing below waits, so an archive that sets its fence later finds this launch.
-        if (!acceptingLaunches) {
-            throw new Error("Taskflow is shutting down");
-        }
+        assertLaunchesAccepted();
         if ([key, ...extraFenceKeys].some((k) => isOwnerRemoving(k))) {
             throw new Error("Owner is being removed");
         }
@@ -3310,7 +3380,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     async function launchReserved(
         reservation: ResumeReservation,
         { cols, rows, callerCtx }: RestoreOptions,
-        startedBySessionId?: string,
+        resumeOpts: ResumeOpts = {},
     ): Promise<string> {
         const sessionId = reservation.session.id;
         let rollback: (() => Promise<void>) | undefined;
@@ -3337,10 +3407,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 rows,
                 resumeSession: reservation.session,
                 callerCtx,
-                startedBySessionId,
+                startTimeoutMs: resumeOpts.startTimeoutMs,
+                startedBySessionId: resumeOpts.startedBySessionId,
                 _preRegisteredLaunch: reservation.inFlight,
-                onSessionExited: (_id, exitCode) => {
+                onSessionExited: (id, exitCode) => {
                     recoveredSessionExitHandler?.(reservation.session, reservation.owner, exitCode);
+                    resumeOpts.onSessionExited?.(id, exitCode);
                 },
             });
         } catch (error) {
@@ -3459,7 +3531,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     ): Promise<ResumeReservation | ClosedChatRestoreResponse> {
         const { ref, owner } = entry;
         if (!closedChats) throw new Error(NOT_IN_HISTORY);
-        if (!acceptingLaunches) throw new Error("Taskflow is shutting down");
+        assertLaunchesAccepted();
         await assertOwnerTakesChats(owner);
         const problem = await findRestoreProblem(ref);
         if (problem && ref.mode !== "sdk") {
@@ -3545,7 +3617,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         const open = await findOwnedSessionRef(owner, session.id);
         const interfered =
             inFlight.cancelled ||
-            !acceptingLaunches ||
+            launchesRefused() ||
             [ownerKey(owner), ...(inFlight.extraOwnerKeys ?? [])].some(isOwnerRemoving) ||
             (callerCtx?.principal === "mobile" &&
                 !isMobilePairingActive(callerCtx.mobileSessionId));
@@ -3866,6 +3938,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         const shutdownDeadline = Date.now() + 5_000;
         acceptingLaunches = false;
         acceptingMoves = false;
+        sdkSessionManager?.beginStopping();
 
         // Cancel and settle any in-flight launches and moves before marking interrupted.
         const inFlightHandles: InFlightLaunch[] = [];
@@ -4416,9 +4489,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         noteHeadlessRun,
         noteSessionInput,
         purgeClosedChats,
+        setLaunchFence,
+        findSession,
+        getResumableChat,
         resumeSession,
         restoreClosedChat,
         deleteClosedChat,
+        assertResumableFromMobile,
         readSessionHistory,
         drainSessionOutput,
         closeClientSession,

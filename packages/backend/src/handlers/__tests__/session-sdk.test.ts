@@ -11,6 +11,7 @@ import {
 } from "@taskflow/shared";
 import { config } from "../../config";
 import { TestRouter } from "../../../tests/test-router";
+import { deferred } from "../../../tests/deferred";
 import { expectRejects } from "../../../tests/expect-rejects";
 import { TaskStore } from "../../services/task-store";
 import { SettingsStore } from "../../services/settings-store";
@@ -778,6 +779,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             editors: [],
             generateScheduleName: async () => "n",
             remoteAgentService: {} as never,
+            isSendingHeld: () => sdkManager.isSendingHeld(),
         });
 
         const wsRouter = new Router();
@@ -857,6 +859,26 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             const sibling = await store.createTask({ projectId, title: "Other", description: "" });
             await startChild(parent.token, { taskId: sibling.id });
             expect((await api.call(parent.token, "GET", "/api/agents")).status).toBe(200);
+        });
+
+        test("say so when they start only after a restart, and only to the chat that starts them", async () => {
+            const parent = await startParent();
+            const start = async (token: string, mode = "sdk") => {
+                const body = { projectId, type: "claude", mode, prompt: "next step" };
+                const res = await api.call(token, "POST", "/api/sessions", body);
+                expect(res.status).toBe(201);
+                return (await res.json()) as { sessionId: string; notice?: string };
+            };
+            expect((await start(parent.token)).notice).toBeUndefined();
+
+            sdkManager.setSendingHeld(true);
+            expect((await start(parent.token)).notice).toBe(
+                "Taskflow is about to restart. The new chat starts afterwards. End your turn now instead of waiting for it.",
+            );
+            expect(driver.last().handle.prompts).toEqual([]);
+            expect((await start(MASTER)).notice).toBeUndefined();
+            // It starts at once.
+            expect((await start(parent.token, "cli")).notice).toBeUndefined();
         });
 
         test("start as CLI sessions when asked", async () => {
@@ -1159,6 +1181,184 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             const res = await api.call(MASTER, "POST", `/api/sessions/${parent.sessionId}/done`);
             expect(res.status).toBe(200);
             expect(sdkManager.has(parent.sessionId)).toBe(false);
+        });
+    });
+
+    test("a resumed Claude chat's driver is told whether the chat had a turn", async () => {
+        const start = async (withTurn: boolean) => {
+            const task = await store.createTask({ projectId, title: "Chat", description: "" });
+            const id = await lifecycle.createSession({
+                owner: { taskId: task.id },
+                type: "claude",
+                mode: "sdk",
+            });
+            if (withTurn) {
+                driver.last().callbacks.onEvent({
+                    type: "turn.started",
+                    turnId: "t1",
+                    startedAt: new Date().toISOString(),
+                });
+            }
+            return id;
+        };
+        const unused = await start(false);
+        const used = await start(true);
+        await lifecycle.prepareForShutdown();
+
+        const rebooted = await createSdkSessionHarness("unused", { tempDir });
+        for (const [id, hadTurn] of [
+            [unused, false],
+            [used, true],
+        ] as const) {
+            await rebooted.lifecycle.resumeSession(id);
+            const { ctx } = rebooted.driver.last();
+            expect(ctx.resumeNativeSessionId).toBe(id);
+            expect(ctx.resumeHasPriorTurns).toBe(hadTurn);
+        }
+        await rebooted.sdkManager.stopAllSessions();
+    });
+
+    test("a chat resumed before the one that started it can be given back to it", async () => {
+        const task = await store.createTask({ projectId, title: "Chain", description: "" });
+        const start = (startedBySessionId?: string) =>
+            lifecycle.createSession({
+                owner: { taskId: task.id },
+                type: "claude",
+                mode: "sdk",
+                startedBySessionId,
+            });
+        const parent = await start();
+        const child = await start(parent);
+        expect(sdkManager.getStartedBy(child)).toBe(parent);
+        expect(sdkManager.getStartedBy(parent)).toBeNull();
+        await lifecycle.prepareForShutdown();
+
+        const rebooted = await createSdkSessionHarness("chain", { tempDir });
+        await rebooted.lifecycle.resumeSession(child);
+        expect(rebooted.sdkManager.getStartedBy(child)).toBeNull();
+        rebooted.sdkManager.restoreStartedBy(child, parent);
+        await rebooted.lifecycle.resumeSession(parent);
+        expect(rebooted.sdkManager.getStartedBy(child)).toBe(parent);
+        expect(rebooted.sdkManager.getStartedBy(parent)).toBeNull();
+        await rebooted.sdkManager.stopAllSessions();
+    });
+
+    test("a chat whose agent exits while a shutdown waits for a launch stays, with its message", async () => {
+        const task = await store.createTask({ projectId, title: "Exit", description: "" });
+        const sessionId = await lifecycle.createSession({
+            owner: { taskId: task.id },
+            type: "claude",
+            mode: "sdk",
+        });
+        const { handle, callbacks } = driver.last();
+        const reply = deferred();
+        handle.promptGate = reply.promise;
+        const send = sdkManager.sendPrompt(sessionId, "unconfirmed").catch((err: unknown) => err);
+
+        const shutdown = lifecycle.prepareForShutdown();
+        callbacks.onExit(1);
+        reply.reject(new Error("process gone"));
+        await Promise.all([shutdown, send]);
+        const [ref] = (await store.getTask(task.id))?.sessions ?? [];
+        expect(ref).toMatchObject({ id: sessionId, state: "interrupted" });
+        const records = await store.readSdkSessionEvents(task.id, sessionId);
+        expect(records.at(-1)).toContain('"unconfirmed"');
+    });
+
+    describe("a chat created while sending is held", () => {
+        /** Queue checkpoints wait for the gate; false makes them fail. */
+        function gateQueueWrites() {
+            const append = store.appendSdkSessionEvents.bind(store);
+            const reached = deferred();
+            const gate = Promise.withResolvers<boolean>();
+            store.appendSdkSessionEvents = async (ownerId, sessionId, lines) => {
+                if (lines.some((line) => line.includes('"queue.checkpoint"'))) {
+                    reached.resolve();
+                    if (!(await gate.promise)) throw new Error("disk full");
+                }
+                await append(ownerId, sessionId, lines);
+            };
+            return { reached: reached.promise, finish: gate.resolve };
+        }
+
+        test("is reported as created only once its first prompt is saved", async () => {
+            const task = await store.createTask({ projectId, title: "Held", description: "" });
+            sdkManager.setSendingHeld(true);
+            const writes = gateQueueWrites();
+            let created: string | null = null;
+            const creating = lifecycle
+                .createSession({
+                    owner: { taskId: task.id },
+                    type: "claude",
+                    mode: "sdk",
+                    prompt: "first",
+                })
+                .then((id) => (created = id));
+            await writes.reached;
+            await Bun.sleep(5);
+            expect(created).toBeNull();
+            writes.finish(true);
+            const sessionId = await creating;
+            expect(driver.last().handle.prompts).toEqual([]);
+            expect((await store.getTask(task.id))?.sessions.map((s) => s.id)).toEqual([sessionId]);
+
+            sdkManager.setSendingHeld(false);
+            for (let i = 0; i < 200 && driver.last().handle.prompts.length === 0; i += 1) {
+                await Bun.sleep(5);
+            }
+            expect(driver.last().handle.prompts).toEqual(["first"]);
+        });
+
+        test("fails and leaves nothing behind when its first prompt can't be saved", async () => {
+            const task = await store.createTask({ projectId, title: "Held", description: "" });
+            sdkManager.setSendingHeld(true);
+            gateQueueWrites().finish(false);
+            await expectRejects(
+                lifecycle.createSession({
+                    owner: { taskId: task.id },
+                    type: "claude",
+                    mode: "sdk",
+                    prompt: "first",
+                }),
+                "disk full",
+            );
+            expect((await store.getTask(task.id))?.sessions).toEqual([]);
+            expect(sdkManager.listActivity()).toEqual([]);
+            expect(driver.last().handle.closed).toBe(true);
+        });
+
+        test("fails when the agent exits before its first prompt is saved", async () => {
+            const task = await store.createTask({ projectId, title: "Held", description: "" });
+            sdkManager.setSendingHeld(true);
+            const writes = gateQueueWrites();
+            const creating = lifecycle.createSession({
+                owner: { taskId: task.id },
+                type: "claude",
+                mode: "sdk",
+                prompt: "first",
+            });
+            await writes.reached;
+            driver.last().callbacks.onExit(1);
+            writes.finish(true);
+            await expectRejects(creating, "exited before its first message was saved");
+            await queue.drain();
+            expect((await store.getTask(task.id))?.sessions).toEqual([]);
+        });
+
+        test("doesn't wait for the driver when sending isn't held", async () => {
+            const task = await store.createTask({ projectId, title: "Normal", description: "" });
+            const reply = deferred();
+            driver.configureHandle = (handle) => {
+                handle.promptGate = reply.promise;
+            };
+            await lifecycle.createSession({
+                owner: { taskId: task.id },
+                type: "claude",
+                mode: "sdk",
+                prompt: "first",
+            });
+            expect(driver.last().handle.prompts).toEqual(["first"]);
+            reply.resolve();
         });
     });
 

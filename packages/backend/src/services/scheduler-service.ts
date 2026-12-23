@@ -76,12 +76,14 @@ class SchedulerService {
     // replayed once the run is recorded.
     private launching = new Set<string>();
     private earlyExits = new Map<string, number>();
-    private admitted = new Set<string>();
+    /** Schedules with a run being checked, launched or in progress, and when it began (ISO). */
+    private admitted = new Map<string, string>();
     private conditionChecks = new Map<string, AbortController>();
     private deferredSchedules = new Set<string>();
     private cancelTick: (() => void) | null = null;
     private initialization: Promise<void> | null = null;
     private stopped = false;
+    private held = false;
     private now: () => number;
     private schedule: (callback: () => void, delayMs: number) => () => void;
 
@@ -99,6 +101,31 @@ class SchedulerService {
         if (this.deps.enabled === false) {
             throw new Error("Schedules are owned by the production Taskflow instance");
         }
+    }
+
+    /**
+     * While held, a due schedule stays due and "Run now" is refused; a run that already
+     * began goes on. The release starts what came due meanwhile.
+     */
+    setHeld(held: boolean): void {
+        if (this.held === held) return;
+        this.held = held;
+        // Before init, its own check does this.
+        if (!held && this.initialization) this.timerDriven(() => this.checkDue());
+    }
+
+    /** Runs in progress, being launched, or checking their condition. */
+    listRuns(): { scheduleId: string; sessionId: string | null; since: string | null }[] {
+        const ids = new Set([
+            ...this.admitted.keys(),
+            ...this.launching,
+            ...this.runningSessions.keys(),
+        ]);
+        return [...ids].map((scheduleId) => ({
+            scheduleId,
+            sessionId: this.runningSessions.get(scheduleId)?.sessionId ?? null,
+            since: this.admitted.get(scheduleId) ?? null,
+        }));
     }
 
     async init(): Promise<void> {
@@ -211,7 +238,7 @@ class SchedulerService {
 
     private admit(scheduleId: string): boolean {
         if (this.admitted.has(scheduleId)) return false;
-        this.admitted.add(scheduleId);
+        this.admitted.set(scheduleId, new Date(this.now()).toISOString());
         return true;
     }
 
@@ -229,6 +256,12 @@ class SchedulerService {
 
     private async execute(scheduleId: string, source: "scheduled" | "manual"): Promise<void> {
         if (this.stopped || this.deps.enabled === false) return;
+        if (this.held) {
+            if (source === "manual") {
+                throw new Error("Taskflow is about to restart. Run it again afterwards.");
+            }
+            return;
+        }
         if (!this.admit(scheduleId)) {
             if (source === "manual") throw new Error("Schedule is already running");
             return;

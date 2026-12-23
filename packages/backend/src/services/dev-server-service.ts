@@ -6,8 +6,8 @@ import type {
     WsEvent,
 } from "@taskflow/shared";
 import { type DevServerInput, type DevServerStore } from "./dev-server-store";
-import { createProcessStopper } from "./process-stopper";
-import type { StopProcess } from "./process-stopper";
+import { createProcessStopper, createRegisteredProcessCheck } from "./process-stopper";
+import type { RegisteredProcessCheck, StopProcess } from "./process-stopper";
 
 const MAX_LABEL_LENGTH = 80;
 
@@ -15,6 +15,8 @@ class DevServerInputError extends Error {}
 
 interface DevServerService {
     list(): Promise<DevServer[]>;
+    /** Pids of the sessions' dev servers that still run, by session id. */
+    listRunningPids(sessionIds: ReadonlySet<string>): Promise<Map<string, number[]>>;
     add(input: DevServerInput, assertAuthorized?: () => void): Promise<DevServer>;
     remove(id: string, assertAuthorized?: () => void): Promise<boolean>;
     removeByPid(pid: number, assertAuthorized?: () => void): Promise<boolean>;
@@ -25,6 +27,7 @@ interface DevServerServiceDeps {
     store: DevServerStore;
     broadcast: (event: WsEvent) => void;
     stopProcess?: StopProcess;
+    isRunning?: RegisteredProcessCheck;
 }
 
 function validate(input: DevServerInput): DevServerInput {
@@ -46,6 +49,7 @@ function validate(input: DevServerInput): DevServerInput {
 function createDevServerService(deps: DevServerServiceDeps): DevServerService {
     const { store, broadcast } = deps;
     const stopProcess = deps.stopProcess ?? createProcessStopper();
+    const isRunning = deps.isRunning ?? createRegisteredProcessCheck();
 
     // The store queues this read behind every write already queued, so the
     // lists go out in mutation order and never step back.
@@ -56,6 +60,23 @@ function createDevServerService(deps: DevServerServiceDeps): DevServerService {
 
     return {
         list: () => store.list(),
+
+        async listRunningPids(sessionIds) {
+            const running = new Map<string, number[]>();
+            const servers = await Promise.all(
+                (await store.list()).map(async ({ pid, registeredAt, sessionId }) =>
+                    sessionId && sessionIds.has(sessionId) && (await isRunning(pid, registeredAt))
+                        ? { pid, sessionId }
+                        : null,
+                ),
+            );
+            for (const server of servers) {
+                if (!server) continue;
+                const { pid, sessionId } = server;
+                running.set(sessionId, [...(running.get(sessionId) ?? []), pid]);
+            }
+            return running;
+        },
 
         async add(input, assertAuthorized) {
             const server = await store.add(validate(input), assertAuthorized);

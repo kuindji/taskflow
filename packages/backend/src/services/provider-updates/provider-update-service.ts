@@ -1,5 +1,6 @@
 import { join } from "path";
 import {
+    AGENT_DISPLAY_NAMES,
     MSG,
     type AgentAvailability,
     type AgentType,
@@ -31,6 +32,8 @@ interface ProviderUpdateServiceDeps {
     runCommand: typeof runUpdateCommand;
     logsDir: string;
     countLiveSessions: () => Partial<Record<AgentType, number>>;
+    /** Runs an update so that a restart waits for it; null when none may begin now. */
+    tryRun: (work: () => Promise<boolean>, label: string) => Promise<boolean> | null;
     broadcast: (event: WsEvent) => void;
     now?: () => number;
     /** Calls `run` every `ms` until the returned function is called. */
@@ -286,30 +289,41 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
         }
     }
 
-    /** Runs what is waiting, one at a time, until the queue is empty or the lock is taken. */
+    /** Runs the first one that is waiting. False when the lock is taken. */
+    async function runNext(next: ProviderUpdatePayload): Promise<boolean> {
+        const { type } = next;
+        let held: HeldUpdateLock | null = null;
+        let run: ProviderUpdateRun | null;
+        try {
+            held = await takeLock(type);
+            if (!held) return false;
+            active = type;
+            run = await install(next, held);
+        } catch (error) {
+            run = { state: "failed", message: errorMessage(error) };
+        }
+        queue.shift();
+        active = null;
+        if (run) finish(type, run);
+        else runs.delete(type);
+        publish();
+        await held?.release();
+        ownsLock = false;
+        return true;
+    }
+
+    /**
+     * Runs what is waiting, one at a time, until the queue is empty or the lock is taken, or a
+     * restart is about to happen. A later tick goes on with the rest.
+     */
     async function workQueue(): Promise<void> {
         if (working) return;
         working = true;
         try {
             for (let next = queue.at(0); next && !disposed; next = queue.at(0)) {
-                const { type } = next;
-                let held: HeldUpdateLock | null = null;
-                let run: ProviderUpdateRun | null;
-                try {
-                    held = await takeLock(type);
-                    if (!held) return;
-                    active = type;
-                    run = await install(next, held);
-                } catch (error) {
-                    run = { state: "failed", message: errorMessage(error) };
-                }
-                queue.shift();
-                active = null;
-                if (run) finish(type, run);
-                else runs.delete(type);
-                publish();
-                await held?.release();
-                ownsLock = false;
+                const update = next;
+                const label = `Updating ${AGENT_DISPLAY_NAMES[update.type]}`;
+                if (!(await deps.tryRun(() => runNext(update), label))) return;
             }
         } finally {
             working = false;

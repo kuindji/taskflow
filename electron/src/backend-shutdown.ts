@@ -18,6 +18,8 @@ export interface GracefulStopBackendOpts {
     maxSignalingExtensionMs?: number;
     /** Interval between shutdown-status probes during signaling extension. */
     signalingPollMs?: number;
+    /** How long to wait for the exit after a kill. */
+    exitAfterKillMs?: number;
     fetchFn?: (url: string, init?: RequestInit) => Promise<Response>;
 }
 
@@ -28,8 +30,12 @@ export interface GracefulStopBackendOpts {
  * backend is still actively signaling SDK descendants (e.g. a large Windows
  * process tree), extends the wait up to `maxSignalingExtensionMs` as long as
  * the backend responds with `{ signaling: true }`.
+ *
+ * Returns whether the process has really exited.
  */
-export async function stopBackendProcessGracefully(opts: GracefulStopBackendOpts): Promise<void> {
+export async function stopBackendProcessGracefully(
+    opts: GracefulStopBackendOpts,
+): Promise<boolean> {
     const {
         proc,
         port,
@@ -37,10 +43,11 @@ export async function stopBackendProcessGracefully(opts: GracefulStopBackendOpts
         timeoutMs = 10_000,
         maxSignalingExtensionMs = 20_000,
         signalingPollMs = 250,
+        exitAfterKillMs = 5_000,
         fetchFn = fetch,
     } = opts;
     const hasExited = () => proc.exitCode !== null || proc.signalCode !== null;
-    if (hasExited()) return;
+    if (hasExited()) return true;
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onExit: (() => void) | undefined;
@@ -148,7 +155,6 @@ export async function stopBackendProcessGracefully(opts: GracefulStopBackendOpts
         }
     }
 
-    if (onExit) proc.off("exit", onExit);
     if (!exitedCleanly && !hasExited()) {
         // On POSIX, proc.kill() defaults to SIGTERM, which a stalled shutdown handler ignores.
         // Force-terminate once the grace period expires; on Windows proc.kill() uses TerminateProcess.
@@ -157,38 +163,58 @@ export async function stopBackendProcessGracefully(opts: GracefulStopBackendOpts
         } else {
             proc.kill("SIGKILL");
         }
+        let killTimer: ReturnType<typeof setTimeout> | undefined;
+        exitedCleanly = await Promise.race([
+            exited,
+            new Promise<boolean>((resolve) => {
+                killTimer = setTimeout(() => resolve(false), exitAfterKillMs);
+            }),
+        ]);
+        clearTimeout(killTimer);
     }
+    if (onExit) proc.off("exit", onExit);
+    return exitedCleanly || hasExited();
 }
 
 /**
  * Coordinates Electron's `before-quit` event so repeated quit requests while
  * window state is saving or the backend is shutting down remain blocked until
- * cleanup finishes, then allows the final `app.quit()` through.
+ * cleanup finishes, then allows the final `app.quit()` through. `allowQuit`
+ * may refuse a quit; one that came in meanwhile is then asked again.
  */
 export function createBeforeQuitCoordinator(opts: {
     confirmQuit?: () => boolean;
+    allowQuit?: () => Promise<boolean>;
     cleanup: () => Promise<void>;
     quit: () => void;
 }): (event: { preventDefault: () => void }) => void {
-    let state: "idle" | "shutting_down" | "ready" = "idle";
-    return (event) => {
-        if (state === "ready") return;
-        if (state === "shutting_down") {
-            event.preventDefault();
-            return;
-        }
-        if (opts.confirmQuit && !opts.confirmQuit()) {
-            event.preventDefault();
-            return;
+    let state: "idle" | "asking" | "shutting_down" | "ready" = "idle";
+    let quitWhileAsking = false;
+
+    async function run(): Promise<void> {
+        if (opts.allowQuit) {
+            state = "asking";
+            const allowed = await opts.allowQuit().catch(() => true);
+            if (!allowed) {
+                state = "idle";
+                const askAgain = quitWhileAsking;
+                quitWhileAsking = false;
+                if (askAgain) opts.quit();
+                return;
+            }
         }
         state = "shutting_down";
+        await opts.cleanup().catch(() => undefined);
+        state = "ready";
+        opts.quit();
+    }
+
+    return (event) => {
+        if (state === "ready") return;
         event.preventDefault();
-        void opts
-            .cleanup()
-            .catch(() => undefined)
-            .finally(() => {
-                state = "ready";
-                opts.quit();
-            });
+        if (state === "asking") quitWhileAsking = true;
+        if (state !== "idle") return;
+        if (opts.confirmQuit && !opts.confirmQuit()) return;
+        void run();
     };
 }

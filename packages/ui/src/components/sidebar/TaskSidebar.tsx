@@ -4,13 +4,12 @@ import type { DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
 import { buildReorderedProjectIds } from "@taskflow/shared";
 import type { DesktopUpdateState, Notification, Project } from "@taskflow/shared";
-import { getTaskWorkspaceKey } from "@/hooks/useActiveWorkspace";
+import { openSession } from "@/lib/open-session";
 import type { Scoped } from "@/lib/backend-scope";
 import { requirePrimary, useBackendStore } from "@/stores/backend-store";
 import { useProjectStore } from "@/stores/project-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useNotificationStore } from "@/stores/notification-store";
-import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { SIDEBAR_MAX, updateCollapsedProjectIds, useUIStore } from "@/stores/ui-store";
 import { useWsStatus } from "@/providers/ws-context";
@@ -76,7 +75,6 @@ export function TaskSidebar() {
 
     const {
         projects,
-        tasks,
         displayTasks,
         showArchive,
         showArchivedProjects,
@@ -308,38 +306,14 @@ export function TaskSidebar() {
                 "backendId" | "projectId" | "taskId" | "sessionId"
             >,
         ) => {
-            // The notification's own machine holds its project and task.
-            const project = projects.find(
-                (p) => p.backendId === notification.backendId && p.id === notification.projectId,
-            );
-            if (!project) return;
-
-            setFocusedPanel("workspace");
-            setActiveProject(notification.projectId);
-
-            if (notification.taskId) {
-                const task = tasks.find(
-                    (t) => t.backendId === notification.backendId && t.id === notification.taskId,
-                );
-                if (!task) return;
-                setActiveTask(task.id);
-
-                if (notification.sessionId) {
-                    const sessionExists = task.sessions.some(
-                        (s) => s.id === notification.sessionId,
-                    );
-                    if (sessionExists) {
-                        const workspaceKey = getTaskWorkspaceKey(task.id);
-                        useSessionStore
-                            .getState()
-                            .setActiveTab(workspaceKey, notification.sessionId);
-                    }
-                }
-            } else {
-                setActiveTask(null);
+            const { backendId, projectId, taskId, sessionId } = notification;
+            if (!projectId) {
+                openSession(backendId, { master: true }, sessionId);
+            } else if (!taskId || !openSession(backendId, { taskId }, sessionId)) {
+                openSession(backendId, { projectId }, sessionId);
             }
         },
-        [projects, tasks, setFocusedPanel, setActiveProject, setActiveTask],
+        [],
     );
 
     useEffect(() => {
@@ -476,7 +450,7 @@ export function TaskSidebar() {
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => handleOpenProjectDialog()}
-                                className="text-accent text-sm [-webkit-app-region:no-drag]">
+                                className="text-accent [-webkit-app-region:no-drag]">
                                 Add Project
                             </Button>
                         </div>
@@ -533,7 +507,7 @@ export function TaskSidebar() {
                         updateStatus={updateStatus}
                         dialogOpen={updateDialogOpen}
                         onDialogOpenChange={setUpdateDialogOpen}
-                        onInstall={() => window.taskflow?.quitAndInstallUpdate()}
+                        onInstall={() => window.taskflow?.beginRestart("update")}
                         onRetry={() => window.taskflow?.retryUpdate()}
                     />
                 </div>

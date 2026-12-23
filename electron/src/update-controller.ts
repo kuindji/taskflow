@@ -4,7 +4,10 @@ import { createInitialDesktopUpdateState, reduceDesktopUpdateState } from "./upd
 export interface UpdateController {
     getState(): DesktopUpdateState;
     check(manual?: boolean): Promise<void>;
-    install(): void;
+    canInstall(): boolean;
+    /** Returns whether it started. Quits the app, so the chats must have been waited for. */
+    install(): boolean;
+    /** Checks or downloads again. An install is only repeated through the wait for the chats. */
     retry(): Promise<void>;
     receive(event: DesktopUpdateEvent): void;
     receiveError(message: string): void;
@@ -19,6 +22,7 @@ export interface UpdateControllerDeps {
     now(): string;
     showNoUpdate(): void;
     showCheckFailure(message: string): void;
+    onInstallFailed(): void;
 }
 
 interface Operation {
@@ -66,6 +70,7 @@ export function createUpdateController(deps: UpdateControllerDeps): UpdateContro
                 deps.setExitConfirmed(false);
                 dispatch({ type: "install-failed", message });
                 if (active === operation) active = null;
+                deps.onInstallFailed();
                 break;
         }
         // A macOS staging error arrives after the download promise settled.
@@ -108,8 +113,12 @@ export function createUpdateController(deps: UpdateControllerDeps): UpdateContro
         return run(operation, () => deps.checkForUpdates());
     }
 
-    function install(): void {
-        if (active || state.downloadedVersion === null || state.status !== "ready") return;
+    function canInstall(): boolean {
+        return active === null && state.downloadedVersion !== null && state.status === "ready";
+    }
+
+    function install(): boolean {
+        if (!canInstall()) return false;
         const operation = begin("install");
         dispatch({ type: "install-started" });
         try {
@@ -118,6 +127,7 @@ export function createUpdateController(deps: UpdateControllerDeps): UpdateContro
         } catch (error) {
             fail(operation, error instanceof Error ? error.message : String(error));
         }
+        return !operation.failed;
     }
 
     function retry(): Promise<void> {
@@ -126,7 +136,6 @@ export function createUpdateController(deps: UpdateControllerDeps): UpdateContro
             case "download":
                 return state.availableVersion !== null ? download() : Promise.resolve();
             case "install":
-                install();
                 return Promise.resolve();
             default:
                 return check(true);
@@ -164,6 +173,7 @@ export function createUpdateController(deps: UpdateControllerDeps): UpdateContro
     return {
         getState: () => ({ ...state }),
         check,
+        canInstall,
         install,
         retry,
         receive,

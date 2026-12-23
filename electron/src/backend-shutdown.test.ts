@@ -72,6 +72,7 @@ describe("stopBackendProcessGracefully", () => {
             port: 4321,
             token: "secret-token",
             timeoutMs: 25,
+            exitAfterKillMs: 5,
             fetchFn: async () => new Response(null, { status: 202 }),
         });
 
@@ -89,6 +90,7 @@ describe("stopBackendProcessGracefully", () => {
             port: 4321,
             token: "secret-token",
             timeoutMs: 30,
+            exitAfterKillMs: 5,
             fetchFn: (_url, init) =>
                 new Promise<Response>(() => {
                     init?.signal?.addEventListener("abort", () => {
@@ -101,6 +103,46 @@ describe("stopBackendProcessGracefully", () => {
         expect(aborted).toBe(true);
         expect(proc.killed).toBe(true);
         expect(proc.killSignals).toEqual([process.platform === "win32" ? undefined : "SIGKILL"]);
+    });
+
+    test("waits for the exit after a kill and says that it came", async () => {
+        const proc = createFakeProcess();
+        let exited = false;
+        proc.kill = () => {
+            setTimeout(() => {
+                exited = true;
+                proc.signalCode = "SIGKILL";
+                proc.emit("exit");
+            }, 20);
+            return true;
+        };
+
+        const stopped = await stopBackendProcessGracefully({
+            proc,
+            port: null,
+            token: null,
+            timeoutMs: 5,
+            exitAfterKillMs: 1_000,
+        });
+
+        expect(exited).toBe(true);
+        expect(stopped).toBe(true);
+    });
+
+    test("says when the process is still there after a kill", async () => {
+        const proc = createFakeProcess();
+
+        const stopped = await stopBackendProcessGracefully({
+            proc,
+            port: null,
+            token: null,
+            timeoutMs: 5,
+            exitAfterKillMs: 20,
+        });
+
+        expect(proc.killed).toBe(true);
+        expect(stopped).toBe(false);
+        expect(proc.listenerCount("exit")).toBe(0);
     });
 
     test("is a no-op if process has already exited", async () => {
@@ -194,6 +236,54 @@ describe("stopBackendProcessGracefully", () => {
         releaseCleanup();
         await Bun.sleep(10);
         expect(quitCalls).toBe(1);
+    });
+
+    test("a refused quit cleans up nothing, and a later one is asked again", async () => {
+        const answers = [false, true];
+        let cleanups = 0;
+        let quits = 0;
+        const quitEvent = () => ({ preventDefault: () => {} });
+        const handler = createBeforeQuitCoordinator({
+            allowQuit: async () => answers.shift() ?? true,
+            cleanup: async () => {
+                cleanups += 1;
+            },
+            quit: () => {
+                quits += 1;
+            },
+        });
+
+        handler(quitEvent());
+        await Bun.sleep(5);
+        expect([cleanups, quits]).toEqual([0, 0]);
+
+        handler(quitEvent());
+        await Bun.sleep(5);
+        expect([cleanups, quits]).toEqual([1, 1]);
+    });
+
+    test("a quit that comes while an earlier one is refused is not lost", async () => {
+        let refuse!: (allowed: boolean) => void;
+        const answers = [
+            new Promise<boolean>((resolve) => (refuse = resolve)),
+            Promise.resolve(true),
+        ];
+        let cleanups = 0;
+        const handler = createBeforeQuitCoordinator({
+            allowQuit: () => answers.shift() ?? Promise.resolve(true),
+            cleanup: async () => {
+                cleanups += 1;
+            },
+            quit: () => handler({ preventDefault: () => {} }),
+        });
+
+        handler({ preventDefault: () => {} });
+        handler({ preventDefault: () => {} });
+        await Bun.sleep(5);
+        expect(cleanups).toBe(0);
+        refuse(false);
+        await Bun.sleep(5);
+        expect(cleanups).toBe(1);
     });
 
     test("extends wait past timeoutMs while backend reports active descendant signaling and skips proc.kill()", async () => {

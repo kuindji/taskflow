@@ -242,6 +242,7 @@ test("removing a machine with unsaved edits is refused before anything is detach
     window.taskflow = {
         listBackends: async () => [desktop],
         onBackendsChanged: () => () => {},
+        setUnsavedWork: () => {},
         removeBackend: async (id: string) => {
             removed.push(id);
             return { ok: true };

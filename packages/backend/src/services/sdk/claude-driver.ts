@@ -64,6 +64,7 @@ import { isSendableCommandName, toSdkCommand } from "./sdk-commands";
 import type { ClaudeSdkStore } from "./claude-sdk-store";
 import type {
     SdkDriverCallbacks,
+    SdkBackgroundWork,
     SdkDriverHandle,
     SdkDriverStartContext,
     SdkMediaSink,
@@ -1378,6 +1379,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         let startupFailureMessage: string | null = null;
         let nativeSessionId: string | undefined =
             ctx.resumeNativeSessionId ?? ctx.initialNativeSessionId;
+        // Claude saves a conversation with its first turn. A chat that never had one can't be
+        // resumed, only started again under the same id.
+        const resumesConversation =
+            ctx.resumeNativeSessionId !== undefined && ctx.resumeHasPriorTurns !== false;
         let activeTurnId: string | null = null;
         let activePromptUuid: UUID | null = null;
         let activePromptIsSlashCommand = false;
@@ -1434,6 +1439,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         let agentCommands: SdkCommand[] | null = null;
         let producerIsLegacyNoUuid = false;
         let hasPendingBackgroundWork = false;
+        let backgroundWork: SdkBackgroundWork = { commands: 0, other: 0 };
         let currentTurnMatchedActivePrompt = false;
         let currentTurnMismatchPrompt = false;
         let currentTurnBackgroundId: string | null = null;
@@ -1446,8 +1452,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         const activeSteerUuids = new Set<UUID>();
         // Resumed sessions start with an unknown prior spend/token baseline, so wait
         // for the first authoritative `result` before adding live message token deltas.
-        let lastKnownSessionCostUsd: number | null = ctx.resumeNativeSessionId ? null : 0;
-        let cumulativeSessionUsage: SdkUsageTotals | null = ctx.resumeNativeSessionId
+        let lastKnownSessionCostUsd: number | null = resumesConversation ? null : 0;
+        let cumulativeSessionUsage: SdkUsageTotals | null = resumesConversation
             ? null
             : { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
         let turnCompletedMessageUsage: SdkUsageTotals = {
@@ -1920,6 +1926,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         const notifyProcessExit = () => {
             if (processExitNotified) return;
             processExitNotified = true;
+            backgroundWork = { commands: 0, other: 0 };
             callbacks.onProcessExit?.();
         };
 
@@ -2553,11 +2560,11 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 : {
                       pathToClaudeCodeExecutable: descriptor.executablePath,
                   }),
-            ...(ctx.resumeNativeSessionId
-                ? { resume: ctx.resumeNativeSessionId }
-                : ctx.initialNativeSessionId
-                  ? { sessionId: ctx.initialNativeSessionId }
-                  : {}),
+            ...(nativeSessionId
+                ? resumesConversation
+                    ? { resume: nativeSessionId }
+                    : { sessionId: nativeSessionId }
+                : {}),
             ...(claudeOptions?.model ? { model: claudeOptions.model } : {}),
             ...(claudeOptions?.effort === "ultracode"
                 ? { settings: { ultracode: true } }
@@ -3655,6 +3662,16 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 return;
             }
 
+            if (msg.type === "system" && msg.subtype === "background_tasks_changed") {
+                // A frame can still be buffered when the process, and its tasks, are gone.
+                if (processExitNotified) return;
+                // Always the full set, so it replaces what was known.
+                const tasks = msg.tasks.filter((task) => !task.ambient);
+                const commands = tasks.filter((task) => task.task_type === "local_bash").length;
+                backgroundWork = { commands, other: tasks.length - commands };
+                return;
+            }
+
             if (msg.type === "system" && msg.subtype === "commands_changed") {
                 if (Array.isArray(msg.commands)) agentCommands = parseClaudeCommands(msg.commands);
                 return;
@@ -3978,14 +3995,13 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 throw new Error("Claude SDK startup was aborted");
             }
             if (typeof queryRuntime.initializationResult === "function") {
+                const timeoutMs = ctx.startTimeoutMs ?? this.initTimeoutMs;
                 const initTimeoutPromise = new Promise<never>((_resolve, reject) => {
                     initTimer = setTimeout(() => {
                         reject(
-                            new Error(
-                                `Claude SDK initialization timed out after ${this.initTimeoutMs}ms`,
-                            ),
+                            new Error(`Claude SDK initialization timed out after ${timeoutMs}ms`),
                         );
-                    }, this.initTimeoutMs);
+                    }, timeoutMs);
                 });
                 const initResult: unknown = await Promise.race([
                     queryRuntime.initializationResult(),
@@ -4343,6 +4359,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             hasPendingSignals,
 
             getPid: () => childPid,
+            backgroundWork: () => ({ ...backgroundWork }),
         };
 
         return handle;

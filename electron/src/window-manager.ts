@@ -18,6 +18,7 @@ interface WindowManagerDeps {
     getUIDevServerURL: () => string | undefined;
     getUIPath: () => string;
     onWindowClosed: () => void;
+    onKeyPress: () => void;
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -28,13 +29,22 @@ let deps: WindowManagerDeps;
 
 function initWindowManager(d: WindowManagerDeps): void {
     deps = d;
+    // Browser tabs have contents of their own.
+    app.on("web-contents-created", (_event, contents) => {
+        contents.on("before-input-event", (_inputEvent, input) => {
+            if (input.type === "keyDown") deps.onKeyPress();
+        });
+    });
 }
 
 async function fetchSavedLayout(): Promise<SavedWindowBounds | null> {
     const port = deps.getBackendPort();
     if (!port) return null;
     try {
-        const res = await deps.backendFetch(backendOrigin(port), "/api/settings");
+        // A hung backend must not keep the window, and with it a waiting restart, out of reach.
+        const res = await deps.backendFetch(backendOrigin(port), "/api/settings", {
+            signal: AbortSignal.timeout(3000),
+        });
         if (!res.ok) return null;
         const settings = (await res.json()) as { layout?: { window?: SavedWindowBounds } };
         return settings.layout?.window ?? null;

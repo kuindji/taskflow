@@ -10,6 +10,8 @@ interface MonacoEditorDialogProps {
     onOpenChange: (open: boolean) => void;
     value: string;
     onClose: (value: string) => void;
+    /** Every edit, before `onClose` hands the text over. */
+    onEdit?: (value: string) => void;
     title?: string;
 }
 
@@ -18,10 +20,12 @@ function MonacoEditorDialog({
     onOpenChange,
     value,
     onClose,
+    onEdit,
     title = "Edit",
 }: MonacoEditorDialogProps) {
     const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
     const valueRef = useRef(value);
+    const onEditRef = useRef(onEdit);
     // What the editor opened with. Closing an untouched editor must not write
     // this back over a newer value that arrived while it was open.
     const openedValueRef = useRef(value);
@@ -39,6 +43,10 @@ function MonacoEditorDialog({
     }, [value]);
 
     useEffect(() => {
+        onEditRef.current = onEdit;
+    }, [onEdit]);
+
+    useEffect(() => {
         fontFamilyRef.current = fontFamily;
         fontSizeRef.current = fontSize;
     }, [fontFamily, fontSize]);
@@ -48,17 +56,13 @@ function MonacoEditorDialog({
             if (!nextOpen && editorRef.current) {
                 const edited = editorRef.current.getValue();
                 if (edited !== openedValueRef.current) onClose(edited);
-                editorRef.current.dispose();
-                editorRef.current = null;
             }
             onOpenChange(nextOpen);
         },
         [onClose, onOpenChange],
     );
 
-    const containerCallbackRef = useCallback((node: HTMLDivElement | null) => {
-        if (!node) return;
-
+    const containerCallbackRef = useCallback((node: HTMLDivElement) => {
         openedValueRef.current = valueRef.current;
         const editor = monaco.editor.create(node, {
             value: valueRef.current,
@@ -80,8 +84,15 @@ function MonacoEditorDialog({
             overviewRulerBorder: false,
         });
 
+        editor.onDidChangeModelContent(() => onEditRef.current?.(editor.getValue()));
         editorRef.current = editor;
         editor.focus();
+        // Not in the close handler: disposing empties the editor, and the dialog fades out with
+        // what it showed last.
+        return () => {
+            editorRef.current = null;
+            editor.dispose();
+        };
     }, []);
 
     return (

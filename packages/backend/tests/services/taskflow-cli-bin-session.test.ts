@@ -190,6 +190,14 @@ describe("taskflow-cli binary: session owner", () => {
 });
 
 describe("taskflow-cli binary: agent run", () => {
+    it("prints a notice about a coming restart", async () => {
+        const reply = { sessionId: "s2", notice: "Taskflow is about to restart." };
+        startDevServerApi(201, reply);
+        const result = await runBin(["agent", "run", "claude"], { TASKFLOW_PROJECT_ID: "p1" });
+        expect(result.status).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual(reply);
+    });
+
     it("sends --session-mode apart from Antigravity's own --mode", async () => {
         const requests = startServer(null);
         const result = await runBin(

@@ -95,6 +95,7 @@ const sharedTestDeps = {
         },
         remove: async () => false,
         removeByPid: async () => false,
+        listRunningPids: async () => new Map<string, number[]>(),
         stop: async () => ({ ok: true as const }),
     },
     remoteAgentService: {

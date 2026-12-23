@@ -62,7 +62,9 @@ function setup(machines: MachineState[], entries: MenuEntry[], fingerprint = "")
         | "addDiscoveredBackend"
         | "getHostFingerprint"
         | "trustBackendHost"
+        | "setUnsavedWork"
     > = {
+        setUnsavedWork: () => {},
         listBackends: () => Promise.resolve(entries),
         probeBackends: () => Promise.resolve(),
         onBackendsChanged: () => () => {},

@@ -1,5 +1,5 @@
 const OPEN_DIALOG_CONTENT_SELECTOR =
-    "[data-slot='dialog-content'], [data-slot='alert-dialog-content']";
+    "[data-slot='dialog-content'], [data-slot='alert-dialog-content'], [data-restart-cover]";
 
 function isEditableElement(element: Element | null): boolean {
     if (!(element instanceof HTMLElement)) return false;

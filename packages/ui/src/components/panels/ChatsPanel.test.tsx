@@ -301,7 +301,7 @@ test("a chat that can't be restored is dimmed, says why, and can be tried again"
     await act(async () => {
         lost.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     });
-    expect(document.querySelector(".bg-foreground.text-xs")?.textContent).toBe(
+    expect(document.querySelector(".bg-foreground.text-balance")?.textContent).toBe(
         "The folder is gone.",
     );
     await act(async () => lost.click());

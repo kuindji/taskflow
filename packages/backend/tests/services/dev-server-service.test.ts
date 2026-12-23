@@ -167,6 +167,46 @@ describe("DevServerService", () => {
         expect(events).toEqual([]);
     });
 
+    it("lists the running dev servers of the sessions it is asked about", async () => {
+        const s = createDevServerService({
+            store,
+            broadcast: () => {},
+            isRunning: async (pid) => pid !== 8,
+        });
+        for (const [pid, sessionId] of [
+            [7, "a"],
+            [8, "a"],
+            [9, "a"],
+            [10, "b"],
+            [11, undefined],
+        ] as const) {
+            await s.add({ projectId: "p", pid, label: `:${pid}`, sessionId });
+        }
+        expect(await s.listRunningPids(new Set(["a", "c"]))).toEqual(new Map([["a", [7, 9]]]));
+    });
+
+    it("checks all servers at once", async () => {
+        const { promise, resolve } = Promise.withResolvers<boolean>();
+        const asked: number[] = [];
+        const s = createDevServerService({
+            store,
+            broadcast: () => {},
+            stopProcess,
+            isRunning: (pid) => {
+                asked.push(pid);
+                return promise;
+            },
+        });
+        for (const pid of [7, 8, 9]) {
+            await s.add({ projectId: "p", pid, label: `:${pid}`, sessionId: "a" });
+        }
+        const listed = s.listRunningPids(new Set(["a"]));
+        await Bun.sleep(20);
+        expect(asked).toEqual([7, 8, 9]);
+        resolve(true);
+        expect(await listed).toEqual(new Map([["a", [7, 8, 9]]]));
+    });
+
     it("stopping an unknown id is ok and signals nothing", async () => {
         expect(await service().stop("missing")).toEqual({ ok: true });
         expect(stopCalls).toEqual([]);

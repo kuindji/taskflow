@@ -30,39 +30,34 @@ function RemoteSection({ settings, remoteAgent, onUpdate }: RemoteSectionProps) 
             <SettingRow
                 label="Auto Start"
                 hint="Start remote agent when Taskflow launches"
-                className="h-8">
+                className="h-7">
                 <div className="flex items-center gap-2.5">
                     <Switch
                         id="remote-auto-start"
                         checked={settings.autoStart}
                         onCheckedChange={(autoStart: boolean) => onUpdate({ autoStart })}
                     />
-                    <Label
-                        htmlFor="remote-auto-start"
-                        className="text-muted-foreground cursor-pointer text-[13px] font-normal normal-case">
+                    <Label htmlFor="remote-auto-start" className="cursor-pointer">
                         {settings.autoStart ? "Enabled" : "Disabled"}
                     </Label>
                 </div>
             </SettingRow>
             <SettingRow label="App Name" hint="Display name for this instance on remote apps">
                 <SettingInput
-                    size="sm"
-                    className="w-[180px] text-[13px]"
+                    className="w-[180px]"
                     placeholder="Auto-generated"
                     value={settings.appName}
                     onChange={(e) => onUpdate({ appName: e.target.value })}
                 />
             </SettingRow>
-            <SettingRow label="Headless" hint="Run without showing a session tab" className="h-8">
+            <SettingRow label="Headless" hint="Run without showing a session tab" className="h-7">
                 <div className="flex items-center gap-2.5">
                     <Switch
                         id="remote-headless"
                         checked={settings.headless}
                         onCheckedChange={(headless: boolean) => onUpdate({ headless })}
                     />
-                    <Label
-                        htmlFor="remote-headless"
-                        className="text-muted-foreground cursor-pointer text-[13px] font-normal normal-case">
+                    <Label htmlFor="remote-headless" className="cursor-pointer">
                         {settings.headless ? "Enabled" : "Disabled"}
                     </Label>
                 </div>
@@ -77,7 +72,7 @@ function RemoteSection({ settings, remoteAgent, onUpdate }: RemoteSectionProps) 
                             permissionMode: permissionMode as RemoteAgentSettings["permissionMode"],
                         })
                     }>
-                    <SelectTrigger size="sm" className="text-[13px]">
+                    <SelectTrigger>
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

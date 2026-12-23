@@ -188,28 +188,26 @@ function getBackendStderrBuffer(): string {
     return backendStderrBuffer;
 }
 
-function killBackendProcess(): void {
-    if (backendProcess) {
-        backendProcess.kill();
-        backendProcess = null;
-    }
+/** Whether the backend's process has really ended, by itself or not. */
+function hasBackendExited(): boolean {
+    return (
+        backendProcess === null ||
+        backendProcess.exitCode !== null ||
+        backendProcess.signalCode !== null
+    );
 }
 
-async function stopBackendGracefully(timeoutMs: number = 10_000): Promise<void> {
+/** Returns whether the process has really exited. Until then it can be stopped again. */
+async function stopBackendGracefully(): Promise<boolean> {
     const proc = backendProcess;
-    if (!proc) return;
-    try {
-        await stopBackendProcessGracefully({
-            proc,
-            port: backendPort,
-            token: backendToken,
-            timeoutMs,
-        });
-    } finally {
-        if (backendProcess === proc) {
-            backendProcess = null;
-        }
-    }
+    if (!proc) return true;
+    const stopped = await stopBackendProcessGracefully({
+        proc,
+        port: backendPort,
+        token: backendToken,
+    });
+    if (stopped && backendProcess === proc) backendProcess = null;
+    return stopped;
 }
 
 function getUIDevServerURL(): string | undefined {
@@ -231,7 +229,7 @@ export {
     setBackendToken,
     getBackendToken,
     getBackendStderrBuffer,
-    killBackendProcess,
+    hasBackendExited,
     stopBackendGracefully,
     getUIDevServerURL,
     getUIPath,

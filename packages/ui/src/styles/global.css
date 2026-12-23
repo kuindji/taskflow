@@ -84,8 +84,10 @@
     --color-muted-foreground: var(--muted-foreground);
     --color-accent: var(--accent);
     --color-accent-foreground: var(--accent-foreground);
+    --color-accent-button-foreground: var(--accent-button-foreground);
     --color-destructive: var(--destructive);
     --color-destructive-foreground: var(--destructive-foreground);
+    --color-destructive-text: var(--destructive-text);
     --color-border: var(--border);
     --color-input: var(--input);
     --color-ring: var(--ring);
@@ -118,10 +120,29 @@
     --color-dialog-shell: var(--dialog-shell);
     --color-window-shell-fullscreen: var(--window-shell-fullscreen);
     --text-xxs: 0.625rem;
+    --ease-quiet: cubic-bezier(0.2, 0, 0, 1);
 }
 
 @utility panel-shadow {
     --tw-shadow: -4px 10px 15px -3px rgb(0 0 0 / 0.2), -2px 4px 6px -4px rgb(0 0 0 / 0.2);
+    box-shadow:
+        var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow),
+        var(--tw-ring-shadow), var(--tw-shadow);
+}
+
+@utility overlay-shadow {
+    --tw-shadow:
+        0 1px 2px rgb(0 0 0 / calc(0.2 * var(--shadow-strength))),
+        0 10px 28px -8px rgb(0 0 0 / calc(0.55 * var(--shadow-strength)));
+    box-shadow:
+        var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow),
+        var(--tw-ring-shadow), var(--tw-shadow);
+}
+
+@utility dialog-shadow {
+    --tw-shadow:
+        0 2px 4px rgb(0 0 0 / calc(0.2 * var(--shadow-strength))),
+        0 24px 48px -12px rgb(0 0 0 / calc(0.6 * var(--shadow-strength)));
     box-shadow:
         var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow),
         var(--tw-ring-shadow), var(--tw-shadow);
@@ -142,13 +163,16 @@
     --muted-foreground: #585b70;
     --accent: #89b4fa;
     --accent-foreground: #1e1e2e;
+    --accent-button-foreground: #1e1e2e;
     --destructive: #f38ba8;
     --destructive-foreground: #1e1e2e;
+    --destructive-text: #f38ba8;
     --border: #313244;
     --input: #313244;
     --ring: #89b4fa;
     --radius: 0.5rem;
     --window-radius: 12px;
+    --shadow-strength: 1;
     --chart-1: #89b4fa;
     --chart-2: #a6e3a1;
     --chart-3: #f9e2af;
@@ -177,6 +201,7 @@
 }
 
 :root[data-theme="light"] {
+    --shadow-strength: 0.4;
     --window-shell: var(--sidebar-background);
     --opencode: var(--foreground);
     --opencode-foreground: var(--background);
@@ -197,6 +222,24 @@ body {
 
 *:focus {
     outline: none;
+}
+
+/* The fading copy a closed overlay leaves behind (lib/exit-ghost.ts). */
+[data-exit-ghost] {
+    pointer-events: none !important;
+    animation: exit-ghost 90ms ease-out forwards !important;
+}
+
+[data-exit-ghost] *,
+[data-exit-ghost] *::before,
+[data-exit-ghost] *::after {
+    animation: none !important;
+}
+
+@keyframes exit-ghost {
+    to {
+        opacity: 0;
+    }
 }
 
 /* Native macOS-style overlay scrollbars */

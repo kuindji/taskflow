@@ -80,7 +80,7 @@ function DefaultsSection({
                 label="Internal Editor"
                 hint="Opens files when clicking paths in the terminal">
                 <Select value={settings.editor.internalEditor} onValueChange={onInternalEditor}>
-                    <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                    <SelectTrigger className="w-[180px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -99,7 +99,7 @@ function DefaultsSection({
                 label="External Editor"
                 hint="Opens files when Cmd+clicking paths in the terminal">
                 <Select value={settings.editor.externalEditor} onValueChange={onExternalEditor}>
-                    <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                    <SelectTrigger className="w-[180px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -116,7 +116,7 @@ function DefaultsSection({
             </SettingRow>
             <SettingRow label="Markdown Width" hint="Reading measure for the markdown preview">
                 <Select value={settings.editor.markdownWidth} onValueChange={onMarkdownWidth}>
-                    <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                    <SelectTrigger className="w-[180px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -132,7 +132,7 @@ function DefaultsSection({
                 label="Default Agent"
                 hint="Pre-selected for new tasks, titles, and commits">
                 <Select value={settings.general.defaultAgent} onValueChange={onDefaultAgent}>
-                    <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                    <SelectTrigger className="w-[180px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -154,10 +154,7 @@ function DefaultsSection({
                 <Select
                     value={settings.general.defaultSessionMode}
                     onValueChange={onDefaultSessionMode}>
-                    <SelectTrigger
-                        id="default-session-mode"
-                        size="sm"
-                        className="w-[180px] text-[13px]">
+                    <SelectTrigger id="default-session-mode" className="w-[180px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -188,8 +185,7 @@ function DefaultsSection({
                     <SelectTrigger
                         id="chat-follow-up-behavior"
                         aria-label="Follow-up behavior"
-                        size="sm"
-                        className="w-[180px] text-[13px]">
+                        className="w-[180px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -221,7 +217,7 @@ function DefaultsSection({
                         <div key={agent} className="flex items-center justify-between py-0.5">
                             <Label
                                 htmlFor={`toolbar-agent-${agent}`}
-                                className="text-secondary-foreground cursor-pointer text-[13px] font-normal normal-case">
+                                className="text-secondary-foreground cursor-pointer">
                                 {AGENT_DISPLAY_NAMES[agent]}
                                 {!available && (
                                     <span className="text-muted-foreground text-xs">
@@ -246,7 +242,7 @@ function DefaultsSection({
                         configuredShellAvailable ? settings.terminal.defaultShell : "__missing__"
                     }
                     onValueChange={onDefaultShell}>
-                    <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                    <SelectTrigger className="w-[180px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -282,7 +278,7 @@ function DefaultsSection({
                             : "__missing__"
                     }
                     onValueChange={onDefaultRuntime}>
-                    <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                    <SelectTrigger className="w-[180px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

@@ -29,7 +29,7 @@ function AppearanceDialog() {
     return (
         <Dialog open={open} onOpenChange={setAppearanceOpen}>
             <DialogContent
-                className="bg-dialog-shell border-border flex max-h-[80vh] max-w-4xl flex-col gap-0 overflow-hidden rounded-xl p-1.5 sm:max-w-3xl"
+                className="bg-dialog-shell border-foreground/11 flex max-h-[80vh] max-w-4xl flex-col gap-0 overflow-hidden rounded-xl p-1.5 sm:max-w-3xl"
                 aria-describedby={undefined}>
                 <DialogHeader className="px-2 py-2">
                     <DialogTitle className="text-[15px]">Appearance</DialogTitle>

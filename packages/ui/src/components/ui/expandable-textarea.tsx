@@ -8,10 +8,23 @@ import { useUIStore } from "@/stores/ui-store";
 interface ExpandableTextareaProps extends React.ComponentProps<"textarea"> {
     dialogTitle?: string;
     showInfoButton?: boolean;
+    /** The text in the expanded editor, which `onChange` gets only once it closes; then null. */
+    onExpandedEdit?: (value: string | null) => void;
 }
 
 const ExpandableTextarea = React.forwardRef<HTMLTextAreaElement, ExpandableTextareaProps>(
-    ({ className, dialogTitle, onChange, showInfoButton = true, value, ...props }, ref) => {
+    (
+        {
+            className,
+            dialogTitle,
+            onChange,
+            showInfoButton = true,
+            onExpandedEdit,
+            value,
+            ...props
+        },
+        ref,
+    ) => {
         const [editorOpen, setEditorOpen] = useState(false);
         const openAgentOperationsHelp = useUIStore((s) => s.openAgentOperationsHelp);
 
@@ -27,6 +40,14 @@ const ExpandableTextarea = React.forwardRef<HTMLTextAreaElement, ExpandableTexta
             [onChange],
         );
 
+        const handleEditorOpenChange = useCallback(
+            (open: boolean) => {
+                setEditorOpen(open);
+                if (!open) onExpandedEdit?.(null);
+            },
+            [onExpandedEdit],
+        );
+
         return (
             <>
                 <div className="relative">
@@ -40,7 +61,7 @@ const ExpandableTextarea = React.forwardRef<HTMLTextAreaElement, ExpandableTexta
                     {showInfoButton && (
                         <button
                             type="button"
-                            className="text-muted-foreground hover:text-foreground absolute -top-6 right-7 rounded-sm p-0.5 opacity-60 transition-opacity hover:opacity-100"
+                            className="text-ansi-comment hover:text-foreground absolute -top-6 right-7 rounded-sm p-0.5 transition-colors duration-100"
                             onClick={openAgentOperationsHelp}
                             tabIndex={-1}
                             aria-label="What agents can do">
@@ -49,7 +70,7 @@ const ExpandableTextarea = React.forwardRef<HTMLTextAreaElement, ExpandableTexta
                     )}
                     <button
                         type="button"
-                        className="text-muted-foreground hover:text-foreground absolute -top-6 right-1.5 rounded-sm p-0.5 opacity-60 transition-opacity hover:opacity-100"
+                        className="text-ansi-comment hover:text-foreground absolute -top-6 right-1.5 rounded-sm p-0.5 transition-colors duration-100"
                         onClick={() => setEditorOpen(true)}
                         tabIndex={-1}
                         aria-label="Expand editor">
@@ -58,9 +79,10 @@ const ExpandableTextarea = React.forwardRef<HTMLTextAreaElement, ExpandableTexta
                 </div>
                 <MonacoEditorDialog
                     open={editorOpen}
-                    onOpenChange={setEditorOpen}
+                    onOpenChange={handleEditorOpenChange}
                     value={typeof value === "string" ? value : ""}
                     onClose={handleEditorClose}
+                    onEdit={onExpandedEdit}
                     title={dialogTitle}
                 />
             </>

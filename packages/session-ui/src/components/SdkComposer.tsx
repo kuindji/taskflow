@@ -36,10 +36,13 @@ import type { SdkComposerConfigOptions } from "../types";
 import { canSendPrompt, type UploadFn } from "../media/attachment-drafts";
 import { ComposerAttachmentStrip } from "../media/ComposerAttachmentStrip";
 import {
+    DRAFT_IMAGE_SCOPE,
     fetchUpload,
+    queuedEditImageScope,
     useChatPaneImagePaste,
     useComposerAttachments,
     type ComposerAttachmentTarget,
+    type ComposerImageStore,
 } from "../media/composer-attachments";
 import { useSessionMedia } from "../media/media-context";
 import { localMediaItem, type MediaItem } from "../media/media-items";
@@ -53,6 +56,8 @@ export type SdkConfigPatch = Omit<SdkSessionSetConfigPayload, "sessionId">;
 export interface SdkComposerSendOptions {
     mode?: SdkPromptFollowUpMode;
     promote?: boolean;
+    /** The stored images behind the attachments. */
+    imageIds?: string[];
     previewImages?: SdkOptimisticQueuedPreview[];
 }
 
@@ -66,6 +71,8 @@ export interface SdkComposerProps {
     isRunning: boolean;
     activeTurnId?: string | null;
     disabled?: boolean;
+    /** An earlier message of this chat is still going out, maybe from a composer since closed. */
+    submitting?: boolean;
     config?: SdkSessionConfig;
     /** The session's context size, shown small above the input; null hides it. */
     contextLabel?: string | null;
@@ -114,6 +121,10 @@ export interface SdkComposerProps {
     attachmentTarget?: ComposerAttachmentTarget;
     /** Sends an image's bytes; `fetch` by default. */
     uploadAttachment?: UploadFn;
+    /** Keeps the unsent images; without it they go when the composer closes. */
+    imageStore?: ComposerImageStore;
+    /** Something to know before sending, shown above the input. */
+    notice?: string | null;
     /** What the agent can run, for the `/` menu. */
     commands?: SdkCommandsState;
     /** The `/` menu opened: the host refreshes `commands`. */
@@ -140,6 +151,7 @@ export const SdkComposer = memo(function SdkComposer({
     isRunning,
     activeTurnId = null,
     disabled = false,
+    submitting = false,
     config,
     contextLabel = null,
     configOptions,
@@ -169,6 +181,8 @@ export const SdkComposer = memo(function SdkComposer({
     imageInput = false,
     attachmentTarget,
     uploadAttachment = fetchUpload,
+    imageStore,
+    notice = null,
     commands,
     onCommandsNeeded,
     className,
@@ -309,6 +323,9 @@ export const SdkComposer = memo(function SdkComposer({
         canAttach ? (attachmentTarget ?? null) : null,
         uploadAttachment,
         beforeRevoke,
+        undefined,
+        undefined,
+        imageStore,
     );
     const editAttachments = useComposerAttachments(
         canAttach && editingQueued ? (attachmentTarget ?? null) : null,
@@ -318,10 +335,13 @@ export const SdkComposer = memo(function SdkComposer({
         editingQueued
             ? `${editingQueued.promptId}:${editingQueued.promptRevision ?? 0}`
             : undefined,
+        imageStore,
+        editingQueued ? queuedEditImageScope(editingQueued.promptId) : DRAFT_IMAGE_SCOPE,
     );
     const attachments = editingQueued ? editAttachments : draftAttachments;
     const { drafts, addFiles } = attachments;
-    const attachEnabled = attachments.enabled && !disabled && !(editingQueued && sending);
+    const attachEnabled =
+        attachments.enabled && !disabled && !(editingQueued && (sending || submitting));
     const attachFiles = useCallback(
         (files: File[]) => {
             if (!attachEnabled) return;
@@ -348,6 +368,7 @@ export const SdkComposer = memo(function SdkComposer({
     const canSend =
         !disabled &&
         !sending &&
+        !submitting &&
         !attachments.preparing &&
         (hasExistingAttachments
             ? drafts.every((d) => d.state === "ready")
@@ -450,7 +471,7 @@ export const SdkComposer = memo(function SdkComposer({
         return () => observer.disconnect();
     }, [measureTextarea]);
 
-    const { readyIds, clearSent, submit, snapshotPreviews } = attachments;
+    const { readyIds, clearSent, submit, storedIds, snapshotPreviews } = attachments;
     const isMac = isMacPlatform();
     const isSlashPrompt = isSdkSlashCommandPrompt(text);
     const canPromoteEdit = (!isRunning && queueHeld) || (canSteer && !isSlashPrompt);
@@ -496,6 +517,8 @@ export const SdkComposer = memo(function SdkComposer({
             setSlashDismissed(true);
             // An unmount meanwhile disposes the drafts: it must not discard what this send claims.
             const release = submit(attachmentIds);
+            const imageIds = storedIds(attachmentIds);
+            if (imageIds.length > 0) sendOptions.imageIds = imageIds;
             try {
                 await onSendPrompt(trimmed, attachmentIds, sendOptions);
                 clearSent(attachmentIds);
@@ -528,6 +551,7 @@ export const SdkComposer = memo(function SdkComposer({
             hasQueuedPrompts,
             snapshotPreviews,
             submit,
+            storedIds,
             onSendPrompt,
             clearSent,
             clearDraftOnSend,
@@ -741,6 +765,14 @@ export const SdkComposer = memo(function SdkComposer({
                 className,
             )}>
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
+                {notice ? (
+                    <div
+                        role="status"
+                        data-composer-notice=""
+                        className="px-3 text-[11.5px] text-[var(--ansi-comment,var(--muted-foreground))]">
+                        {notice}
+                    </div>
+                ) : null}
                 {isRunning || contextLabel ? (
                     <div className="flex items-center gap-3 px-3 text-[11.5px] text-[var(--ansi-comment,var(--muted-foreground))]">
                         {isRunning ? (

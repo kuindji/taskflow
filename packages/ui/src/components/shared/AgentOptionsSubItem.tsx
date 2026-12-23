@@ -77,7 +77,7 @@ function AgentOptionsSubItem({
                 <Icon className="h-4 w-4" />
                 <span className="min-w-0 flex-1 truncate">{label}</span>
                 {badge && (
-                    <span className="text-muted-foreground group-focus:text-accent-foreground/75 shrink-0 text-xs">
+                    <span className="text-ansi-comment group-focus:text-foreground shrink-0 text-xs">
                         {badge}
                     </span>
                 )}

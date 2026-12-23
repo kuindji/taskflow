@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
     DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    RequestRefusedError,
+    SDK_TRANSCRIPT_GENERATION,
     type SdkAgentType,
     type SdkApprovalDecision,
     type SdkItemDeltaField,
@@ -8,15 +10,24 @@ import {
     type SdkPendingRequest,
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
+    type SdkUserMessageItem,
     formatSdkContextUsage,
 } from "@taskflow/shared";
 import {
     makeSdkSessionKey,
     useSdkSessionStore,
     type SdkOptimisticQueuedPrompt,
+    type SdkSessionState,
+    type SdkSubmitOutcome,
+    type SdkSentMessage,
 } from "../store/sdk-session-store";
 import { SdkMediaProvider } from "../media/MediaContext";
-import type { ComposerAttachmentTarget } from "../media/composer-attachments";
+import {
+    DRAFT_IMAGE_SCOPE,
+    queuedEditImageScope,
+    type ComposerAttachmentTarget,
+    type ComposerImageStore,
+} from "../media/composer-attachments";
 import type {
     SdkComposerConfigOptions,
     SdkSessionHostCallbacks,
@@ -36,6 +47,8 @@ import {
 import { isSessionRunning } from "../timeline/turn-key";
 import { cn } from "../utils/cn";
 
+const CHANGED_ELSEWHERE =
+    "This queued message was changed elsewhere. Saving replaces that change with yours.";
 const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
 const EMPTY_QUEUED_PROMPTS: SdkQueuedPrompt[] = [];
 const EMPTY_OPTIMISTIC_QUEUED: SdkOptimisticQueuedPrompt[] = [];
@@ -43,6 +56,65 @@ const EMPTY_OPTIMISTIC_QUEUED: SdkOptimisticQueuedPrompt[] = [];
 function isMacPlatform(): boolean {
     if (typeof navigator === "undefined") return false;
     return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+}
+
+function outcomeOf(error: unknown): SdkSubmitOutcome {
+    return error instanceof RequestRefusedError ? "failed" : "unknown";
+}
+
+type MessageContent = Pick<SdkSentMessage, "text" | "attachmentIds">;
+
+/** Whether these are the text and images that were sent. A transcript cuts a long text. */
+function isSameMessage(
+    {
+        text,
+        textTruncated,
+        attachments = [],
+    }: Pick<SdkUserMessageItem, "text" | "textTruncated" | "attachments">,
+    sent: MessageContent,
+): boolean {
+    const isSameText = textTruncated
+        ? text !== "" && sent.text.startsWith(text)
+        : text === sent.text;
+    return (
+        isSameText &&
+        attachments.length === sent.attachmentIds.length &&
+        sent.attachmentIds.every((id) => attachments.some((a) => a.id === id))
+    );
+}
+
+/**
+ * Whether the chat shows this message as the owner's, after what was last there when it was sent.
+ * A cut text that could as well be `unedited` doesn't tell which of the two went out.
+ */
+function isSaidAfter(
+    session: SdkSessionState | undefined,
+    sent: SdkSentMessage,
+    unedited?: MessageContent,
+): boolean {
+    if (!session) return false;
+    const { afterItemId } = sent;
+    const { itemOrder, itemsById, hasMoreHistory } = session;
+    const after = afterItemId ? itemOrder.indexOf(afterItemId) : -1;
+    // Not on these pages: everything here is newer. In no page at all: nobody knows what is newer.
+    if (afterItemId && after === -1 && !hasMoreHistory) return false;
+    const newer = itemOrder.slice(after + 1);
+    return newer.some((id) => {
+        const item = itemsById[id];
+        if (item?.kind !== "user_message" || !isSameMessage(item, sent)) return false;
+        return !(item.textTruncated && unedited && isSameMessage(item, unedited));
+    });
+}
+
+/** Whether this message, if it arrived, may be on a page that isn't loaded yet. */
+function isOnOlderPage(session: SdkSessionState, sent: SdkSentMessage): boolean {
+    const { afterItemId } = sent;
+    return (
+        session.hasMoreHistory &&
+        // Without one, it was the chat's first message.
+        !(afterItemId && afterItemId in session.itemsById) &&
+        !isSaidAfter(session, sent)
+    );
 }
 
 export interface SdkSessionViewProps {
@@ -72,6 +144,10 @@ export interface SdkSessionViewProps {
     hideWorkDetails?: boolean;
     /** Default follow-up behavior when sending while an SDK turn is active. */
     followUpBehavior?: SdkPromptFollowUpMode;
+    /** Keeps the session's unsent images. */
+    composerImages?: ComposerImageStore;
+    /** Something to know before sending, shown above the composer's input. */
+    composerNotice?: string | null;
     className?: string;
 }
 
@@ -94,11 +170,12 @@ export const SdkSessionView = memo(function SdkSessionView({
     media,
     hideWorkDetails = false,
     followUpBehavior = DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    composerImages,
+    composerNotice,
     className,
 }: SdkSessionViewProps) {
     const sessionKey = makeSdkSessionKey(backendId, sessionId);
     const activeSessionKeyRef = useRef(sessionKey);
-    const savingEditRef = useRef<{ sessionKey: string; promptId: string } | null>(null);
     const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
     const [actionError, setActionError] = useState<string | null>(null);
     const [lostEditNotice, setLostEditNotice] = useState<string | null>(null);
@@ -145,24 +222,126 @@ export const SdkSessionView = memo(function SdkSessionView({
         (state) => state.sessions[sessionKey]?.optimisticQueuedPrompts ?? EMPTY_OPTIMISTIC_QUEUED,
     );
 
+    // Until the chat is live, its queue isn't known: a transcript has none.
+    const queueKnown = useSdkSessionStore((state) => {
+        const session = state.sessions[sessionKey];
+        return (
+            !readOnly &&
+            session?.connectionState === "ready" &&
+            session.syncing !== true &&
+            session.generation !== SDK_TRANSCRIPT_GENERATION
+        );
+    });
+
+    // A message whose answer was lost may have arrived so long ago that its page isn't loaded.
+    const submitted = useSdkSessionStore((state) => state.submittedBySession[sessionKey]);
+    const snapshotEpoch = useSdkSessionStore((state) => state.sessions[sessionKey]?.snapshotEpoch);
+    const historyCursor = useSdkSessionStore((state) => state.sessions[sessionKey]?.historyCursor);
+    const needsOlderPage = useSdkSessionStore((state) => {
+        const session = state.sessions[sessionKey];
+        if (!session || !queueKnown || session.historyFailed) return false;
+        if (submitted?.answer === "unknown" && isOnOlderPage(session, submitted)) return true;
+        const lostSave = queuedEdit?.saved;
+        return (
+            lostSave?.open === false &&
+            !session.queuedPrompts.some(({ id }) => id === queuedEdit?.promptId) &&
+            isOnOlderPage(session, lostSave)
+        );
+    });
+    useEffect(() => {
+        if (!needsOlderPage) return;
+        useSdkSessionStore
+            .getState()
+            .loadOlderHistory(sessionKey, transport, sessionId)
+            // The store knows that it failed.
+            .catch(() => {});
+    }, [needsOlderPage, historyCursor, snapshotEpoch, sessionKey, transport, sessionId]);
+
     // If the queued message being edited starts or is removed externally, exit edit mode
     // without touching the user's normal draft, and offer to copy any unsaved edits.
     useEffect(() => {
-        if (!queuedEdit) return;
-        const stillQueued = queuedPrompts.some((p) => p.id === queuedEdit.promptId);
-        if (stillQueued) return;
-        // Suppress the lost-edit warning when our own Save / Save-and-Send removed the row.
-        if (
-            savingEditRef.current?.sessionKey === sessionKey &&
-            savingEditRef.current.promptId === queuedEdit.promptId
-        ) {
+        // What our own save does to the row is no news.
+        if (!queuedEdit || !queueKnown || queuedEdit.saved?.open) return;
+        const row = queuedPrompts.find((p) => p.id === queuedEdit.promptId);
+        const store = useSdkSessionStore.getState();
+        const lostSave = queuedEdit.saved;
+        const keepImages = () =>
+            composerImages?.move(queuedEditImageScope(queuedEdit.promptId), DRAFT_IMAGE_SCOPE);
+        if (row) {
+            const changed = row.revision !== queuedEdit.promptRevision;
+            if (lostSave && changed && isSameMessage(row, lostSave)) {
+                // The save went through; only its answer was lost.
+                composerImages?.remove(lostSave.imageIds);
+                store.endEditSave(sessionKey, row.id, "taken");
+                store.confirmRestoredEdit(sessionKey);
+                // The new images among them were never in the edit's own list.
+                const kept = queuedEdit.originalAttachmentIds.filter((id) =>
+                    lostSave.attachmentIds.includes(id),
+                );
+                const isUnchanged =
+                    queuedEdit.text.trim() === lostSave.text &&
+                    kept.length === queuedEdit.existingAttachments.length;
+                if (isUnchanged) {
+                    // One that didn't fit wasn't sent; without the edit it would be deleted.
+                    keepImages();
+                    store.cancelQueuedEdit(sessionKey);
+                } else store.reconcileQueuedEdit(sessionKey, row);
+                return;
+            }
+            store.confirmRestoredEdit(sessionKey);
+            if (!changed) return;
+            // Otherwise every save would be refused.
+            store.reconcileQueuedEdit(sessionKey, row);
+            if (row.text !== queuedEdit.originalText) setActionError(CHANGED_ELSEWHERE);
             return;
         }
-        useSdkSessionStore.getState().cancelQueuedEdit(sessionKey);
+        if (
+            lostSave &&
+            isSaidAfter(store.sessions[sessionKey], lostSave, {
+                text: queuedEdit.originalText,
+                attachmentIds: queuedEdit.originalAttachmentIds,
+            })
+        ) {
+            // The save went through and the message is out. What was typed since is kept.
+            composerImages?.remove(lostSave.imageIds);
+            store.endEditSave(sessionKey, queuedEdit.promptId, "taken");
+            if (queuedEdit.text.trim() === lostSave.text) {
+                keepImages();
+                store.cancelQueuedEdit(sessionKey);
+                return;
+            }
+        }
+        if (needsOlderPage) return;
+        // It went out while the app was closed; nobody saw it go.
+        if (queuedEdit.restored) {
+            keepImages();
+            store.moveQueuedEditToDraft(sessionKey);
+            return;
+        }
+        keepImages();
+        store.cancelQueuedEdit(sessionKey);
         if (queuedEdit.text !== queuedEdit.originalText && queuedEdit.text.trim().length > 0) {
             setLostEditNotice(queuedEdit.text);
         }
-    }, [queuedEdit, queuedPrompts, sessionKey]);
+    }, [queuedEdit, queuedPrompts, queueKnown, needsOlderPage, composerImages, sessionKey]);
+
+    // A message whose answer was lost may have arrived: as a draft it would go out twice. One
+    // that a restart cut off is in the queue.
+    const submittedArrived = useSdkSessionStore((state) => {
+        const session = state.sessions[sessionKey];
+        if (!session || !submitted || submitted.answer === "open") return false;
+        const { clientMessageId, answer } = submitted;
+        if (session.queuedPrompts.some((p) => p.clientMessageId === clientMessageId)) return true;
+        return answer === "unknown" && isSaidAfter(session, submitted);
+    });
+    useEffect(() => {
+        if (!submitted || !submittedArrived || !queueKnown) return;
+        const { clientMessageId, text, imageIds } = submitted;
+        const store = useSdkSessionStore.getState();
+        composerImages?.remove(imageIds);
+        if (store.draftsBySession[sessionKey]?.trim() === text) store.setDraft(sessionKey, "");
+        store.endSubmit(sessionKey, clientMessageId, "taken");
+    }, [submitted, submittedArrived, queueKnown, composerImages, sessionKey]);
     const hasPlanApproval =
         !readOnly &&
         pendingRequests.some((req) => req.kind === "approval" && req.requestKind === "plan");
@@ -254,7 +433,12 @@ export const SdkSessionView = memo(function SdkSessionView({
             setActionError(null);
             if (activeEdit) {
                 const { promptId, promptRevision, editRevision, existingAttachments } = activeEdit;
-                savingEditRef.current = { sessionKey: targetKey, promptId };
+                let outcome: SdkSubmitOutcome = "taken";
+                store.beginEditSave(targetKey, {
+                    text,
+                    imageIds: options?.imageIds ?? [],
+                    attachmentIds: [...existingAttachments.map((a) => a.id), ...attachments],
+                });
                 try {
                     const res = await store.editQueuedPrompt(transport, {
                         sessionId,
@@ -265,6 +449,12 @@ export const SdkSessionView = memo(function SdkSessionView({
                         ...(attachments.length > 0 ? { attachments } : {}),
                         ...(options?.promote ? { promote: true } : {}),
                     });
+                    // An image that didn't fit wasn't sent; without the edit it would be deleted.
+                    const saved = useSdkSessionStore.getState().queuedEditsBySession[targetKey];
+                    if (saved?.promptId === promptId && saved.editRevision === editRevision) {
+                        composerImages?.remove(options?.imageIds ?? []);
+                        composerImages?.move(queuedEditImageScope(promptId), DRAFT_IMAGE_SCOPE);
+                    }
                     // Server confirmed this request committed the edit (even if follow-up promote failed).
                     useSdkSessionStore
                         .getState()
@@ -293,53 +483,42 @@ export const SdkSessionView = memo(function SdkSessionView({
                         setActionError(res.promoteError);
                     }
                 } catch (err) {
-                    const currentState = useSdkSessionStore.getState();
-                    const livePrompt = currentState.sessions[targetKey]?.queuedPrompts.find(
-                        (p) => p.id === promptId,
-                    );
-                    if (!livePrompt) {
-                        currentState.clearQueuedEditIfMatch(targetKey, promptId, editRevision);
-                        if (
-                            activeSessionKeyRef.current === targetKey &&
-                            text !== activeEdit.originalText &&
-                            text.trim().length > 0
-                        ) {
-                            setLostEditNotice(text);
-                        }
-                    }
-                    // When `livePrompt` still exists, the server rejected before committing
-                    // (e.g. revision conflict from another client): keep the user's draft intact.
+                    outcome = outcomeOf(err);
+                    // The edit stays. The effect above ends it when its message is gone.
                     if (activeSessionKeyRef.current === targetKey) {
                         setActionError(err instanceof Error ? err.message : String(err));
                     }
                     throw err;
                 } finally {
-                    if (
-                        savingEditRef.current?.sessionKey === targetKey &&
-                        savingEditRef.current.promptId === promptId
-                    ) {
-                        savingEditRef.current = null;
-                    }
+                    store.endEditSave(targetKey, promptId, outcome);
                 }
                 return;
             }
 
             const submittedRevision = store.draftRevisionsBySession[targetKey] ?? 0;
+            const clientMessageId = store.beginSubmit(targetKey, {
+                text,
+                imageIds: options?.imageIds ?? [],
+                attachmentIds: attachments,
+            });
             try {
                 await store.sendPrompt(transport, sessionId, text, attachments, {
                     sessionKey: targetKey,
+                    clientMessageId,
                     ...(options?.mode ? { mode: options.mode } : {}),
                     ...(options?.previewImages ? { previewImages: options.previewImages } : {}),
                 });
-                useSdkSessionStore.getState().clearDraftIfRevision(targetKey, submittedRevision);
+                store.clearDraftIfRevision(targetKey, submittedRevision);
+                store.endSubmit(targetKey, clientMessageId, "taken");
             } catch (err) {
+                store.endSubmit(targetKey, clientMessageId, outcomeOf(err));
                 if (activeSessionKeyRef.current === targetKey) {
                     setActionError(err instanceof Error ? err.message : String(err));
                 }
                 throw err;
             }
         },
-        [sessionKey, transport, sessionId],
+        [sessionKey, transport, sessionId, composerImages],
     );
 
     const handleBeginQueuedEdit = useCallback(
@@ -744,6 +923,10 @@ export const SdkSessionView = memo(function SdkSessionView({
                         isRunning={isRunning}
                         activeTurnId={snapshotMeta?.activeTurnId}
                         disabled={isClosed}
+                        submitting={
+                            needsOlderPage ||
+                            (queuedEdit ? queuedEdit.saved?.open : submitted?.answer === "open")
+                        }
                         config={snapshotMeta?.config}
                         contextLabel={formatSdkContextUsage(snapshotMeta?.usage)}
                         configOptions={configOptions}
@@ -756,6 +939,8 @@ export const SdkSessionView = memo(function SdkSessionView({
                         optionsIcon={composerOptionsIcon}
                         imageInput={snapshotMeta?.imageInput === true}
                         attachmentTarget={attachmentTarget}
+                        imageStore={composerImages}
+                        notice={composerNotice}
                         commands={commands}
                         onCommandsNeeded={handleCommandsNeeded}
                         placeholder={

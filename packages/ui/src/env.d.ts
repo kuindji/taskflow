@@ -1,6 +1,15 @@
 /// <reference types="vite/client" />
 
-import type { BackendRecord, DesktopUpdateState, MenuEntry, TunnelFailure } from "@taskflow/shared";
+import type {
+    BackendRecord,
+    DesktopUpdateState,
+    ForceRestartOptions,
+    MenuEntry,
+    RestartReason,
+    RestartView,
+    TunnelFailure,
+    UnsavedReport,
+} from "@taskflow/shared";
 
 interface TaskflowBrowserBridge {
     show(
@@ -67,7 +76,18 @@ interface TaskflowBridge {
     getUpdateState(): Promise<DesktopUpdateState>;
     onUpdateStatus(callback: (state: DesktopUpdateState) => void): () => void;
     retryUpdate(): void;
-    quitAndInstallUpdate(): void;
+    getRestartView(): Promise<RestartView>;
+    onRestartView(callback: (view: RestartView) => void): () => void;
+    onOpenRestartDialog(callback: () => void): () => void;
+    /** Waits for the chats to finish, then updates or restarts Taskflow. */
+    beginRestart(reason: RestartReason): void;
+    cancelRestart(): void;
+    /** Restarts without waiting any longer; also tries a restart that got stuck again. */
+    forceRestart(options: ForceRestartOptions): void;
+    setUnsavedWork(report: UnsavedReport): void;
+    /** `handler` stops all input and returns what a restart would lose. */
+    onFreezeWindow(handler: () => Promise<UnsavedReport>): () => void;
+    onReleaseWindow(handler: () => void): () => void;
     sendTrayState(status: string | null): void;
     getPathForFile(file: File): string;
     /** `url` is a file artifact's raw route on the backend that owns the run. */

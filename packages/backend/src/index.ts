@@ -104,8 +104,13 @@ import { registerScheduleHandlers } from "./handlers/schedule";
 import { TrayStateTracker } from "./services/tray-state-tracker";
 import { NotificationStore } from "./services/notification-store";
 import { registerNotificationHandlers } from "./handlers/notification";
+import { processExists } from "./services/process-stopper";
 import { DevServerStore } from "./services/dev-server-store";
 import { createDevServerService } from "./services/dev-server-service";
+import { createRestartCoordinator } from "./services/restart-coordinator";
+import { RestartResumeFile } from "./services/restart-resume-file";
+import { createRestartResumer } from "./services/restart-resumer";
+import { notify } from "./services/notify";
 import { registerDevServerHandlers } from "./handlers/dev-server";
 import { createProviderChecker } from "./services/provider-updates/provider-checker";
 import { readVersion, resolveProviderPlan } from "./services/provider-updates/provider-definitions";
@@ -157,6 +162,10 @@ const APP_VERSION: string = appPackage.version;
 const ATTACHMENT_SWEEP_INTERVAL_MS = 15 * 60_000;
 /** Closed chats expire after 30 days, and the app runs for weeks. */
 const CLOSED_CHAT_PURGE_INTERVAL_MS = 24 * 60 * 60_000;
+/** Lets the reply that announces a restart reach the client before the server stops. */
+const RESTART_REPLY_MS = 300;
+/** For the last change to the list of chats to resume. */
+const RESTART_LIST_TIMEOUT_MS = 2_000;
 
 async function main() {
     await ensureDirectories();
@@ -289,11 +298,13 @@ async function main() {
         const apiRouter = new ApiRouter();
         // Closed while the data folder moves, then until the restart.
         const dataDirGate = new DataDirGate();
-        router.setGuard((type, run) => (isUngatedMessage(type) ? run() : dataDirGate.run(run)));
+        router.setGuard((type, run) =>
+            isUngatedMessage(type) ? run() : dataDirGate.run(run, type),
+        );
         apiRouter.setGuard(async (path, run) => {
             if (isUngatedApiPath(path)) return run();
             try {
-                return await dataDirGate.run(run);
+                return await dataDirGate.run(run, path);
             } catch (error) {
                 if (error instanceof DataDirChangingError) return errorResponse(error.message, 503);
                 throw error;
@@ -303,7 +314,7 @@ async function main() {
         let requestRestart = (): void => {
             void stopUsageReads().finally(() => process.exit(BACKEND_RESTART_EXIT_CODE));
         };
-        let requestShutdown = (): void => {
+        let requestShutdown = (_minimumMs?: number): void => {
             void stopUsageReads().finally(() => process.exit(0));
         };
         // Installed before the server answers: a default signal exit would skip the cleanup.
@@ -403,7 +414,7 @@ async function main() {
                 sessionLifecycle.applyGeneratedLabel(sessionId, label),
             taskStore: store,
             builtinActionRunner,
-            track: (work) => dataDirGate.track(work),
+            track: (work) => dataDirGate.track(work, "Naming a chat"),
         });
         const sessionLifecycle = createSessionLifecycle({
             apiToken,
@@ -533,7 +544,7 @@ async function main() {
         attachmentSweep.unref();
         const purgeClosedChats = () => {
             dataDirGate
-                .tryRun(() => sessionLifecycle.purgeClosedChats())
+                .tryRun(() => sessionLifecycle.purgeClosedChats(), "Deleting expired chats")
                 ?.catch((error: unknown) => {
                     console.error("Failed to purge closed chats:", error);
                 });
@@ -611,7 +622,7 @@ async function main() {
             broadcast: server.broadcast,
             isOnline: () => connectivityService.isOnline,
             enabled: config.instanceId === "main",
-            tryRun: (work) => dataDirGate.tryRun(work),
+            tryRun: (work) => dataDirGate.tryRun(work, "Starting schedules"),
         });
 
         async function logToTask(
@@ -645,10 +656,13 @@ async function main() {
         });
         // Requests start these without awaiting them; the gate still waits for them.
         const generateTitle = (taskId: string, description: string, initCommand?: string) => {
-            void dataDirGate.track(titleGenerator.generate(taskId, description, initCommand));
+            void dataDirGate.track(
+                titleGenerator.generate(taskId, description, initCommand),
+                "Naming a task",
+            );
         };
         const createWorktree: typeof worktreeSetup.createWorktreeForTask = (...args) =>
-            dataDirGate.track(worktreeSetup.createWorktreeForTask(...args));
+            dataDirGate.track(worktreeSetup.createWorktreeForTask(...args), "Creating a worktree");
 
         // FlowRunner is referenced inside its own spawnSession callback (for
         // handleSessionExit) — the closure captures the variable, not the value,
@@ -758,6 +772,20 @@ async function main() {
         registerAttributeHandlers({ router, store, broadcast: server.broadcast });
         const agents = await detectAgents();
         registerClosedChatHandlers({ router, closedChats, sessionLifecycle });
+        const restartResumeFile = new RestartResumeFile(config.restartResumeFile);
+        // Left by a crash in the middle of a restart that never happened.
+        await restartResumeFile.discardPending().catch((error: unknown) => {
+            console.error("Failed to delete an unused list of chats to resume:", error);
+        });
+        const restartResumer = createRestartResumer({
+            file: restartResumeFile,
+            sessions: sessionLifecycle,
+            chats: sdkSessionManager,
+            projectIdOfTask: async (taskId) => (await store.getTask(taskId))?.projectId ?? null,
+            notify: (notification) => notify(notificationStore, server.broadcast, notification),
+        });
+        // Before the server listens, so that an early Resume already goes by the list.
+        await restartResumer.load();
         await useBuiltInClaudeSdk();
         await claudeSdkStore.init(
             readVersion(agents.find(({ type }) => type === "claude")?.version ?? ""),
@@ -771,6 +799,7 @@ async function main() {
             sdkSessionManager,
             mediaAccess,
             attachments,
+            restartResumer,
         });
         registerFileHandlers({
             router,
@@ -817,6 +846,9 @@ async function main() {
                             ? "a session is running"
                             : `${sessions} sessions are running`;
                     }
+                    if (restartResumer.isRunning()) {
+                        return "chats are being resumed";
+                    }
                     if (unresolvedTeardowns > 0) {
                         return unresolvedTeardowns === 1
                             ? "a session cleanup is still pending"
@@ -846,6 +878,20 @@ async function main() {
             broadcast: server.broadcast,
         });
         registerDevServerHandlers({ router, devServerService });
+        const restartCoordinator = createRestartCoordinator({
+            chats: sdkSessionManager,
+            sessions: sessionLifecycle,
+            scheduler: schedulerService,
+            scheduleName: async (scheduleId) =>
+                (await scheduleStore.getById(scheduleId))?.name ?? null,
+            listDevServerPids: (sessionIds) => devServerService.listRunningPids(sessionIds),
+            isProcessAlive: (pid) => processExists(pid),
+            listTerminals: () => ptyManager.list(),
+            gate: dataDirGate,
+            resumer: restartResumer,
+            file: restartResumeFile,
+            startShutdown: () => requestShutdown(RESTART_REPLY_MS),
+        });
         const providerUpdates = createProviderUpdateService({
             agents,
             createChecker: (hooks) =>
@@ -860,6 +906,7 @@ async function main() {
             runCommand: runUpdateCommand,
             logsDir: config.providerUpdateLogsDir,
             countLiveSessions: () => sessionLifecycle.countLiveSessionsByAgent(),
+            tryRun: (work, label) => dataDirGate.tryRun(work, label),
             broadcast: server.broadcast,
         });
         const followClaude = async (cliVersion: string | undefined) => {
@@ -917,7 +964,10 @@ async function main() {
             // Its restarts run off timers, outside any request the gate admits.
             sessionLifecycle: {
                 createSession: (opts) =>
-                    dataDirGate.run(() => sessionLifecycle.createSession(opts)),
+                    dataDirGate.run(
+                        () => sessionLifecycle.createSession(opts),
+                        "Starting the remote agent",
+                    ),
             },
             broadcast: server.broadcast,
             agents,
@@ -968,6 +1018,9 @@ async function main() {
                 sessionLifecycle.withTaskCascadeRemoval(taskId, work, opts),
             withProjectRemoval: (projectId, work) =>
                 sessionLifecycle.withProjectRemoval(projectId, work),
+            isSendingHeld: () => sdkSessionManager.isSendingHeld(),
+            restartResumer,
+            restartCoordinator,
             requestShutdown: () => requestShutdown(),
             isShutdownSignaling: () => sessionLifecycle.isShutdownSignaling() || simTeardownActive,
             mobileAuth,
@@ -1033,7 +1086,10 @@ async function main() {
             });
             if (online) {
                 if (config.instanceId === "main") {
-                    void dataDirGate.tryRun(() => schedulerService.resumeDeferred());
+                    void dataDirGate.tryRun(
+                        () => schedulerService.resumeDeferred(),
+                        "Starting schedules",
+                    );
                 }
                 if (config.instanceId === "main") {
                     void remoteAgentService.retryAutoStartIfEnabled();
@@ -1055,6 +1111,12 @@ async function main() {
         );
 
         await browserTabService.init();
+        // Requests are served a moment before the shutdown below exists; they wait for it.
+        const shutdownReady =
+            Promise.withResolvers<(exitCode?: number, minimumMs?: number) => Promise<void>>();
+        requestShutdown = (minimumMs) => {
+            void shutdownReady.promise.then((shutdown) => shutdown(0, minimumMs));
+        };
         const startedServer = await server.start();
         serverPort = startedServer.port;
         stop = startedServer.stop;
@@ -1110,9 +1172,11 @@ async function main() {
 
         // Installed before the connectivity wait, which can outlast a quit.
         let shuttingDown = false;
-        const shutdown = async (exitCode = 0) => {
+        const shutdown = async (exitCode = 0, minimumMs = 0) => {
             if (shuttingDown) return;
             shuttingDown = true;
+            restartCoordinator.onShutdownRequest();
+            const minimumPassed = Bun.sleep(minimumMs);
             providerUpdates.dispose();
             // Immediately clear Tailscale authority & disconnect mobile WebSockets synchronously,
             // and run bounded Serve teardown in parallel with session shutdown so a hung tailscaled
@@ -1126,6 +1190,12 @@ async function main() {
             } catch (error) {
                 console.error("Failed to persist interrupted sessions during shutdown:", error);
             }
+            await Promise.race([
+                restartCoordinator.onSessionsStopped().catch((error: unknown) => {
+                    console.error("Failed to update the list of chats to resume:", error);
+                }),
+                Bun.sleep(RESTART_LIST_TIMEOUT_MS),
+            ]);
             htmlRenderService.previewImages?.dispose();
             connectivityService.shutdown();
             schedulerService.shutdown();
@@ -1146,6 +1216,7 @@ async function main() {
                 fileWatcher.stopAll(),
                 wikiIndex.stopAll(),
                 mobileAuth.flush(),
+                minimumPassed,
             ]);
             advertiser.stop();
             await releaseInstancePort(config.instancePortFile, startedServer.port, stop);
@@ -1155,10 +1226,13 @@ async function main() {
         requestRestart = () => {
             setTimeout(() => void shutdown(BACKEND_RESTART_EXIT_CODE), 300);
         };
-        requestShutdown = () => {
-            void shutdown(0);
-        };
+        shutdownReady.resolve(shutdown);
         providerUpdates.start();
+
+        // An early shutdown has paused it already.
+        restartResumer.start().catch((error: unknown) => {
+            console.error("Failed to resume the chats after a restart:", error);
+        });
 
         // Initialize scheduler after server is running
         await connectivityReady;
@@ -1189,7 +1263,7 @@ async function main() {
         if (config.instanceId === "main") {
             // Skipped once a data folder change has begun; the restart resumes them.
             dataDirGate
-                .tryRun(() => worktreeSetup.resumePendingWorktrees())
+                .tryRun(() => worktreeSetup.resumePendingWorktrees(), "Creating worktrees")
                 ?.catch((error: unknown) => {
                     console.error("Failed to resume pending worktree setups:", error);
                 });

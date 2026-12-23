@@ -150,7 +150,7 @@ async function tooltipText(mounted: HTMLElement): Promise<string | null> {
             .querySelector('[role="button"]')
             ?.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     });
-    return document.querySelector(".bg-foreground.text-xs")?.textContent ?? null;
+    return document.querySelector(".bg-foreground.text-balance")?.textContent ?? null;
 }
 
 async function startRename(mounted: HTMLElement, label: string): Promise<HTMLInputElement> {
@@ -179,7 +179,7 @@ test("a name that arrives while the tab is renamed leaves the input alone", asyn
     expect(input.isConnected).toBe(true);
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe("Claude");
-    expect(document.querySelector(".bg-foreground.text-xs")).toBeNull();
+    expect(document.querySelector(".bg-foreground.text-balance")).toBeNull();
 });
 
 test("a dragged tab shows the cut name", async () => {

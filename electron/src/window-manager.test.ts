@@ -3,10 +3,18 @@ import { beforeEach, expect, mock, test } from "bun:test";
 type Listener = (...args: unknown[]) => void;
 
 const created: FakeWindow[] = [];
+const appListeners = new Map<string, Listener>();
 
 class FakeWindow {
     private listeners = new Map<string, Listener[]>();
-    webContents = { on: () => undefined, send: () => undefined };
+    private contentListeners = new Map<string, Listener>();
+    webContents = {
+        on: (event: string, listener: Listener) => void this.contentListeners.set(event, listener),
+        send: () => undefined,
+    };
+    emitFromContent(event: string, ...args: unknown[]): void {
+        this.contentListeners.get(event)?.(...args);
+    }
     constructor() {
         created.push(this);
     }
@@ -42,7 +50,11 @@ class FakeWindow {
 }
 
 void mock.module("electron", () => ({
-    app: { getAppPath: () => "/app", dock: { show: () => Promise.resolve(), hide: () => {} } },
+    app: {
+        getAppPath: () => "/app",
+        dock: { show: () => Promise.resolve(), hide: () => {} },
+        on: (event: string, listener: Listener) => void appListeners.set(event, listener),
+    },
     BrowserWindow: FakeWindow,
     screen: {},
 }));
@@ -55,26 +67,46 @@ let requests: { path: string; init?: RequestInit }[];
 let releaseSettings: () => void;
 let backendPort: number | null;
 let settingsBody: string;
+let keyPresses: number;
 
 beforeEach(() => {
     created.length = 0;
     requests = [];
     backendPort = 4100;
     settingsBody = "{}";
+    keyPresses = 0;
     const settingsGate = new Promise<void>((resolve) => {
         releaseSettings = resolve;
     });
     initWindowManager({
         backendFetch: async (_origin, path, init) => {
             requests.push({ path, init });
-            if (!init?.method) await settingsGate;
+            if (!init?.method) {
+                const aborted = new Promise<never>((_resolve, reject) => {
+                    const { signal } = init ?? {};
+                    signal?.addEventListener("abort", () => reject(new Error("aborted")));
+                });
+                await Promise.race([settingsGate, aborted]);
+            }
             return new Response(init?.method ? "{}" : settingsBody);
         },
         getBackendPort: () => backendPort,
         getUIDevServerURL: () => "http://localhost:5173",
         getUIPath: () => "/ui/index.html",
         onWindowClosed: () => {},
+        onKeyPress: () => {
+            keyPresses++;
+        },
     });
+});
+
+test("reports key presses, not key releases, in the window and in its browser tabs", () => {
+    for (const content of [new FakeWindow(), new FakeWindow()]) {
+        appListeners.get("web-contents-created")?.({}, content.webContents);
+        content.emitFromContent("before-input-event", {}, { type: "keyDown" });
+        content.emitFromContent("before-input-event", {}, { type: "keyUp" });
+    }
+    expect(keyPresses).toBe(2);
 });
 
 test("overlapping opens share one window", async () => {
@@ -137,4 +169,10 @@ test("a window reopened maximized keeps its normal bounds", async () => {
     });
 
     created[0]?.emit("closed");
+});
+
+test("the window opens although the backend doesn't answer", async () => {
+    await createWindow();
+    expect(created).toHaveLength(1);
+    created[0].emit("closed");
 });

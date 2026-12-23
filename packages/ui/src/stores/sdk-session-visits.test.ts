@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { createStore, type StoreApi } from "zustand";
 import { makeSdkSessionKey, useSdkSessionStore, type SdkSessionState } from "@taskflow/session-ui";
 import { displaySessionStatus, MSG, type SessionStatus } from "@taskflow/shared";
 import { notifyBackendReady } from "@/lib/backend-ready";
 import { closeConnection, openConnection } from "@/lib/connection-registry";
-import { registerOverlay } from "@/lib/overlay-registry";
+import { registerOverlay, useOverlayRef } from "@/lib/overlay-registry";
+import { stubGhostAnimation } from "@/lib/test-exit-ghost";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
 import { initSdkSessionVisits, registerRenderedSdkSession } from "./sdk-session-visits";
 import { resetBackend } from "./store-reset";
@@ -325,4 +329,27 @@ test("an older backend sends no outcomes, so no visits go out", async () => {
     expect(
         displaySessionStatus(sessionStatus.s1, "sdk", pendingRequestsBySession.s1?.count ?? 0),
     ).toBe("input");
+});
+test("a menu's closing fade holds the visit until its copy is gone", async () => {
+    cleanups.push(stubGhostAnimation());
+    function Overlay() {
+        return createElement("div", { ref: useOverlayRef<HTMLDivElement>() });
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => container.remove());
+    flushSync(() => root.render(createElement(Overlay)));
+
+    init();
+    render("s1");
+    setSession("s1", "attention", "o1");
+    flushSync(() => root.unmount());
+    await Bun.sleep(40);
+    expect(visits()).toEqual([]);
+    const ghost = document.querySelector("[data-exit-ghost]");
+    expect(ghost).not.toBeNull();
+    ghost?.dispatchEvent(new Event("animationend"));
+    await waitForVisits(1);
+    expect(visits()).toEqual([{ sessionId: "s1", outcome: "o1" }]);
 });

@@ -371,6 +371,32 @@ describe("restoring a chat from history", () => {
             expect((await store.getArchived(taskId))?.sessions).toEqual([]);
         });
 
+        it("stays in history while a restart holds launches, and restores after it", async () => {
+            const { lifecycle, driver } = harness;
+            await addEntry();
+            lifecycle.setLaunchFence(true);
+            await expectRejects(lifecycle.restoreClosedChat("s1"), "Taskflow is restarting");
+            await expectOnlyInHistory();
+            expect(driver.instances).toHaveLength(0);
+
+            lifecycle.setLaunchFence(false);
+            expect((await lifecycle.restoreClosedChat("s1")).outcome).toBe("resumed");
+        });
+
+        it("is open without a failure on it when a restart cuts its start off", async () => {
+            const { lifecycle, store } = harness;
+            await addEntry();
+            const held = holdDriver();
+            const restored = outcomeOf(lifecycle.restoreClosedChat("s1"));
+            await held.starting;
+            lifecycle.setLaunchFence(true);
+            held.release();
+            expect(await restored).toBeString();
+            const [ref] = (await store.getTask(taskId))?.sessions ?? [];
+            expect(ref).toMatchObject({ id: "s1", state: "interrupted" });
+            expect(ref?.restoreError).toBeUndefined();
+        });
+
         it("stays in history when another instance archives the task during the move", async () => {
             const { lifecycle, store, driver } = harness;
             await addEntry();

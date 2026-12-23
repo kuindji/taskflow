@@ -165,26 +165,26 @@ function parseLstart(text: string): number | null {
     );
 }
 
-function createPosixProcessOps(run: CommandRunner = runCommand, kill: Kill = realKill): ProcessOps {
-    /** kill(pid, 0). EPERM means it exists but belongs to someone else. */
-    function exists(pid: number): boolean {
-        try {
-            kill(pid, 0);
-            return true;
-        } catch (error) {
-            if (errorCode(error) === "ESRCH") return false;
-            if (errorCode(error) === "EPERM") return true;
-            throw error;
-        }
+/** kill(pid, 0). EPERM means it exists but belongs to someone else. */
+function processExists(pid: number, kill: Kill = realKill): boolean {
+    try {
+        kill(pid, 0);
+        return true;
+    } catch (error) {
+        if (errorCode(error) === "ESRCH") return false;
+        if (errorCode(error) === "EPERM") return true;
+        throw error;
     }
+}
 
+function createPosixProcessOps(run: CommandRunner = runCommand, kill: Kill = realKill): ProcessOps {
     return {
         async startTime(pid) {
             const { exitCode, stdout } = await run(["ps", "-o", "lstart=", "-p", String(pid)]);
             const started = exitCode === 0 ? parseLstart(stdout) : null;
             if (started !== null) return started;
             // ps fails the same way for a pid that exited and for a broken ps.
-            if (!exists(pid)) return null;
+            if (!processExists(pid, kill)) return null;
             throw new Error(`Could not read the start time of pid ${pid}`);
         },
         async processes() {
@@ -281,6 +281,67 @@ function createWindowsProcessOps(run: CommandRunner = runCommand): ProcessOps {
     };
 }
 
+function defaultProcessOps(): ProcessOps {
+    return process.platform === "win32" ? createWindowsProcessOps() : createPosixProcessOps();
+}
+
+/** Long enough for repeated questions, too short for a pid to come round again. */
+const CONFIRMED_FOR_MS = 10_000;
+/** A restart asks this every second and gives up on an answer after two. */
+const LOOK_UP_LIMIT_MS = 500;
+
+type RegisteredProcessCheck = (pid: number, registeredAt: string) => Promise<boolean>;
+
+/**
+ * Whether a registered pid still runs and wasn't given to another process since. Made to be
+ * asked again and again: a start time that was read counts for a while.
+ */
+function createRegisteredProcessCheck(
+    ops: Pick<ProcessOps, "startTime"> = defaultProcessOps(),
+    kill: Kill = realKill,
+    now: () => number = Date.now,
+): RegisteredProcessCheck {
+    /** When each process was last recognized by its start time. */
+    const confirmed = new Map<string, number>();
+    const lookUps = new Map<string, Promise<number | null | undefined>>();
+
+    /** Undefined when it can't be read, or not in time. */
+    async function readStart(key: string, pid: number): Promise<number | null | undefined> {
+        let lookUp = lookUps.get(key);
+        if (!lookUp) {
+            lookUp = ops
+                .startTime(pid)
+                .catch(() => undefined)
+                .finally(() => lookUps.delete(key));
+            lookUps.set(key, lookUp);
+        }
+        const limit = Promise.withResolvers<undefined>();
+        const timer = setTimeout(() => limit.resolve(undefined), LOOK_UP_LIMIT_MS);
+        try {
+            return await Promise.race([lookUp, limit.promise]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    return async (pid, registeredAt) => {
+        const key = `${pid}:${registeredAt}`;
+        if (!processExists(pid, kill)) {
+            confirmed.delete(key);
+            return false;
+        }
+        const confirmedAt = confirmed.get(key);
+        if (confirmedAt !== undefined && now() - confirmedAt < CONFIRMED_FOR_MS) return true;
+        confirmed.delete(key);
+        const started = await readStart(key, pid);
+        // It exists, and nothing says that it is another process.
+        if (started === undefined) return true;
+        if (started === null || started > Math.floor(Date.parse(registeredAt) / 1000)) return false;
+        confirmed.set(key, now());
+        return true;
+    };
+}
+
 /**
  * The pid followed by its descendants. A child that started before its parent is
  * skipped: its ppid names an earlier holder of that pid (Windows keeps stale ppids).
@@ -342,9 +403,7 @@ interface StopperOptions {
 }
 
 function createProcessStopper(options: StopperOptions = {}): StopProcess {
-    const ops =
-        options.ops ??
-        (process.platform === "win32" ? createWindowsProcessOps() : createPosixProcessOps());
+    const ops = options.ops ?? defaultProcessOps();
     const termGraceMs = options.termGraceMs ?? 3000;
     const killGraceMs = options.killGraceMs ?? 1000;
     const pollMs = options.pollMs ?? 100;
@@ -1213,13 +1272,20 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
     return Object.assign(stopProcess, { supportsCaptureOnly: true as const });
 }
 
-export { createPosixProcessOps, createProcessStopper, createWindowsProcessOps };
+export {
+    createPosixProcessOps,
+    createProcessStopper,
+    createRegisteredProcessCheck,
+    createWindowsProcessOps,
+    processExists,
+};
 export type {
     CommandResult,
     CommandRunner,
     Kill,
     ProcessOps,
     ProcessRow,
+    RegisteredProcessCheck,
     StopCallOptions,
     StopOutcome,
     StopProcess,

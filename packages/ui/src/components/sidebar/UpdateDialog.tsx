@@ -11,6 +11,8 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { useRestartStore } from "@/stores/restart-store";
+import { RestartProgressButton } from "./RestartDialog";
 
 interface UpdateDialogProps {
     updateStatus: DesktopUpdateState;
@@ -85,6 +87,7 @@ function UpdateDialog({
     const installing = status === "installing";
     const busy = installing || status === "checking" || status === "downloading";
     const canInstall = status === "ready" && downloadedVersion !== null;
+    const waitingToRestart = useRestartStore((s) => s.view.phase === "waiting");
     const failureTitle =
         errorContext === "check"
             ? "Update Check Failed"
@@ -95,10 +98,14 @@ function UpdateDialog({
                 : null;
     return (
         <>
-            <UpdateStatusButtons
-                updateStatus={updateStatus}
-                onDialogOpenChange={onDialogOpenChange}
-            />
+            {waitingToRestart ? (
+                <RestartProgressButton />
+            ) : (
+                <UpdateStatusButtons
+                    updateStatus={updateStatus}
+                    onDialogOpenChange={onDialogOpenChange}
+                />
+            )}
             <AlertDialog open={dialogOpen} onOpenChange={onDialogOpenChange}>
                 <AlertDialogContent size="sm">
                     <AlertDialogHeader>
@@ -132,11 +139,10 @@ function UpdateDialog({
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                        <AlertDialogCancel size="sm">Later</AlertDialogCancel>
+                        <AlertDialogCancel>Later</AlertDialogCancel>
                         {failureTitle
                             ? canRetry && (
                                   <AlertDialogAction
-                                      size="sm"
                                       disabled={busy || (errorContext === "install" && !canInstall)}
                                       onClick={errorContext === "install" ? onInstall : onRetry}>
                                       Retry
@@ -144,7 +150,6 @@ function UpdateDialog({
                               )
                             : (canInstall || installing) && (
                                   <AlertDialogAction
-                                      size="sm"
                                       disabled={busy || !canInstall}
                                       onClick={onInstall}>
                                       Restart Now

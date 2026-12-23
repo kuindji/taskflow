@@ -380,6 +380,74 @@ describe("ClaudeSdkDriver", () => {
         await handle.close();
     });
 
+    test("reports running background work from background_tasks_changed until the process exits", async () => {
+        const { queryFn, getLast } = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
+        });
+        const handle = await driver.start(makeStartCtx(), createEventCollector().callbacks);
+        const ctrl = getLast();
+        const pushTasks = async (tasks: Array<Record<string, unknown>>) => {
+            ctrl.pushMessage({
+                type: "system",
+                subtype: "background_tasks_changed",
+                tasks: tasks.map((task, i) => ({ task_id: `b${i}`, description: "", ...task })),
+                uuid: crypto.randomUUID(),
+                session_id: "s-bg",
+            } as unknown as SDKMessage);
+            await flushMicrotasks();
+        };
+        expect(handle.backgroundWork?.()).toEqual({ commands: 0, other: 0 });
+
+        await pushTasks([
+            { task_type: "local_bash" },
+            { task_type: "local_agent" },
+            { task_type: "local_bash", ambient: true },
+        ]);
+        expect(handle.backgroundWork?.()).toEqual({ commands: 1, other: 1 });
+
+        await pushTasks([]);
+        expect(handle.backgroundWork?.()).toEqual({ commands: 0, other: 0 });
+
+        await pushTasks([{ task_type: "local_bash" }]);
+        expect(handle.backgroundWork?.()).toEqual({ commands: 1, other: 0 });
+        ctrl.end();
+        await flushMicrotasks();
+        expect(handle.backgroundWork?.()).toEqual({ commands: 0, other: 0 });
+        await handle.close();
+    });
+
+    test("ignores background work reported after the process exited", async () => {
+        const fakeChild = createFakeChild(7778);
+        const q = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn: q.queryFn,
+            resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
+            spawnProcess: (() => fakeChild) as unknown as typeof import("child_process").spawn,
+            stopProcessTree: async () => ({ status: "stopped" }),
+        });
+        const handle = await driver.start(makeStartCtx(), createEventCollector().callbacks);
+        q.getLast().options?.spawnClaudeCodeProcess?.({
+            command: "/usr/local/bin/claude",
+            args: [],
+            cwd: "/tmp/project",
+            env: {},
+            signal: new AbortController().signal,
+        });
+        fakeChild.emit("exit", 0, null);
+        q.getLast().pushMessage({
+            type: "system",
+            subtype: "background_tasks_changed",
+            tasks: [{ task_id: "b0", task_type: "local_bash", description: "" }],
+            uuid: crypto.randomUUID(),
+            session_id: "s-bg-late",
+        } as unknown as SDKMessage);
+        await flushMicrotasks();
+        expect(handle.backgroundWork?.()).toEqual({ commands: 0, other: 0 });
+        await handle.close();
+    });
+
     test("reports context size from root messages only, and the limit of the root model", async () => {
         const { queryFn, getLast } = createFakeQueryFn();
         const driver = new ClaudeSdkDriver({
@@ -915,6 +983,35 @@ describe("ClaudeSdkDriver", () => {
         expect(opts2?.allowDangerouslySkipPermissions).toBe(true);
         expect(opts2?.settings).toEqual({ ultracode: true });
         await h2.close();
+    });
+
+    test("resuming a chat that never had a turn starts its conversation under the same id", async () => {
+        const id = "00000000-0000-4000-8000-000000004321";
+        for (const [resumeHasPriorTurns, expected] of [
+            [false, { sessionId: id, resume: undefined }],
+            [true, { sessionId: undefined, resume: id }],
+            [undefined, { sessionId: undefined, resume: id }],
+        ] as const) {
+            const { queryFn, getLast } = createFakeQueryFn();
+            const driver = new ClaudeSdkDriver({
+                queryFn,
+                resolveExecutable: () => ({
+                    kind: "native",
+                    executablePath: "/usr/local/bin/claude",
+                }),
+            });
+            const handle = await driver.start(
+                makeStartCtx({
+                    resumeNativeSessionId: id,
+                    initialNativeSessionId: undefined,
+                    resumeHasPriorTurns,
+                }),
+                createEventCollector().callbacks,
+            );
+            const { sessionId, resume } = getLast().options ?? {};
+            expect({ sessionId, resume }).toEqual(expected);
+            await handle.close();
+        }
     });
 
     test("setConfig updates model and permissionMode; force interrupt kills recorded PID via stopProcessTree", async () => {
@@ -1506,6 +1603,23 @@ describe("ClaudeSdkDriver", () => {
         await expectRejects(startP, /initialization timed out/i);
         expect(stoppedPids).toEqual([9090]);
         expect(collector.exits).toHaveLength(0);
+    });
+
+    test("a start may be given more time than the driver's own limit", async () => {
+        const initPromise = Bun.sleep(80).then((): Record<string, unknown> => ({}));
+        const q = createFakeQueryFn(undefined, { initPromise });
+        const driver = new ClaudeSdkDriver({
+            queryFn: q.queryFn,
+            resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
+            initTimeoutMs: 20,
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(
+            makeStartCtx({ startTimeoutMs: 5_000 }),
+            collector.callbacks,
+        );
+        expect(collector.exits).toHaveLength(0);
+        await handle.close();
     });
 
     test("publishes partial setConfig updates when a later field fails, preserves cumulative usage across turn-2 stream deltas, reconciles Write updates and Grep count paths", async () => {

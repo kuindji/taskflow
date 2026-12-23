@@ -59,7 +59,7 @@ function FontRow({ section, title, fontFamily, fontSize, onUpdate }: FontRowProp
                     max={32}
                     value={fontSize}
                     onChange={handleSize}
-                    className="h-8 w-[80px] shrink-0 text-sm"
+                    className="w-[80px] shrink-0"
                 />
             </div>
         </div>
@@ -102,7 +102,7 @@ function FontsTab() {
                     variant="ghost"
                     size="sm"
                     onClick={handleResetAll}
-                    className="text-muted-foreground hover:text-foreground h-7 gap-1.5 px-2 text-xs">
+                    className="text-ansi-comment">
                     <PenIcon name="reset" className="h-3 w-3" />
                     Reset to defaults
                 </Button>

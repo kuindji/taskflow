@@ -3366,7 +3366,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         }
 
         const reqOpts: JsonRpcRequestOptions = {
-            timeoutMs: this.initTimeoutMs,
+            timeoutMs: ctx.startTimeoutMs ?? this.initTimeoutMs,
             signal: ctx.signal,
         };
 

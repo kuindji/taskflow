@@ -18,7 +18,12 @@
 - The whole branch was reviewed in two halves (4 and 3 findings), then the fixes (4 findings). Everything is fixed or accepted (below).
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained Taskflow sessions. See `chain.md`.
 
-**Next step:** none, the chain ends here. The owner tries it; merge, push, version and TestFlight are the owner's.
+- Merged into the local `main` on 2026-12-23, at the owner's word, after updating without stopping agents (TSK-23) and the dialog polish (TSK-54) came in from there. Not pushed.
+  - `resumeSession` takes an options object as its last argument; `launchReserved` passes it on. The phone's check for a resume is `assertMobileChatAccess` in both features.
+  - While a restart holds launches, a restore is refused with "Taskflow is restarting. Try again in a moment." and the chat stays in history.
+  - Naming a chat and deleting expired chats count as work a restart waits for, with a label, like naming a task.
+
+**Next step:** none, the chain ends here. The owner tries it; push, version and TestFlight are the owner's.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 

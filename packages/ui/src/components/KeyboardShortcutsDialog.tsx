@@ -7,8 +7,8 @@ function Kbd({ children, className }: { children: React.ReactNode; className?: s
         <kbd
             className={cn(
                 "inline-flex h-[24px] min-w-[24px] items-center justify-center rounded",
-                "bg-muted",
-                "text-foreground text-sm leading-none font-normal",
+                "bg-foreground/8",
+                "text-foreground text-xs leading-none font-normal",
                 className,
             )}>
             {children}
@@ -19,7 +19,7 @@ function Kbd({ children, className }: { children: React.ReactNode; className?: s
 function ShortcutRow({ keys, description }: { keys: React.ReactNode; description: string }) {
     return (
         <div className="flex items-center justify-between gap-4 py-1.5">
-            <span className="text-muted-foreground text-xs">{description}</span>
+            <span className="text-ansi-comment text-xs">{description}</span>
             <span className="flex shrink-0 items-center gap-1">{keys}</span>
         </div>
     );
@@ -28,10 +28,8 @@ function ShortcutRow({ keys, description }: { keys: React.ReactNode; description
 function ShortcutGroup({ title, children }: { title: string; children: React.ReactNode }) {
     return (
         <div className="mb-4 last:mb-0">
-            <h3 className="text-foreground mb-1.5 text-xs font-semibold tracking-wide uppercase">
-                {title}
-            </h3>
-            <div className="divide-border/40 divide-y">{children}</div>
+            <h3 className="text-foreground mb-1.5 text-xs font-semibold">{title}</h3>
+            <div className="divide-foreground/11 divide-y">{children}</div>
         </div>
     );
 }
@@ -46,7 +44,7 @@ function KeyboardShortcutsDialog() {
                 <DialogHeader>
                     <DialogTitle>Keyboard Shortcuts</DialogTitle>
                 </DialogHeader>
-                <div className="mt-2 max-h-[60vh] overflow-y-auto pr-1">
+                <div className="-mx-1 max-h-[60vh] overflow-y-auto px-1">
                     <ShortcutGroup title="Panel Navigation">
                         <ShortcutRow
                             keys={
@@ -75,9 +73,9 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
-                                    <Kbd className="text-xs">1</Kbd>
+                                    <Kbd>1</Kbd>
                                     &ndash;
-                                    <Kbd className="text-xs">9</Kbd>
+                                    <Kbd>9</Kbd>
                                 </>
                             }
                             description="Switch to tab by number"
@@ -89,9 +87,9 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
-                                    <Kbd className="text-xs">1</Kbd>
+                                    <Kbd>1</Kbd>
                                     &ndash;
-                                    <Kbd className="text-xs">9</Kbd>
+                                    <Kbd>9</Kbd>
                                 </>
                             }
                             description="Jump to project or task by number"
@@ -100,7 +98,7 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
-                                    <Kbd className="text-xs">0</Kbd>
+                                    <Kbd>0</Kbd>
                                 </>
                             }
                             description="Switch to master workspace"
@@ -177,7 +175,7 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
-                                    <Kbd className="text-xs">Home</Kbd>
+                                    <Kbd>Home</Kbd>
                                 </>
                             }
                             description="Jump to first item"
@@ -186,7 +184,7 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
-                                    <Kbd className="text-xs">End</Kbd>
+                                    <Kbd>End</Kbd>
                                 </>
                             }
                             description="Jump to last item"
@@ -199,7 +197,7 @@ function KeyboardShortcutsDialog() {
                                 <>
                                     <Kbd>&#8984;</Kbd>
                                     <Kbd>&#8679;</Kbd>
-                                    <Kbd className="text-xs">P</Kbd>
+                                    <Kbd>P</Kbd>
                                 </>
                             }
                             description="Open command palette"
@@ -217,7 +215,7 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
-                                    <Kbd className="text-xs">T</Kbd>
+                                    <Kbd>T</Kbd>
                                 </>
                             }
                             description="New terminal in current task or project"
@@ -226,7 +224,7 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
-                                    <Kbd className="text-xs">J</Kbd>
+                                    <Kbd>J</Kbd>
                                 </>
                             }
                             description="New agent in current task or project"
@@ -235,7 +233,7 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
-                                    <Kbd className="text-xs">N</Kbd>
+                                    <Kbd>N</Kbd>
                                 </>
                             }
                             description="New task"
@@ -244,7 +242,7 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
-                                    <Kbd className="text-xs">W</Kbd>
+                                    <Kbd>W</Kbd>
                                 </>
                             }
                             description="Close active tab"
@@ -254,7 +252,7 @@ function KeyboardShortcutsDialog() {
                                 <>
                                     <Kbd>&#8984;</Kbd>
                                     <Kbd>&#8679;</Kbd>
-                                    <Kbd className="text-xs">T</Kbd>
+                                    <Kbd>T</Kbd>
                                 </>
                             }
                             description="Reopen closed chat"
@@ -263,7 +261,7 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
-                                    <Kbd className="text-xs">E</Kbd>
+                                    <Kbd>E</Kbd>
                                 </>
                             }
                             description="Toggle file explorer"
@@ -272,7 +270,7 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
-                                    <Kbd className="text-xs">I</Kbd>
+                                    <Kbd>I</Kbd>
                                 </>
                             }
                             description="Toggle task info"
@@ -281,7 +279,7 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8997;</Kbd>
-                                    <Kbd className="text-xs">Z</Kbd>
+                                    <Kbd>Z</Kbd>
                                 </>
                             }
                             description="Toggle editor word wrap"

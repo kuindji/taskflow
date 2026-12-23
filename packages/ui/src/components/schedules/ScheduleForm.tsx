@@ -249,7 +249,7 @@ function ScheduleForm({
                             <Button
                                 variant="ghost"
                                 size="icon"
-                                className="text-destructive hover:text-destructive h-7 w-7"
+                                className="text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
                                 onClick={() => setConfirmDelete(true)}
                                 title="Delete schedule">
                                 <PenIcon name="delete" className="h-3.5 w-3.5" />
@@ -274,11 +274,9 @@ function ScheduleForm({
             <div className="flex-1 space-y-4 overflow-y-auto p-4">
                 {/* Project selector */}
                 <div className="space-y-1.5">
-                    <Label htmlFor="schedule-project" className="text-xs">
-                        Project
-                    </Label>
+                    <Label htmlFor="schedule-project">Project</Label>
                     <Select value={projectId} onValueChange={setProjectId}>
-                        <SelectTrigger id="schedule-project" size="sm" className="text-xs">
+                        <SelectTrigger id="schedule-project">
                             <SelectValue placeholder="Select project" />
                         </SelectTrigger>
                         <SelectContent>
@@ -294,11 +292,11 @@ function ScheduleForm({
                 {/* Action selector */}
                 {availableActions.length > 0 && (
                     <div className="space-y-1.5">
-                        <Label className="text-xs">Action</Label>
+                        <Label>Action</Label>
                         <Select
                             value={actionId || "__none__"}
                             onValueChange={(v) => setActionId(v === "__none__" ? "" : v)}>
-                            <SelectTrigger size="sm" className="text-xs">
+                            <SelectTrigger>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -331,11 +329,11 @@ function ScheduleForm({
                 {/* Session type — hidden when action selected */}
                 {!useAction && (
                     <div className="space-y-1.5">
-                        <Label className="text-xs">Type</Label>
+                        <Label>Type</Label>
                         <Select
                             value={agentType || "__default__"}
                             onValueChange={handleAgentTypeChange}>
-                            <SelectTrigger size="sm" className="text-xs">
+                            <SelectTrigger>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -359,10 +357,8 @@ function ScheduleForm({
                 {/* Name — hidden when action selected */}
                 {!useAction && (
                     <div className="space-y-1.5">
-                        <Label className="text-xs">Name (optional)</Label>
+                        <Label>Name (optional)</Label>
                         <Input
-                            size="sm"
-                            className="text-xs"
                             value={name}
                             onChange={(e) => setName(e.target.value)}
                             placeholder="Auto-generated from prompt"
@@ -373,11 +369,9 @@ function ScheduleForm({
                 {/* Prompt — hidden when action selected */}
                 {!useAction && (
                     <div className="space-y-1.5">
-                        <Label className="text-xs">
-                            {agentType === "shell" ? "Command" : "Prompt"}
-                        </Label>
+                        <Label>{agentType === "shell" ? "Command" : "Prompt"}</Label>
                         <ExpandableTextarea
-                            className="min-h-[80px] text-xs"
+                            className="min-h-[80px]"
                             dialogTitle={
                                 agentType === "shell" ? "Shell Command" : "Schedule Prompt"
                             }
@@ -393,13 +387,11 @@ function ScheduleForm({
                 )}
 
                 <div className="space-y-1.5">
-                    <Label htmlFor="schedule-condition" className="text-xs">
-                        Condition script (optional)
-                    </Label>
+                    <Label htmlFor="schedule-condition">Condition script (optional)</Label>
                     <ExpandableTextarea
                         showInfoButton={false}
                         id="schedule-condition"
-                        className="min-h-[80px] font-mono text-xs"
+                        className="min-h-[80px] font-mono"
                         dialogTitle="Schedule condition script"
                         value={conditionScript}
                         onChange={(e) => setConditionScript(e.target.value)}
@@ -414,12 +406,12 @@ function ScheduleForm({
 
                 {/* Schedule expression */}
                 <div className="space-y-1.5">
-                    <Label className="text-xs">Schedule</Label>
+                    <Label>Schedule</Label>
                     <div className="flex items-center gap-2">
                         <Select
                             value={expressionType}
                             onValueChange={(v) => setExpressionType(v as "cron" | "rate")}>
-                            <SelectTrigger size="sm" className="w-24 text-xs">
+                            <SelectTrigger className="w-24">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -428,8 +420,7 @@ function ScheduleForm({
                             </SelectContent>
                         </Select>
                         <Input
-                            size="sm"
-                            className="flex-1 text-xs"
+                            className="flex-1"
                             value={expression}
                             onChange={(e) => setExpression(e.target.value)}
                             placeholder={
@@ -462,10 +453,9 @@ function ScheduleForm({
 
                 {/* Timeout */}
                 <div className="space-y-1.5">
-                    <Label className="text-xs">Timeout (minutes)</Label>
+                    <Label>Timeout (minutes)</Label>
                     <Input
-                        size="sm"
-                        className="block w-24 text-xs"
+                        className="block w-24"
                         type="number"
                         min={1}
                         value={timeout}
@@ -476,7 +466,7 @@ function ScheduleForm({
 
             {/* Footer */}
             <div className="border-border flex justify-end gap-2 border-t px-4 py-2">
-                <Button variant="ghost" size="sm" onClick={onCancel}>
+                <Button variant="secondary" size="sm" onClick={onCancel}>
                     Cancel
                 </Button>
                 <Button

@@ -132,7 +132,7 @@ export function HostedBrowserPane({ tab }: { tab: BrowserTab }) {
                             if (url) void bridge?.navigate(tab.id, url);
                         }
                     }}
-                    className="h-7 flex-1 px-2.5 text-sm"
+                    className="flex-1"
                     placeholder="Enter URL..."
                 />
             </Toolbar>

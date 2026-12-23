@@ -1,4 +1,8 @@
-import { BackendUnauthorizedError, WS_CLOSE_UNAUTHORIZED } from "@taskflow/shared";
+import {
+    BackendUnauthorizedError,
+    RequestRefusedError,
+    WS_CLOSE_UNAUTHORIZED,
+} from "@taskflow/shared";
 import type { WsRequest } from "@taskflow/shared";
 
 export interface ConnectionStatus {
@@ -153,7 +157,9 @@ export class Connection {
             this.pending.delete(data.correlationId);
             if (data.error) {
                 entry.reject(
-                    new Error(typeof data.error === "string" ? data.error : "Unknown error"),
+                    new RequestRefusedError(
+                        typeof data.error === "string" ? data.error : "Unknown error",
+                    ),
                 );
             } else {
                 entry.resolve(data.payload);

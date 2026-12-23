@@ -64,17 +64,17 @@ function AgentOperationsHelpDialog() {
                         perform. It describes capabilities, not terminal commands.
                     </DialogDescription>
                 </DialogHeader>
-                <div className="mt-2 max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+                <div className="-mx-1 max-h-[70vh] space-y-4 overflow-y-auto px-1">
                     {CAPABILITY_SECTIONS.map((section) => (
                         <section key={section.title} className="space-y-2">
-                            <h3 className="text-foreground text-xs font-semibold tracking-wide uppercase">
+                            <h3 className="text-foreground text-xs font-semibold">
                                 {section.title}
                             </h3>
                             <ul className="space-y-2">
                                 {section.items.map((item) => (
                                     <li
                                         key={item}
-                                        className="bg-muted/35 text-muted-foreground rounded-md px-3 py-2 text-sm">
+                                        className="bg-foreground/5 text-foreground rounded-md px-3 py-2 text-xs">
                                         {item}
                                     </li>
                                 ))}
