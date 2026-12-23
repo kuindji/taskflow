@@ -14,6 +14,11 @@ interface Chunk {
 }
 const RECENT_LIMIT = 128 * 1024;
 
+/** What a terminal shows once its process has ended. */
+export function terminalExitLine(exitCode: number): string {
+    return `\r\n\x1b[90m[Process exited with code ${exitCode}]\x1b[0m\r\n`;
+}
+
 export function createTerminalAttachment(deps: {
     sessionId: string;
     requestSnapshot(): Promise<SessionSnapshotResponse>;
@@ -249,7 +254,7 @@ export function createTerminalAttachment(deps: {
         },
         receiveExit(exitCode) {
             if (disposed) return;
-            const data = `\r\n\x1b[90m[Process exited with code ${exitCode}]\x1b[0m\r\n`;
+            const data = terminalExitLine(exitCode);
             exits.push(data);
             if (!buffering) deps.writer.write(data);
         },

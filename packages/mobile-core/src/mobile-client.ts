@@ -20,6 +20,14 @@ export const HANDSHAKE_TIMEOUT_MS = 10_000;
 const FOREGROUND_PROBE_TIMEOUT_MS = 3_000;
 const CONNECTION_LOST = "connection lost";
 
+/** The request didn't get through or lost its answer: it is worth sending again once reconnected. */
+export class ConnectionLostError extends Error {
+    constructor(message = CONNECTION_LOST) {
+        super(message);
+        this.name = "ConnectionLostError";
+    }
+}
+
 export type MobileConnectionStatus = "connecting" | "connected" | "reconnecting" | "unauthorized";
 
 export interface MobileWebSocketLike {
@@ -232,7 +240,7 @@ export class MobileClient implements SdkTransport {
         // if it is retired. While reconnecting without an open socket there is nothing to use.
         const usable = this.status === "connected" || this.status === "reconnecting";
         if (!ws || ws.readyState !== WS_OPEN || !usable) {
-            return Promise.reject(new Error("Not connected to Taskflow"));
+            return Promise.reject(new ConnectionLostError("Not connected to Taskflow"));
         }
         return this.requestOn<TRes>(ws, type, payload, timeoutMs);
     }
@@ -355,7 +363,7 @@ export class MobileClient implements SdkTransport {
     }
 
     private rejectAllPending(message: string): void {
-        const error = new Error(message);
+        const error = new ConnectionLostError(message);
         for (const [id, pending] of this.pendingRequests) {
             pending.cancelTimeout();
             this.pendingRequests.delete(id);

@@ -1,5 +1,6 @@
 import {
     checkMobileProtocol,
+    ConnectionLostError,
     mobileBackendId,
     type MobileClient,
     type MobileTarget,
@@ -426,7 +427,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         const isCurrent = () => generation === gen && live?.generation === gen;
         const transport: SdkTransport = {
             sendRequest<TRes>(type: string, payload: unknown, timeoutMs?: number): Promise<TRes> {
-                if (!isCurrent() || !l.gateOpen) return Promise.reject(new Error(NOT_READY));
+                if (!isCurrent() || !l.gateOpen)
+                    return Promise.reject(new ConnectionLostError(NOT_READY));
                 return client.sendRequest<TRes>(type, payload, timeoutMs);
             },
             subscribeEvents(handler) {

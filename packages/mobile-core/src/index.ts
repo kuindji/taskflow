@@ -1,6 +1,7 @@
 export type { FetchInitLike, FetchLike, FetchResponseLike, MobileTarget } from "./types";
 export type { LifecycleSignal, LifecycleSource } from "./lifecycle";
 export {
+    ConnectionLostError,
     HANDSHAKE_TIMEOUT_MS,
     MobileClient,
     buildMobileWsUrl,

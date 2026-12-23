@@ -18,7 +18,7 @@ const ESC = "\x1b";
 const PASTE_START = `${ESC}[200~`;
 const PASTE_END = `${ESC}[201~`;
 /** Every control character but tab and the line breaks. */
-const UNSAFE_PASTE_BYTES = /[^\P{Cc}\t\n\r]/gu;
+const UNSAFE_PASTE_BYTES = /[^ -~\u00a0-\uffff\t\n\r]/g;
 
 const CTRL_SYMBOLS: Readonly<Record<string, string>> = {
     "@": "\x00",
