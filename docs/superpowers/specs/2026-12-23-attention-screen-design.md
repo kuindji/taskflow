@@ -1,6 +1,6 @@
 # Attention screen (TSK-65)
 
-Status: waiting for the owner's approval.
+Status: approved by the owner on 2026-12-23.
 
 ## Why
 
@@ -88,7 +88,7 @@ Mac Studio
 ## Calls made here, open to correction
 
 - The icon is a chat bubble with an exclamation mark, on both surfaces, from the Pen icon pipeline.
-- Badges use the warning colour, like the dots.
+- Badges use the warning colour, like the pending counts on the agent badges.
 - Subtask chats are not listed on iOS, because its sidebar can't open them.
 
 ## Checks
