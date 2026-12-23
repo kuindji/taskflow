@@ -1,6 +1,6 @@
 import {
     exchangeMobilePairCode,
-    forgetExitedSdkSession,
+    forgetEndedSdkSessions,
     MobileClient,
     useMobileStore,
     type MobileStoreState,
@@ -191,9 +191,9 @@ export function createAppConnection(): AppConnection {
                 const restored = isUnseenActiveParentRestore(event, store);
                 eventTap?.handle(event, store);
                 store.applyEvent(event);
-                const exited = forgetExitedSdkSession(event, scope.backendId);
-                if (exited !== null) {
-                    forgetSessionState(makeSdkSessionKey(scope.backendId, exited));
+                // `store` is the state before the event, which still has the ended sessions.
+                for (const id of forgetEndedSdkSessions(event, scope.backendId, store.tasks)) {
+                    forgetSessionState(makeSdkSessionKey(scope.backendId, id));
                 }
                 if (restored) void store.refreshTasks(scope.transport);
                 if (event.type === MSG.SETTINGS_UPDATED) onSettingsUpdated(scope);
