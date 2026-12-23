@@ -512,6 +512,32 @@ describe("master sessions", () => {
         });
     }
 
+    // An answer that has arrived but isn't in the store yet still gives way.
+    for (const depth of [1, 2, 3, 4]) {
+        test(`a change ${depth} steps behind an answer isn't undone by it`, async () => {
+            const later = (run: () => void, steps: number): void => {
+                if (steps === 0) run();
+                else queueMicrotask(() => later(run, steps - 1));
+            };
+            const { loadInitialData, refreshTasks, reset } = useMobileStore.getState();
+            for (const load of [loadInitialData, refreshTasks]) {
+                const first = heldTransport();
+                const loading = load(first.transport);
+                first.held[0]?.answer("old");
+                later(() => broadcast("new"), depth);
+                await loading;
+                expect(shown()).toEqual(["new"]);
+
+                const second = heldTransport();
+                const switched = load(second.transport);
+                second.held[0]?.answer("other machine");
+                later(reset, depth);
+                await switched;
+                expect(shown()).toBeUndefined();
+            }
+        });
+    }
+
     test("a machine switch drops an answer still on its way", async () => {
         const { transport, held } = heldTransport();
         const load = useMobileStore.getState().loadInitialData(transport);

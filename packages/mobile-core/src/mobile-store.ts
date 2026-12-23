@@ -355,10 +355,11 @@ interface InFlightBuffers {
 
 let activeBuffers: InFlightBuffers | null = null;
 
-/** Undefined when a newer list is already shown. */
-async function fetchMasterSessions(
+/** Shows the answer unless a newer list is already shown. */
+async function loadMasterSessions(
     transport: SdkTransport,
-): Promise<SessionRef[] | null | undefined> {
+    show: (masterSessions: SessionRef[] | null) => void,
+): Promise<void> {
     const asked = ++masterListClock;
     const sessions = await transport
         .sendRequest<MasterSessionsListResponse>(MSG.MASTER_SESSIONS_LIST, {})
@@ -369,9 +370,10 @@ async function fetchMasterSessions(
                 throw error;
             },
         );
-    if (asked < masterListShown) return undefined;
+    // Compared and shown in one step: a broadcast or a reset could come between two.
+    if (asked < masterListShown) return;
     masterListShown = asked;
-    return sessions;
+    show(sessions);
 }
 
 export const useMobileStore = create<MobileStoreState>((set) => ({
@@ -426,9 +428,7 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                         };
                     });
                 }),
-                fetchMasterSessions(transport).then((masterSessions) => {
-                    if (masterSessions !== undefined) set({ masterSessions });
-                }),
+                loadMasterSessions(transport, (masterSessions) => set({ masterSessions })),
                 transport.sendRequest<AgentListResponse>(MSG.AGENTS_LIST, {}).then((res) => {
                     if (gen !== loadGeneration) return;
                     set({ agents: res.agents ?? [] });
@@ -476,13 +476,11 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
         const gen = ++taskRefreshGeneration;
         const buffer: WsEvent[] = [];
         taskRefreshBuffer = buffer;
-        const masterRefresh = fetchMasterSessions(transport).then(
-            (masterSessions) => {
-                if (masterSessions !== undefined) set({ masterSessions });
-            },
+        const masterRefresh = loadMasterSessions(transport, (masterSessions) =>
+            set({ masterSessions }),
+        ).catch(() => {
             // Like the tasks below: what is shown stays.
-            () => {},
-        );
+        });
         try {
             const res = await transport.sendRequest<TaskListResponse>(MSG.TASK_LIST, {});
             if (gen !== taskRefreshGeneration) return;

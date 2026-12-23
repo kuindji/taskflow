@@ -632,6 +632,14 @@ async function createHarness(opts?: {
     };
 }
 
+async function until(check: () => boolean, timeoutMs = 2000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!check()) {
+        if (Date.now() > deadline) throw new Error("condition not met in time");
+        await Bun.sleep(5);
+    }
+}
+
 describe("Mobile auth, authority checks, and principal allowlists", () => {
     let h: TestHarness | null = null;
     const originalHost = process.env.TASKFLOW_HOST;
@@ -1327,6 +1335,7 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
         });
         await mobile.request(MSG.SDK_SESSION_SUBSCRIBE, { sessionId });
         const { callbacks } = h.driver.last();
+        const local = await h.openLocalWs();
         await h.mobileAuth.revokeDevice(mobileSessionId);
         mobile.events.length = 0;
         callbacks.onEvent({
@@ -1334,7 +1343,8 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
             turnId: "after",
             startedAt: new Date().toISOString(),
         });
-        await h.store.updateMasterSession(sessionId, { label: "after" });
+        await local.request(MSG.SESSION_RENAME, { sessionId, label: "after" });
+        await until(() => local.events.some((e) => e.type === MSG.MASTER_SESSIONS_LIST));
         expect((await mobile.closed).code).toBe(4401);
         expect(mobile.events).toEqual([]);
         await expectRejects(
@@ -2103,14 +2113,6 @@ describe("Mobile sees CLI session status, read-only", () => {
         }
     });
 
-    async function until(check: () => boolean, timeoutMs = 2000): Promise<void> {
-        const deadline = Date.now() + timeoutMs;
-        while (!check()) {
-            if (Date.now() > deadline) throw new Error("condition not met in time");
-            await Bun.sleep(5);
-        }
-    }
-
     function cliStatuses(events: WsEvent[], sessionId: string) {
         return events
             .filter((e) => e.type === MSG.SESSION_STATUS)
@@ -2156,14 +2158,14 @@ describe("Mobile sees CLI session status, read-only", () => {
             description: "d",
         });
         const cli = await startCli(local, { taskId: task.id });
-        let visibleDuringRemoval: boolean | null = null;
-        await h.lifecycle.withTaskCascadeRemoval(task.id, async () => undefined, {
+        expect(h.lifecycle.isSessionVisibleToMobileBroadcast(cli)).toBe(true);
+        const removal = h.lifecycle.withTaskCascadeRemoval(task.id, async () => undefined, {
             chats: "delete",
-            beforeLocks: async () => {
-                visibleDuringRemoval = h?.lifecycle.isSessionVisibleToMobileBroadcast(cli) ?? null;
-            },
         });
-        expect(visibleDuringRemoval === false).toBe(true);
+        // Still running: the removal has only just begun.
+        expect(h.ptyManager.has(cli)).toBe(true);
+        expect(h.lifecycle.isSessionVisibleToMobileBroadcast(cli)).toBe(false);
+        await removal;
     });
 
     test("PTY output, the attention timeout and the exit reach mobile only; local sees no activity status", async () => {
@@ -2301,14 +2303,6 @@ describe("SDK status, unseen outcomes and visits", () => {
             h = null;
         }
     });
-
-    async function until(check: () => boolean, timeoutMs = 2000): Promise<void> {
-        const deadline = Date.now() + timeoutMs;
-        while (!check()) {
-            if (Date.now() > deadline) throw new Error("condition not met in time");
-            await Bun.sleep(5);
-        }
-    }
 
     function statuses(events: WsEvent[], sessionId: string): SessionStatusEvent[] {
         return events
