@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { MSG } from "@taskflow/shared";
 import type {
     ClosedChat,
@@ -409,6 +409,63 @@ describe("restore", () => {
         await useTaskStore.getState().fetchTasks(BACKEND);
         expect(useSessionStore.getState().tabsByWorkspace[KEY]).toHaveLength(2);
         expect(useSessionStore.getState().activeTabByWorkspace[KEY]).toBe("other");
+    });
+
+    it("opens its tab also when a new session beside it fails to start", async () => {
+        history[KEY] = [chat("a")];
+        const launch = gate();
+        answers[MSG.SESSION_CREATE] = async () => {
+            await launch.wait;
+            return new Error("no such agent");
+        };
+        const creating = failure(
+            useSessionStore
+                .getState()
+                .createSession(
+                    { taskId: "t1" },
+                    "claude",
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    `${KEY}:right`,
+                ),
+        );
+        await store().restore(KEY, "a");
+        launch.release();
+        expect(await creating).toBe("no such agent");
+        await until(() => useSessionStore.getState().activeTabByWorkspace[KEY] === "a");
+    });
+
+    it("keeps the tab of a chat that another client restores during its close", async () => {
+        openChat("a");
+        const projects = gate();
+        answers[MSG.PROJECT_LIST] = async () => {
+            await projects.wait;
+            answers[MSG.PROJECT_LIST] = undefined;
+            return respond(MSG.PROJECT_LIST, {});
+        };
+        const closing = useSessionStore.getState().closeTab(KEY, "a");
+        await until(() => history[KEY]?.length === 1);
+        restoreOnBackend("a");
+        await useTaskStore.getState().fetchTasks(BACKEND);
+        projects.release();
+        await closing;
+        expect(useSessionStore.getState().tabsByWorkspace[KEY]?.map((t) => t.id)).toEqual(["a"]);
+    });
+
+    it("gives a slow agent longer than an ordinary request", async () => {
+        history[KEY] = [chat("a")];
+        const timers = spyOn(globalThis, "setTimeout");
+        try {
+            await store().restore(KEY, "a");
+            const delays = timers.mock.calls.map(([, delay]) => delay ?? 0);
+            expect(Math.max(...delays)).toBeGreaterThanOrEqual(60_000);
+        } finally {
+            timers.mockRestore();
+        }
     });
 
     it("sends one request while one is running", async () => {

@@ -135,6 +135,12 @@ export function sessionBackend(sessionId: string): string | null {
     return null;
 }
 
+/** Whether a task or project lists the session, by the records held here. */
+function isRecorded(sessionId: string): boolean {
+    const owners = [...useTaskStore.getState().tasks, ...useProjectStore.getState().projects];
+    return owners.some((owner) => owner.sessions.some((session) => session.id === sessionId));
+}
+
 interface SessionStore {
     tabsByWorkspace: Record<string, Tab[]>;
     activeTabByWorkspace: Record<string, string>;
@@ -238,6 +244,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         // When targeting a non-default workspace key (e.g. split right pane),
         // block syncWithTasks from auto-placing the session while we await.
         const pendingKey = ownerId ?? (owner.master ? "master" : undefined);
+        const records = {
+            tasks: !!owner.taskId,
+            projects: !!owner.projectId,
+            master: !!owner.master,
+        };
         if (targetWorkspaceKey && pendingKey) {
             pendingSessionCreates.add(pendingKey);
         }
@@ -267,9 +278,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                     }),
                 },
             ));
-        } finally {
-            // A failed create must not keep syncs from placing the owner's sessions.
             if (pendingKey) pendingSessionCreates.delete(pendingKey);
+        } catch (error) {
+            // A failed create must not keep syncs from placing the owner's sessions,
+            // and has to bring those that came meanwhile.
+            if (pendingKey && pendingSessionCreates.delete(pendingKey)) {
+                void refetchRecords(backendId, records);
+            }
+            throw error;
         }
         const effectiveMode = createdMode ?? mode;
         const tab: Tab = {
@@ -286,11 +302,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         get().addTab(targetWorkspaceKey ?? ownerWorkspaceKey, tab);
         // A create aimed at a pane holds off the broadcast that carries the
         // session's cwd, so the owner's records are fetched again for it.
-        await refetchRecords(backendId, {
-            tasks: !!owner.taskId,
-            projects: !!owner.projectId,
-            master: !!owner.master,
-        });
+        await refetchRecords(backendId, records);
         return sessionId;
     },
     async closeSession(sessionId) {
@@ -398,6 +410,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             if (tab?.sessionId) {
                 try {
                     await get().closeSession(tab.sessionId);
+                    // The records are fresh now. Another client may have restored the chat.
+                    if (isRecorded(tab.sessionId)) return;
                 } catch (error) {
                     // A tab whose machine is gone is stale and goes. One whose
                     // machine is attached but did not take the close stays: its

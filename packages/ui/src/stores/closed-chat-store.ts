@@ -30,6 +30,8 @@ export const CLOSED_CHATS_OUTDATED = "Update Taskflow on this machine to see clo
 const UNKNOWN_REQUEST = `No handler for message type: ${MSG.CLOSED_CHAT_LIST}`;
 /** How long a restored chat's tab may take to arrive. */
 const TAB_WAIT_MS = 10_000;
+/** The machine answers once the agent runs, whose start has several steps of up to 20 seconds. */
+const RESTORE_TIMEOUT_MS = 120_000;
 
 interface ClosedChatSlice {
     backendId: string;
@@ -196,6 +198,7 @@ async function restoreNow(
             backendId,
             MSG.CLOSED_CHAT_RESTORE,
             payload,
+            RESTORE_TIMEOUT_MS,
         );
         if (response.outcome === "not-restorable") {
             activation.cancel();
