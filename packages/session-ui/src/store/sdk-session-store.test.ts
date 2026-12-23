@@ -4,6 +4,7 @@ import {
     SDK_TRANSCRIPT_GENERATION,
     type SdkCommand,
     type SdkPendingApprovalRequest,
+    type SdkSecretRequestItem,
     type SdkSessionCommandsResponse,
     type SdkSessionHistoryPageResponse,
     type SdkSessionItemDetailResponse,
@@ -1373,5 +1374,153 @@ describe("file paths added to the draft", () => {
         store().setDraft(KEY, "/a ");
         store().endSubmit(KEY, id, "taken");
         expect(draft()).toBe("/a ");
+    });
+});
+
+describe("open key requests", () => {
+    const KEY = makeSdkSessionKey("local", "sess-1");
+
+    function secretRequest(overrides?: Partial<SdkSecretRequestItem>): SdkSecretRequestItem {
+        return {
+            id: "secret-1",
+            turnId: "turn-1",
+            createdAt: "2026-12-13T00:00:02.000Z",
+            kind: "secret_request",
+            label: "OPENAI_API_KEY",
+            reason: "To run the test.",
+            status: "pending",
+            ...overrides,
+        };
+    }
+
+    async function subscribed(
+        snapshot: Partial<SdkSessionSnapshot>,
+        answer: (type: string) => unknown = () => ({ success: true }),
+    ) {
+        const fake = createFakeTransport((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE
+                ? ({
+                      kind: "snapshot",
+                      snapshot: makeSnapshot(snapshot),
+                  } satisfies SdkSessionSubscribeResponse)
+                : answer(type),
+        );
+        await useSdkSessionStore.getState().subscribe("local", "sess-1", fake.transport);
+        let sequence = snapshot.lastSequence ?? 4;
+        return {
+            ...fake,
+            upsert(item: SdkTurnItem) {
+                sequence += 1;
+                fake.emitEvent(
+                    MSG.SDK_SESSION_EVENT,
+                    makeEnvelope(sequence, { type: "item.upsert", item }),
+                );
+            },
+        };
+    }
+
+    const open = () => useSdkSessionStore.getState().sessions[KEY]?.openSecretRequests;
+    const openIds = () => open()?.map(({ id }) => id);
+
+    test("come from the snapshot, even when the item isn't loaded", async () => {
+        await subscribed({ openSecretRequests: [secretRequest()] });
+        expect(open()).toEqual([secretRequest()]);
+    });
+
+    test("are none for a backend that doesn't send them", async () => {
+        await subscribed({});
+        expect(open()).toEqual([]);
+    });
+
+    test("follow the item: pending is added once, saved is removed, unconfirmed is back", async () => {
+        const { upsert } = await subscribed({});
+        upsert(secretRequest());
+        upsert(secretRequest({ reason: "To run the test again." }));
+        expect(open()).toEqual([secretRequest({ reason: "To run the test again." })]);
+
+        upsert(secretRequest({ status: "saved", delivery: "sending" }));
+        expect(open()).toEqual([]);
+
+        const unconfirmed = secretRequest({ status: "saved", delivery: "unconfirmed" });
+        upsert(unconfirmed);
+        expect(open()).toEqual([unconfirmed]);
+    });
+
+    test("stay oldest first when an older one comes back", async () => {
+        const { upsert } = await subscribed({});
+        const older = secretRequest({ id: "older", createdAt: "2026-12-13T00:00:01.000Z" });
+        upsert({ ...older, status: "saved", delivery: "sending" });
+        upsert(secretRequest({ id: "newer", createdAt: "2026-12-13T00:00:09.000Z" }));
+        upsert({ ...older, status: "saved", delivery: "unconfirmed" });
+        expect(openIds()).toEqual(["older", "newer"]);
+    });
+
+    test("keep the same list while other items change", async () => {
+        const { upsert } = await subscribed({ openSecretRequests: [secretRequest()] });
+        const before = open();
+        upsert({
+            id: "u-9",
+            turnId: "turn-1",
+            createdAt: "2026-12-13T00:00:09.000Z",
+            kind: "user_message",
+            text: "Go on",
+        });
+        expect(open()).toBe(before);
+    });
+
+    test("a new snapshot replaces them", async () => {
+        const snapshots = [
+            makeSnapshot({ openSecretRequests: [secretRequest()] }),
+            makeSnapshot({
+                generation: "gen-2",
+                openSecretRequests: [secretRequest({ id: "secret-2" })],
+            }),
+        ];
+        const fake = createFakeTransport(() => ({ kind: "snapshot", snapshot: snapshots.shift() }));
+        await useSdkSessionStore.getState().subscribe("local", "sess-1", fake.transport);
+        expect(openIds()).toEqual(["secret-1"]);
+        fake.emitEvent(MSG.SDK_SESSION_RESYNC, { sessionIds: ["sess-1"] });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(openIds()).toEqual(["secret-2"]);
+    });
+
+    test("older history that holds an open one doesn't add it again", async () => {
+        const { transport } = await subscribed(
+            {
+                openSecretRequests: [secretRequest()],
+                hasMoreHistory: true,
+                historyCursor: "1",
+            },
+            () =>
+                ({
+                    items: [secretRequest()],
+                    nextCursor: null,
+                    hasMore: false,
+                }) satisfies SdkSessionHistoryPageResponse,
+        );
+        await useSdkSessionStore.getState().loadOlderHistory(KEY, transport, "sess-1");
+        const session = useSdkSessionStore.getState().sessions[KEY];
+        expect(session?.itemOrder).toEqual(["secret-1", "item-1"]);
+        expect(openIds()).toEqual(["secret-1"]);
+    });
+
+    test("an answer goes out as it is, stays out of the store, and a refusal is passed on", async () => {
+        const { transport, requests } = await subscribed(
+            { openSecretRequests: [secretRequest()] },
+            () => {
+                throw new Error("This request was already answered.");
+            },
+        );
+        const payload = {
+            sessionId: "sess-1",
+            requestId: "secret-1",
+            reply: { type: "save" as const, values: { value: "made-up-value" } },
+        };
+        const before = useSdkSessionStore.getState();
+        await expect(before.answerSecretRequest(transport, payload)).rejects.toThrow(
+            "This request was already answered.",
+        );
+        expect(requests.at(-1)).toEqual({ type: MSG.SDK_SESSION_ANSWER_SECRET, payload });
+        expect(useSdkSessionStore.getState()).toBe(before);
     });
 });

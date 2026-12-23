@@ -62,6 +62,7 @@ function seed(
                 fileSearchFullOutputByItemId: {},
                 fileSearchStreamOutputByItemId: {},
                 pendingRequests: opts?.pendingRequests ?? [],
+                openSecretRequests: [],
                 queuedPrompts: [],
                 queueHeld: false,
                 queueRevision: 0,

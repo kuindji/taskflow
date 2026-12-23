@@ -65,6 +65,7 @@ function setTranscript(sessionId: string, syncing: boolean): void {
         fileSearchFullOutputByItemId: {},
         fileSearchStreamOutputByItemId: {},
         pendingRequests: [],
+        openSecretRequests: [],
         queuedPrompts: [],
         queueHeld: false,
         queueRevision: 0,

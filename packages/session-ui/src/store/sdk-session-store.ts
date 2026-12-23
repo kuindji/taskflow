@@ -9,6 +9,8 @@ import {
     type SdkPendingRequest,
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
+    type SdkSecretRequestItem,
+    type SdkSessionAnswerSecretPayload,
     type SdkSessionCommandsPayload,
     type SdkSessionCommandsResponse,
     type SdkSessionConfig,
@@ -41,6 +43,7 @@ import {
     type SdkTurnItem,
     type SdkTurnStatus,
     type WsEvent,
+    isOpenSecretRequest,
     pickSdkContextUsage,
 } from "@taskflow/shared";
 import type { SdkSessionMeta, SdkTransport } from "../types";
@@ -154,6 +157,8 @@ export interface SdkSessionState {
     fileSearchFullOutputByItemId: Record<string, string>;
     fileSearchStreamOutputByItemId: Record<string, string>;
     pendingRequests: SdkPendingRequest[];
+    /** An agent's requests for a key that need the owner, oldest first. They never block sending. */
+    openSecretRequests: SdkSecretRequestItem[];
     queuedPrompts: SdkQueuedPrompt[];
     queueHeld: boolean;
     queueRevision: number;
@@ -263,6 +268,11 @@ export interface SdkSessionStoreState {
     respondRequest: (
         transport: SdkTransport,
         payload: SdkSessionRespondRequestPayload,
+    ) => Promise<void>;
+    /** The payload may hold a key: it is sent, and never kept. */
+    answerSecretRequest: (
+        transport: SdkTransport,
+        payload: SdkSessionAnswerSecretPayload,
     ) => Promise<void>;
     setConfig: (transport: SdkTransport, payload: SdkSessionSetConfigPayload) => Promise<void>;
     loadItemDetail: (
@@ -493,6 +503,7 @@ function createInitialSessionState(
         fileSearchFullOutputByItemId: {},
         fileSearchStreamOutputByItemId: {},
         pendingRequests: [],
+        openSecretRequests: [],
         queuedPrompts: [],
         queueHeld: false,
         queueRevision: 0,
@@ -552,6 +563,7 @@ function applySnapshotToState(
         fileSearchFullOutputByItemId: {},
         fileSearchStreamOutputByItemId: {},
         pendingRequests: [...snapshot.pendingRequests],
+        openSecretRequests: [...(snapshot.openSecretRequests ?? [])],
         queuedPrompts,
         queueHeld: snapshot.queueHeld === true,
         queueRevision,
@@ -742,6 +754,15 @@ function mergeConfigIntoMeta(meta: SdkSessionMeta, config: SdkSessionConfig): Sd
     };
 }
 
+function withSecretRequest(
+    open: SdkSecretRequestItem[],
+    item: SdkSecretRequestItem,
+): SdkSecretRequestItem[] {
+    const others = open.filter(({ id }) => id !== item.id);
+    if (!isOpenSecretRequest(item)) return others;
+    return [...others, item].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+
 function applyStreamEvent(
     state: SdkSessionState,
     event: SdkStreamEvent,
@@ -809,6 +830,14 @@ function applyStreamEvent(
                 },
                 fileSearchFullOutputByItemId: nextFileSearchOutput,
                 fileSearchStreamOutputByItemId: nextFileSearchStream,
+                ...(event.item.kind === "secret_request"
+                    ? {
+                          openSecretRequests: withSecretRequest(
+                              state.openSecretRequests,
+                              event.item,
+                          ),
+                      }
+                    : {}),
             };
         }
         case "item.delta": {
@@ -2126,6 +2155,10 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
 
         async respondRequest(transport, payload) {
             await transport.sendRequest(MSG.SDK_SESSION_RESPOND_REQUEST, payload);
+        },
+
+        async answerSecretRequest(transport, payload) {
+            await transport.sendRequest(MSG.SDK_SESSION_ANSWER_SECRET, payload);
         },
 
         async setConfig(transport, payload) {

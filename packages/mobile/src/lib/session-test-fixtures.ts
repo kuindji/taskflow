@@ -25,6 +25,7 @@ export function sdkState(
         fileSearchFullOutputByItemId: {},
         fileSearchStreamOutputByItemId: {},
         pendingRequests,
+        openSecretRequests: [],
         queuedPrompts: [],
         queueHeld: false,
         queueRevision: 0,
