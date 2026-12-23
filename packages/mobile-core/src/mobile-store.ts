@@ -1,18 +1,21 @@
 import { create } from "zustand";
 import {
     getWorktreeState,
+    isUnsupportedRequest,
     MSG,
     type AgentAvailability,
     type AgentListResponse,
     type AppSettings,
     type ChangeStats,
     type ChangeStatsEvent,
+    type MasterSessionsListResponse,
     type Project,
     type ProjectListResponse,
     type SdkPendingAttentionKind,
     type SdkPendingRequestsChangedEvent,
     type SdkPendingRequestsListResponse,
     type SessionExitedEvent,
+    type SessionRef,
     type SessionStatus,
     type SessionStatusEvent,
     type SettingsUpdatedEvent,
@@ -26,6 +29,8 @@ export interface MobileStoreState {
     projects: Project[];
     tasks: Task[];
     archivedTasks: Task[];
+    /** Null until they load, and on a machine whose Taskflow doesn't offer them to phones. */
+    masterSessions: SessionRef[] | null;
     agents: AgentAvailability[];
     settings: AppSettings | null;
     changeStats: Record<string, ChangeStats | null>;
@@ -38,6 +43,7 @@ export interface MobileStoreState {
     initialLoaded: boolean;
     loadError: string | null;
     loadInitialData: (transport: SdkTransport) => Promise<void>;
+    /** Reloads the tasks and the master sessions. */
     refreshTasks: (transport: SdkTransport) => Promise<void>;
     /** Resolves true on success, false when the request failed (the error stays non-fatal). */
     loadArchivedTasks: (transport: SdkTransport) => Promise<boolean>;
@@ -314,6 +320,7 @@ const initialState = {
     projects: [] as Project[],
     tasks: [] as Task[],
     archivedTasks: [] as Task[],
+    masterSessions: null as SessionRef[] | null,
     agents: [] as AgentAvailability[],
     settings: null as AppSettings | null,
     changeStats: {} as Record<string, ChangeStats | null>,
@@ -332,6 +339,13 @@ let archivedTaskBuffer: WsEvent[] | null = null;
 let taskRefreshGeneration = 0;
 let taskRefreshBuffer: WsEvent[] | null = null;
 
+/**
+ * Every master list is the whole list, so the newest one wins: a request counts from when it is
+ * sent, a broadcast from when it arrives.
+ */
+let masterListClock = 0;
+let masterListShown = 0;
+
 interface InFlightBuffers {
     gen: number;
     projects: WsEvent[] | null;
@@ -340,6 +354,25 @@ interface InFlightBuffers {
 }
 
 let activeBuffers: InFlightBuffers | null = null;
+
+/** Undefined when a newer list is already shown. */
+async function fetchMasterSessions(
+    transport: SdkTransport,
+): Promise<SessionRef[] | null | undefined> {
+    const asked = ++masterListClock;
+    const sessions = await transport
+        .sendRequest<MasterSessionsListResponse>(MSG.MASTER_SESSIONS_LIST, {})
+        .then(
+            (res) => res.sessions,
+            (error: unknown) => {
+                if (isUnsupportedRequest(error, MSG.MASTER_SESSIONS_LIST)) return null;
+                throw error;
+            },
+        );
+    if (asked < masterListShown) return undefined;
+    masterListShown = asked;
+    return sessions;
+}
 
 export const useMobileStore = create<MobileStoreState>((set) => ({
     ...initialState,
@@ -393,6 +426,9 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                         };
                     });
                 }),
+                fetchMasterSessions(transport).then((masterSessions) => {
+                    if (masterSessions !== undefined) set({ masterSessions });
+                }),
                 transport.sendRequest<AgentListResponse>(MSG.AGENTS_LIST, {}).then((res) => {
                     if (gen !== loadGeneration) return;
                     set({ agents: res.agents ?? [] });
@@ -440,6 +476,13 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
         const gen = ++taskRefreshGeneration;
         const buffer: WsEvent[] = [];
         taskRefreshBuffer = buffer;
+        const masterRefresh = fetchMasterSessions(transport).then(
+            (masterSessions) => {
+                if (masterSessions !== undefined) set({ masterSessions });
+            },
+            // Like the tasks below: what is shown stays.
+            () => {},
+        );
         try {
             const res = await transport.sendRequest<TaskListResponse>(MSG.TASK_LIST, {});
             if (gen !== taskRefreshGeneration) return;
@@ -465,6 +508,8 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
             });
         } catch {
             if (taskRefreshBuffer === buffer) taskRefreshBuffer = null;
+        } finally {
+            await masterRefresh;
         }
     },
 
@@ -589,6 +634,13 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                 });
                 return;
             }
+            case MSG.MASTER_SESSIONS_LIST: {
+                const payload = event.payload as MasterSessionsListResponse | null;
+                if (!payload || !Array.isArray(payload.sessions)) return;
+                masterListShown = ++masterListClock;
+                set({ masterSessions: payload.sessions });
+                return;
+            }
             case MSG.SESSION_STATUS:
             case MSG.SESSION_EXITED:
             case MSG.SDK_PENDING_REQUESTS_CHANGED: {
@@ -637,6 +689,7 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
         activeBuffers = null;
         archivedTaskBuffer = null;
         taskRefreshBuffer = null;
+        masterListShown = ++masterListClock;
         set({ ...initialState });
     },
 }));

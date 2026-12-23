@@ -7,6 +7,7 @@ export * from "./types/sim-tab";
 export * from "./utils/browser-tab-label";
 export { shortTabLabel } from "./utils/tab-label";
 export * from "./utils/closed-chats";
+export * from "./utils/unsupported-request";
 export * from "./types/project";
 export * from "./types/task";
 export * from "./types/closed-chat";
