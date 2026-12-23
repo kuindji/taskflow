@@ -45,8 +45,10 @@ export interface ClosedChatDeletePayload {
     sessionId: string;
 }
 
-/** The history of this task or project changed. Exactly one of the two is set. */
+/** The history of this task or project changed. One of `taskId` and `projectId` is set. */
 export interface ClosedChatsChangedPayload {
     taskId?: string;
     projectId?: string;
+    /** The chat that was just closed. An archived task's chats end without `SESSION_EXITED`. */
+    closedSessionId?: string;
 }

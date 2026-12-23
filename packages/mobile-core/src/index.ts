@@ -10,7 +10,7 @@ export {
 } from "./mobile-client";
 export { useMobileStore, type MobileStoreState } from "./mobile-store";
 export { launchSdkSession, newLaunchId } from "./session-launch";
-export { forgetEndedSdkSessions, mobileBackendId } from "./sdk-session-cache";
+export { forgetEndedSdkSession, mobileBackendId } from "./sdk-session-cache";
 export {
     ANTIGRAVITY_MODE_LABELS,
     CLAUDE_MODEL_OPTIONS,

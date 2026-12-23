@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { MSG, type Task, type WsEvent } from "@taskflow/shared";
+import { MSG, type WsEvent } from "@taskflow/shared";
 import { makeSdkSessionKey, useSdkSessionStore } from "@taskflow/session-ui/core";
-import { forgetEndedSdkSessions, mobileBackendId } from "./sdk-session-cache";
+import { forgetEndedSdkSession, mobileBackendId } from "./sdk-session-cache";
 
 const MACHINE_A = mobileBackendId("machine-a");
 const MACHINE_B = mobileBackendId("machine-b");
@@ -51,35 +51,10 @@ const exit = (sessionId: string): WsEvent => ({
     payload: { sessionId, exitCode: 0 },
 });
 
-function task(id: string, sessionIds: string[], more: Partial<Task> = {}): Task {
-    return {
-        id,
-        title: id,
-        description: "",
-        status: "active",
-        projectId: "p1",
-        sessions: sessionIds.map((sessionId) => ({
-            id: sessionId,
-            type: "claude",
-            label: "Claude",
-            mode: "sdk",
-            createdAt: "2026-12-23T00:00:00Z",
-        })),
-        logs: [],
-        attributes: [],
-        createdAt: "2026-12-23T00:00:00Z",
-        updatedAt: "2026-12-23T00:00:00Z",
-        archivedAt: null,
-        ...more,
-    } as Task;
-}
-
-const lists = (tasks: Task[]) => ({ initialLoaded: true, projects: [], tasks });
-
 test("an exited session's transcript is dropped", () => {
     seed("a");
     seed("b");
-    expect(forgetEndedSdkSessions(exit("a"), MACHINE_A, lists([]))).toEqual(["a"]);
+    expect(forgetEndedSdkSession(exit("a"), MACHINE_A)).toBe("a");
     expect(cachedIds()).toEqual(["b"]);
 });
 
@@ -87,7 +62,7 @@ test("backend ids are per machine, and an exit only drops that machine's session
     expect(mobileBackendId("m1")).toBe("mobile:m1");
     seed("a", MACHINE_A);
     seed("a", MACHINE_B);
-    forgetEndedSdkSessions(exit("a"), MACHINE_B, lists([]));
+    forgetEndedSdkSession(exit("a"), MACHINE_B);
     const remaining = Object.values(useSdkSessionStore.getState().sessions).map(
         (session) => session.backendId,
     );
@@ -95,38 +70,26 @@ test("backend ids are per machine, and an exit only drops that machine's session
 });
 
 test("a chat that went into history without an exit, as when its task is archived, is dropped", () => {
-    seed("closed");
-    seed("open");
-    seed("closed", MACHINE_B);
-    useSdkSessionStore.getState().setDraft(makeSdkSessionKey(MACHINE_A, "closed"), "unsent");
-    const event: WsEvent = { type: MSG.CLOSED_CHATS_CHANGED, payload: { taskId: "t1" } };
-    const after = lists([task("t1", []), task("t2", ["open"])]);
-    expect(forgetEndedSdkSessions(event, MACHINE_A, after)).toEqual(["closed"]);
-    expect(cachedIds()).toEqual(["open", "closed"]);
+    seed("a");
+    seed("b");
+    useSdkSessionStore.getState().setDraft(makeSdkSessionKey(MACHINE_A, "a"), "unsent");
+    const event: WsEvent = {
+        type: MSG.CLOSED_CHATS_CHANGED,
+        payload: { taskId: "t1", closedSessionId: "a" },
+    };
+    expect(forgetEndedSdkSession(event, MACHINE_A)).toBe("a");
+    expect(cachedIds()).toEqual(["b"]);
     expect(useSdkSessionStore.getState().draftsBySession).toEqual({});
 });
 
-test("the chats of a task are dropped when it leaves the list archived", () => {
-    seed("a");
-    const event: WsEvent = {
-        type: MSG.TASK_UPDATED,
-        payload: task("t1", ["a"], { status: "archived" }),
-    };
-    expect(forgetEndedSdkSessions(event, MACHINE_A, lists([]))).toEqual(["a"]);
-});
-
-test("nothing is dropped by other events, or before the lists are here", () => {
+test("other events drop nothing", () => {
     seed("a");
     const events: WsEvent[] = [
         { type: MSG.SESSION_EXITED, payload: {} },
-        // The first half of a move to another task looks like this.
-        { type: MSG.TASK_UPDATED, payload: task("t1", []) },
+        { type: MSG.CLOSED_CHATS_CHANGED, payload: { taskId: "t1" } },
+        // A move takes the chat out of the first task before the second has it.
+        { type: MSG.TASK_UPDATED, payload: { id: "t1", sessions: [] } },
     ];
-    for (const event of events) {
-        expect(forgetEndedSdkSessions(event, MACHINE_A, lists([]))).toEqual([]);
-    }
-    const closed: WsEvent = { type: MSG.CLOSED_CHATS_CHANGED, payload: { taskId: "t1" } };
-    const loading = { ...lists([]), initialLoaded: false };
-    expect(forgetEndedSdkSessions(closed, MACHINE_A, loading)).toEqual([]);
+    for (const event of events) expect(forgetEndedSdkSession(event, MACHINE_A)).toBeNull();
     expect(cachedIds()).toEqual(["a"]);
 });

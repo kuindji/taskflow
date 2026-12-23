@@ -127,7 +127,7 @@ describe("closing a chat into history", () => {
             const changed = types.indexOf(MSG.CLOSED_CHATS_CHANGED);
             expect((broadcasts[updated].payload as Task).sessions).toEqual([]);
             expect(updated).toBeLessThan(changed);
-            expect(broadcasts[changed]?.payload).toEqual({ taskId });
+            expect(broadcasts[changed]?.payload).toEqual({ taskId, closedSessionId: id });
         });
 
         it("keeps the media", async () => {

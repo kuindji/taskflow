@@ -14,6 +14,7 @@ import type {
     AgentType,
     AppSettings,
     ClosedChatRestoreResponse,
+    ClosedChatsChangedPayload,
     SdkAgentType,
     Task,
     SdkSessionConfig,
@@ -1158,11 +1159,15 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return isListed;
     }
 
-    function broadcastClosedChats({ taskId, projectId }: SessionOwner): void {
-        broadcast({
-            type: MSG.CLOSED_CHATS_CHANGED,
-            payload: taskId ? { taskId } : { projectId },
-        });
+    function broadcastClosedChats(
+        { taskId, projectId }: SessionOwner,
+        closedSessionId?: string,
+    ): void {
+        const payload: ClosedChatsChangedPayload = {
+            ...(taskId ? { taskId } : { projectId }),
+            ...(closedSessionId && { closedSessionId }),
+        };
+        broadcast({ type: MSG.CLOSED_CHATS_CHANGED, payload });
     }
 
     /** Best effort: the start-up sweep clears a log that stays. */
@@ -1307,7 +1312,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
         await discardOutputLog(owner, sessionId);
         await broadcastOwner(owner);
-        broadcastClosedChats(owner);
+        broadcastClosedChats(owner, sessionId);
         // Nobody waits for this: the name comes when the chat is in history.
         deps.chatNamer?.nameFromAgentFiles(sessionId);
     }
