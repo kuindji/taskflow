@@ -364,6 +364,23 @@ describe("committing", () => {
         expect(f.wait.getView()).toMatchObject({ unsaved: unsaved(4), confirmUnsaved: false });
     });
 
+    test("a key press just before the cover came up holds the restart", async () => {
+        const f = setup({
+            freezeWindow: async () => {
+                if (f.lastKeyPressAt === 0) f.lastKeyPressAt = f.now();
+                return NOTHING_UNSAVED;
+            },
+        });
+        await f.waitForChat();
+        f.blockers = [];
+        await f.advance(1_000);
+        expect(f.events).toEqual(["release"]);
+        await f.advance(9_000);
+        expect(f.sent("commit")).toEqual([]);
+        await f.advance(1_000);
+        expect(f.events).toEqual(["release", "stop", "install"]);
+    });
+
     test("no answer from the window holds the restart, and it is asked again later", async () => {
         let asked = 0;
         const f = setup({

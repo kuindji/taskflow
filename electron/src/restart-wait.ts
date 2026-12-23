@@ -252,14 +252,17 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
     }
 
     function isReady(status: RestartWaitStatus): boolean {
-        const now = deps.now();
         return (
             status.blockers.length === 0 &&
             view.unsaved.items.length === 0 &&
             view.error === null &&
-            now >= noCommitBefore &&
-            (nothingWasUnfinished === true || now - deps.lastKeyPressAt() >= KEY_PRESS_QUIET_MS)
+            deps.now() >= noCommitBefore &&
+            !isTyping()
         );
+    }
+
+    function isTyping(): boolean {
+        return !nothingWasUnfinished && deps.now() - deps.lastKeyPressAt() < KEY_PRESS_QUIET_MS;
     }
 
     function endWait(): Promise<void> {
@@ -310,6 +313,10 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
             !(run.force && report.revision === run.confirmedRevision)
         ) {
             backToWaiting({ confirmUnsaved: run.force });
+            return;
+        } else if (!run.force && isTyping()) {
+            // The key was pressed before the cover came up.
+            backToWaiting();
             return;
         }
         run.prepared = true;
