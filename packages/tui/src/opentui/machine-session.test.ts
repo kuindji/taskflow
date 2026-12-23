@@ -248,7 +248,6 @@ describe("MachineSession", () => {
                 return { refresh: () => undefined, close: () => undefined };
             },
             setMachineStatus: (status) => statuses.push({ id, status }),
-            resetSessionResizes: () => log.push(`resetResizes(${id})`),
         });
 
         const session = new MachineSession({
@@ -537,7 +536,6 @@ describe("MachineSession", () => {
 
         h.clients.get("alpha")?.emitStatus(true);
         expect(statesOf(h).at(-1)).toBe("alpha:online");
-        expect(h.log.filter((line) => line === "resetResizes(alpha)")).toHaveLength(1);
         expect(await h.nets[0].request<{ backendUid: string }>(MSG.SYSTEM_INFO)).toEqual({
             backendUid: "local-uid",
         });
@@ -650,7 +648,7 @@ describe("MachineSession", () => {
         expect(armed(h)).toEqual([]);
     });
 
-    it("follows the local socket's status and resets session sizes when it returns", async () => {
+    it("follows the local socket's status", async () => {
         const h = await harness();
         await h.session.switchTo(LOCAL_ROW);
         const local = h.clients.get("local");
@@ -664,7 +662,6 @@ describe("MachineSession", () => {
         local?.emitStatus(true);
         local?.emitStatus(true);
         expect(statesOf(h)).toEqual(["local:offline:Connection lost", "local:online"]);
-        expect(h.log.filter((line) => line === "resetResizes(local)")).toHaveLength(1);
         expect(armed(h)).toEqual([]);
     });
 

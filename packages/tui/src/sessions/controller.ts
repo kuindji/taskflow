@@ -11,11 +11,11 @@ import { ownerKey, type SessionOwner } from "./owner";
 interface ControllerBridge {
     readonly renderable: SessionBridge["renderable"];
     attach(): Promise<void>;
+    reconnect(): Promise<void>;
     setActive(active: boolean, cols?: number, rows?: number): void;
     focus(): void;
     blur(): void;
     setInputEnabled(enabled: boolean): void;
-    resetResize(): void;
     destroy(): void;
 }
 
@@ -228,13 +228,9 @@ class SessionController {
         }
     }
 
-    reattach(): void {
-        for (const tab of this.tabsValue) void tab.bridge?.attach().catch(() => undefined);
-    }
-
-    /** Resend terminal sizes that may have been lost while the machine was unreachable. */
-    resetResizes(): void {
-        for (const tab of this.tabsValue) tab.bridge?.resetResize();
+    /** After a lost connection. */
+    reconnect(): void {
+        for (const tab of this.tabsValue) void tab.bridge?.reconnect().catch(() => undefined);
     }
 
     get tabs(): readonly SessionTab[] {

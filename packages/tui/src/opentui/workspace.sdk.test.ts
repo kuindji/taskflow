@@ -15,6 +15,8 @@ const PTY_RPCS = new Set<string>([
     MSG.SESSION_SNAPSHOT,
     MSG.SESSION_HISTORY,
     MSG.TERMINAL_RESIZE,
+    MSG.TERMINAL_ATTACH,
+    MSG.TERMINAL_DETACH,
     MSG.SESSION_INPUT,
 ]);
 
@@ -110,9 +112,8 @@ describe("TUI SDK non-PTY handling and CLI launch pinning", () => {
         await test.renderOnce();
         expect(workspace.app.focus).toBe("ui");
 
-        // Resize event + explicit resetSessionResizes send zero PTY RPCs.
+        // A resize event sends zero PTY RPCs.
         test.renderer.emit(CliRenderEvents.RESIZE, 120, 30);
-        workspace.resetSessionResizes();
         await test.renderOnce();
 
         // Owner switch away and back sends zero PTY RPCs.
@@ -162,7 +163,7 @@ describe("TUI SDK non-PTY handling and CLI launch pinning", () => {
                     focus: () => undefined,
                     blur: () => undefined,
                     setInputEnabled: () => undefined,
-                    resetResize: () => undefined,
+                    reconnect: async () => undefined,
                     destroy: () => undefined,
                 } as unknown as ControllerBridge;
             },
@@ -180,8 +181,7 @@ describe("TUI SDK non-PTY handling and CLI launch pinning", () => {
         expect(controller.tabs[0]?.mode).toBe("sdk");
         expect(controller.tabs[0]?.bridge).toBeNull();
 
-        controller.reattach();
-        controller.resetResizes();
+        controller.reconnect();
         await controller.close("sdk-1");
         expect(requests).toEqual([{ type: MSG.SESSION_CLOSE, payload: { sessionId: "sdk-1" } }]);
 

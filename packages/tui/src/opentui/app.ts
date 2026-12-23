@@ -108,11 +108,10 @@ interface StoreLike {
 
 interface SessionBridgeLike {
     readonly renderable: SessionBridge["renderable"];
-    attach(): Promise<void>;
+    reconnect(): Promise<void>;
     setActive(active: boolean, cols?: number, rows?: number): void;
     focus(): void;
     blur(): void;
-    resetResize(): void;
     destroy(): void;
 }
 
@@ -551,7 +550,7 @@ class OpenTuiApp {
                 if (this.deps.onReconnect) this.deps.onReconnect();
                 else {
                     for (const session of this.sessions)
-                        void session.bridge?.attach().catch(() => undefined);
+                        void session.bridge?.reconnect().catch(() => undefined);
                 }
             }),
         );
