@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat } from "fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import { formatPairingLink } from "@taskflow/shared";
+import {
+    DEFAULT_PHONE_ALERT_SETTINGS,
+    formatPairingLink,
+    type MobilePushRegisterPayload,
+} from "@taskflow/shared";
+import { expectRejects } from "../../../tests/expect-rejects";
 import { MobileAuthService } from "../mobile-auth";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -270,6 +275,176 @@ describe("MobileAuthService", () => {
             expect(auth.touchSession(device.id)).toBe(false);
             expect(auth.verifyBearerToken(token)).toBeNull();
             expect(auth.isSessionActive(device.id)).toBe(false);
+        });
+    });
+
+    describe("notifications", () => {
+        const TOKEN = "ab".repeat(32);
+        const OTHER_TOKEN = "cd".repeat(32);
+
+        function push(token = TOKEN): MobilePushRegisterPayload {
+            return {
+                registration: { token, bundleId: "com.example.app", environment: "production" },
+                alerts: { enabled: true, requests: true, finished: false },
+            };
+        }
+
+        async function pair(auth: MobileAuthService, name = "iPhone"): Promise<string> {
+            const { code } = auth.createPairingCode("https://mac.tail.ts.net");
+            const res = await auth.exchangeCode(code, name);
+            if (!res.ok) throw new Error("expected ok");
+            return res.device.id;
+        }
+
+        async function reload(now?: () => number): Promise<MobileAuthService> {
+            const auth = new MobileAuthService({ sessionsFile, now });
+            await auth.init();
+            return auth;
+        }
+
+        const tokens = (auth: MobileAuthService) =>
+            auth.pushTargets().map((target) => target.registration.token);
+
+        test("a registration is stored, reloaded and replaced", async () => {
+            const auth = new MobileAuthService({ sessionsFile });
+            const id = await pair(auth);
+            expect(auth.pushTargets()).toEqual([]);
+            await auth.setPush(id, push());
+            const expected = { mobileSessionId: id, deviceName: "iPhone", ...push() };
+            expect(auth.pushTargets()).toEqual([
+                expected as ReturnType<MobileAuthService["pushTargets"]>[number],
+            ]);
+
+            const reloaded = await reload();
+            expect(reloaded.pushTargets()).toEqual(auth.pushTargets());
+            await reloaded.setPush(id, push(OTHER_TOKEN));
+            expect(tokens(await reload())).toEqual([OTHER_TOKEN]);
+        });
+
+        test("without a registration the phone is no target", async () => {
+            const auth = new MobileAuthService({ sessionsFile });
+            const id = await pair(auth);
+            await auth.setPush(id, push());
+            await auth.setPush(id, { registration: null, alerts: DEFAULT_PHONE_ALERT_SETTINGS });
+            expect(auth.pushTargets()).toEqual([]);
+            expect((await reload()).pushTargets()).toEqual([]);
+        });
+
+        test("an unchanged registration isn't written again, a changed switch is", async () => {
+            const auth = new MobileAuthService({ sessionsFile });
+            const id = await pair(auth);
+            await auth.setPush(id, push());
+            await writeFile(sessionsFile, "untouched");
+            await auth.setPush(id, push());
+            expect(await readFile(sessionsFile, "utf-8")).toBe("untouched");
+            await auth.setPush(id, {
+                ...push(),
+                alerts: { enabled: true, requests: true, finished: true },
+            });
+            expect((await reload()).pushTargets()[0]?.alerts.finished).toBe(true);
+        });
+
+        test("the same phone paired twice is one target", async () => {
+            const auth = new MobileAuthService({ sessionsFile });
+            const first = await pair(auth);
+            const second = await pair(auth);
+            await auth.setPush(first, push());
+            await auth.setPush(second, push());
+            expect(auth.pushTargets().map((target) => target.mobileSessionId)).toEqual([second]);
+            const reloaded = await reload();
+            expect(reloaded.pushTargets().map((target) => target.mobileSessionId)).toEqual([
+                second,
+            ]);
+        });
+
+        test("revoked and expired pairings are no targets, and asking doesn't extend one", async () => {
+            const t0 = 1_700_000_000_000;
+            let nowMs = t0;
+            const auth = new MobileAuthService({ sessionsFile, now: () => nowMs });
+            const revoked = await pair(auth);
+            const expiring = await pair(auth);
+            await auth.setPush(revoked, push());
+            await auth.setPush(expiring, push(OTHER_TOKEN));
+            await auth.revokeDevice(revoked);
+            expect(tokens(auth)).toEqual([OTHER_TOKEN]);
+            nowMs = t0 + 89 * DAY_MS;
+            expect(tokens(auth)).toEqual([OTHER_TOKEN]);
+            nowMs = t0 + 90 * DAY_MS + 1;
+            expect(auth.pushTargets()).toEqual([]);
+            await expectRejects(auth.setPush(expiring, push()), "revoked");
+            await auth.flush();
+        });
+
+        test("a token Apple refuses is dropped, but not the one that replaced it", async () => {
+            const auth = new MobileAuthService({ sessionsFile });
+            const id = await pair(auth);
+            const refused = { ok: false, reason: "bad-token", message: "Unregistered" } as const;
+            await auth.setPush(id, push(OTHER_TOKEN));
+            await auth.notePushResult(id, TOKEN, refused);
+            expect(tokens(auth)).toEqual([OTHER_TOKEN]);
+            await auth.notePushResult(id, OTHER_TOKEN, refused);
+            expect(auth.pushTargets()).toEqual([]);
+            expect((await reload()).pushTargets()).toEqual([]);
+        });
+
+        test("the last error outlives the registration; only a send that works clears it", async () => {
+            const auth = new MobileAuthService({ sessionsFile });
+            const id = await pair(auth);
+            expect(auth.lastPushError(id)).toBeNull();
+            await auth.setPush(id, push());
+            const refused = { ok: false, reason: "bad-token", message: "Unregistered" } as const;
+            await auth.notePushResult(id, TOKEN, refused);
+            await auth.setPush(id, push(OTHER_TOKEN));
+            expect(auth.lastPushError(id)).toBe("Unregistered");
+
+            const reloaded = await reload();
+            expect(reloaded.lastPushError(id)).toBe("Unregistered");
+            await reloaded.notePushResult(id, OTHER_TOKEN, {
+                ok: false,
+                reason: "failed",
+                message: "Unreachable",
+            });
+            expect(reloaded.lastPushError(id)).toBe("Unreachable");
+            await reloaded.notePushResult(id, OTHER_TOKEN, { ok: true });
+            expect(reloaded.lastPushError(id)).toBeNull();
+            expect((await reload()).lastPushError(id)).toBeNull();
+        });
+
+        test("a result for a pairing that is gone is ignored", async () => {
+            const auth = new MobileAuthService({ sessionsFile });
+            await auth.notePushResult("gone", TOKEN, { ok: true });
+            expect(auth.lastPushError("gone")).toBeNull();
+        });
+
+        test("a file without the field loads, and a malformed one loses only the field", async () => {
+            const auth = new MobileAuthService({ sessionsFile });
+            const id = await pair(auth);
+            expect((await reload()).isSessionActive(id)).toBe(true);
+            const file = JSON.parse(await readFile(sessionsFile, "utf-8")) as {
+                sessions: Record<string, unknown>[];
+            };
+            for (const bad of [
+                "text",
+                { registration: null },
+                { ...push(), registration: { ...push().registration, token: "short" } },
+            ]) {
+                file.sessions[0].push = bad;
+                file.sessions[0].lastPushError = 5;
+                await writeFile(sessionsFile, JSON.stringify(file));
+                const reloaded = await reload();
+                expect(reloaded.isSessionActive(id)).toBe(true);
+                expect(reloaded.pushTargets()).toEqual([]);
+                expect(reloaded.lastPushError(id)).toBeNull();
+            }
+        });
+
+        test("the device list says nothing about the registration", async () => {
+            const auth = new MobileAuthService({ sessionsFile });
+            const id = await pair(auth);
+            await auth.setPush(id, push());
+            expect(JSON.stringify([auth.listDevices(), auth.getDeviceSummary(id)])).not.toContain(
+                TOKEN,
+            );
         });
     });
 });

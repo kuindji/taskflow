@@ -98,4 +98,8 @@ describe("mobile WS allowlist", () => {
     test("usage limits are allowed", async () => {
         await guard(MSG.USAGE_LIMITS_GET, {}, ctx);
     });
+
+    test("a phone may register for notifications", async () => {
+        await guard(MSG.MOBILE_PUSH_REGISTER, {}, ctx);
+    });
 });

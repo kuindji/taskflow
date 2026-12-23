@@ -1,12 +1,18 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "crypto";
 import { readFile } from "fs/promises";
+import { isDeepStrictEqual } from "util";
 import {
     formatPairingLink,
     normalizePairCode,
     PAIR_CODE_ALPHABET,
     type MobileDeviceSummary,
     type MobilePairCreateResponse,
+    type MobilePushRegisterPayload,
+    type PhoneAlertSettings,
+    type PushRegistration,
 } from "@taskflow/shared";
+import { isRecord } from "./cli-probe";
+import type { ApnsResult } from "./push/apns-client";
 import { writePrivateJsonAtomic } from "./write-file-atomic";
 
 const PAIRING_CODE_TTL_MS = 5 * 60 * 1000;
@@ -25,6 +31,9 @@ interface StoredMobileSession {
     createdAt: string;
     lastSeenAt: string;
     expiresAt: string;
+    push?: MobilePushRegisterPayload;
+    /** Kept beside `push`, so it outlives a registration Apple refused. */
+    lastPushError?: string;
 }
 
 interface StoredMobileSessionsFile {
@@ -45,6 +54,17 @@ export interface VerifiedMobileSession {
     deviceName: string;
     expiresAt: string;
 }
+
+/** A phone that can be sent notifications. */
+export interface PushTarget {
+    mobileSessionId: string;
+    deviceName: string;
+    registration: PushRegistration;
+    alerts: PhoneAlertSettings;
+}
+
+/** What became of a notification that was sent. */
+export type PushSendResult = Exclude<ApnsResult, { reason: "not-wanted" }>;
 
 export type MobilePairExchangeResult =
     | { ok: true; token: string; device: MobileDeviceSummary }
@@ -102,6 +122,32 @@ function isStoredSession(value: unknown): value is StoredMobileSession {
     );
 }
 
+function parsePushRegistration(value: unknown): PushRegistration | null {
+    if (!isRecord(value)) return null;
+    const { token, bundleId, environment } = value;
+    if (typeof token !== "string" || !/^[0-9a-f]{64,200}$/i.test(token)) return null;
+    if (typeof bundleId !== "string" || !/^[A-Za-z0-9.-]{1,155}$/.test(bundleId)) return null;
+    if (environment !== "development" && environment !== "production") return null;
+    return { token: token.toLowerCase(), bundleId, environment };
+}
+
+/** Null when anything in it is malformed. */
+export function parsePushRegister(value: unknown): MobilePushRegisterPayload | null {
+    if (!isRecord(value) || !isRecord(value.alerts)) return null;
+    const { enabled, requests, finished } = value.alerts;
+    if (
+        typeof enabled !== "boolean" ||
+        typeof requests !== "boolean" ||
+        typeof finished !== "boolean"
+    ) {
+        return null;
+    }
+    const alerts = { enabled, requests, finished };
+    if (value.registration === null) return { registration: null, alerts };
+    const registration = parsePushRegistration(value.registration);
+    return registration && { registration, alerts };
+}
+
 export class MobileAuthService {
     private readonly sessionsFile: string;
     private readonly now: () => number;
@@ -146,7 +192,12 @@ export class MobileAuthService {
                 droppedExpired = true;
                 continue;
             }
-            this.sessions.set(entry.id, { ...entry });
+            this.sessions.set(entry.id, {
+                ...entry,
+                push: parsePushRegister(entry.push) ?? undefined,
+                lastPushError:
+                    typeof entry.lastPushError === "string" ? entry.lastPushError : undefined,
+            });
         }
         if (droppedExpired) {
             await this.persistNow();
@@ -415,6 +466,60 @@ export class MobileAuthService {
             void this.persistNow().catch(() => undefined);
         }
         return result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+
+    /** A token is one phone: a pairing it had before stops being a target. */
+    async setPush(mobileSessionId: string, push: MobilePushRegisterPayload): Promise<void> {
+        const record = this.isSessionActive(mobileSessionId)
+            ? this.sessions.get(mobileSessionId)
+            : undefined;
+        if (!record) throw new Error("Mobile session has been revoked");
+        let changed = !isDeepStrictEqual(record.push, push);
+        record.push = push;
+        const token = push.registration?.token;
+        for (const other of this.sessions.values()) {
+            if (!token || other === record || other.push?.registration?.token !== token) continue;
+            other.push = { ...other.push, registration: null };
+            changed = true;
+        }
+        if (changed) await this.persistNow();
+    }
+
+    /** The phones to notify. Asking doesn't count as the phone using its pairing. */
+    pushTargets(): PushTarget[] {
+        return [...this.sessions.values()].flatMap(({ id, deviceName, push }) =>
+            push?.registration && this.isSessionActive(id)
+                ? {
+                      mobileSessionId: id,
+                      deviceName,
+                      registration: push.registration,
+                      alerts: push.alerts,
+                  }
+                : [],
+        );
+    }
+
+    lastPushError(mobileSessionId: string): string | null {
+        return this.sessions.get(mobileSessionId)?.lastPushError ?? null;
+    }
+
+    /** `token` is the one the notification went to; the phone may have a new one by now. */
+    async notePushResult(
+        mobileSessionId: string,
+        token: string,
+        result: PushSendResult,
+    ): Promise<void> {
+        const record = this.sessions.get(mobileSessionId);
+        if (!record) return;
+        const refused =
+            !result.ok &&
+            result.reason === "bad-token" &&
+            record.push?.registration?.token === token;
+        const error = result.ok ? undefined : result.message;
+        if (!refused && record.lastPushError === error) return;
+        if (refused && record.push) record.push = { ...record.push, registration: null };
+        record.lastPushError = error;
+        await this.persistNow();
     }
 
     async revokeDevice(id: string): Promise<boolean> {

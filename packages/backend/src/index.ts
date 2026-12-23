@@ -22,6 +22,7 @@ import { cdpKey, parseUiOrigins } from "./ws/auth";
 import { createMobileBroadcastFilter, createMobileWsGuard } from "./ws/mobile-policy";
 import { createCdpGateway } from "./services/cdp/cdp-gateway";
 import { MobileAuthService } from "./services/mobile-auth";
+import { createPushKeyStore } from "./services/push/push-key-store";
 import { TailscaleServeService } from "./services/tailscale-serve";
 import { registerMobileHandlers } from "./handlers/mobile";
 import { TaskStore } from "./services/task-store";
@@ -392,6 +393,7 @@ async function main() {
         });
         await mobileAuth.init();
         mobileRefs.mobileAuth = mobileAuth;
+        const pushKeys = createPushKeyStore({ account: config.backendUid });
 
         const tailscaleServe = new TailscaleServeService({
             ownershipFile: config.tailscaleOwnershipFile,
@@ -981,6 +983,7 @@ async function main() {
             tailscaleServe,
             mobileAuth,
             connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
+            pushKeys,
             getLocalPort: () => serverPort,
             devMobileLoopbackEnabled,
         });

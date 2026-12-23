@@ -52,6 +52,27 @@ export interface PhoneAlertSettings {
     finished: boolean;
 }
 
+/** Where Apple delivers a phone's notifications. */
+export interface PushRegistration {
+    /** The app's device token, in hex. */
+    token: string;
+    bundleId: string;
+    environment: "development" | "production";
+}
+
+export interface MobilePushRegisterPayload {
+    /** Null without the owner's permission in iOS. */
+    registration: PushRegistration | null;
+    alerts: PhoneAlertSettings;
+}
+
+export interface MobilePushRegisterResponse {
+    /** Whether this machine has a push key. */
+    key: "set" | "missing";
+    /** Why the last notification for this phone failed; null once one got through. */
+    lastError: string | null;
+}
+
 /** The key for Apple's push service. The key itself never leaves the backend. */
 export type PushKeyStatus =
     /** Not macOS, so there is no Keychain. */

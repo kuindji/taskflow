@@ -167,6 +167,9 @@ export function createMobileWsGuard(
             return;
         }
 
+        // Changes only the pairing that sends it.
+        if (type === MSG.MOBILE_PUSH_REGISTER) return;
+
         if (type === MSG.TASK_CREATE) {
             const body = asRecord(payload);
             if ("initCommand" in body && body.initCommand !== undefined) {

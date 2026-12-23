@@ -5,16 +5,19 @@ import {
     type MobileDeviceRevokePayload,
     type MobileDevicesListResponse,
     type MobilePairCreateResponse,
+    type MobilePushRegisterResponse,
 } from "@taskflow/shared";
 import type { Router } from "../ws/router";
 import type { TailscaleServeService } from "../services/tailscale-serve";
-import type { MobileAuthService } from "../services/mobile-auth";
+import { parsePushRegister, type MobileAuthService } from "../services/mobile-auth";
+import type { PushKeyStore } from "../services/push/push-key-store";
 
 export interface MobileHandlerDeps {
     router: Router;
     tailscaleServe: TailscaleServeService;
     mobileAuth: MobileAuthService;
     connectedMobileSessionIds: () => ReadonlySet<string>;
+    pushKeys: Pick<PushKeyStore, "status">;
     getLocalPort?: () => number;
     devMobileLoopbackEnabled?: boolean;
 }
@@ -25,6 +28,7 @@ export function registerMobileHandlers(deps: MobileHandlerDeps): void {
         tailscaleServe,
         mobileAuth,
         connectedMobileSessionIds,
+        pushKeys,
         getLocalPort,
         devMobileLoopbackEnabled,
     } = deps;
@@ -83,4 +87,24 @@ export function registerMobileHandlers(deps: MobileHandlerDeps): void {
         const revoked = await mobileAuth.revokeAll();
         return { revoked };
     });
+
+    router.register(
+        MSG.MOBILE_PUSH_REGISTER,
+        async (payload, ctx): Promise<MobilePushRegisterResponse> => {
+            const { principal, mobileSessionId } = ctx;
+            if (principal !== "mobile" || !mobileSessionId) {
+                throw new Error("Only a paired phone can register");
+            }
+            const push = parsePushRegister(payload);
+            if (!push) throw new Error("Invalid notification settings");
+            await mobileAuth.setPush(mobileSessionId, push);
+            const key = await pushKeys.status();
+            return {
+                // A key that can't be read is there, so the phone shows the error instead.
+                key: key.state === "set" || key.state === "error" ? "set" : "missing",
+                lastError:
+                    key.state === "error" ? key.message : mobileAuth.lastPushError(mobileSessionId),
+            };
+        },
+    );
 }

@@ -341,6 +341,7 @@ export const MSG = {
     MOBILE_DEVICES_LIST: "mobile:devices-list",
     MOBILE_DEVICE_REVOKE: "mobile:device-revoke",
     MOBILE_DEVICES_REVOKE_ALL: "mobile:devices-revoke-all",
+    MOBILE_PUSH_REGISTER: "mobile:push-register",
 
     // System
     SYSTEM_INFO: "system:info",

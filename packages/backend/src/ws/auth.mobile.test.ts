@@ -443,6 +443,7 @@ async function createHarness(opts?: {
         tailscaleServe: tailscaleStub,
         mobileAuth,
         connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
+        pushKeys: { status: () => Promise.resolve({ state: "none" }) },
         getLocalPort: () => boundPort,
         devMobileLoopbackEnabled,
     });

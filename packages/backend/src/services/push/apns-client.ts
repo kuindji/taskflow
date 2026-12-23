@@ -1,16 +1,12 @@
 import { createHash, sign } from "node:crypto";
 import http2 from "node:http2";
-import type { PushAlertData } from "@taskflow/shared";
+import type { PushAlertData, PushRegistration } from "@taskflow/shared";
 import { isRecord } from "../cli-probe";
 import type { PushKey } from "./push-key-store";
 
-type ApnsEnvironment = "development" | "production";
+type ApnsEnvironment = PushRegistration["environment"];
 
-export interface ApnsMessage {
-    /** The phone's device token. */
-    token: string;
-    bundleId: string;
-    environment: ApnsEnvironment;
+export interface ApnsMessage extends PushRegistration {
     text: string;
     /** A notification replaces an earlier one with the same ID. */
     collapseId: string;
