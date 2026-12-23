@@ -237,7 +237,8 @@ export const SdkComposer = memo(function SdkComposer({
     );
     const attachments = editingQueued ? editAttachments : draftAttachments;
     const { drafts, addFiles } = attachments;
-    const attachEnabled = attachments.enabled && !disabled && !(editingQueued && sending);
+    const attachEnabled =
+        attachments.enabled && !disabled && !(editingQueued && (sending || submitting));
     const attachFiles = useCallback(
         (files: File[]) => {
             if (!attachEnabled) return;

@@ -192,9 +192,8 @@ export function startDraftPersistence({
                 localStorage.removeItem(name);
                 continue;
             }
-            const { pending: _pending, ...stored } = submitted;
             try {
-                localStorage.setItem(name, JSON.stringify(stored satisfies StoredSubmitted));
+                localStorage.setItem(name, JSON.stringify(submitted));
             } catch (error) {
                 console.error("[drafts] Couldn't note the message being sent:", error);
             }

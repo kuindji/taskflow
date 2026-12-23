@@ -73,6 +73,8 @@ interface HeldDrafts {
     stored: Map<string, string | null>;
     /** The stored images of the drafts that were sent, by attachment id. */
     submitted: Map<string, string>;
+    /** The files still being prepared: added in the order they came. */
+    adding: Promise<void>;
     closed: boolean;
 }
 
@@ -102,8 +104,10 @@ export function useComposerAttachments(
     const reservedBytes = reservedBudget?.bytes ?? 0;
     const [held, setHeld] = useState<HeldDrafts | null>(null);
     const [errors, setErrors] = useState<string[]>([]);
-    /** One entry per file still being prepared, for the drafts it will join. */
+    /** One entry per add still being prepared, for the drafts it will join. */
     const [preparing, setPreparing] = useState<HeldDrafts[]>([]);
+    /** The images being stored were just picked here. */
+    const pickingRef = useRef(false);
     const beforeRevokeRef = useRef(beforeRevoke);
     useEffect(() => {
         beforeRevokeRef.current = beforeRevoke;
@@ -117,48 +121,52 @@ export function useComposerAttachments(
     }, [reservedCount, reservedBytes]);
 
     /**
-     * Downscales and adds each file; validation errors replace the shown ones. Until a file is
+     * Downscales and adds each file; validation errors replace the shown ones. Until they are
      * prepared, `preparing` holds the send back.
      */
     const addTo = useCallback(
-        async (entry: HeldDrafts, added: Array<{ file: File; id?: string }>) => {
+        (entry: HeldDrafts, added: Array<{ file: File; id?: string }>, picked: boolean) => {
             for (const { id } of added) if (id !== undefined) entry.stored.set(id, null);
-            const messages: string[] = [];
-            const refused: string[] = [];
-            for (const { file, id } of added) {
-                setPreparing((list) => [...list, entry]);
-                let prepared: File;
-                try {
-                    prepared = await prepareAttachmentImage(file);
-                } finally {
-                    setPreparing((list) => {
-                        const index = list.indexOf(entry);
-                        return index === -1 ? list : list.filter((_, i) => i !== index);
+            const addAll = async () => {
+                const messages: string[] = [];
+                const refused: string[] = [];
+                for (const { file, id } of added) {
+                    if (entry.closed) return;
+                    const prepared = await prepareAttachmentImage(file);
+                    if (entry.closed) return;
+                    // Removed meanwhile.
+                    if (id !== undefined && !entry.stored.has(id)) continue;
+                    const previewUri = URL.createObjectURL(prepared);
+                    entry.urls.add(previewUri);
+                    const result = entry.drafts.add({
+                        name: prepared.name,
+                        mimeType: prepared.type,
+                        sizeBytes: prepared.size,
+                        body: prepared,
+                        previewUri,
                     });
+                    if ("error" in result) {
+                        entry.urls.delete(previewUri);
+                        URL.revokeObjectURL(previewUri);
+                        messages.push(`${file.name || "Image"}: ${result.error}`);
+                        // One from an earlier draft is kept: it may fit the next message.
+                        if (id !== undefined && picked) refused.push(id);
+                    } else if (id !== undefined) {
+                        entry.stored.set(id, result.localId);
+                    }
                 }
-                if (entry.closed) return;
-                // Removed meanwhile.
-                if (id !== undefined && !entry.stored.has(id)) continue;
-                const previewUri = URL.createObjectURL(prepared);
-                entry.urls.add(previewUri);
-                const result = entry.drafts.add({
-                    name: prepared.name,
-                    mimeType: prepared.type,
-                    sizeBytes: prepared.size,
-                    body: prepared,
-                    previewUri,
+                if (refused.length > 0) images?.remove(refused);
+                setErrors(messages);
+            };
+            setPreparing((list) => [...list, entry]);
+            const done = entry.adding.then(addAll).finally(() => {
+                setPreparing((list) => {
+                    const index = list.indexOf(entry);
+                    return index === -1 ? list : list.filter((_, i) => i !== index);
                 });
-                if ("error" in result) {
-                    entry.urls.delete(previewUri);
-                    URL.revokeObjectURL(previewUri);
-                    messages.push(`${file.name || "Image"}: ${result.error}`);
-                    if (id !== undefined) refused.push(id);
-                } else if (id !== undefined) {
-                    entry.stored.set(id, result.localId);
-                }
-            }
-            if (refused.length > 0) images?.remove(refused);
-            setErrors(messages);
+            });
+            entry.adding = done.catch(() => {});
+            return done;
         },
         [images],
     );
@@ -181,6 +189,7 @@ export function useComposerAttachments(
             urls: new Set(),
             stored: new Map(),
             submitted: new Map(),
+            adding: Promise.resolve(),
             closed: false,
         };
         const revoke = (urls: Set<string>) => {
@@ -204,7 +213,7 @@ export function useComposerAttachments(
                 if (localId !== null) drafts.remove(localId);
             }
             const added = stored.filter(({ id }) => !entry.stored.has(id));
-            if (added.length > 0) void addTo(entry, added);
+            if (added.length > 0) void addTo(entry, added, pickingRef.current);
         };
         setHeld(entry);
         setErrors([]);
@@ -242,12 +251,17 @@ export function useComposerAttachments(
         async (files: File[]) => {
             if (!current || files.length === 0) return;
             // Stored before they are prepared: the composer may close meanwhile.
-            if (images) images.add(scope, files);
-            else
+            if (!images) {
                 await addTo(
                     current,
                     files.map((file) => ({ file })),
+                    true,
                 );
+                return;
+            }
+            pickingRef.current = true;
+            images.add(scope, files);
+            pickingRef.current = false;
         },
         [current, images, scope, addTo],
     );

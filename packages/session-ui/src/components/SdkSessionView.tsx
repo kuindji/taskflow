@@ -176,10 +176,21 @@ export const SdkSessionView = memo(function SdkSessionView({
         if (!queuedEdit || !queueKnown) return;
         const row = queuedPrompts.find((p) => p.id === queuedEdit.promptId);
         if (row) {
-            if (!queuedEdit.restored) return;
+            const { saved } = queuedEdit;
             const store = useSdkSessionStore.getState();
+            const changed = row.revision !== queuedEdit.promptRevision;
+            if (saved && !saved.open && changed && row.text === saved.text) {
+                // The save went through; only its answer was lost.
+                composerImages?.remove(saved.imageIds);
+                store.endEditSave(sessionKey, row.id, true);
+                store.confirmRestoredEdit(sessionKey);
+                if (queuedEdit.text.trim() === saved.text) store.cancelQueuedEdit(sessionKey);
+                else store.reconcileQueuedEdit(sessionKey, row);
+                return;
+            }
+            if (!queuedEdit.restored) return;
             store.confirmRestoredEdit(sessionKey);
-            if (row.revision === queuedEdit.promptRevision) return;
+            if (!changed) return;
             // Otherwise every save would be refused.
             store.reconcileQueuedEdit(sessionKey, row);
             if (row.text !== queuedEdit.originalText) setActionError(CHANGED_ELSEWHERE);
@@ -204,18 +215,31 @@ export const SdkSessionView = memo(function SdkSessionView({
         }
     }, [queuedEdit, queuedPrompts, queueKnown, composerImages, sessionKey]);
 
-    // A restart can cut a message off on its way: the backend then keeps it in the queue, and
-    // as a draft it would go out twice.
+    // A message whose answer was lost may have arrived: as a draft it would go out twice. One
+    // that a restart cut off is in the queue.
     const submitted = useSdkSessionStore((state) => state.submittedBySession[sessionKey]);
+    const submittedArrived = useSdkSessionStore((state) => {
+        const session = state.sessions[sessionKey];
+        if (!session || !submitted || submitted.answer === "open") return false;
+        const { clientMessageId, text, afterItemId, answer } = submitted;
+        if (session.queuedPrompts.some((p) => p.clientMessageId === clientMessageId)) return true;
+        if (answer === "failed") return false;
+        const { itemOrder, itemsById } = session;
+        // Not loaded any more: everything here is newer.
+        const newer = afterItemId ? itemOrder.slice(itemOrder.indexOf(afterItemId) + 1) : itemOrder;
+        return newer.some((id) => {
+            const item = itemsById[id];
+            return item?.kind === "user_message" && item.text === text;
+        });
+    });
     useEffect(() => {
-        if (!submitted || submitted.pending || !queueKnown) return;
+        if (!submitted || !submittedArrived || !queueKnown) return;
         const { clientMessageId, text, imageIds } = submitted;
-        if (!queuedPrompts.some((p) => p.clientMessageId === clientMessageId)) return;
         const store = useSdkSessionStore.getState();
         composerImages?.remove(imageIds);
         if (store.draftsBySession[sessionKey]?.trim() === text) store.setDraft(sessionKey, "");
         store.endSubmit(sessionKey, clientMessageId, true);
-    }, [submitted, queuedPrompts, queueKnown, composerImages, sessionKey]);
+    }, [submitted, submittedArrived, queueKnown, composerImages, sessionKey]);
     const hasPlanApproval =
         !readOnly &&
         pendingRequests.some((req) => req.kind === "approval" && req.requestKind === "plan");
@@ -308,6 +332,8 @@ export const SdkSessionView = memo(function SdkSessionView({
             if (activeEdit) {
                 const { promptId, promptRevision, editRevision, existingAttachments } = activeEdit;
                 savingEditRef.current = { sessionKey: targetKey, promptId };
+                let taken = false;
+                store.beginEditSave(targetKey, text, options?.imageIds ?? []);
                 try {
                     const res = await store.editQueuedPrompt(transport, {
                         sessionId,
@@ -318,6 +344,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                         ...(attachments.length > 0 ? { attachments } : {}),
                         ...(options?.promote ? { promote: true } : {}),
                     });
+                    taken = true;
                     // Server confirmed this request committed the edit (even if follow-up promote failed).
                     useSdkSessionStore
                         .getState()
@@ -367,6 +394,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                     }
                     throw err;
                 } finally {
+                    store.endEditSave(targetKey, promptId, taken);
                     if (
                         savingEditRef.current?.sessionKey === targetKey &&
                         savingEditRef.current.promptId === promptId
@@ -796,7 +824,9 @@ export const SdkSessionView = memo(function SdkSessionView({
                         isRunning={isRunning}
                         activeTurnId={snapshotMeta?.activeTurnId}
                         disabled={isClosed}
-                        submitting={submitted?.pending}
+                        submitting={
+                            queuedEdit ? queuedEdit.saved?.open : submitted?.answer === "open"
+                        }
                         config={snapshotMeta?.config}
                         contextLabel={formatSdkContextUsage(snapshotMeta?.usage)}
                         configOptions={configOptions}

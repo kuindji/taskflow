@@ -10,6 +10,7 @@ import type {
 import { isDialogOpen } from "@/lib/global-shortcuts";
 import { RestartCover } from "@/components/RestartCover";
 import { setPrimary } from "@/lib/connection-registry";
+import { useBackendStore } from "@/stores/backend-store";
 import { startRestartSync } from "@/stores/restart-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useUIStore } from "@/stores/ui-store";
@@ -105,6 +106,7 @@ afterEach(() => {
     window.taskflow = previousBridge;
     useSessionStore.setState({ tabsByWorkspace: {}, activeTabByWorkspace: {} });
     useUIStore.setState({ masterWorkspaceActive: false, scheduleManagementOpen: false });
+    useBackendStore.setState({ primaryId: null });
 });
 
 async function mount(): Promise<void> {
@@ -276,6 +278,16 @@ test("a row closes the dialog and opens its chat or the schedules", async () => 
     expect(dialog()).toBeNull();
     expect(useUIStore.getState().scheduleManagementOpen).toBe(true);
     expect(calls).toEqual([]);
+});
+
+test("the schedules aren't opened while they would be another machine's", async () => {
+    await mount();
+    act(() => useBackendStore.setState({ primaryId: "remote" }));
+    const schedule = { kind: "schedule" as const, scheduleId: "s", name: "Nightly", since: null };
+    show(waiting({ status: status({ blockers: [schedule] }) }));
+    act(() => openDialog());
+    click(dialog(), "Nightlyscheduled run");
+    expect(useUIStore.getState().scheduleManagementOpen).toBe(false);
 });
 
 test("Update now goes ahead when nothing is unsaved", async () => {

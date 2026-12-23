@@ -68,25 +68,29 @@ export interface SdkQueuedEditDraft {
     existingAttachments: SdkImageAttachment[];
     originalText: string;
     originalAttachmentIds: string[];
+    /** The last save: still open, or it failed, maybe only its answer. */
+    saved?: { text: string; imageIds: string[]; open: boolean };
     /** Loaded from storage and not yet compared with the chat's queue. */
     restored?: boolean;
 }
 
-/** The last message sent from the chat's draft, until the backend took it. */
+/** The last message sent from the chat's draft, until the backend confirmed it. */
 export interface SdkSubmittedDraft {
     clientMessageId: string;
     text: string;
     /** The stored images sent with it. */
     imageIds: string[];
-    /** Its answer is still open. */
-    pending: boolean;
+    /** The chat's last item when it was sent. */
+    afterItemId: string | null;
+    /** `unknown`: the machine was detached or the app closed before the answer. */
+    answer: "open" | "failed" | "unknown";
 }
 
 /** What a chat's composer holds, as it is kept while the chat itself isn't in memory. */
 export interface SdkStoredDrafts {
     drafts: Record<string, string>;
     queuedEdits: Record<string, SdkStoredQueuedEdit>;
-    submitted: Record<string, Omit<SdkSubmittedDraft, "pending">>;
+    submitted: Record<string, SdkSubmittedDraft>;
 }
 
 export type SdkStoredQueuedEdit = Omit<SdkQueuedEditDraft, "editRevision" | "restored">;
@@ -145,8 +149,9 @@ export interface SdkSessionStoreState {
     setDraft: (key: string, text: string) => void;
     /** Answers with the id to send the message with. */
     beginSubmit: (key: string, text: string, imageIds: string[]) => string;
-    /** The backend took the message, or refused it, or the connection broke meanwhile. */
     endSubmit: (key: string, clientMessageId: string, taken: boolean) => void;
+    beginEditSave: (key: string, text: string, imageIds: string[]) => void;
+    endEditSave: (key: string, promptId: string, taken: boolean) => void;
     clearDraftIfRevision: (key: string, expectedRevision: number) => void;
     beginQueuedEdit: (key: string, prompt: SdkQueuedPrompt) => void;
     reconcileQueuedEdit: (key: string, prompt: SdkQueuedPrompt) => void;
@@ -1359,7 +1364,13 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             set((state) => ({
                 submittedBySession: {
                     ...state.submittedBySession,
-                    [key]: { clientMessageId, text, imageIds, pending: true },
+                    [key]: {
+                        clientMessageId,
+                        text,
+                        imageIds,
+                        afterItemId: state.sessions[key]?.itemOrder.at(-1) ?? null,
+                        answer: "open",
+                    },
                 },
             }));
             return clientMessageId;
@@ -1374,8 +1385,41 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                         ? omitRecordKey(state.submittedBySession, key)
                         : {
                               ...state.submittedBySession,
-                              [key]: { ...submitted, pending: false },
+                              // A detach came first: nobody knows what became of it.
+                              [key]:
+                                  submitted.answer === "open"
+                                      ? { ...submitted, answer: "failed" }
+                                      : submitted,
                           },
+                };
+            });
+        },
+
+        beginEditSave(key, text, imageIds) {
+            set((state) => {
+                const edit = state.queuedEditsBySession[key];
+                if (!edit) return state;
+                return {
+                    queuedEditsBySession: {
+                        ...state.queuedEditsBySession,
+                        [key]: { ...edit, saved: { text, imageIds, open: true } },
+                    },
+                };
+            });
+        },
+
+        endEditSave(key, promptId, taken) {
+            set((state) => {
+                const edit = state.queuedEditsBySession[key];
+                if (edit?.promptId !== promptId || !edit.saved) return state;
+                return {
+                    queuedEditsBySession: {
+                        ...state.queuedEditsBySession,
+                        [key]: {
+                            ...edit,
+                            saved: taken ? undefined : { ...edit.saved, open: false },
+                        },
+                    },
                 };
             });
         },
@@ -1483,7 +1527,12 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                     ...Object.fromEntries(
                         Object.entries(queuedEdits).map(([key, edit]) => [
                             key,
-                            { ...edit, editRevision: ++nextQueuedEditRevision, restored: true },
+                            {
+                                ...edit,
+                                editRevision: ++nextQueuedEditRevision,
+                                restored: true,
+                                ...(edit.saved && { saved: { ...edit.saved, open: false } }),
+                            },
                         ]),
                     ),
                     ...state.queuedEditsBySession,
@@ -1492,7 +1541,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                     ...Object.fromEntries(
                         Object.entries(submitted).map(([key, sent]) => [
                             key,
-                            { ...sent, pending: false },
+                            { ...sent, answer: sent.answer === "failed" ? "failed" : "unknown" },
                         ]),
                     ),
                     ...state.submittedBySession,

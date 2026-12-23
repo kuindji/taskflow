@@ -41,6 +41,7 @@ const servers = new Map<string, TestServer>();
 /** What each subscribe is answered with. */
 let snapshotOf: () => SdkSessionSnapshot | Promise<SdkSessionSnapshot> = () => snapshot();
 let sendAnswer: () => unknown = () => ({ success: true });
+let saveAnswer: () => unknown = () => ({ success: true });
 
 const idleView = useRestartStore.getState().view;
 const waitingView: RestartView = { ...idleView, phase: "waiting", reason: "update" };
@@ -83,6 +84,7 @@ function startMachine(id: string): void {
             return { kind: "snapshot", snapshot: await snapshotOf() };
         }
         if (type === MSG.SDK_SESSION_PROMPT) return sendAnswer();
+        if (type === MSG.SDK_SESSION_QUEUE_EDIT) return saveAnswer();
         if (type === MSG.ATTACHMENT_UPLOAD_CREATE) {
             return {
                 attachmentId: `att-${++uploads}`,
@@ -161,6 +163,12 @@ async function relaunch(): Promise<void> {
     });
     await close();
     stopDrafts();
+    forgetChats();
+    stopDrafts = startDraftPersistence({ imageDb: disk.db });
+    await wait(5);
+}
+
+function forgetChats(): void {
     useSdkSessionStore.setState({
         sessions: {},
         draftsBySession: {},
@@ -168,8 +176,6 @@ async function relaunch(): Promise<void> {
         queuedEditsBySession: {},
         submittedBySession: {},
     });
-    stopDrafts = startDraftPersistence({ imageDb: disk.db });
-    await wait(5);
 }
 
 function input(): HTMLTextAreaElement {
@@ -217,6 +223,7 @@ beforeEach(async () => {
     disk = createFakeImageDb();
     snapshotOf = () => snapshot();
     sendAnswer = () => ({ success: true });
+    saveAnswer = () => ({ success: true });
     main.attachBackend = (id) => {
         const server = servers.get(id);
         if (!server) throw new Error(`no machine ${id}`);
@@ -244,6 +251,7 @@ afterEach(async () => {
     stopDrafts();
     for (const server of servers.values()) server.stop();
     servers.clear();
+    forgetChats();
     useProjectStore.setState({ projects: [] });
     useUIStore.setState({ activeProjectId: null });
     localStorage.clear();
@@ -354,6 +362,43 @@ describe("unsent messages in the chat", () => {
         expect(chats().submittedBySession).toEqual({});
     });
 
+    test("a message that arrived although its answer was lost isn't offered again", async () => {
+        const said = (id: string) => ({
+            id,
+            turnId: "t",
+            createdAt: "",
+            kind: "user_message" as const,
+            text: "continue",
+        });
+        sendAnswer = () => new Promise(() => {});
+        snapshotOf = () => ({ ...snapshot(), items: [said("u-1")] });
+        await open("local");
+        act(() => chats().setDraft("local:s1", "continue"));
+        await paste(png("a.png"));
+        await pressEnter();
+        await relaunch();
+        // The same words from before don't count.
+        await open("local");
+        expect(input().value).toBe("continue");
+        await relaunch();
+        snapshotOf = () => ({ ...snapshot(), items: [said("u-1"), said("u-2")] });
+        await open("local");
+        expect(input().value).toBe("");
+        expect(thumbnails()).toBe(0);
+    });
+
+    test("a message the agent refused stays the draft, though it shows in the chat", async () => {
+        sendAnswer = () => new Error("refused");
+        await open("local");
+        act(() => chats().setDraft("local:s1", "do it"));
+        await pressEnter();
+        await relaunch();
+        const refused = { id: "u-1", turnId: "t", createdAt: "", text: "do it" };
+        snapshotOf = () => ({ ...snapshot(), items: [{ ...refused, kind: "user_message" }] });
+        await open("local");
+        expect(input().value).toBe("do it");
+    });
+
     test("a message the backend never got stays the draft", async () => {
         sendAnswer = () => new Promise(() => {});
         await open("local");
@@ -429,6 +474,65 @@ describe("a restored queued edit", () => {
                 ?.received.filter(({ type }) => type === MSG.SDK_SESSION_QUEUE_EDIT)
                 .map(({ payload }) => payload),
         ).toMatchObject([{ text: "mine", expectedRevision: 2 }]);
+    });
+
+    test("takes no image while a save from before is open", async () => {
+        const { promise, resolve } = Promise.withResolvers<unknown>();
+        saveAnswer = () => promise;
+        snapshotOf = () => snapshot([queued()]);
+        await open("local");
+        await act(async () => {
+            chats().beginQueuedEdit("local:s1", queued());
+            chats().updateQueuedEditText("local:s1", "changed");
+        });
+        await wait();
+        await pressEnter();
+        await open("local");
+        await paste(png("late.png"));
+        // It would go with the edit once the save is confirmed.
+        expect(disk.names()).toEqual([]);
+        resolve({ success: true });
+        await wait();
+        expect(chats().queuedEditsBySession).toEqual({});
+    });
+
+    test("ends when its save went through and only the answer was lost", async () => {
+        saveAnswer = () => new Promise(() => {});
+        snapshotOf = () => snapshot([queued()]);
+        await open("local");
+        await act(async () => {
+            chats().beginQueuedEdit("local:s1", queued());
+            chats().updateQueuedEditText("local:s1", "changed");
+        });
+        await wait();
+        await paste(png("edit.png"));
+        await pressEnter();
+        await relaunch();
+        snapshotOf = () => snapshot([{ ...queued(), revision: 2, text: "changed" }]);
+        await open("local");
+        expect(chats().queuedEditsBySession).toEqual({});
+        expect(input().value).toBe("");
+        expect(disk.names()).toEqual([]);
+    });
+
+    test("keeps an image that doesn't fit the draft for the next message", async () => {
+        await editAndRelaunch("changed");
+        composerImages("local:s1").add(
+            "draft",
+            Array.from({ length: MEDIA_LIMITS.maxAttachments }, (_, i) => png(`${i}.png`)),
+        );
+        snapshotOf = () => snapshot();
+        await open("local");
+        await wait();
+        expect(thumbnails()).toBe(MEDIA_LIMITS.maxAttachments);
+        expect(disk.names()).toContain("edit.png");
+        // One picked now is refused for good.
+        await paste(png("one-more.png"));
+        expect(disk.names()).not.toContain("one-more.png");
+        await pressEnter();
+        await open("local");
+        expect(thumbnails()).toBe(1);
+        expect(disk.names()).toEqual(["edit.png"]);
     });
 
     test("isn't judged by the transcript of a chat that isn't resumed yet", async () => {

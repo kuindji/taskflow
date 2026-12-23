@@ -12,7 +12,7 @@ import {
 import { openSession } from "@/lib/open-session";
 import { openUnsavedWork } from "@/lib/open-unsaved-work";
 import { cn } from "@/lib/utils";
-import { LOCAL_BACKEND_ID } from "@/stores/backend-store";
+import { LOCAL_BACKEND_ID, useBackendStore } from "@/stores/backend-store";
 import { useRestartStore } from "@/stores/restart-store";
 import { useUIStore } from "@/stores/ui-store";
 import { restartNowLabel, unreachableText } from "./restart-texts";
@@ -43,7 +43,10 @@ function withDuration(state: string, since: string | null): string {
     return `${state} · ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
+/** The dialog shows the primary machine's schedules, and the restart waits for this one's. */
 function openSchedules(): boolean {
+    const { primaryId } = useBackendStore.getState();
+    if (primaryId && primaryId !== LOCAL_BACKEND_ID) return false;
     const { scheduleManagementOpen, toggleScheduleManagement } = useUIStore.getState();
     if (!scheduleManagementOpen) toggleScheduleManagement();
     return true;

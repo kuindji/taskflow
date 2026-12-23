@@ -39,6 +39,11 @@ function saveRemovedIds(ids: string[]): void {
     }
 }
 
+function nextAddedAt(): number {
+    lastAddedAt = Math.max(lastAddedAt + 1, Date.now());
+    return lastAddedAt;
+}
+
 function changed(): void {
     for (const listener of [...listeners]) listener();
 }
@@ -52,10 +57,16 @@ function store(image: DraftImage): void {
     const target = db;
     if (!target) return;
     const { id, sessionKey } = image;
-    const write = saveDraftPart(sessionKey, partOf(id), () => target.put(image)).then(() => {
-        if (writes.get(id) === write) writes.delete(id);
+    void saveDraftPart(sessionKey, partOf(id), () => {
+        const write = target.put(image);
+        const settled = write
+            .catch(() => {})
+            .then(() => {
+                if (writes.get(id) === settled) writes.delete(id);
+            });
+        writes.set(id, settled);
+        return write;
     });
-    writes.set(id, write);
 }
 
 async function deleteStored(id: string): Promise<void> {
@@ -106,8 +117,13 @@ export function composerImages(sessionKey: string): ComposerImageStore {
         list: inScope,
         add(scope, files) {
             for (const file of files) {
-                lastAddedAt = Math.max(lastAddedAt + 1, Date.now());
-                store({ id: crypto.randomUUID(), sessionKey, scope, addedAt: lastAddedAt, file });
+                store({
+                    id: crypto.randomUUID(),
+                    sessionKey,
+                    scope,
+                    addedAt: nextAddedAt(),
+                    file,
+                });
             }
             changed();
         },
@@ -118,12 +134,12 @@ export function composerImages(sessionKey: string): ComposerImageStore {
             if (loading) {
                 missedChanges.push((image) =>
                     image.sessionKey === sessionKey && image.scope === fromScope
-                        ? { ...image, scope: toScope }
+                        ? { ...image, scope: toScope, addedAt: nextAddedAt() }
                         : image,
                 );
             }
             const moved = inScope(fromScope);
-            for (const image of moved) store({ ...image, scope: toScope });
+            for (const image of moved) store({ ...image, scope: toScope, addedAt: nextAddedAt() });
             if (moved.length > 0) changed();
         },
         subscribe(listener) {

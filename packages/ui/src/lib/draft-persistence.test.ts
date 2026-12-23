@@ -195,6 +195,21 @@ test("a full storage doesn't stop the typing and counts as unsaved work", async 
     expect(labels()).toEqual([]);
 });
 
+test("a write that failed is tried again, and is no new loss when it fails again", async () => {
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    disk.fail(new Error("full"));
+    composerImages(KEY).add("draft", [png("a.png")]);
+    expect(await settleDrafts()).toEqual({ allSaved: false });
+    const { revision } = unsavedReport();
+    expect(await settleDrafts()).toEqual({ allSaved: false });
+    expect(unsavedReport().revision).toBe(revision);
+    log.mockRestore();
+    disk.fail(null);
+    expect(await settleDrafts()).toEqual({ allSaved: true });
+    expect(disk.names()).toEqual(["a.png"]);
+    expect(labels()).toEqual([]);
+});
+
 test("a write that stays stuck doesn't undo the agreement to lose it", async () => {
     const resume = disk.pause();
     composerImages(KEY).add("draft", [png("a.png")]);
@@ -285,7 +300,8 @@ test("the message being sent is noted at once, until the backend has taken it", 
         clientMessageId: id,
         text: "go",
         imageIds: ["image-1"],
-        pending: false,
+        afterItemId: null,
+        answer: "unknown",
     });
     chats().endSubmit(KEY, id, true);
     expect(localStorage.length).toBe(0);
