@@ -127,6 +127,12 @@ export {
 } from "./config/agent-options";
 
 export {
+    CHAT_NOTIFICATION_OPTIONS,
+    chatNotificationsFromOption,
+    chatNotificationsToOption,
+} from "./config/chat-notifications";
+
+export {
     clearAgentModelsCache,
     useSdkComposerConfigOptions,
     type UseSdkComposerConfigOptionsInput,

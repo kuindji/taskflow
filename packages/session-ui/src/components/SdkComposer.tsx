@@ -34,6 +34,11 @@ import {
     ensureConfigOptionPresent,
     resolvePermissionFieldValue,
 } from "../config/agent-options";
+import {
+    CHAT_NOTIFICATION_OPTIONS,
+    chatNotificationsFromOption,
+    chatNotificationsToOption,
+} from "../config/chat-notifications";
 import type { SdkComposerConfigOptions, SdkConfigOption } from "../types";
 import { canSendPrompt, type UploadFn } from "../media/attachment-drafts";
 import { ComposerAttachmentStrip } from "../media/ComposerAttachmentStrip";
@@ -159,12 +164,6 @@ const MAX_TEXTAREA_HEIGHT_PX = 160;
 const MULTILINE_THRESHOLD_PX = 44;
 const PAPERCLIP_PATH =
     "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551";
-
-const NOTIFICATION_OPTIONS: readonly SdkConfigOption[] = [
-    { value: "default", label: "Default" },
-    { value: "on", label: "On" },
-    { value: "off", label: "Off" },
-];
 
 function hasFiles(data: DataTransfer | null): boolean {
     return data !== null && Array.from(data.types).includes("Files");
@@ -1187,15 +1186,15 @@ export const SdkComposer = memo(function SdkComposer({
                                                 <SegmentedChoices
                                                     label="Notifications"
                                                     describedBy={notificationsHintId}
-                                                    options={NOTIFICATION_OPTIONS}
+                                                    options={CHAT_NOTIFICATION_OPTIONS}
                                                     maxColumns={3}
                                                     disabled={disabled}
-                                                    value={notifications.value ?? "default"}
+                                                    value={chatNotificationsToOption(
+                                                        notifications.value,
+                                                    )}
                                                     onValueChange={(next) =>
                                                         void notifications.onChange(
-                                                            next === "on" || next === "off"
-                                                                ? next
-                                                                : null,
+                                                            chatNotificationsFromOption(next),
                                                         )
                                                     }
                                                 />

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { forwardRef, useImperativeHandle, type ReactNode } from "react";
 import { useMobileStore } from "@taskflow/mobile-core";
 import {
@@ -6,7 +6,7 @@ import {
     useSdkSessionStore,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
-import { bundledThemes, MSG, type Project } from "@taskflow/shared";
+import { bundledThemes, MSG, type ChatNotifications, type Project } from "@taskflow/shared";
 
 import type { ConnectionContextValue } from "../connection/useConnection";
 import { sdkState } from "../lib/session-test-fixtures";
@@ -14,17 +14,23 @@ import { act, createElement, createRoot } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
 import { sessionUi } from "./session-ui-store";
 
-const sheetCalls: { visible: boolean; onClose?: () => void }[] = [];
 const closeCalls: { sessionId: string; interrupted: boolean }[] = [];
 let mockTransport: SdkTransport | null = null;
 
 await mock.module("react-native", () => {
-    const View = forwardRef(function MockView(props: { children?: ReactNode }, ref) {
+    const View = forwardRef(function MockView(
+        props: { children?: ReactNode; accessibilityRole?: string; accessibilityLabel?: string },
+        ref,
+    ) {
         useImperativeHandle(ref, () => ({
             measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) =>
                 cb(336, 54, 40, 40),
         }));
-        return createElement("div", null, props.children);
+        return createElement(
+            "div",
+            { role: props.accessibilityRole, "aria-label": props.accessibilityLabel },
+            props.children,
+        );
     });
     const Pressable = forwardRef(function MockPressable(
         props: {
@@ -32,7 +38,8 @@ await mock.module("react-native", () => {
             onPress?: () => void;
             disabled?: boolean;
             accessibilityLabel?: string;
-            accessibilityState?: { expanded?: boolean; disabled?: boolean };
+            accessibilityRole?: string;
+            accessibilityState?: { expanded?: boolean; disabled?: boolean; checked?: boolean };
         },
         ref,
     ) {
@@ -41,6 +48,8 @@ await mock.module("react-native", () => {
             "button",
             {
                 type: "button",
+                role: props.accessibilityRole,
+                "aria-checked": props.accessibilityState?.checked,
                 "aria-label": props.accessibilityLabel,
                 "aria-expanded": props.accessibilityState?.expanded ? "true" : undefined,
                 disabled: props.disabled,
@@ -61,6 +70,12 @@ await mock.module("react-native", () => {
             addListener: () => ({ remove: () => {} }),
             dismiss: () => {},
         },
+        Modal: (props: { children?: ReactNode; visible: boolean }) =>
+            createElement(
+                "div",
+                { "data-options-sheet": props.visible ? "open" : "closed" },
+                props.visible ? props.children : null,
+            ),
         Platform: { OS: "ios", Version: "18.4", isPad: false },
         Pressable,
         ScrollView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
@@ -89,17 +104,14 @@ await mock.module("expo-glass-effect", () => ({
 }));
 
 await mock.module("react-native-svg", () => ({
+    default: (props: { children?: ReactNode }) => createElement("svg", null, props.children),
+    Defs: () => null,
+    LinearGradient: () => null,
+    RadialGradient: () => null,
+    Rect: () => null,
+    Stop: () => null,
     parse: () => ({ tag: "svg", props: {}, children: [] }),
     SvgAst: () => createElement("svg", null),
-}));
-
-await mock.module("./SessionOptionsSheet", () => ({
-    SessionOptionsSheet: (props: { visible: boolean; onClose: () => void }) => {
-        sheetCalls.push({ visible: props.visible, onClose: props.onClose });
-        return createElement("div", {
-            "data-options-sheet": props.visible ? "open" : "closed",
-        });
-    },
 }));
 
 await mock.module("./close-session", () => ({
@@ -159,7 +171,6 @@ function seedLiveSdkSession(sessionId: string, activeTurnId: string | null): str
 afterEach(() => {
     cleanups.splice(0).forEach((fn) => fn());
     document.body.innerHTML = "";
-    sheetCalls.length = 0;
     closeCalls.length = 0;
     mockTransport = null;
     useMobileStore.setState({ projects: [], tasks: [], sessionStatuses: {} });
@@ -364,5 +375,115 @@ describe("SessionMenuButton", () => {
             await Promise.resolve();
         });
         expect(opened).toBe(1);
+    });
+
+    describe("the notification setting", () => {
+        let answer: () => Promise<unknown>;
+        let requests: { type: string; payload: unknown }[];
+
+        beforeEach(() => {
+            answer = () => Promise.resolve({ ok: true });
+            requests = [];
+            mockTransport = {
+                sendRequest: async <TRes,>(type: string, payload: unknown) => {
+                    if (type !== MSG.SESSION_SET_NOTIFICATIONS) return {} as TRes;
+                    requests.push({ type, payload });
+                    return (await answer()) as TRes;
+                },
+                subscribeEvents: () => () => {},
+            };
+        });
+
+        const seedChat = (notifications?: ChatNotifications) =>
+            seedProject({
+                id: "s1",
+                type: "claude",
+                mode: "sdk",
+                label: "Claude",
+                ...(notifications ? { notifications } : {}),
+            });
+
+        async function press(button: Element | null | undefined) {
+            expect(button).toBeTruthy();
+            await act(async () => {
+                button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+        }
+
+        async function openOptions(notifications?: ChatNotifications) {
+            seedChat(notifications);
+            seedLiveSdkSession("s1", null);
+            const { container } = await mountMenu("s1");
+            await openMenu(container);
+            await press(container.querySelector('button[aria-label="Session options"]'));
+            const chips = () =>
+                Array.from(
+                    container.querySelectorAll(
+                        '[role="radiogroup"][aria-label="Notifications"] [role="radio"]',
+                    ),
+                );
+            return {
+                container,
+                chip: (label: string) => chips().find((c) => c.textContent === label),
+                labels: () => chips().map((c) => c.textContent),
+                chosen: () =>
+                    chips()
+                        .filter((c) => c.getAttribute("aria-checked") === "true")
+                        .map((c) => c.textContent),
+            };
+        }
+
+        test("shows the chat's value, Default when it has none", async () => {
+            const { labels, chosen, container } = await openOptions();
+            expect(labels()).toEqual(["Default", "On", "Off"]);
+            expect(chosen()).toEqual(["Default"]);
+            expect(container.textContent).toContain(
+                "Chats started from this one get the same setting.",
+            );
+            await act(async () => seedChat("on"));
+            expect(chosen()).toEqual(["On"]);
+            await act(async () => seedChat("off"));
+            expect(chosen()).toEqual(["Off"]);
+        });
+
+        test("each choice is sent, and shows once the chat has it", async () => {
+            const { chip, chosen } = await openOptions("on");
+            await press(chip("Default"));
+            await press(chip("On"));
+            await press(chip("Off"));
+            expect(requests.map((r) => r.payload)).toEqual([
+                { sessionId: "s1", notifications: null },
+                { sessionId: "s1", notifications: "on" },
+                { sessionId: "s1", notifications: "off" },
+            ]);
+            expect(chosen()).toEqual(["On"]);
+        });
+
+        test("a failure shows in the sheet until the next choice", async () => {
+            const { chip, container } = await openOptions();
+            answer = () => Promise.reject(new Error("Session not found"));
+            await press(chip("On"));
+            const alert = () => container.querySelector('[role="alert"]')?.textContent;
+            expect(alert()).toBe("Session not found");
+            answer = () => Promise.resolve({ ok: true });
+            await press(chip("On"));
+            expect(alert()).toBeUndefined();
+        });
+
+        test("an older Mac's refusal says to update it", async () => {
+            const { chip, container } = await openOptions();
+            answer = () =>
+                Promise.reject(
+                    new Error(
+                        'Message type "session:set-notifications" is not permitted for mobile',
+                    ),
+                );
+            await press(chip("On"));
+            expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+                "Update Taskflow on this machine to use this.",
+            );
+        });
     });
 });

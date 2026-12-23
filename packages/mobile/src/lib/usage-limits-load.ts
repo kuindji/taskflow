@@ -6,6 +6,7 @@ import {
 } from "@taskflow/shared";
 
 import type { ConnectionState } from "./connection-controller";
+import { isUnsupportedRequest } from "./unsupported-request";
 
 export interface UsageLimitsLoad {
     /** Null before the first answer. */
@@ -39,9 +40,6 @@ export interface LoadGate {
 
 const EMPTY: UsageLimitsLoad = { accounts: null, status: "idle" };
 
-/** What a backend without this request answers a phone. */
-const UNSUPPORTED = /not permitted for mobile|No handler for message type/;
-
 /** One machine's limits: at most one request at a time, and rows that outlive a failure. */
 export function createUsageLimitsLoader(
     request: () => Promise<UsageLimitsResponse>,
@@ -74,7 +72,7 @@ export function createUsageLimitsLoader(
                 (error: unknown) =>
                     settle({
                         accounts: snapshot.accounts,
-                        status: UNSUPPORTED.test(String(error)) ? "unsupported" : "failed",
+                        status: isUnsupportedRequest(error) ? "unsupported" : "failed",
                     }),
             );
             inflight = run;

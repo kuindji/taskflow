@@ -1,10 +1,18 @@
 import {
+    CHAT_NOTIFICATION_OPTIONS,
     buildPermissionConfigPatch,
+    chatNotificationsFromOption,
+    chatNotificationsToOption,
     ensureConfigOptionPresent,
     resolvePermissionFieldValue,
     type SdkComposerConfigOptions,
+    type SdkConfigOption,
 } from "@taskflow/session-ui/core";
-import type { SdkSessionConfig, SdkSessionSetConfigPayload } from "@taskflow/shared";
+import type {
+    ChatNotifications,
+    SdkSessionConfig,
+    SdkSessionSetConfigPayload,
+} from "@taskflow/shared";
 import type { ReactElement } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -27,13 +35,72 @@ export interface SessionOptionsSheetProps {
     configOptions: SdkComposerConfigOptions | undefined;
     modelsLoading: boolean;
     modelsError: boolean;
+    /** The chat's own value; null follows the phone's settings. */
+    notifications: ChatNotifications | null;
     error: string | null;
     onRetryModels: () => void;
     onSetConfig: (patch: MobileConfigPatch) => void;
+    onSetNotifications: (value: ChatNotifications | null) => void;
     onClose: () => void;
 }
 
-/** Bottom sheet for changing live SDK session agent settings (model, effort, permissions). */
+/** One setting as a row of chips. */
+function ChoiceSection(props: {
+    title: string;
+    options: readonly SdkConfigOption[];
+    value: string | undefined;
+    disabled: boolean;
+    hint?: string;
+    onChoose: (value: string) => void;
+}): ReactElement {
+    const theme = useTheme();
+    const { title, options, value, disabled, hint, onChoose } = props;
+    return (
+        <View style={styles.section}>
+            <AppText
+                weight="semibold"
+                style={[styles.sectionTitle, { color: theme.mutedForeground }]}>
+                {title}
+            </AppText>
+            <View accessibilityRole="radiogroup" accessibilityLabel={title} style={styles.chips}>
+                {options.map((opt) => {
+                    const active = value === opt.value;
+                    // Plan mode has its own colour everywhere.
+                    const isPlan = opt.value === "plan";
+                    const activeBackground = isPlan ? theme.planTint : theme.accent;
+                    const activeColor = isPlan ? theme.planAccent : theme.accentForeground;
+                    return (
+                        <Pressable
+                            key={opt.value}
+                            accessibilityRole="radio"
+                            accessibilityState={{ checked: active, disabled }}
+                            disabled={disabled}
+                            onPress={() => onChoose(opt.value)}
+                            style={[
+                                styles.chip,
+                                { backgroundColor: active ? activeBackground : theme.secondary },
+                                disabled && styles.dim,
+                            ]}>
+                            <AppText
+                                weight={active ? "semibold" : "medium"}
+                                style={[
+                                    styles.chipText,
+                                    { color: active ? activeColor : theme.secondaryForeground },
+                                ]}>
+                                {opt.label}
+                            </AppText>
+                        </Pressable>
+                    );
+                })}
+            </View>
+            {hint ? (
+                <AppText style={[styles.hint, { color: theme.mutedForeground }]}>{hint}</AppText>
+            ) : null}
+        </View>
+    );
+}
+
+/** Bottom sheet for a live SDK session: model, effort, permissions and notifications. */
 export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactElement {
     const theme = useTheme();
     const insets = useSafeAreaInsets();
@@ -44,9 +111,11 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
         configOptions,
         modelsLoading,
         modelsError,
+        notifications,
         error,
         onRetryModels,
         onSetConfig,
+        onSetNotifications,
         onClose,
     } = props;
 
@@ -187,113 +256,37 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                         ) : null}
 
                         {effortOptions.length > 0 ? (
-                            <View style={styles.section}>
-                                <AppText
-                                    weight="semibold"
-                                    style={[styles.sectionTitle, { color: theme.mutedForeground }]}>
-                                    Effort
-                                </AppText>
-                                <View
-                                    accessibilityRole="radiogroup"
-                                    accessibilityLabel="Effort"
-                                    style={styles.chips}>
-                                    {effortOptions.map((opt) => {
-                                        const active = config?.effort === opt.value;
-                                        return (
-                                            <Pressable
-                                                key={opt.value}
-                                                accessibilityRole="radio"
-                                                accessibilityState={{
-                                                    checked: active,
-                                                    disabled,
-                                                }}
-                                                disabled={disabled}
-                                                onPress={() => onSetConfig({ effort: opt.value })}
-                                                style={[
-                                                    styles.chip,
-                                                    {
-                                                        backgroundColor: active
-                                                            ? theme.accent
-                                                            : theme.secondary,
-                                                    },
-                                                    disabled && styles.dim,
-                                                ]}>
-                                                <AppText
-                                                    weight={active ? "semibold" : "medium"}
-                                                    style={[
-                                                        styles.chipText,
-                                                        {
-                                                            color: active
-                                                                ? theme.accentForeground
-                                                                : theme.secondaryForeground,
-                                                        },
-                                                    ]}>
-                                                    {opt.label}
-                                                </AppText>
-                                            </Pressable>
-                                        );
-                                    })}
-                                </View>
-                            </View>
+                            <ChoiceSection
+                                title="Effort"
+                                options={effortOptions}
+                                value={config?.effort}
+                                disabled={disabled}
+                                onChoose={(effort) => onSetConfig({ effort })}
+                            />
                         ) : null}
 
                         {permissionOptions.length > 0 ? (
-                            <View style={styles.section}>
-                                <AppText
-                                    weight="semibold"
-                                    style={[styles.sectionTitle, { color: theme.mutedForeground }]}>
-                                    Permissions
-                                </AppText>
-                                <View
-                                    accessibilityRole="radiogroup"
-                                    accessibilityLabel="Permissions"
-                                    style={styles.chips}>
-                                    {permissionOptions.map((opt) => {
-                                        const active = currentPermissionValue === opt.value;
-                                        const isPlan = opt.value === "plan";
-                                        const bg = active
-                                            ? isPlan
-                                                ? theme.planTint
-                                                : theme.accent
-                                            : theme.secondary;
-                                        const fg = active
-                                            ? isPlan
-                                                ? theme.planAccent
-                                                : theme.accentForeground
-                                            : theme.secondaryForeground;
-                                        return (
-                                            <Pressable
-                                                key={opt.value}
-                                                accessibilityRole="radio"
-                                                accessibilityState={{
-                                                    checked: active,
-                                                    disabled,
-                                                }}
-                                                disabled={disabled}
-                                                onPress={() =>
-                                                    onSetConfig(
-                                                        buildPermissionConfigPatch(
-                                                            permissionField,
-                                                            opt.value,
-                                                        ),
-                                                    )
-                                                }
-                                                style={[
-                                                    styles.chip,
-                                                    { backgroundColor: bg },
-                                                    disabled && styles.dim,
-                                                ]}>
-                                                <AppText
-                                                    weight={active ? "semibold" : "medium"}
-                                                    style={[styles.chipText, { color: fg }]}>
-                                                    {opt.label}
-                                                </AppText>
-                                            </Pressable>
-                                        );
-                                    })}
-                                </View>
-                            </View>
+                            <ChoiceSection
+                                title="Permissions"
+                                options={permissionOptions}
+                                value={currentPermissionValue}
+                                disabled={disabled}
+                                onChoose={(value) =>
+                                    onSetConfig(buildPermissionConfigPatch(permissionField, value))
+                                }
+                            />
                         ) : null}
+
+                        <ChoiceSection
+                            title="Notifications"
+                            options={CHAT_NOTIFICATION_OPTIONS}
+                            value={chatNotificationsToOption(notifications)}
+                            disabled={disabled}
+                            hint="Chats started from this one get the same setting."
+                            onChoose={(value) =>
+                                onSetNotifications(chatNotificationsFromOption(value))
+                            }
+                        />
 
                         {error ? (
                             <View

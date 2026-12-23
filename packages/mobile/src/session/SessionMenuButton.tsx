@@ -6,6 +6,7 @@ import {
     useSdkComposerConfigOptions,
     useSdkSessionStore,
 } from "@taskflow/session-ui/core";
+import { MSG, type ChatNotifications, type SessionSetNotificationsPayload } from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { Keyboard } from "react-native";
 
@@ -13,6 +14,7 @@ import { useConnection } from "../connection/useConnection";
 import { composerMode, errorMessage } from "../lib/composer-state";
 import { findSessionContext } from "../lib/session-lookup";
 import { resolveSessionView } from "../lib/session-view";
+import { isUnsupportedRequest } from "../lib/unsupported-request";
 import { useTheme } from "../theme/useTheme";
 import type { DropdownOption } from "../ui/dropdown-context";
 import { GlassMenuButton } from "../ui/GlassMenuButton";
@@ -231,6 +233,25 @@ export function SessionMenuButton(props: {
         [transport, sessionId],
     );
 
+    const handleSetNotifications = useCallback(
+        (notifications: ChatNotifications | null) => {
+            if (!transport) return;
+            setOptionsError(null);
+            const payload: SessionSetNotificationsPayload = { sessionId, notifications };
+            // The new value arrives with the chat's task or project.
+            transport
+                .sendRequest(MSG.SESSION_SET_NOTIFICATIONS, payload)
+                .catch((failure: unknown) =>
+                    setOptionsError(
+                        isUnsupportedRequest(failure)
+                            ? "Update Taskflow on this machine to use this."
+                            : errorMessage(failure),
+                    ),
+                );
+        },
+        [transport, sessionId],
+    );
+
     const handleSelect = useCallback(
         (action: SessionMenuAction) => {
             if (action === "chats") {
@@ -291,9 +312,11 @@ export function SessionMenuButton(props: {
                     configOptions={configOptions}
                     modelsLoading={modelsLoading}
                     modelsError={modelsError}
+                    notifications={ref.notifications ?? null}
                     error={optionsError}
                     onRetryModels={retryModels}
                     onSetConfig={handleSetConfig}
+                    onSetNotifications={handleSetNotifications}
                     onClose={() => setOptionsOpen(false)}
                 />
             ) : null}
