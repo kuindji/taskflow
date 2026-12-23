@@ -67,3 +67,12 @@ export interface PushKeySetPayload {
     keyId: string;
     teamId: string;
 }
+
+/** What a push notification carries for the tap. Without a `sessionId` it is a test. */
+export interface PushAlertData {
+    /** The pairing's public ID, which the phone knows as the part of its token before the dot. */
+    device: string;
+    sessionId?: string;
+    requestId?: string;
+    outcome?: string;
+}
