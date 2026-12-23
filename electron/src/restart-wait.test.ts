@@ -432,6 +432,38 @@ describe("committing", () => {
         expect(f.wait.getView().error).toBeNull();
     });
 
+    test("Try again after a failed save waits for a chat that started meanwhile", async () => {
+        const f = setup();
+        f.reply("commit", SAVE_FAILED);
+        void f.wait.begin("update");
+        await f.settle();
+        expect(f.wait.getView().error?.kind).toBe("save-failed");
+        f.reply("commit", COMMITTED);
+        f.blockers = [WORKING];
+        void f.wait.force({ confirmedRevision: null, withoutList: false });
+        await f.advance(20_000);
+        expect(f.wait.getView()).toMatchObject({ phase: "waiting", error: null });
+        expect(f.sent("commit")).toHaveLength(1);
+        f.blockers = [];
+        await f.advance(20_000);
+        expect(f.sent("commit")).toHaveLength(2);
+        expect(f.sent("commit")[1]).toMatchObject({ force: false });
+        expect(f.events).toContain("install");
+    });
+
+    test("Try again after a failed Update now still doesn't wait", async () => {
+        const f = setup();
+        await f.waitForChat();
+        f.reply("commit", SAVE_FAILED);
+        void f.wait.force(FORCE);
+        await f.settle();
+        f.reply("commit", COMMITTED);
+        void f.wait.force(FORCE);
+        await f.settle();
+        expect(f.sent("commit")[1]).toMatchObject({ force: true, withoutList: false });
+        expect(f.events).toContain("install");
+    });
+
     test("the backend exits before its answer arrives: installs once", async () => {
         const f = setup();
         f.replies.commit = () => {

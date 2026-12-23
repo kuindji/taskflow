@@ -119,6 +119,8 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
     let nothingWasUnfinished: boolean | null = null;
     let noCommitBefore = 0;
     let commit: Commit | null = null;
+    /** The commit whose list couldn't be saved was one the owner forced. */
+    let failedWasForced = false;
     let installing = false;
     let mustRelaunch = false;
     /** The app is quitting because of the restart. */
@@ -370,6 +372,7 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
                 return;
             }
             if (result) {
+                failedWasForced = force;
                 backToWaiting({ error: { kind: "save-failed", message: result.message } });
                 return;
             }
@@ -521,7 +524,13 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
                 force: true,
                 withoutAnswer: options.withoutList || view.backendUnreachable,
             };
-            if (view.phase === "waiting") {
+            const isRetry = view.error?.kind === "save-failed" && !options.withoutList;
+            if (view.phase === "waiting" && isRetry && !failedWasForced) {
+                // Chats may have started a turn since, and nobody agreed to cut them off.
+                noCommitBefore = 0;
+                update({ error: null });
+                await pollNow();
+            } else if (view.phase === "waiting") {
                 await startCommit(forced);
             } else if (commit) {
                 // Only a commit that got stuck is replaced, or a cancel that did.
