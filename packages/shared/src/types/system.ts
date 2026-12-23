@@ -32,6 +32,8 @@ export interface SystemInfo {
     mobileProtocol?: { current: number; minSupported: number };
     /** Chat media support. Absent on a backend older than it: clients show placeholders and hide attach. */
     media?: { version: 1; attachments: boolean; htmlRender?: boolean };
+    /** Phones can use terminals here. Absent on a backend older than that. */
+    terminals?: { version: 1 };
 }
 
 export interface DesktopUpdateState {

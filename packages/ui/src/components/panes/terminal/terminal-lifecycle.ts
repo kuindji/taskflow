@@ -12,6 +12,7 @@ import {
     DEFAULT_TERMINAL_FONT_SIZE,
     MSG,
     TERMINAL_SCROLLBACK,
+    createTerminalAttachment,
 } from "@taskflow/shared";
 import type {
     TerminalOutputEvent,
@@ -25,7 +26,7 @@ import { middleTruncate } from "@/lib/middle-truncate";
 import { TimeBudgetedWriter } from "@/lib/time-budgeted-writer";
 import { isTerminalViewportAtBottom } from "@/lib/terminal-viewport";
 import { onBackendReady } from "@/lib/backend-ready";
-import { createTerminalAttachment, subscribeTerminalRecovery } from "./terminal-attachment";
+import { subscribeTerminalRecovery } from "./terminal-attachment";
 import { createWebLinkHandler, sessionWorkspace } from "./terminal-links";
 import { createFilePathLinkProvider } from "./terminal-link-provider";
 import { refreshTerminal } from "./terminal-utils";
@@ -233,9 +234,14 @@ function getOrCreateTerminal(
                 ...sessionWorkspace(sessionId, taskId, projectId, master).owner,
                 sessionId,
             }),
-        writer,
+        writer: {
+            write: (data) => writer.write(data),
+            setGrid: () => {},
+            flush: () => writer.flush(),
+        },
         reset: () => term.reset(),
         scrollToBottom: () => term.scrollToBottom(),
+        isLive: () => false,
     });
     const unsubOutput = onEvent(MSG.TERMINAL_OUTPUT, (payload) => {
         attachment.receiveOutput(payload as TerminalOutputEvent);

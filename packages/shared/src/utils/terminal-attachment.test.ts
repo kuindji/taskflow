@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { SessionHistoryResponse, SessionSnapshotResponse } from "@taskflow/shared";
+import type { SessionHistoryResponse, SessionSnapshotResponse } from "../types/ws";
 import { createTerminalAttachment } from "./terminal-attachment";
 
 function deferred<T>() {
@@ -31,6 +31,8 @@ function fixture() {
         actions: string[] = [];
     let holdFlush = false;
     let onWrite = (_data: string) => {};
+    let live = false;
+    const waits: Array<{ ms: number; done: () => void }> = [];
     const attachment = createTerminalAttachment({
         sessionId: "s1",
         requestSnapshot() {
@@ -49,6 +51,9 @@ function fixture() {
                 actions.push(`write:${data}`);
                 onWrite(data);
             },
+            setGrid(grid) {
+                actions.push(`grid:${String(grid.cols)}x${String(grid.rows)}`);
+            },
             flush() {
                 actions.push("flush");
                 if (!holdFlush) return Promise.resolve();
@@ -64,6 +69,15 @@ function fixture() {
         scrollToBottom() {
             actions.push("scroll");
         },
+        isLive: () => live,
+        schedule(callback, ms) {
+            const wait = { ms, done: callback };
+            waits.push(wait);
+            return () => {
+                const index = waits.indexOf(wait);
+                if (index !== -1) waits.splice(index, 1);
+            };
+        },
     });
     const send = (data: string) => input.push(data);
     return {
@@ -74,7 +88,16 @@ function fixture() {
         writes,
         input,
         actions,
+        waits,
         send,
+        setLive(value: boolean) {
+            live = value;
+        },
+        /** What reached the terminal, in order. */
+        shown: () => actions.filter((action) => /^(write|grid|reset)/.test(action)),
+        grid(revision: number, sequence: number, cols: number) {
+            attachment.receiveGrid({ sessionId: "s1", revision, sequence, cols, rows: 40 });
+        },
         hold() {
             holdFlush = true;
         },
@@ -455,4 +478,214 @@ it("the snapshot establishes a resumed session baseline above one", async () => 
     expect(f.histories.length).toBe(0);
     expect(f.snapshots.length).toBe(1);
     expect(f.writes.slice(-2)).toEqual(["chunk37", "chunk38"]);
+});
+
+describe("terminal attachment grid", () => {
+    const sized = (cols: number, revision: number, text = "screen", lastSequence = 5) => ({
+        ...snapshot(text, lastSequence),
+        grid: { cols, rows: 40, revision },
+    });
+    const empty = () => ({ ...snapshot(), snapshot: null, lastSequence: 0 });
+
+    it("a size change keeps its place", async () => {
+        const f = fixture();
+        await f.load();
+        f.actions.length = 0;
+        f.output(5);
+        f.grid(1, 5, 54);
+        f.output(6);
+        expect(f.actions).toEqual(["write:chunk5", "grid:54x40", "write:chunk6"]);
+    });
+    it("a snapshot's grid is set before its text", async () => {
+        const f = fixture();
+        const loading = f.attachment.ensureLoaded();
+        f.snapshots[0].resolve(sized(54, 1));
+        await loading;
+        expect(f.shown()).toEqual(["reset", "grid:54x40", "write:screen"]);
+    });
+    it("a size change during loading", async () => {
+        const f = fixture();
+        const loading = f.attachment.ensureLoaded();
+        f.grid(1, 5, 100);
+        f.grid(3, 5, 54);
+        f.output(6);
+        f.snapshots[0].resolve(sized(180, 2));
+        await loading;
+        expect(f.shown()).toEqual([
+            "reset",
+            "grid:180x40",
+            "write:screen",
+            "grid:54x40",
+            "write:chunk6",
+        ]);
+    });
+    it("a size change between two outputs received during loading", async () => {
+        const f = fixture();
+        const loading = f.attachment.ensureLoaded();
+        f.output(6);
+        f.grid(3, 6, 54);
+        f.output(7);
+        f.snapshots[0].resolve(sized(180, 2));
+        await loading;
+        expect(f.shown().slice(-3)).toEqual(["write:chunk6", "grid:54x40", "write:chunk7"]);
+    });
+    it("a size change while the snapshot is parsed", async () => {
+        const f = fixture();
+        const loading = f.attachment.ensureLoaded();
+        f.hold();
+        f.snapshots[0].resolve(sized(180, 2));
+        await tick();
+        f.flushes.shift()?.resolve(undefined);
+        await tick();
+        f.grid(3, 5, 54);
+        f.release();
+        await loading;
+        expect(f.shown().slice(-2)).toEqual(["write:screen", "grid:54x40"]);
+    });
+    it("a lagging snapshot repeats the size changes shown since", async () => {
+        const f = fixture();
+        const loading = f.attachment.ensureLoaded();
+        f.snapshots[0].resolve(sized(180, 2));
+        await loading;
+        f.output(6);
+        f.grid(3, 6, 54);
+        f.output(7);
+        f.actions.length = 0;
+        const recovery = f.attachment.resync();
+        f.snapshots[1].resolve(sized(180, 2));
+        await recovery;
+        expect(f.shown()).toEqual([
+            "reset",
+            "grid:180x40",
+            "write:screen",
+            "write:chunk6",
+            "grid:54x40",
+            "write:chunk7",
+        ]);
+    });
+    it("a size change after output that never arrived asks for a snapshot", async () => {
+        const f = fixture();
+        await f.load();
+        f.grid(1, 5, 54);
+        expect(f.snapshots).toHaveLength(2);
+        expect(f.shown()).not.toContain("grid:54x40");
+        f.snapshots[1].resolve(sized(54, 1, "repaired"));
+        await tick();
+        expect(f.shown().slice(-2)).toEqual(["grid:54x40", "write:repaired"]);
+    });
+    it("a size change already in the snapshot is not repeated", async () => {
+        const f = fixture();
+        const loading = f.attachment.ensureLoaded();
+        f.snapshots[0].resolve(sized(54, 3));
+        await loading;
+        f.actions.length = 0;
+        f.grid(3, 5, 54);
+        f.grid(2, 5, 100);
+        expect(f.actions).toEqual([]);
+    });
+    it("another session's size change is ignored", async () => {
+        const f = fixture();
+        await f.load();
+        f.attachment.receiveGrid({ sessionId: "s2", revision: 1, sequence: 4, cols: 54, rows: 40 });
+        expect(f.shown()).not.toContain("grid:54x40");
+    });
+    it("a lost connection forgets size changes of the process before", async () => {
+        const f = fixture();
+        await f.load();
+        f.grid(7, 4, 54);
+        f.actions.length = 0;
+        const recovery = f.attachment.reconnect();
+        f.snapshots[1].resolve(sized(180, 1));
+        await recovery;
+        expect(f.shown()).toEqual(["reset", "grid:180x40", "write:screen"]);
+    });
+    it("a restarted backend counts its size changes from the start", async () => {
+        const f = fixture();
+        await f.load();
+        f.grid(7, 4, 54);
+        const recovery = f.attachment.reconnect();
+        f.grid(1, 5, 60);
+        f.snapshots[1].resolve(sized(180, 0));
+        await recovery;
+        expect(f.shown().slice(-3)).toEqual(["grid:180x40", "write:screen", "grid:60x40"]);
+    });
+    it("a snapshot without a grid never sets one", async () => {
+        const f = fixture();
+        await f.load();
+        f.output(5);
+        expect(f.shown().filter((action) => action.startsWith("grid"))).toEqual([]);
+    });
+    it("a live terminal waits for its snapshot", async () => {
+        const f = fixture();
+        await f.load();
+        f.setLive(true);
+        f.actions.length = 0;
+        const recovery = f.attachment.resync();
+        f.snapshots[1].resolve(empty());
+        await tick();
+        expect(f.waits.map((wait) => wait.ms)).toEqual([1000]);
+        expect(f.shown()).toEqual([]);
+        f.waits.shift()?.done();
+        await tick();
+        f.snapshots[2].resolve(sized(54, 1, "ready"));
+        await recovery;
+        expect(f.histories).toHaveLength(0);
+        expect(f.shown()).toEqual(["reset", "grid:54x40", "write:ready"]);
+    });
+    it("a live terminal falls back to history after three more tries", async () => {
+        const f = fixture();
+        f.setLive(true);
+        const loading = f.attachment.ensureLoaded();
+        for (let attempt = 0; attempt < 3; attempt++) {
+            f.snapshots[attempt].resolve(empty());
+            await tick();
+            f.waits.shift()?.done();
+            await tick();
+        }
+        expect(f.histories).toHaveLength(0);
+        f.snapshots[3].resolve(empty());
+        await tick();
+        expect(f.waits).toHaveLength(0);
+        f.histories[0].resolve({ data: "history", lastSequence: 4 });
+        await loading;
+        expect(f.writes).toEqual(["history"]);
+    });
+    it("an older backend's empty snapshot uses history at once", async () => {
+        const f = fixture();
+        const loading = f.attachment.ensureLoaded();
+        f.snapshots[0].resolve(empty());
+        await tick();
+        expect(f.waits).toHaveLength(0);
+        f.histories[0].resolve({ data: "history", lastSequence: 4 });
+        await loading;
+        expect(f.writes).toEqual(["history"]);
+    });
+    it("a reconnect doesn't wait for the next try", async () => {
+        const f = fixture();
+        await f.load();
+        f.setLive(true);
+        const resync = f.attachment.resync();
+        f.snapshots[1].resolve(empty());
+        await tick();
+        const recovery = f.attachment.reconnect();
+        await tick();
+        expect(f.waits).toHaveLength(0);
+        expect(f.snapshots).toHaveLength(3);
+        f.snapshots[2].resolve(sized(54, 1, "ready"));
+        await tick();
+        f.snapshots[3]?.resolve(sized(54, 1, "ready"));
+        await Promise.all([resync, recovery]);
+        expect(f.writes).toEqual(["ready"]);
+    });
+    it("disposing ends the wait", async () => {
+        const f = fixture();
+        f.setLive(true);
+        const loading = f.attachment.ensureLoaded();
+        f.snapshots[0].resolve(empty());
+        await tick();
+        f.attachment.dispose();
+        await loading;
+        expect(f.waits).toHaveLength(0);
+        expect(f.snapshots).toHaveLength(1);
+    });
 });

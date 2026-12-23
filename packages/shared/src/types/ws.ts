@@ -23,7 +23,7 @@ import type {
     KimiModelInfo,
     AntigravityModelInfo,
 } from "./agent";
-import type { ThemeRecord, ThemeSource } from "./theme";
+import type { ThemeColors, ThemeRecord, ThemeSource } from "./theme";
 import type { SearchFileResult, SearchMatch, SearchResult } from "./search";
 import type { Schedule } from "./schedule";
 import type { ActionDefinition, FlowDefinition, FlowRun } from "./flow";
@@ -196,6 +196,8 @@ export interface SessionCreatePayload {
      * from the desktop) returns the session the first attempt created instead of a second one.
      */
     launchId?: string;
+    /** What the caller will draw the terminal with. */
+    terminalColors?: ThemeColors;
 }
 
 export interface SessionCreateResponse {
@@ -207,6 +209,8 @@ export interface SessionResumePayload {
     sessionId: string;
     cols?: number;
     rows?: number;
+    /** What the caller will draw the terminal with. */
+    terminalColors?: ThemeColors;
 }
 
 export interface SessionResumeResponse {
@@ -225,6 +229,8 @@ export interface SessionRenamePayload {
 export interface SessionInputPayload {
     sessionId: string;
     data: string;
+    /** A key press that has the form of an automatic reply. */
+    typed?: true;
 }
 
 export interface SessionStatusEvent {
@@ -267,6 +273,28 @@ export interface TerminalResizePayload extends TerminalGrid {
     sessionId: string;
 }
 
+/** Attaches the client or updates it. Without a size it is attached but not showing the terminal. */
+export interface TerminalAttachPayload extends Partial<TerminalGrid> {
+    sessionId: string;
+    colors?: ThemeColors;
+}
+
+export interface TerminalAttachResponse {
+    /** `null`: no live PTY. */
+    grid: TerminalGrid | null;
+}
+
+export interface TerminalDetachPayload {
+    sessionId: string;
+}
+
+/** Applies after the output numbered `sequence`. `revision` goes up by one with every change. */
+export interface TerminalGridEvent extends TerminalGrid {
+    sessionId: string;
+    sequence: number;
+    revision: number;
+}
+
 /**
  * Where a session lives. As a target, exactly one field is set. The owner
  * lookup (`GET /api/sessions/:id/owner`) also fills `projectId` for a task.
@@ -292,6 +320,8 @@ export interface SessionHistoryResponse {
 
 export interface SessionSnapshotPayload {
     sessionId: string;
+    /** How many lines above the screen to include. All of them when absent. */
+    scrollback?: number;
 }
 
 export type MouseEncoding = "x10" | "utf8" | "sgr" | "urxvt" | "sgr-pixels";
@@ -309,6 +339,8 @@ export interface SessionSnapshotResponse {
     kittyStack: (number | null)[];
     /** Mouse report encoding selected by the child; xterm snapshots omit it. */
     mouseEncoding: MouseEncoding;
+    /** The size the screen was printed at. Absent from older backends. */
+    grid?: TerminalGrid & { revision: number };
 }
 
 // Shell detection

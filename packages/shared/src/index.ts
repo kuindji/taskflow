@@ -53,6 +53,7 @@ export * from "./utils/backend-auth";
 export * from "./utils/request-error";
 export { backendBanner } from "./utils/backend-banner";
 export * from "./utils/terminal-snapshot";
+export * from "./utils/terminal-attachment";
 export * from "./utils/chrome-user-agent";
 export * from "./utils/pi-thinking";
 export * from "./utils/sdk-search-output";

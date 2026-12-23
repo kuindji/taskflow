@@ -149,6 +149,9 @@ export const MSG = {
     TERMINAL_OUTPUT: "terminal:output",
     TERMINAL_RESYNC: "terminal:resync",
     TERMINAL_RESIZE: "terminal:resize",
+    TERMINAL_ATTACH: "terminal:attach",
+    TERMINAL_DETACH: "terminal:detach",
+    TERMINAL_GRID: "terminal:grid",
     SESSION_HISTORY: "session:history",
     SESSION_SNAPSHOT: "session:snapshot",
 
