@@ -6,7 +6,7 @@
 - Plan written 2026-12-23, base `6369f437`. Approved by the owner on 2026-12-23, to run as chained Taskflow sessions.
 - Codex reviewed it three times; every finding was fixed in the plan or is an accepted limit below. The main change since the first draft: once a phone has used a terminal, the backend answers its queries, instead of the phone. The spec says the same now.
 
-**Next step:** Section 3, `03-phone-access.md`.
+**Next step:** Section 4, `04-terminal-screen.md`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -49,13 +49,37 @@ Differs from the plan:
 - **TUI:** `resetResize`, `resetResizes` and `resetSessionResizes` are gone. A machine only comes back through the connection event that reconnects every bridge, and `reconnect` reports the size. OpenTUI sends Shift+F3 as `CSI 13;2~`, so it never looks like a cursor report there; `typed` is set all the same.
 - The handler tests are in `tests/handlers/session-terminals.test.ts`, because `session.test.ts` uses a fake PTY.
 
-`terminalViewers.evictPhones` exists and nothing calls it yet: Section 3 does. `SystemInfo.terminals` is typed but not sent yet, also Section 3.
-
 Known test problems, not from this section: `flow-runner.test.ts` "pauses and marks the action failed if session launch fails" and the TUI's `controller.test.ts` "returns to interrupted after a failed resume" don't await `expect(...).rejects`, and fail. The second also fails on the code before the TUI commit.
 
-`wiki-index.test.ts` fails now and then, also when run alone: it waits 4 seconds for a file event. On a busy machine some `git-service` and `taskflow-cli` tests run into their 5 second limit; they pass alone.
+`wiki-index.test.ts` fails now and then, also when run alone: it waits 4 seconds for a file event. On a busy machine some `git-service` and `taskflow-cli` tests run into their 5 second limit; they usually pass alone. `git-service` "throws when the path is not a git repository" failed 3 of 5 runs of its file on a loaded machine: it deletes the folder without awaiting its `expect(...).rejects`.
 
 Run the backend suite with `bash docs/superpowers/plans/2026-12-22-chat-names-and-history/run-backend-tests.sh`; the script isn't executable.
+
+### Section 3: phone access. Done 2026-12-23
+
+Commits `d1a7bd36` (messages and delivery), `f235172c` (start, resume, rename, close, restore) and `a527676c` (saved output at the phone's width). Neon found no P1 or P2 in one round. Everything is checked over the socket or in unit tests with fake processes; no app or device was used.
+
+The full backend suite ran before two last lint fixes in `terminal-history.ts` and its test. Afterwards only the section's own files ran again. Its two failures were the known `flow-runner` and `git-service` tests. `pty-manager-snapshot.test.ts` failed once in one run, then passed about 75 times; which test it was is unknown. Several of its older tests wait a fixed 50 ms for a real process.
+
+What the app can use:
+
+- `SYSTEM_INFO` has `terminals: { version: 1 }`.
+- Attach, snapshot and input need a running terminal, and otherwise fail with `This terminal isn't running`. Detach always works. `TERMINAL_RESIZE` is refused.
+- `SESSION_CREATE` takes `mode: "cli"` with any agent, or `type: "shell"` with neither a mode nor a path. Without a system shell it fails with `No shell found on this machine`.
+- `SESSION_HISTORY` with `fit` returns plain lines at that size, with up to 2,000 above the screen. It works for running and saved terminals.
+
+Differs from the plan:
+
+- **A full-screen app's last screen comes below the older output**, instead of replacing it. Empty rows at the end are dropped, and the cursor goes to the line below the last content, not to the bottom of the screen.
+- **A cut log without any line break, BEL or escape is kept whole.**
+- **History is read in the session's queue and rendered outside it**, then a phone's access is checked again. For a phone it comes from the session's own owner, not the one it names.
+- **`noteActivity` runs in the guard**, after the pairing check.
+- `systemShellPath` is a required dependency of the session handlers. `assertMobileChatAccess(callerCtx, owner)` no longer takes the session or an action.
+- The guard and handler tests for starting and closing are in `auth.mobile.test.ts`, not `session-sdk.test.ts`. `tests/fake-terminals.ts` (`createFakeTerminals`) is a real `PtyManager` over fake processes.
+
+A task archived by another instance: its terminal can be used from the phone, but not closed, renamed or resumed.
+
+Rendering a full 256 KB log takes 0.1 to 0.2 s. Each size change in it adds about 5 to 10 ms.
 
 ## Roles
 
@@ -69,8 +93,8 @@ Set by the owner on 2026-12-23: Opus implements, Neon reviews. See `chain.md`.
 - **xterm cuts the cursor's line when it narrows** instead of wrapping it. A fresh line at the bottom before the resize avoids it.
 - **Accepted limits, not to be fixed:** modes lost with the start of a long log; F3 with a modifier on an older desktop; an older desktop drawing wrong beside a phone; no focus reports from the phone; a task archived by another instance; a slow phone missing the very last output of a process that ends; a size changed and changed back with no output in between isn't in the log; a read that finished just as its session moved to master still arrives.
 - **Two layers refuse phones:** `ws/mobile-policy.ts`, and `assertMobileChatAccess` and `closeClientSession` in `session-lifecycle.ts`.
-- **Session log lines** are `{ sequence, data }`; readers skip fields they don't know. Reads take the last 256 KB.
-- **`SESSION_CREATE` with type `shell`** needs a `shell` path today. Phones don't send one.
+- **Session log lines** are `{ sequence, data, cols, rows }`, plus `restart: true` where a new process starts; readers skip fields they don't know. Reads take the last 256 KB.
+- **`SESSION_CREATE` with type `shell`** needs a `shell` path from a local client; for a phone the backend fills it in.
 - **t3code's view** clamps the shared grid to what fits (`VTTerminalViewport.resize`), which ours must not, and already handles wheel reports, DEC 1007 and synchronized output.
 - **Dev sandbox:** `TASKFLOW_CONFIG_DIR=<scratch>`, `TASKFLOW_DEV=1`, `TASKFLOW_DEV_PORT=<port>`, `TASKFLOW_PORT_FILE=<scratch>/port.txt`; seed with `packages/mobile/scripts/dev-seed.ts`, pair with `dev-pair.ts`. The UI in a browser needs `VITE_BACKEND_TOKEN` (line 2 of the port file) and `TASKFLOW_UI_ORIGINS` on the backend. Metro started with nohup doesn't hot-reload: relaunch the app after edits.
 - **The iPhone 15 Pro fits 53 columns at 12 pt**, not 54: the cell width is rounded up to whole pixels.
