@@ -850,6 +850,55 @@ describe("cancelling", () => {
     });
 });
 
+describe("a backend that exits to change its data folder", () => {
+    test("opens the app again, also during a wait", async () => {
+        const f = setup();
+        f.wait.dataFolderChanged();
+        expect(f.events).toEqual(["relaunch"]);
+        expect(await f.wait.allowQuit()).toBe(true);
+
+        const g = setup();
+        await g.waitForChat();
+        g.exited = true;
+        g.wait.dataFolderChanged();
+        await g.advance(20_000);
+        expect(g.events).toEqual(["relaunch"]);
+        expect(await g.wait.allowQuit()).toBe(true);
+    });
+
+    test("while the window is being covered: opens it again if the restart doesn't go on", async () => {
+        const report = deferred<UnsavedReport | null>();
+        const f = setup({ freezeWindow: () => report.promise });
+        void f.wait.begin("update");
+        await f.settle();
+        f.exited = true;
+        f.wait.dataFolderChanged();
+        expect(f.events).toEqual([]);
+        report.resolve(null);
+        await f.advance(20_000);
+        expect(f.events).toEqual(["relaunch"]);
+    });
+
+    test("while the window is being covered: a restart that goes on does it once", async () => {
+        const report = deferred<UnsavedReport | null>();
+        const f = setup({ freezeWindow: () => report.promise });
+        void f.wait.begin("update");
+        await f.settle();
+        f.exited = true;
+        f.wait.dataFolderChanged();
+        report.resolve(NOTHING_UNSAVED);
+        await f.advance(20_000);
+        expect(f.events).toEqual(["stop", "install"]);
+    });
+
+    test("doesn't open an app that is quitting", async () => {
+        const f = setup();
+        expect(await f.wait.allowQuit()).toBe(true);
+        f.wait.dataFolderChanged();
+        expect(f.events).toEqual([]);
+    });
+});
+
 describe("quitting", () => {
     test("is allowed without a wait and while waiting, which it ends", async () => {
         const f = setup();

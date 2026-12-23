@@ -41,6 +41,8 @@ interface RestartWait {
     force(options: ForceRestartOptions): Promise<void>;
     setUnsaved(report: UnsavedReport): void;
     installFailed(): void;
+    /** The backend has exited to change its data folder, so the app has to start again. */
+    dataFolderChanged(): void;
     /** Asked before a quit. False: the restart has won and quits by itself. */
     allowQuit(): Promise<boolean>;
 }
@@ -117,6 +119,7 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
     let noCommitBefore = 0;
     let commit: Commit | null = null;
     let installing = false;
+    let mustRelaunch = false;
     /** The app is quitting because of the restart. */
     let quitsByItself = false;
     /** The app is quitting without it. */
@@ -275,6 +278,10 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
 
     function backToWaiting(patch: Partial<RestartView> = {}): void {
         commit = null;
+        if (mustRelaunch) {
+            relaunch();
+            return;
+        }
         noCommitBefore = deps.now() + COMMIT_PAUSE_MS;
         deps.releaseWindow();
         update({ phase: "waiting", backendUnreachable: false, ...patch });
@@ -431,6 +438,15 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
         else installFailed();
     }
 
+    /** Without the wait: the backend has exited for another reason. */
+    function relaunch(): void {
+        stopPolling();
+        endedWaitIds = [];
+        quitsByItself = true;
+        update({ ...IDLE, phase: "restarting" });
+        deps.relaunch();
+    }
+
     /** The backend is gone, so the app has to start again to bring the chats back. */
     function installFailed(): void {
         if (!installing) return;
@@ -531,6 +547,13 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
         },
 
         installFailed,
+
+        dataFolderChanged() {
+            if (abandoned || view.phase === "restarting") return;
+            // A commit notices the exit and starts the app again itself, if it gets that far.
+            if (commit) mustRelaunch = true;
+            else relaunch();
+        },
 
         async allowQuit() {
             if (view.phase === "restarting") {

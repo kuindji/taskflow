@@ -393,11 +393,7 @@ void app.whenReady().then(async () => {
     try {
         // Its stores keep the folder they opened with, so a data folder change
         // ends in a relaunch that reopens them all on the new one.
-        const { port, token } = await startBackend(devBranch, () => {
-            const { phase } = restartWait.getView();
-            // A restart that got this far notices the exit and starts the app again itself.
-            if (phase !== "committing" && phase !== "restarting") relaunch();
-        });
+        const { port, token } = await startBackend(devBranch, restartWait.dataFolderChanged);
         setBackendPort(port);
         setBackendToken(token);
         await browserHost.initBrowserHost({ getBackendPort, getMainWindow, backendFetch });

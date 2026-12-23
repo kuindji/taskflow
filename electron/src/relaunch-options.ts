@@ -9,8 +9,9 @@ function relaunchOptions(
 ): { args: string[]; execPath?: string } {
     const args = argv.slice(1).filter((arg) => arg !== UPDATE_INSTALL_FAILED_ARG);
     if (installFailed) args.push(UPDATE_INSTALL_FAILED_ARG);
-    // An AppImage runs from a mount that goes away with the app.
-    return env.APPIMAGE ? { args, execPath: env.APPIMAGE } : { args };
+    // An AppImage and a portable Windows build run from a copy that goes away with the app.
+    const execPath = env.APPIMAGE ?? env.PORTABLE_EXECUTABLE_FILE;
+    return execPath ? { args, execPath } : { args };
 }
 
 export { relaunchOptions, UPDATE_INSTALL_FAILED_ARG };

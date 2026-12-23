@@ -21,3 +21,11 @@ test("an AppImage starts from its file, because its mount goes away with the app
         execPath: "/home/me/Taskflow.AppImage",
     });
 });
+
+test("a portable Windows build starts from its file, because its extracted copy goes away", () => {
+    const env = { PORTABLE_EXECUTABLE_FILE: "C:\\Taskflow-Portable.exe" };
+    expect(relaunchOptions(["C:\\Temp\\x\\Taskflow.exe"], env, false)).toEqual({
+        args: [],
+        execPath: "C:\\Taskflow-Portable.exe",
+    });
+});
