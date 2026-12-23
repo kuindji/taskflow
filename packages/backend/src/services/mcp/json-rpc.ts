@@ -1,6 +1,8 @@
 // Ported from t3code (MIT): apps/server/src/mcp/McpHttpServer.ts at 6e8a3394 (JSON result shaping).
 import { HTML_RENDER_MCP_SERVER } from "@taskflow/shared";
 import appPackage from "../../../../../electron/package.json";
+/** "dropped": the client was gone before the reply was written and the stream had ended. */
+export type HandOver = "sent" | "dropped";
 export interface McpToolResult {
     content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
     structuredContent?: Record<string, unknown>;
