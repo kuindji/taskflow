@@ -303,7 +303,7 @@ test("the message being sent is noted at once, until the backend has taken it", 
         afterItemId: null,
         answer: "unknown",
     });
-    chats().endSubmit(KEY, id, true);
+    chats().endSubmit(KEY, id, "taken");
     expect(localStorage.length).toBe(0);
 });
 

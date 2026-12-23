@@ -10,6 +10,8 @@ export interface TestServer {
     received: ReceivedRequest[];
     offeredProtocols: (string | null)[];
     stop(): void;
+    /** Cuts every open socket; a client may connect again. */
+    drop(): void;
     /** Push an event to every open socket; the payload defaults to `{ from: label }`. */
     broadcast(type: string, payload?: unknown): void;
 }
@@ -24,7 +26,7 @@ export function startTestServer(
     label: string,
     respond: (type: string, payload: unknown) => unknown = () => ({ from: label }),
 ): TestServer {
-    const sockets = new Set<{ send(data: string): void }>();
+    const sockets = new Set<{ send(data: string): void; close(): void }>();
     const received: ReceivedRequest[] = [];
     const offeredProtocols: (string | null)[] = [];
     const server = Bun.serve({
@@ -70,6 +72,9 @@ export function startTestServer(
         received,
         offeredProtocols,
         stop: () => void server.stop(true),
+        drop: () => {
+            for (const ws of sockets) ws.close();
+        },
         broadcast: (type, payload = { from: label }) => {
             for (const ws of sockets) ws.send(JSON.stringify({ type, payload }));
         },

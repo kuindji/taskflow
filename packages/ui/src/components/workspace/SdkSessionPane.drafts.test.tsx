@@ -66,6 +66,10 @@ function queued(): SdkQueuedPrompt {
     return { id: "p1", revision: 1, text: "queued", createdAt: "2026-12-22T00:00:00.000Z" };
 }
 
+function said(id: string, text: string) {
+    return { id, turnId: "t", createdAt: "", kind: "user_message" as const, text };
+}
+
 function startMachine(id: string): void {
     let uploads = 0;
     const server = startTestServer(id, async (type) => {
@@ -363,15 +367,8 @@ describe("unsent messages in the chat", () => {
     });
 
     test("a message that arrived although its answer was lost isn't offered again", async () => {
-        const said = (id: string) => ({
-            id,
-            turnId: "t",
-            createdAt: "",
-            kind: "user_message" as const,
-            text: "continue",
-        });
         sendAnswer = () => new Promise(() => {});
-        snapshotOf = () => ({ ...snapshot(), items: [said("u-1")] });
+        snapshotOf = () => ({ ...snapshot(), items: [said("u-1", "continue")] });
         await open("local");
         act(() => chats().setDraft("local:s1", "continue"));
         await paste(png("a.png"));
@@ -381,10 +378,30 @@ describe("unsent messages in the chat", () => {
         await open("local");
         expect(input().value).toBe("continue");
         await relaunch();
-        snapshotOf = () => ({ ...snapshot(), items: [said("u-1"), said("u-2")] });
+        snapshotOf = () => ({
+            ...snapshot(),
+            items: [said("u-1", "continue"), said("u-2", "continue")],
+        });
         await open("local");
         expect(input().value).toBe("");
         expect(thumbnails()).toBe(0);
+    });
+
+    test("nor when the connection broke before the answer", async () => {
+        sendAnswer = () => new Promise(() => {});
+        await open("local");
+        act(() => chats().setDraft("local:s1", "do it"));
+        await paste(png("a.png"));
+        await pressEnter();
+        snapshotOf = () => ({ ...snapshot(), generation: "gen-2", items: [said("u-1", "do it")] });
+        servers.get("local")?.drop();
+        await wait();
+        // Until the chat is back, nobody knows whether it arrived.
+        expect(input().value).toBe("do it");
+        await wait(1_100);
+        expect(input().value).toBe("");
+        expect(thumbnails()).toBe(0);
+        expect(disk.names()).toEqual([]);
     });
 
     test("a message the agent refused stays the draft, though it shows in the chat", async () => {
@@ -393,8 +410,7 @@ describe("unsent messages in the chat", () => {
         act(() => chats().setDraft("local:s1", "do it"));
         await pressEnter();
         await relaunch();
-        const refused = { id: "u-1", turnId: "t", createdAt: "", text: "do it" };
-        snapshotOf = () => ({ ...snapshot(), items: [{ ...refused, kind: "user_message" }] });
+        snapshotOf = () => ({ ...snapshot(), items: [said("u-1", "do it")] });
         await open("local");
         expect(input().value).toBe("do it");
     });
@@ -515,6 +531,52 @@ describe("a restored queued edit", () => {
         expect(disk.names()).toEqual([]);
     });
 
+    test("doesn't become the draft when it was saved and has gone out", async () => {
+        saveAnswer = () => new Promise(() => {});
+        snapshotOf = () => ({ ...snapshot([queued()]), items: [said("u-1", "changed")] });
+        await open("local");
+        await act(async () => {
+            chats().beginQueuedEdit("local:s1", queued());
+            chats().updateQueuedEditText("local:s1", "changed");
+        });
+        await wait();
+        await paste(png("edit.png"));
+        await pressEnter();
+        await relaunch();
+        snapshotOf = () => ({
+            ...snapshot(),
+            items: [said("u-1", "changed"), said("u-2", "changed")],
+        });
+        await open("local");
+        expect(chats().queuedEditsBySession).toEqual({});
+        expect(input().value).toBe("");
+        expect(thumbnails()).toBe(0);
+        expect(disk.names()).toEqual([]);
+    });
+
+    test("keeps its new image when the save was refused", async () => {
+        snapshotOf = () => snapshot([queued()]);
+        await open("local");
+        await act(async () => chats().beginQueuedEdit("local:s1", queued()));
+        await wait();
+        await paste(png("edit.png"));
+        saveAnswer = () => new Error("The message was changed");
+        await pressEnter();
+        // Another device had changed only its attachments.
+        servers.get("local")?.broadcast(MSG.SDK_SESSION_QUEUE_CHANGED, {
+            sessionId: "s1",
+            generation: "gen-1",
+            revision: 2,
+            queueHeld: false,
+            queuedPrompts: [{ ...queued(), revision: 2 }],
+        });
+        await wait();
+        expect(chats().sessions["local:s1"]?.queuedPrompts[0]?.revision).toBe(2);
+        expect(chats().queuedEditsBySession["local:s1"]?.promptId).toBe("p1");
+        expect(thumbnails()).toBe(1);
+        expect(disk.names()).toEqual(["edit.png"]);
+    });
+
     test("keeps an image that doesn't fit the draft for the next message", async () => {
         await editAndRelaunch("changed");
         composerImages("local:s1").add(
@@ -529,8 +591,9 @@ describe("a restored queued edit", () => {
         // One picked now is refused for good.
         await paste(png("one-more.png"));
         expect(disk.names()).not.toContain("one-more.png");
+        expect(disk.names()).toContain("edit.png");
         await pressEnter();
-        await open("local");
+        await wait();
         expect(thumbnails()).toBe(1);
         expect(disk.names()).toEqual(["edit.png"]);
     });

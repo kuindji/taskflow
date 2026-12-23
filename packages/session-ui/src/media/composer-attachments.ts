@@ -71,6 +71,8 @@ interface HeldDrafts {
     urls: Set<string>;
     /** The stored images shown here, by stored id: the draft's `localId`, null until prepared. */
     stored: Map<string, string | null>;
+    /** Stored images that didn't fit; tried again when there is room. */
+    waiting: Set<string>;
     /** The stored images of the drafts that were sent, by attachment id. */
     submitted: Map<string, string>;
     /** The files still being prepared: added in the order they came. */
@@ -149,8 +151,10 @@ export function useComposerAttachments(
                         entry.urls.delete(previewUri);
                         URL.revokeObjectURL(previewUri);
                         messages.push(`${file.name || "Image"}: ${result.error}`);
+                        if (id === undefined) continue;
                         // One from an earlier draft is kept: it may fit the next message.
-                        if (id !== undefined && picked) refused.push(id);
+                        if (picked) refused.push(id);
+                        else entry.waiting.add(id);
                     } else if (id !== undefined) {
                         entry.stored.set(id, result.localId);
                     }
@@ -188,6 +192,7 @@ export function useComposerAttachments(
             upload,
             urls: new Set(),
             stored: new Map(),
+            waiting: new Set(),
             submitted: new Map(),
             adding: Promise.resolve(),
             closed: false,
@@ -210,6 +215,7 @@ export function useComposerAttachments(
             for (const [id, localId] of [...entry.stored]) {
                 if (ids.has(id)) continue;
                 entry.stored.delete(id);
+                entry.waiting.delete(id);
                 if (localId !== null) drafts.remove(localId);
             }
             const added = stored.filter(({ id }) => !entry.stored.has(id));
@@ -266,14 +272,21 @@ export function useComposerAttachments(
         [current, images, scope, addTo],
     );
 
+    const addWaiting = useCallback(() => {
+        if (!current || !images || current.waiting.size === 0) return;
+        const added = images.list(scope).filter(({ id }) => current.waiting.has(id));
+        current.waiting.clear();
+        void addTo(current, added, false);
+    }, [current, images, scope, addTo]);
     const remove = useCallback(
         (localId: string) => {
             if (!current) return;
             const stored = [...current.stored].find(([, shown]) => shown === localId);
             current.drafts.remove(localId);
             if (stored) images?.remove([stored[0]]);
+            addWaiting();
         },
-        [current, images],
+        [current, images, addWaiting],
     );
     const retry = useCallback((localId: string) => current?.drafts.retry(localId), [current]);
     /**
@@ -287,8 +300,9 @@ export function useComposerAttachments(
             const sent = attachmentIds.flatMap((id) => current.submitted.get(id) ?? []);
             for (const id of sent) current.stored.delete(id);
             if (sent.length > 0) images?.remove(sent);
+            addWaiting();
         },
-        [current, images],
+        [current, images, addWaiting],
     );
     /** A send went out with these ids: dispose won't discard them until the release runs. */
     const submit = useCallback(

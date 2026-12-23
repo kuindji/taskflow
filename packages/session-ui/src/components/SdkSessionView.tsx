@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
     DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    RequestRefusedError,
     SDK_TRANSCRIPT_GENERATION,
     type SdkAgentType,
     type SdkApprovalDecision,
@@ -15,6 +16,9 @@ import {
     makeSdkSessionKey,
     useSdkSessionStore,
     type SdkOptimisticQueuedPrompt,
+    type SdkSessionState,
+    type SdkSubmitOutcome,
+    type SdkSubmittedDraft,
 } from "../store/sdk-session-store";
 import { SdkMediaProvider } from "../media/MediaContext";
 import {
@@ -51,6 +55,25 @@ const EMPTY_OPTIMISTIC_QUEUED: SdkOptimisticQueuedPrompt[] = [];
 function isMacPlatform(): boolean {
     if (typeof navigator === "undefined") return false;
     return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+}
+
+function outcomeOf(error: unknown): SdkSubmitOutcome {
+    return error instanceof RequestRefusedError ? "failed" : "unknown";
+}
+
+/** Whether the chat shows this message as the owner's, after what was last there when it was sent. */
+function isSaidAfter(
+    session: SdkSessionState | undefined,
+    { text, afterItemId }: Pick<SdkSubmittedDraft, "text" | "afterItemId">,
+): boolean {
+    if (!session) return false;
+    const { itemOrder, itemsById } = session;
+    // Not loaded any more: everything here is newer.
+    const newer = afterItemId ? itemOrder.slice(itemOrder.indexOf(afterItemId) + 1) : itemOrder;
+    return newer.some((id) => {
+        const item = itemsById[id];
+        return item?.kind === "user_message" && item.text === text;
+    });
 }
 
 export interface SdkSessionViewProps {
@@ -175,16 +198,16 @@ export const SdkSessionView = memo(function SdkSessionView({
     useEffect(() => {
         if (!queuedEdit || !queueKnown) return;
         const row = queuedPrompts.find((p) => p.id === queuedEdit.promptId);
+        const store = useSdkSessionStore.getState();
+        const lostSave = queuedEdit.saved?.open === false ? queuedEdit.saved : null;
         if (row) {
-            const { saved } = queuedEdit;
-            const store = useSdkSessionStore.getState();
             const changed = row.revision !== queuedEdit.promptRevision;
-            if (saved && !saved.open && changed && row.text === saved.text) {
+            if (lostSave && changed && row.text === lostSave.text) {
                 // The save went through; only its answer was lost.
-                composerImages?.remove(saved.imageIds);
-                store.endEditSave(sessionKey, row.id, true);
+                composerImages?.remove(lostSave.imageIds);
+                store.endEditSave(sessionKey, row.id, "taken");
                 store.confirmRestoredEdit(sessionKey);
-                if (queuedEdit.text.trim() === saved.text) store.cancelQueuedEdit(sessionKey);
+                if (queuedEdit.text.trim() === lostSave.text) store.cancelQueuedEdit(sessionKey);
                 else store.reconcileQueuedEdit(sessionKey, row);
                 return;
             }
@@ -196,10 +219,19 @@ export const SdkSessionView = memo(function SdkSessionView({
             if (row.text !== queuedEdit.originalText) setActionError(CHANGED_ELSEWHERE);
             return;
         }
+        if (lostSave && isSaidAfter(store.sessions[sessionKey], lostSave)) {
+            // The save went through and the message is out. What was typed since is kept.
+            composerImages?.remove(lostSave.imageIds);
+            store.endEditSave(sessionKey, queuedEdit.promptId, "taken");
+            if (queuedEdit.text.trim() === lostSave.text) {
+                store.cancelQueuedEdit(sessionKey);
+                return;
+            }
+        }
         // It went out while the app was closed; nobody saw it go.
         if (queuedEdit.restored) {
             composerImages?.move(queuedEditImageScope(queuedEdit.promptId), DRAFT_IMAGE_SCOPE);
-            useSdkSessionStore.getState().moveQueuedEditToDraft(sessionKey);
+            store.moveQueuedEditToDraft(sessionKey);
             return;
         }
         // Suppress the lost-edit warning when our own Save / Save-and-Send removed the row.
@@ -209,7 +241,7 @@ export const SdkSessionView = memo(function SdkSessionView({
         ) {
             return;
         }
-        useSdkSessionStore.getState().cancelQueuedEdit(sessionKey);
+        store.cancelQueuedEdit(sessionKey);
         if (queuedEdit.text !== queuedEdit.originalText && queuedEdit.text.trim().length > 0) {
             setLostEditNotice(queuedEdit.text);
         }
@@ -221,16 +253,9 @@ export const SdkSessionView = memo(function SdkSessionView({
     const submittedArrived = useSdkSessionStore((state) => {
         const session = state.sessions[sessionKey];
         if (!session || !submitted || submitted.answer === "open") return false;
-        const { clientMessageId, text, afterItemId, answer } = submitted;
+        const { clientMessageId, answer } = submitted;
         if (session.queuedPrompts.some((p) => p.clientMessageId === clientMessageId)) return true;
-        if (answer === "failed") return false;
-        const { itemOrder, itemsById } = session;
-        // Not loaded any more: everything here is newer.
-        const newer = afterItemId ? itemOrder.slice(itemOrder.indexOf(afterItemId) + 1) : itemOrder;
-        return newer.some((id) => {
-            const item = itemsById[id];
-            return item?.kind === "user_message" && item.text === text;
-        });
+        return answer === "unknown" && isSaidAfter(session, submitted);
     });
     useEffect(() => {
         if (!submitted || !submittedArrived || !queueKnown) return;
@@ -238,7 +263,7 @@ export const SdkSessionView = memo(function SdkSessionView({
         const store = useSdkSessionStore.getState();
         composerImages?.remove(imageIds);
         if (store.draftsBySession[sessionKey]?.trim() === text) store.setDraft(sessionKey, "");
-        store.endSubmit(sessionKey, clientMessageId, true);
+        store.endSubmit(sessionKey, clientMessageId, "taken");
     }, [submitted, submittedArrived, queueKnown, composerImages, sessionKey]);
     const hasPlanApproval =
         !readOnly &&
@@ -332,7 +357,7 @@ export const SdkSessionView = memo(function SdkSessionView({
             if (activeEdit) {
                 const { promptId, promptRevision, editRevision, existingAttachments } = activeEdit;
                 savingEditRef.current = { sessionKey: targetKey, promptId };
-                let taken = false;
+                let outcome: SdkSubmitOutcome = "taken";
                 store.beginEditSave(targetKey, text, options?.imageIds ?? []);
                 try {
                     const res = await store.editQueuedPrompt(transport, {
@@ -344,7 +369,6 @@ export const SdkSessionView = memo(function SdkSessionView({
                         ...(attachments.length > 0 ? { attachments } : {}),
                         ...(options?.promote ? { promote: true } : {}),
                     });
-                    taken = true;
                     // Server confirmed this request committed the edit (even if follow-up promote failed).
                     useSdkSessionStore
                         .getState()
@@ -373,6 +397,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                         setActionError(res.promoteError);
                     }
                 } catch (err) {
+                    outcome = outcomeOf(err);
                     const currentState = useSdkSessionStore.getState();
                     const livePrompt = currentState.sessions[targetKey]?.queuedPrompts.find(
                         (p) => p.id === promptId,
@@ -394,7 +419,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                     }
                     throw err;
                 } finally {
-                    store.endEditSave(targetKey, promptId, taken);
+                    store.endEditSave(targetKey, promptId, outcome);
                     if (
                         savingEditRef.current?.sessionKey === targetKey &&
                         savingEditRef.current.promptId === promptId
@@ -415,9 +440,9 @@ export const SdkSessionView = memo(function SdkSessionView({
                     ...(options?.previewImages ? { previewImages: options.previewImages } : {}),
                 });
                 store.clearDraftIfRevision(targetKey, submittedRevision);
-                store.endSubmit(targetKey, clientMessageId, true);
+                store.endSubmit(targetKey, clientMessageId, "taken");
             } catch (err) {
-                store.endSubmit(targetKey, clientMessageId, false);
+                store.endSubmit(targetKey, clientMessageId, outcomeOf(err));
                 if (activeSessionKeyRef.current === targetKey) {
                     setActionError(err instanceof Error ? err.message : String(err));
                 }
