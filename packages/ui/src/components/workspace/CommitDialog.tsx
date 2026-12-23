@@ -442,10 +442,7 @@ export function CommitDialogBody({
                     {prOnly && (
                         <div className="flex flex-col gap-1.5">
                             <Label htmlFor="pr-title">
-                                {labels.titleField}{" "}
-                                <span className="text-muted-foreground/60">
-                                    (optional — defaults to branch name)
-                                </span>
+                                {labels.titleField} (optional — defaults to branch name)
                             </Label>
                             <ExpandableTextarea
                                 id="pr-title"
@@ -462,10 +459,7 @@ export function CommitDialogBody({
                         <>
                             <div className="flex flex-col gap-1.5">
                                 <Label htmlFor="commit-message">
-                                    Message{" "}
-                                    <span className="text-muted-foreground/60">
-                                        (optional — auto-generated if empty)
-                                    </span>
+                                    Message (optional — auto-generated if empty)
                                 </Label>
                                 <ExpandableTextarea
                                     id="commit-message"

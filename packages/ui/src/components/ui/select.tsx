@@ -54,7 +54,7 @@ function SelectTrigger({
             {...props}>
             {children}
             <SelectPrimitive.Icon asChild>
-                <PenIcon name="chevron" turn="down" className="opacity-50" />
+                <PenIcon name="chevron" turn="down" />
             </SelectPrimitive.Icon>
         </SelectPrimitive.Trigger>
     );

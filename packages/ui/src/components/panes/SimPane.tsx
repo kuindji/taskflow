@@ -460,7 +460,7 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
                         <Button
                             variant="ghost"
                             size="xs"
-                            className="text-muted-foreground h-5 px-1.5 font-mono"
+                            className="text-ansi-comment h-5 px-1.5 font-mono"
                             tooltip={copied ? "Copied" : "Copy device ID"}
                             tooltipSide="bottom"
                             onClick={handleCopyDeviceId}>

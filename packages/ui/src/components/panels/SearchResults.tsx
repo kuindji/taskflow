@@ -92,7 +92,7 @@ function MatchLine({
                     matchLength={match.matchLength}
                 />
             </span>
-            <div className="bg-muted absolute right-1 flex items-center gap-0.5 px-2 opacity-0 group-hover:opacity-100">
+            <div className="bg-card absolute right-1 flex items-center gap-0.5 px-2 opacity-0 group-hover:opacity-100">
                 <Button
                     variant="ghost"
                     size="icon-2xs"
@@ -183,7 +183,7 @@ function FileGroup({
                 <span className="bg-muted text-muted-foreground ml-auto shrink-0 rounded-full px-1.5 text-xs tabular-nums">
                     {file.matches.length}
                 </span>
-                <div className="bg-muted absolute right-1 flex items-center gap-0.5 px-2 opacity-0 group-hover:opacity-100">
+                <div className="bg-card absolute right-1 flex items-center gap-0.5 px-2 opacity-0 group-hover:opacity-100">
                     <Button
                         variant="ghost"
                         size="icon-2xs"

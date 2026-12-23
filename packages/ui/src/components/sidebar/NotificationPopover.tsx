@@ -109,7 +109,7 @@ function NotificationPopover({
                             variant="ghost"
                             size="xs"
                             onClick={handleDismissAll}
-                            className="text-muted-foreground [-webkit-app-region:no-drag]">
+                            className="text-ansi-comment [-webkit-app-region:no-drag]">
                             Dismiss all
                         </Button>
                     </div>
@@ -146,7 +146,7 @@ function NotificationPopover({
                                             size="icon-2xs"
                                             onClick={(e) => handleNavigate(e, notification)}
                                             aria-label="Go to session"
-                                            className="text-muted-foreground [-webkit-app-region:no-drag]">
+                                            className="text-ansi-comment [-webkit-app-region:no-drag]">
                                             <PenIcon name="chevron" className="h-3 w-3" />
                                         </Button>
                                         <Button
@@ -154,7 +154,7 @@ function NotificationPopover({
                                             size="icon-2xs"
                                             onClick={(e) => handleDelete(e, notification)}
                                             aria-label="Delete notification"
-                                            className="text-muted-foreground [-webkit-app-region:no-drag]">
+                                            className="text-ansi-comment [-webkit-app-region:no-drag]">
                                             <PenIcon name="close" className="h-3 w-3" />
                                         </Button>
                                     </div>

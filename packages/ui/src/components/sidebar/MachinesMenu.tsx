@@ -221,7 +221,7 @@ function MachinesMenu({ masterWorkspaceActive, onMasterWorkspace }: MachinesMenu
             tooltipSide="right"
             className={cn(
                 "relative [-webkit-app-region:no-drag]",
-                unhealthy ? "text-destructive" : masterWorkspaceActive ? "text-accent" : "",
+                unhealthy ? "text-destructive-text" : masterWorkspaceActive ? "text-accent" : "",
             )}>
             {attaching ? (
                 <PenIcon name="spinner" className="h-3.5 w-3.5 animate-spin" />

@@ -138,7 +138,7 @@ function PiModelSelect({
                         <span className="min-w-0 flex-1 truncate text-left">
                             {displayLabel || inheritedLabel || "Select model..."}
                         </span>
-                        <PenIcon name="chevron" turn="down" className="shrink-0 opacity-50" />
+                        <PenIcon name="chevron" turn="down" className="text-ansi-comment" />
                     </Button>
                 </PopoverTrigger>
                 <PopoverContent

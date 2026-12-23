@@ -34,7 +34,7 @@ function InternetOfflineIndicator() {
                     : "No internet connection — click to retry"
             }
             tooltipSide="right"
-            className="text-destructive [-webkit-app-region:no-drag]">
+            className="text-destructive-text [-webkit-app-region:no-drag]">
             {checking ? (
                 <PenIcon name="spinner" className="h-3.5 w-3.5 animate-spin" />
             ) : (
@@ -71,7 +71,7 @@ function WorkspaceMachineIndicator() {
             aria-label={`Retry ${machine.displayName}`}
             tooltip={`${detail} — click to retry`}
             tooltipSide="right"
-            className="text-destructive max-w-40 [-webkit-app-region:no-drag]">
+            className="text-destructive-text max-w-40 [-webkit-app-region:no-drag]">
             <PenIcon name="server-off" className="h-3.5 w-3.5" />
             <span className="truncate">{label}</span>
         </Button>

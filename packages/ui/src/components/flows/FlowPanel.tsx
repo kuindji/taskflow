@@ -195,7 +195,7 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
                             size="icon-2xs"
                             // Stopping a loop is its normal ending, not an error
                             // (the runner ends it as completed) — so no red.
-                            className={run.loop ? undefined : "text-destructive"}
+                            className={run.loop ? undefined : "text-destructive-text"}
                             onClick={handleStop}
                             aria-label={run.loop ? "Finish loop" : "Stop"}
                             tooltip={run.loop ? "Finish loop" : "Stop"}

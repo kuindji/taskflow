@@ -109,7 +109,7 @@ function FileStatusRow({
                     <Button
                         variant="ghost"
                         size="icon-sm"
-                        className="text-destructive h-5 w-5"
+                        className="text-destructive-text h-5 w-5"
                         aria-label="Revert change"
                         tooltip="Revert change"
                         onClick={(e) => {

@@ -529,7 +529,7 @@ function AgentOptionsPanel({
                 <Button
                     variant="ghost"
                     size="sm"
-                    className="text-muted-foreground w-full"
+                    className="text-ansi-comment w-full"
                     onClick={onReset}>
                     <PenIcon name="reset" className="h-3 w-3" />
                     Reset to defaults

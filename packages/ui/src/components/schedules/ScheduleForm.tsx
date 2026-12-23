@@ -249,7 +249,7 @@ function ScheduleForm({
                             <Button
                                 variant="ghost"
                                 size="icon"
-                                className="text-destructive hover:text-destructive"
+                                className="text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
                                 onClick={() => setConfirmDelete(true)}
                                 title="Delete schedule">
                                 <PenIcon name="delete" className="h-3.5 w-3.5" />

@@ -280,7 +280,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                                     tooltip="Copy branch name"
                                     variant="transparent"
                                     size="icon-2xs"
-                                    className="text-muted-foreground hover:text-foreground shrink-0 px-0 [-webkit-app-region:no-drag]"
+                                    className="text-ansi-comment hover:text-foreground shrink-0 px-0 [-webkit-app-region:no-drag]"
                                 />
                             </div>
                         )}
@@ -299,7 +299,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                                     tooltip="Copy branch name"
                                     variant="transparent"
                                     size="icon-2xs"
-                                    className="text-muted-foreground hover:text-foreground shrink-0 px-0 [-webkit-app-region:no-drag]"
+                                    className="text-ansi-comment hover:text-foreground shrink-0 px-0 [-webkit-app-region:no-drag]"
                                 />
                             </div>
                         )}
