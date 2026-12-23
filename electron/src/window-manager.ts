@@ -29,6 +29,12 @@ let deps: WindowManagerDeps;
 
 function initWindowManager(d: WindowManagerDeps): void {
     deps = d;
+    // Browser tabs have contents of their own.
+    app.on("web-contents-created", (_event, contents) => {
+        contents.on("before-input-event", (_inputEvent, input) => {
+            if (input.type === "keyDown") deps.onKeyPress();
+        });
+    });
 }
 
 async function fetchSavedLayout(): Promise<SavedWindowBounds | null> {
@@ -120,10 +126,6 @@ async function buildWindow(): Promise<void> {
     );
     mainWindow.webContents.on("render-process-gone", () => {
         browserHost.detachAll();
-    });
-
-    mainWindow.webContents.on("before-input-event", (_event, input) => {
-        if (input.type === "keyDown") deps.onKeyPress();
     });
 
     mainWindow.webContents.on("will-attach-webview", (_event, webPreferences) => {

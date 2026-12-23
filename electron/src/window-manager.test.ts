@@ -3,6 +3,7 @@ import { beforeEach, expect, mock, test } from "bun:test";
 type Listener = (...args: unknown[]) => void;
 
 const created: FakeWindow[] = [];
+const appListeners = new Map<string, Listener>();
 
 class FakeWindow {
     private listeners = new Map<string, Listener[]>();
@@ -49,7 +50,11 @@ class FakeWindow {
 }
 
 void mock.module("electron", () => ({
-    app: { getAppPath: () => "/app", dock: { show: () => Promise.resolve(), hide: () => {} } },
+    app: {
+        getAppPath: () => "/app",
+        dock: { show: () => Promise.resolve(), hide: () => {} },
+        on: (event: string, listener: Listener) => void appListeners.set(event, listener),
+    },
     BrowserWindow: FakeWindow,
     screen: {},
 }));
@@ -95,14 +100,13 @@ beforeEach(() => {
     });
 });
 
-test("reports key presses, not key releases", async () => {
-    const opening = createWindow();
-    releaseSettings();
-    await opening;
-    created[0]?.emitFromContent("before-input-event", {}, { type: "keyDown" });
-    created[0]?.emitFromContent("before-input-event", {}, { type: "keyUp" });
-    expect(keyPresses).toBe(1);
-    created[0]?.emit("closed");
+test("reports key presses, not key releases, in the window and in its browser tabs", () => {
+    for (const content of [new FakeWindow(), new FakeWindow()]) {
+        appListeners.get("web-contents-created")?.({}, content.webContents);
+        content.emitFromContent("before-input-event", {}, { type: "keyDown" });
+        content.emitFromContent("before-input-event", {}, { type: "keyUp" });
+    }
+    expect(keyPresses).toBe(2);
 });
 
 test("overlapping opens share one window", async () => {
