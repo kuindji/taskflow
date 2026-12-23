@@ -307,8 +307,8 @@ export function Workspace() {
                 undefined,
                 undefined,
                 focusedPaneKey(workspace.workspaceKey),
-                // Saved actions are CLI flag configs; the SDK default never applies.
-                "cli",
+                launch.mode,
+                launch.cliFallback,
             );
         }
     };

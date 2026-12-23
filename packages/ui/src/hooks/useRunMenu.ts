@@ -240,19 +240,21 @@ function useRunMenu({
                     command: launch.command,
                 });
             } else {
-                void useSessionStore.getState().createSession(
-                    owner,
-                    launch.agentType,
-                    action.name,
-                    action.prompt,
-                    undefined,
-                    launch.agentOptions,
-                    undefined,
-                    undefined,
-                    undefined,
-                    // Saved actions are CLI flag configs; the SDK default never applies.
-                    "cli",
-                );
+                void useSessionStore
+                    .getState()
+                    .createSession(
+                        owner,
+                        launch.agentType,
+                        action.name,
+                        action.prompt,
+                        undefined,
+                        launch.agentOptions,
+                        undefined,
+                        undefined,
+                        undefined,
+                        launch.mode,
+                        launch.cliFallback,
+                    );
             }
         },
         [navigate, backendId, owner, configuredShell],

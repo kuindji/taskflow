@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
 import { isAgentType } from "@taskflow/shared";
-import type { ActionInline, SessionType, AgentLaunchOptions } from "@taskflow/shared";
+import type { ActionInline } from "@taskflow/shared";
 import { Input } from "@/components/ui/input";
 import { ExpandableTextarea } from "@/components/ui/expandable-textarea";
 import {
@@ -11,21 +11,14 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { AgentOptionsPanel } from "@/components/workspace/AgentOptionsPanel";
+import { editedMode } from "@/lib/saved-mode";
 
 interface InlineActionEditorProps {
     backendId?: string;
     projectId?: string;
     entryId: string;
     inline: ActionInline;
-    onUpdate: (
-        entryId: string,
-        updates: Partial<{
-            name: string;
-            prompt: string;
-            sessionType: SessionType;
-            agentOptions: AgentLaunchOptions | undefined;
-        }>,
-    ) => void;
+    onUpdate: (entryId: string, updates: Partial<ActionInline>) => void;
     onSessionTypeChange: (entryId: string, value: string) => void;
 }
 
@@ -40,7 +33,7 @@ function InlineActionEditor({
     const [resetCounter, setResetCounter] = useState(0);
 
     const handleResetAgentOptions = useCallback(() => {
-        onUpdate(entryId, { agentOptions: undefined });
+        onUpdate(entryId, { agentOptions: undefined, sessionMode: "default" });
         setResetCounter((c) => c + 1);
     }, [entryId, onUpdate]);
 
@@ -95,6 +88,10 @@ function InlineActionEditor({
                             emitOnMount
                             onChange={(options) => onUpdate(entryId, { agentOptions: options })}
                             onReset={handleResetAgentOptions}
+                            savedSessionMode={{
+                                value: editedMode(inline),
+                                onChange: (sessionMode) => onUpdate(entryId, { sessionMode }),
+                            }}
                         />
                     </div>
                 ) : (

@@ -176,6 +176,8 @@ interface SessionStore {
         cwd?: string,
         targetWorkspaceKey?: string,
         mode?: SessionMode,
+        /** Run as CLI when the options rule SDK out, instead of failing. */
+        cliFallback?: true,
     ): Promise<string>;
     closeSession(sessionId: string): Promise<void>;
     resumeSession(sessionId: string, cols?: number, rows?: number): Promise<void>;
@@ -240,6 +242,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         cwd,
         targetWorkspaceKey,
         mode,
+        cliFallback,
     ) {
         const { backendId: ownerBackendId, ...ownerIds } = owner;
         const ownerId = owner.taskId ?? owner.projectId;
@@ -279,6 +282,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                     ...ownerIds,
                     type,
                     ...(mode && { mode }),
+                    ...(cliFallback && { cliFallback }),
                     label,
                     prompt,
                     shell,

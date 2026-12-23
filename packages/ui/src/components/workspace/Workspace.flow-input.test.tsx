@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { FlowDefinition } from "@taskflow/shared";
+import { MSG, type FlowDefinition } from "@taskflow/shared";
 import { closeConnection, openConnection, setPrimary } from "@/lib/connection-registry";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
 import { useFlowStore } from "@/stores/flow-store";
@@ -21,10 +21,13 @@ const FLOW: FlowDefinition = {
 let startFlow: ((flowId: string) => void) | null = null;
 let server: TestServer | null = null;
 
-// The pane tree is not under test; capture the Run menu's flow launcher.
+let runAction: SplitContainerProps["onRunAction"] | null = null;
+
+// The pane tree is not under test; capture the Run menu's launchers.
 void mock.module("./SplitContainer", () => ({
     SplitContainer: (props: SplitContainerProps) => {
         startFlow = props.onStartFlow;
+        runAction = props.onRunAction;
         return null;
     },
 }));
@@ -73,4 +76,26 @@ test("a master-workspace flow with inputs shows its input dialog", async () => {
 
     expect(document.body.textContent).toContain("Release flow");
     expect(document.body.textContent).toContain("Version");
+});
+
+test("an action started from the workspace launches in its saved mode", async () => {
+    const action = {
+        id: "a1",
+        name: "Review",
+        prompt: "Review it",
+        sessionType: "claude",
+        createdAt: "",
+        updatedAt: "",
+    } as const;
+    await act(async () => {
+        runAction?.({ ...action, sessionMode: "sdk" });
+        runAction?.({ ...action, sessionMode: "default" });
+        await Bun.sleep(100);
+    });
+    const creates = server?.received.filter((r) => r.type === MSG.SESSION_CREATE) ?? [];
+    expect(creates.map((r) => r.payload)).toMatchObject([
+        { prompt: "Review it", mode: "sdk", cliFallback: true },
+        { prompt: "Review it" },
+    ]);
+    expect(creates[1].payload).not.toHaveProperty("mode");
 });
