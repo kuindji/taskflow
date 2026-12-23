@@ -6,7 +6,7 @@
 - Plan written 2026-12-23, base `6369f437`. Approved by the owner on 2026-12-23, to run as chained Taskflow sessions.
 - Codex reviewed it three times; every finding was fixed in the plan or is an accepted limit below. The main change since the first draft: once a phone has used a terminal, the backend answers its queries, instead of the phone. The spec says the same now.
 
-**Next step:** Section 4, `04-terminal-screen.md`.
+**Next step:** Section 5, `05-sessions.md`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -81,6 +81,39 @@ A task archived by another instance: its terminal can be used from the phone, bu
 
 Rendering a full 256 KB log takes 0.1 to 0.2 s. Each size change in it adds about 5 to 10 ms.
 
+### Section 4: the terminal screen. Done 2026-12-23
+
+Commits `6b2fdaf5` (keys and paste), `d93416b1` (controller), `51017a43` (screen), `aa62d7ec` (session menu), `e213127f` (small clean-up), and `9ee9dda7`, which repairs two older tests: the button stand-ins in `ChatFeed.test.tsx` and `HtmlRender.test.tsx` had been out of date since `755aedb4`. Neon found no P1 or P2 in one round.
+
+Checks: 115 test files of mobile, mobile-core and session-ui, 1,219 pass. All seven packages typecheck, lint is clean. Backend suite at load 200: 8 failures. The `sdk-session-queue`, `acp-protocol`, `jsonrpc-stdio`, `file-watcher` and `wiki-index` ones pass by file; the known `flow-runner` and `git-service` ones remain.
+
+Checked on the iPhone and iPad simulators (Debug) beside a desktop window, reading the shell's real size on the host:
+
+- `ls`, `vim`, scrollback, Ctrl+C from the key bar, Copy from Select Text and Paste (bracketed).
+- Control Center: no size change. Home: the desktop was at its full 87 columns within a second. Back: the phone's size and the screen returned.
+- Rotation, landscape with the keyboard (3 rows left on the iPhone), iPad tabs, text size, rename, and the close prompt (cancelled). A frozen backend shows "Reconnecting…" with the keys dimmed, then recovers.
+
+Not checked: a physical device, a hardware keyboard, a multi-line paste in the app (unit tests only), an agent's terminal, an older backend.
+
+What Section 5 can use:
+
+- `TerminalScreen` takes `sessionId`, `transport`, `obscured`, `topInset`, `topInsetReady`. `SessionScreen` shows it for every CLI session (`case "cli"`).
+- **An interrupted CLI session shows "This terminal isn't running" with Try again** until Section 5 gives it a screen. An ended one is replaced by the "gone" view when it leaves the list.
+- `useConnection()` has `terminalsSupported` and `platform` (`getMachineFacts` in the connection controller).
+- `confirmAndCloseSession` takes `session` (a part of `SessionRef`) instead of an id, a label and a flag. `promptRenameSession` is in `session/rename-session.ts`, `Banner` in `session/Banner.tsx`, `useKeyboardVisible` in `native/`.
+- `ConnectionLostError` (mobile-core) means "wait for the next connection"; any other error is a real failure.
+
+Differs from the plan:
+
+- **A screen that can't be used:** an empty snapshot is asked for 4 times in total, then the terminal shows as failed. A snapshot that doesn't close a gap restarts the whole attach, up to 3 times. On failure or exit the controller detaches, so it doesn't hold the size.
+- **Input is dropped while reconnecting**, and the keyboard stays up. The key bar is disabled unless the terminal is live, and gone when it ended.
+- **Sizes:** the first is sent at once, later ones after 150 ms without a change.
+- **Two native additions:** `dismissKeyboard` (React Native's own call doesn't know this field) and `onHardwareKeyboard`.
+- **Key bar:** Paste is a word and the keyboard key a chevron, because there are no Pen icons for them. The terminal starts below the header's fade.
+- **A lit modifier is ignored by sequences longer than 3 characters** (mouse reports, scrolling).
+- **Close wording not in the plan:** an editor says "This stops the editor.", an interrupted shell has no message. The iPad's tab close button works for terminals too.
+- In the menu, the "A−" and "A+" labels start 16 pt further right than the others, because that slot is wider than an icon.
+
 ## Roles
 
 Set by the owner on 2026-12-23: Opus implements, Neon reviews. See `chain.md`.
@@ -101,5 +134,8 @@ Set by the owner on 2026-12-23: Opus implements, Neon reviews. See `chain.md`.
 - **`TerminalGrid`** is in `packages/shared/src/types/ws.ts`; `TerminalResizePayload` extends it.
 - **Terminal probe:** `EXPO_PUBLIC_PROBE=terminal`. Record fixtures with `bun packages/backend/scripts/record-terminal-fixture.ts <name>`. Never type blind into an agent: Codex's start-up menu begins with "Update now".
 - **Opening the dev build:** launch it with `--initialUrl http://<host>:<port>` (`simctl launch` or `devicectl device process launch`). A `taskflow://` link can open another Taskflow app on the same simulator. Build with `APP_VARIANT=development`, also for Release, or it replaces the TestFlight app.
+- **agent-device:** a tap right after `type` is lost, so wait 2 seconds. Taps in a windowed iPad app count from the window's corner. `clipboard write` and `simctl pbcopy` didn't reach the simulator; copying inside the app did. Hide Expo's floating button, which covers the menu, with `simctl spawn <udid> defaults write com.bearingkind.taskflow.dev EXDevMenuShowFloatingActionButton -bool NO` and relaunch.
+- **Measure a terminal's size on the host:** `stty -f /dev/<tty> size`, with the tty of the backend's child shell from `ps`.
+- **Mobile tests run from the repo root**, or they have no `document`.
 - **The iPhone is shared with other agents:** look at `agent-device session list` before launching anything on it.
 - **Devices:** see the owner's global instructions for agent-device. iPhone 15 Pro `00008130-001E1D611ABA001C`, iPad Pro `00008112-001615A90CA3C01E`. A locked phone refuses installs; `install-device.ts --generic` builds without it.
