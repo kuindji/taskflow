@@ -143,6 +143,7 @@ describe("SdkComposer session options", () => {
                 root?.render(
                     <SdkComposer
                         isRunning={false}
+                        config={{ model: "opus", effort: "high", permissionMode: "default" }}
                         onSendPrompt={() => {}}
                         onInterrupt={() => {}}
                         notifications={
@@ -160,6 +161,8 @@ describe("SdkComposer session options", () => {
 
         render(null);
         await act(async () => optionsButton()?.click());
+        // Without `onSetConfig` the others would do nothing.
+        expect(document.querySelectorAll("[role='radiogroup']")).toHaveLength(1);
         const radios = () => [
             ...document.querySelectorAll<HTMLButtonElement>(
                 "[role='radiogroup'][aria-label='Notifications'] [role='radio']",

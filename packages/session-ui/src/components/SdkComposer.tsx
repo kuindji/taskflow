@@ -529,11 +529,13 @@ export const SdkComposer = memo(function SdkComposer({
         currentPermissionValue,
     );
 
-    const hasModelSection = modelOptions.length > 0 || modelsLoading || modelsError;
+    const canSetConfig = onSetConfig !== undefined;
+    const hasModelSection =
+        canSetConfig && (modelOptions.length > 0 || modelsLoading || modelsError);
+    const hasEffortSection = canSetConfig && effortOptions.length > 0;
+    const hasPermissionSection = canSetConfig && permissionOptions.length > 0;
     const hasConfigBar =
-        notifications !== undefined ||
-        (onSetConfig !== undefined &&
-            (hasModelSection || effortOptions.length > 0 || permissionOptions.length > 0));
+        hasModelSection || hasEffortSection || hasPermissionSection || notifications !== undefined;
 
     const handleOptionsOpenChange = useCallback(
         (nextOpen: boolean) => {
@@ -1141,7 +1143,7 @@ export const SdkComposer = memo(function SdkComposer({
                                             </div>
                                         ) : null}
 
-                                        {effortOptions.length > 0 ? (
+                                        {hasEffortSection ? (
                                             <div className="flex flex-col gap-1.5">
                                                 <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
                                                     Effort
@@ -1161,7 +1163,7 @@ export const SdkComposer = memo(function SdkComposer({
                                             </div>
                                         ) : null}
 
-                                        {permissionOptions.length > 0 ? (
+                                        {hasPermissionSection ? (
                                             <div className="flex flex-col gap-1.5">
                                                 <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
                                                     Permissions
