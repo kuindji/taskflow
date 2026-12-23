@@ -47,6 +47,7 @@ export * from "./utils/wiki-root";
 export * from "./types/wiki";
 export * from "./utils/wiki-link";
 export * from "./utils/kitty-keyboard";
+export { savedModeLaunch } from "./utils/saved-session-mode";
 export * from "./utils/backend-host";
 export * from "./utils/api-token";
 export * from "./utils/backend-auth";

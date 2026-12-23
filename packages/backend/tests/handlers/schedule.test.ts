@@ -127,3 +127,23 @@ it("WS schedule:update updates projectId without moving the due time and rejects
     await expectRejects(update({ projectId: null }));
     expect((await store.getById("s1"))?.projectId).toBe("p2");
 });
+
+it("WS stores a schedule's session mode, or none, and refuses an unknown one", async () => {
+    const create = async (sessionMode?: unknown) =>
+        (await router.handle(MSG.SCHEDULE_CREATE, {
+            projectId: "p1",
+            name: "Hourly",
+            prompt: "Work",
+            expression: "rate(1 hour)",
+            expressionType: "rate",
+            sessionMode,
+        })) as Schedule;
+    expect((await create("default")).sessionMode).toBe("default");
+    expect((await create()).sessionMode).toBeUndefined();
+    await expectRejects(create("bogus"), "session mode");
+
+    expect((await update({ sessionMode: "sdk" })).sessionMode).toBe("sdk");
+    expect((await update({ name: "Renamed" })).sessionMode).toBe("sdk");
+    await expectRejects(update({ sessionMode: "bogus" }), "session mode");
+    expect((await update({ sessionMode: null })).sessionMode).toBeUndefined();
+});

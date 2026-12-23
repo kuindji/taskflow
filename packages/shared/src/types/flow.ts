@@ -1,4 +1,4 @@
-import type { AgentLaunchOptions } from "./agent";
+import type { AgentLaunchOptions, SavedSessionMode } from "./agent";
 
 type SessionType = "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity" | "shell";
 
@@ -9,6 +9,8 @@ interface ActionDefinition {
     prompt: string;
     sessionType: SessionType;
     agentOptions?: AgentLaunchOptions;
+    /** Absent on an action saved before modes existed: CLI. */
+    sessionMode?: SavedSessionMode;
     standalone?: boolean;
     createdAt: string;
     updatedAt: string;
@@ -19,6 +21,8 @@ interface ActionInline {
     prompt: string;
     sessionType: SessionType;
     agentOptions?: AgentLaunchOptions;
+    /** Absent on a step saved before modes existed: CLI. */
+    sessionMode?: SavedSessionMode;
 }
 
 interface FlowInputDefinition {

@@ -10,12 +10,13 @@ import type {
 } from "@taskflow/shared";
 import { getFlowRunOwnerId } from "@taskflow/shared";
 import { acquireFileMutationLock } from "./file-mutation-lock";
+import { parseSavedSessionMode, withStoredMode } from "./saved-mode-storage";
 
 const FLOW_RUN_SEPARATOR = "--";
 
 /** The action fields a partial update may change. */
 export type ActionDefinitionPatch = Partial<
-    Pick<ActionDefinition, "name" | "prompt" | "sessionType" | "standalone">
+    Pick<ActionDefinition, "name" | "prompt" | "sessionType" | "sessionMode" | "standalone">
 >;
 
 /** The flow fields a partial update may change. */
@@ -65,6 +66,7 @@ function assertValidFlowDefinition(flow: FlowDefinition): void {
             ) {
                 throw new Error(`Flow action "${entry.id}" must use a valid inline action`);
             }
+            parseSavedSessionMode(inline.sessionMode);
         }
     }
 
@@ -124,16 +126,19 @@ class FlowStore {
         return (await this.readJsonFile<ActionDefinition[]>(this.actionsFile)) ?? [];
     }
 
-    async saveAction(action: ActionDefinition): Promise<void> {
-        await this.withMutation("definitions", async () => {
+    /** Stores the action and returns it as stored. */
+    async saveAction(action: ActionDefinition): Promise<ActionDefinition> {
+        return this.withMutation("definitions", async () => {
             const actions = await this.getActions();
             const index = actions.findIndex((s) => s.id === action.id);
+            const saved = withStoredMode(action, actions[index]);
             if (index >= 0) {
-                actions[index] = action;
+                actions[index] = saved;
             } else {
-                actions.push(action);
+                actions.push(saved);
             }
             await writeFile(this.actionsFile, JSON.stringify(actions, null, 2));
+            return saved;
         });
     }
 
@@ -143,7 +148,11 @@ class FlowStore {
             const actions = await this.getActions();
             const index = actions.findIndex((a) => a.id === id);
             if (index < 0) return null;
-            const updated = { ...actions[index], ...patch, updatedAt: new Date().toISOString() };
+            const updated = withStoredMode({
+                ...actions[index],
+                ...patch,
+                updatedAt: new Date().toISOString(),
+            });
             actions[index] = updated;
             await writeFile(this.actionsFile, JSON.stringify(actions, null, 2));
             return updated;
@@ -223,17 +232,28 @@ class FlowStore {
         return flows.filter((flow) => flow.actions.some((entry) => entry.actionId === actionId));
     }
 
-    async saveFlow(flow: FlowDefinition): Promise<void> {
+    /** Stores the flow and returns it as stored. */
+    async saveFlow(flow: FlowDefinition): Promise<FlowDefinition> {
         assertValidFlowDefinition(flow);
-        await this.withMutation("definitions", async () => {
+        return this.withMutation("definitions", async () => {
             const flows = await this.getFlows();
             const index = flows.findIndex((f) => f.id === flow.id);
+            const stored = new Map(flows[index]?.actions.map((entry) => [entry.id, entry.inline]));
+            const saved = {
+                ...flow,
+                actions: flow.actions.map((entry) =>
+                    entry.inline
+                        ? { ...entry, inline: withStoredMode(entry.inline, stored.get(entry.id)) }
+                        : entry,
+                ),
+            };
             if (index >= 0) {
-                flows[index] = flow;
+                flows[index] = saved;
             } else {
-                flows.push(flow);
+                flows.push(saved);
             }
             await writeFile(this.definitionsFile, JSON.stringify(flows, null, 2));
+            return saved;
         });
     }
 

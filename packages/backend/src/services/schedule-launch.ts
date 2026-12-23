@@ -3,6 +3,7 @@ import type {
     ActionDefinition,
     AgentLaunchOptions,
     AppSettings,
+    SavedSessionMode,
     Schedule,
     ScheduleSessionType,
 } from "@taskflow/shared";
@@ -11,6 +12,7 @@ interface ScheduleLaunch {
     prompt: string;
     sessionType: ScheduleSessionType;
     agentOptions: AgentLaunchOptions | undefined;
+    sessionMode: SavedSessionMode | undefined;
 }
 
 interface ScheduleLaunchDeps {
@@ -28,7 +30,7 @@ async function resolveScheduleLaunch(
 ): Promise<ScheduleLaunch> {
     let prompt = schedule.prompt;
     let agentType: string | undefined = schedule.agentType;
-    let agentOptions = schedule.agentOptions;
+    let { agentOptions, sessionMode } = schedule;
 
     if (schedule.actionId) {
         const actions = await deps.getActions();
@@ -38,7 +40,7 @@ async function resolveScheduleLaunch(
         if (!action) throw new Error(`Action not found: ${schedule.actionId}`);
         prompt = action.prompt;
         agentType = action.sessionType;
-        agentOptions = action.agentOptions;
+        ({ agentOptions, sessionMode } = action);
     }
 
     agentType ??= (await deps.getSettings()).general.defaultAgent;
@@ -47,7 +49,7 @@ async function resolveScheduleLaunch(
         // the scheduler records this as the run's lastError.
         throw new Error(`Unsupported agent type: ${agentType}`);
     }
-    return { prompt, sessionType: agentType, agentOptions };
+    return { prompt, sessionType: agentType, agentOptions, sessionMode };
 }
 
 export { resolveScheduleLaunch };

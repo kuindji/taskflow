@@ -11,9 +11,12 @@ import type { FlowRunner } from "../../services/flow-runner";
 import type { ScheduleStore } from "../../services/schedule-store";
 import { availableAgentTypes } from "../../services/runtime-detector";
 import { getActionInUseError } from "../../services/action-usage";
+import { savedModeError } from "../../services/saved-mode-storage";
 import {
     MASTER_OWNER_ID,
     isAgentType,
+    isSavedSessionMode,
+    savedModeLaunch,
     type ActionDefinition,
     type AgentAvailability,
     type FlowDefinition,
@@ -279,8 +282,7 @@ function registerFlowRoutes(deps: FlowRouteDeps): void {
             return errorResponse("Invalid JSON body", 400);
         }
         try {
-            await flowStore.saveFlow(body);
-            return jsonResponse(body, 201);
+            return jsonResponse(await flowStore.saveFlow(body), 201);
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";
             console.error("[api] POST /api/flows failed:", err);
@@ -295,9 +297,10 @@ function registerFlowRoutes(deps: FlowRouteDeps): void {
         } catch {
             return errorResponse("Invalid JSON body", 400);
         }
+        const modeError = savedModeError(body.sessionMode);
+        if (modeError) return errorResponse(modeError, 400);
         try {
-            await flowStore.saveAction(body);
-            return jsonResponse(body, 201);
+            return jsonResponse(await flowStore.saveAction(body), 201);
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";
             console.error("[api] POST /api/flow-actions failed:", err);
@@ -363,6 +366,9 @@ function registerFlowRoutes(deps: FlowRouteDeps): void {
             }
             patch.sessionType = sessionType;
         }
+        const modeError = savedModeError(body.sessionMode);
+        if (modeError) return errorResponse(modeError, 400);
+        if (isSavedSessionMode(body.sessionMode)) patch.sessionMode = body.sessionMode;
         if (body.standalone !== undefined) {
             if (typeof body.standalone !== "boolean") {
                 return errorResponse("standalone must be a boolean", 400);
@@ -463,6 +469,7 @@ function registerFlowRoutes(deps: FlowRouteDeps): void {
                 prompt: typeof prompt === "string" ? prompt : action.prompt,
                 label: typeof label === "string" ? label : action.name,
                 agentOptions: action.agentOptions,
+                ...savedModeLaunch(action.sessionMode, action.sessionType),
             });
 
             return jsonResponse({ sessionId, actionId: action.id }, 201);

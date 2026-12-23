@@ -186,6 +186,8 @@ interface CreateSessionOpts {
      * takes `settings.general.defaultSessionMode`. Everyone else stays CLI.
      */
     useDefaultSessionMode?: boolean;
+    /** With `mode: "sdk"`: run as CLI when the agent's options rule SDK out, instead of failing. */
+    cliFallback?: boolean;
     label?: string;
     prompt?: string;
     systemPrompt?: string;
@@ -1521,6 +1523,15 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             return resumedMode;
         }
 
+        /** Antigravity Remote Control exists only in the CLI; ACP rejects it. */
+        const optionsNeedCli = (type: AgentType, settings: AppSettings): boolean => {
+            const effective = mergeAgentOptions(
+                settingsToAgentOptions(type, settings),
+                opts.agentOptions,
+            );
+            return effective.type === "antigravity" && !!effective.remoteControl;
+        };
+
         const forcedCli =
             opts.type === "shell" ||
             opts.type === "editor" ||
@@ -1538,7 +1549,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             if (!supportsSdkMode(opts.type)) {
                 throw new Error(`SDK mode is not supported for agent type: ${opts.type}`);
             }
-            return "sdk";
+            return opts.cliFallback && settings && optionsNeedCli(opts.type, settings)
+                ? "cli"
+                : "sdk";
         }
         if (opts.mode === "cli") {
             return "cli";
@@ -1552,15 +1565,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         ) {
             return "cli";
         }
-        // Antigravity Remote Control exists only in the CLI; ACP rejects it.
-        const effectiveOptions = mergeAgentOptions(
-            settingsToAgentOptions(opts.type, settings),
-            opts.agentOptions,
-        );
-        if (effectiveOptions.type === "antigravity" && effectiveOptions.remoteControl) {
-            return "cli";
-        }
-        return "sdk";
+        return optionsNeedCli(opts.type, settings) ? "cli" : "sdk";
     }
 
     /** The phones a launch acts for: the one that asked, or those of the SDK session that did. */

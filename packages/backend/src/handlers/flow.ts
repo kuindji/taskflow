@@ -48,16 +48,14 @@ function registerFlowHandlers(deps: FlowHandlerDeps): void {
     router.register(
         MSG.FLOW_DEFINITION_SAVE,
         typed<FlowDefinition>(async (payload) => {
-            await flowStore.saveFlow(payload);
-            return payload;
+            return flowStore.saveFlow(payload);
         }),
     );
 
     router.register(
         MSG.FLOW_ACTION_SAVE,
         typed<ActionDefinition>(async (payload) => {
-            await flowStore.saveAction(payload);
-            return payload;
+            return flowStore.saveAction(payload);
         }),
     );
 

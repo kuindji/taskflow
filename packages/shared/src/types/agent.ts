@@ -2,6 +2,9 @@ type AgentType = "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity"
 
 type SessionMode = "cli" | "sdk";
 
+/** A mode saved on an action, flow step or schedule; "default" follows the machine's setting. */
+type SavedSessionMode = SessionMode | "default";
+
 const ALL_AGENT_TYPES: AgentType[] = ["claude", "codex", "opencode", "pi", "kimi", "antigravity"];
 
 const SDK_SUPPORTED_AGENT_TYPES = ["claude", "codex", "opencode", "kimi", "antigravity"] as const;
@@ -17,6 +20,10 @@ const SESSION_MODE_LABELS: Record<SessionMode, string> = {
 
 function isSessionMode(value: unknown): value is SessionMode {
     return value === "cli" || value === "sdk";
+}
+
+function isSavedSessionMode(value: unknown): value is SavedSessionMode {
+    return value === "default" || isSessionMode(value);
 }
 
 function supportsSdkMode(value: unknown): value is SdkAgentType {
@@ -236,6 +243,7 @@ export {
     isAgentType,
     supportsSdkMode,
     isSessionMode,
+    isSavedSessionMode,
     ALL_SESSION_MODES,
     SESSION_MODE_LABELS,
     ACCOUNT_AGENT_TYPES,
@@ -255,6 +263,7 @@ export {
 export type {
     AgentType,
     SessionMode,
+    SavedSessionMode,
     SdkAgentType,
     AccountAgentType,
     AgentAccount,

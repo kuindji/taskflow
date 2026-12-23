@@ -1,4 +1,5 @@
 import { normalizeConditionScript } from "../../services/schedule-condition";
+import { parseSavedSessionMode, savedModeError } from "../../services/saved-mode-storage";
 import type { ApiRouter } from "../router";
 import type { FlowStore } from "../../services/flow-store";
 import type { ScheduleStore } from "../../services/schedule-store";
@@ -51,6 +52,9 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
             return errorResponse('Field "expressionType" must be "cron" or "rate"', 400);
         }
 
+        const modeError = savedModeError(body.sessionMode);
+        if (modeError) return errorResponse(modeError, 400);
+
         let conditionScript: string | undefined;
         try {
             conditionScript = normalizeConditionScript(body.conditionScript);
@@ -86,6 +90,8 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
                     ? body.agentType
                     : undefined,
             agentOptions: body.agentOptions as Schedule["agentOptions"],
+            sessionMode:
+                body.agentType === "shell" ? undefined : parseSavedSessionMode(body.sessionMode),
             expression,
             expressionType,
             timeout: typeof body.timeout === "number" ? body.timeout : 30,
@@ -124,6 +130,8 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
                 return errorResponse('Field "projectId" must be a non-empty string', 400);
             }
         }
+        const modeError = savedModeError(body.sessionMode ?? undefined);
+        if (modeError) return errorResponse(modeError, 400);
         if ("conditionScript" in body) {
             try {
                 normalizeConditionScript(body.conditionScript);
@@ -156,6 +164,9 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
                             : undefined;
                 if ("agentOptions" in body)
                     next.agentOptions = body.agentOptions as Schedule["agentOptions"];
+                if ("sessionMode" in body)
+                    next.sessionMode = parseSavedSessionMode(body.sessionMode ?? undefined);
+                if (next.agentType === "shell") next.sessionMode = undefined;
                 validateExpression(next.expression, next.expressionType);
                 return next;
             });

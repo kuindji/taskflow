@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import { FlowStore } from "../flow-store";
-import type { FlowDefinition } from "@taskflow/shared";
+import type { ActionInline, FlowDefinition } from "@taskflow/shared";
+import { expectRejects } from "../../../tests/expect-rejects";
 
 let tempDir: string;
 let store: FlowStore;
@@ -400,7 +401,7 @@ describe("assertValidFlowDefinition — loop", () => {
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
             }),
-        ).toBeUndefined();
+        ).toMatchObject({ id: "loop-flow", loop: true });
     });
 
     test("rejects a non-boolean loop", async () => {
@@ -420,6 +421,69 @@ describe("assertValidFlowDefinition — loop", () => {
         expect(rejection).toHaveProperty(
             "message",
             'Flow "bad-loop-flow" has a non-boolean loop value',
+        );
+    });
+});
+
+describe("saved session mode", () => {
+    const now = new Date().toISOString();
+    const action = {
+        id: "action-1",
+        name: "Planning",
+        prompt: "Write a plan",
+        sessionType: "claude" as const,
+        createdAt: now,
+        updatedAt: now,
+    };
+    const flowWith = (...inlines: Partial<ActionInline>[]): FlowDefinition => ({
+        id: "flow-1",
+        name: "Flow",
+        description: "",
+        actions: inlines.map((inline, i) => ({
+            id: `e${i + 1}`,
+            inline: { name: "A", prompt: "p", sessionType: "claude", ...inline },
+        })),
+        createdAt: now,
+        updatedAt: now,
+    });
+    const inlineModes = async () =>
+        (await store.getFlows())[0].actions.map((entry) => entry.inline?.sessionMode);
+
+    test("saveAction without the field keeps the stored mode", async () => {
+        await store.saveAction({ ...action, sessionMode: "sdk" });
+        const saved = await store.saveAction({ ...action, name: "Renamed" });
+        expect(saved).toEqual({ ...action, name: "Renamed", sessionMode: "sdk" });
+        expect(await store.getActions()).toEqual([saved]);
+        expect((await store.saveAction({ ...action, sessionMode: "cli" })).sessionMode).toBe("cli");
+    });
+
+    test("saveAction to a shell removes the mode", async () => {
+        await store.saveAction({ ...action, sessionMode: "sdk" });
+        await store.saveAction({ ...action, sessionType: "shell" });
+        expect((await store.getActions())[0]).not.toHaveProperty("sessionMode");
+    });
+
+    test("saveAction refuses an unknown mode", async () => {
+        await expectRejects(
+            store.saveAction({ ...action, sessionMode: "bogus" as unknown as "sdk" }),
+            "session mode",
+        );
+        expect(await store.getActions()).toEqual([]);
+    });
+
+    test("saveFlow keeps each inline step's mode by entry id", async () => {
+        await store.saveFlow(flowWith({ sessionMode: "sdk" }, {}, { sessionMode: "default" }));
+        const older = flowWith({ name: "Renamed" }, {}, { sessionType: "shell" });
+        older.actions.reverse();
+        const saved = await store.saveFlow(older);
+        expect(await inlineModes()).toEqual([undefined, undefined, "sdk"]);
+        expect((await store.getFlows())[0]).toEqual(saved);
+    });
+
+    test("saveFlow refuses an inline step with an unknown mode", async () => {
+        await expectRejects(
+            store.saveFlow(flowWith({ sessionMode: "bogus" as unknown as "sdk" })),
+            "session mode",
         );
     });
 });
