@@ -15,8 +15,24 @@ import {
     type SecretRequestInput,
     type SecretRequestReply,
 } from "@taskflow/shared";
-import { memo, useRef, useState, type ComponentRef, type ReactElement, type Ref } from "react";
-import { Alert, Linking, Pressable, StyleSheet, View, type TextInput } from "react-native";
+import {
+    memo,
+    useEffect,
+    useRef,
+    useState,
+    type ComponentRef,
+    type ReactElement,
+    type Ref,
+} from "react";
+import {
+    Alert,
+    Keyboard,
+    Linking,
+    Pressable,
+    StyleSheet,
+    View,
+    type TextInput,
+} from "react-native";
 
 import { EMPTY_SECRET_CARD } from "../lib/session-ui-state";
 import { useTheme } from "../theme/useTheme";
@@ -36,7 +52,7 @@ export const SecretRequestCard = memo(function SecretRequestCard(props: {
     request: SdkSecretRequestItem;
 }): ReactElement {
     const theme = useTheme();
-    const { sessionKey, answerSecret } = useSessionActions();
+    const { sessionKey, answerSecret, scrollToRequest } = useSessionActions();
     const { request } = props;
     const cardKey = secretCardKey(request);
     // The typed text lives outside the row: the list drops rows that scroll away.
@@ -45,6 +61,17 @@ export const SecretRequestCard = memo(function SecretRequestCard(props: {
         (ui) => ui.secrets[cardKey] ?? EMPTY_SECRET_CARD,
     );
     const inputRefs = useRef<(InputHandle | null)[]>([]);
+    const fieldTops = useRef<number[]>([]);
+    const [focusedField, setFocusedField] = useState<number | null>(null);
+
+    // A card with many fields is taller than the room the keyboard leaves.
+    useEffect(() => {
+        if (focusedField === null) return undefined;
+        const show = () => scrollToRequest(request.id, fieldTops.current[focusedField] ?? 0);
+        if (Keyboard.isVisible()) show();
+        const shown = Keyboard.addListener("keyboardDidShow", show);
+        return () => shown.remove();
+    }, [focusedField, request.id, scrollToRequest]);
 
     const isUnconfirmed = request.status !== "pending";
     const inputs = secretRequestInputs(request);
@@ -115,6 +142,15 @@ export const SecretRequestCard = memo(function SecretRequestCard(props: {
                                 onChange={(value) =>
                                     sessionUi.typeSecret(sessionKey, cardKey, input.key, value)
                                 }
+                                onTop={(top) => {
+                                    fieldTops.current[index] = top;
+                                }}
+                                onFocus={() => setFocusedField(index)}
+                                onBlur={() =>
+                                    setFocusedField((current) =>
+                                        current === index ? null : current,
+                                    )
+                                }
                                 onSubmit={
                                     isLast ? save : () => inputRefs.current[index + 1]?.focus()
                                 }
@@ -163,7 +199,7 @@ function Reason(props: { request: SdkSecretRequestItem }): ReactElement {
                     accessibilityRole="link"
                     onPress={() => void Linking.openURL(link.href).catch(() => {})}
                     style={{ color: theme.accent }}>
-                    {`${link.host}\u00a0↗`}
+                    {`${link.host}\u00a0↗\ufe0e`}
                 </AppText>
             ) : null}
             {after}
@@ -178,6 +214,9 @@ function SecretField({
     value,
     disabled,
     isLast,
+    onTop,
+    onFocus,
+    onBlur,
     onChange,
     onSubmit,
 }: {
@@ -187,52 +226,60 @@ function SecretField({
     value: string;
     disabled: boolean;
     isLast: boolean;
+    /** Where the field starts in the card. */
+    onTop: (top: number) => void;
+    onFocus: () => void;
+    onBlur: () => void;
     onChange: (value: string) => void;
     onSubmit: () => void;
 }): ReactElement {
     const theme = useTheme();
     const [revealed, setRevealed] = useState(false);
     return (
-        <Field
-            ref={inputRef}
-            label={input.label}
-            hideLabel={hideLabel}
-            placeholder={input.placeholder}
-            placeholderTextColor={theme.mutedForeground}
-            value={value}
-            onChangeText={onChange}
-            editable={!disabled}
-            secureTextEntry={input.secret && !revealed}
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="off"
-            // Keeps iOS from offering to save the value as a password.
-            textContentType="oneTimeCode"
-            returnKeyType={isLast ? "done" : "next"}
-            submitBehavior={isLast ? "blurAndSubmit" : "submit"}
-            onSubmitEditing={onSubmit}
-            containerStyle={styles.field}
-            inputStyle={[
-                { backgroundColor: mixColors(theme.background, theme.questionTint, 0.68) },
-                input.secret && styles.secretInput,
-            ]}
-            accessory={
-                input.secret ? (
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`${revealed ? "Hide" : "Show"} ${input.label}`}
-                        disabled={disabled}
-                        onPress={() => setRevealed((current) => !current)}
-                        style={styles.reveal}>
-                        <AppText
-                            weight="medium"
-                            style={[styles.revealText, { color: theme.questionAccent }]}>
-                            {revealed ? "Hide" : "Show"}
-                        </AppText>
-                    </Pressable>
-                ) : null
-            }
-        />
+        <View onLayout={(event) => onTop(event.nativeEvent.layout.y)}>
+            <Field
+                ref={inputRef}
+                label={input.label}
+                hideLabel={hideLabel}
+                placeholder={input.placeholder}
+                placeholderTextColor={theme.mutedForeground}
+                value={value}
+                onChangeText={onChange}
+                onFocus={onFocus}
+                onBlur={onBlur}
+                editable={!disabled}
+                secureTextEntry={input.secret && !revealed}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="off"
+                // Keeps iOS from offering to save the value as a password.
+                textContentType="oneTimeCode"
+                returnKeyType={isLast ? "done" : "next"}
+                submitBehavior={isLast ? "blurAndSubmit" : "submit"}
+                onSubmitEditing={onSubmit}
+                containerStyle={styles.field}
+                inputStyle={[
+                    { backgroundColor: mixColors(theme.background, theme.questionTint, 0.68) },
+                    input.secret && styles.secretInput,
+                ]}
+                accessory={
+                    input.secret ? (
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`${revealed ? "Hide" : "Show"} ${input.label}`}
+                            disabled={disabled}
+                            onPress={() => setRevealed((current) => !current)}
+                            style={styles.reveal}>
+                            <AppText
+                                weight="medium"
+                                style={[styles.revealText, { color: theme.questionAccent }]}>
+                                {revealed ? "Hide" : "Show"}
+                            </AppText>
+                        </Pressable>
+                    ) : null
+                }
+            />
+        </View>
     );
 }
 

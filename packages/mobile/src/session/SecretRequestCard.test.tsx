@@ -24,6 +24,8 @@ interface FakeInputProps {
     textContentType?: string;
     onChangeText?: (text: string) => void;
     onSubmitEditing?: () => void;
+    onFocus?: () => void;
+    onBlur?: () => void;
     ref?: (handle: { focus: () => void } | null) => void;
 }
 
@@ -31,6 +33,9 @@ const inputs = new Map<string, FakeInputProps>();
 const focused: string[] = [];
 const opened: string[] = [];
 const alerts: string[] = [];
+const scrolls: [string, number][] = [];
+const layouts: ((event: { nativeEvent: { layout: { y: number } } }) => void)[] = [];
+const keyboard = { visible: false, shown: new Set<() => void>() };
 
 function FakeTextInput(props: FakeInputProps) {
     const label = props.accessibilityLabel ?? "";
@@ -59,6 +64,13 @@ function FakePressable(props: {
 
 await mock.module("react-native", () => ({
     Alert: { alert: (title: string, text: string) => alerts.push(`${title}: ${text}`) },
+    Keyboard: {
+        isVisible: () => keyboard.visible,
+        addListener: (name: string, listener: () => void) => {
+            if (name === "keyboardDidShow") keyboard.shown.add(listener);
+            return { remove: () => keyboard.shown.delete(listener) };
+        },
+    },
     Linking: {
         openURL: (url: string) => {
             opened.push(url);
@@ -74,7 +86,10 @@ await mock.module("react-native", () => ({
             props.children,
         ),
     TextInput: FakeTextInput,
-    View: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+    View: (props: { children?: ReactNode; onLayout?: (typeof layouts)[number] }) => {
+        if (props.onLayout) layouts.push(props.onLayout);
+        return createElement("div", null, props.children);
+    },
 }));
 await mock.module("react-native-svg", () => ({
     parse: () => ({ tag: "svg", props: {}, children: [] }),
@@ -95,6 +110,9 @@ afterEach(() => {
     focused.length = 0;
     opened.length = 0;
     alerts.length = 0;
+    scrolls.length = 0;
+    layouts.length = 0;
+    keyboard.visible = false;
     sessionUi.clearAll();
 });
 
@@ -121,7 +139,7 @@ function mount(
         },
         promoteQueuedPrompt: () => Promise.resolve(),
         removeQueuedPrompt: () => Promise.resolve(),
-        scrollToRequest: () => {},
+        scrollToRequest: (requestId, offsetY) => scrolls.push([requestId, offsetY]),
     };
     const container = document.createElement("div");
     const root = createRoot(container);
@@ -257,6 +275,27 @@ describe("SecretRequestCard", () => {
             await Promise.resolve();
         });
         expect(card.replies).toHaveLength(1);
+    });
+
+    test("the field being typed in stays above the keyboard and below the header", () => {
+        const card = mount(secretRequest({ label: "Mail login", fields: FIELDS }));
+        layouts.forEach((layout, index) =>
+            layout({ nativeEvent: { layout: { y: 100 * (index + 1) } } }),
+        );
+        act(() => card.input("Email").onFocus?.());
+        // The list still has its full height until the keyboard is there.
+        expect(scrolls).toEqual([]);
+        keyboard.visible = true;
+        act(() => keyboard.shown.forEach((listener) => listener()));
+        expect(scrolls).toEqual([["secret-1", 100]]);
+        // The keyboard stays when Return moves on.
+        act(() => {
+            card.input("Password").onFocus?.();
+            card.input("Email").onBlur?.();
+        });
+        expect(scrolls.slice(1)).toEqual([["secret-1", 200]]);
+        act(() => card.input("Password").onBlur?.());
+        expect(keyboard.shown.size).toBe(0);
     });
 
     test("keeps the keyboard's helpers and the password manager out", () => {
