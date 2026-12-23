@@ -323,6 +323,8 @@ interface PendingPrompt {
     text: string;
     images: SdkPromptImage[];
     preparedImageBlocks?: AcpPromptImageBlock[];
+    /** Settles once the agent has the prompt; rejects if the chat was closed before that. */
+    handedOver: ReturnType<typeof Promise.withResolvers<undefined>>;
 }
 
 /** ACP `ImageContent` block sent in `session/prompt`. */
@@ -5080,6 +5082,7 @@ export class AcpDriver implements SdkSessionDriver {
             text,
             images,
             preparedImageBlocks,
+            handedOver,
         }: PendingPrompt): Promise<void> => {
             const turnId = `turn-${randomUUID()}`;
             const startedAt = new Date().toISOString();
@@ -5211,6 +5214,7 @@ export class AcpDriver implements SdkSessionDriver {
                     prompt: buildPromptContent(promptText, preparedImageBlocks ?? []),
                 });
                 initialDispatch = { promptText, injectedContextThisTurn, promptRpc };
+                handedOver.resolve(undefined);
             }
 
             return (async () => {
@@ -5225,10 +5229,19 @@ export class AcpDriver implements SdkSessionDriver {
                         // Settles the turn when it was interrupted or the session is closing
                         // before `session/prompt` went out.
                         const stoppedBeforeDispatch = (): boolean => {
+                            const isClosed = closing || closed || forceStopping;
+                            // An interrupt is the owner's wish; a close loses the prompt.
+                            if (isClosed && !turnState.cancelRequested) {
+                                handedOver.reject(
+                                    new Error(
+                                        `ACP (${this.agentType}) session was closed before the prompt was sent`,
+                                    ),
+                                );
+                            }
                             if (turnState.settled) return true;
-                            if (turnState.cancelRequested || closing || closed || forceStopping) {
+                            if (turnState.cancelRequested || isClosed) {
                                 finalizeActiveTurn("interrupted", {
-                                    terminal: closing || closed || forceStopping,
+                                    terminal: isClosed,
                                 });
                                 return true;
                             }
@@ -5265,6 +5278,7 @@ export class AcpDriver implements SdkSessionDriver {
                             sessionId: acpSessionId,
                             prompt: buildPromptContent(dispatched.promptText, imageBlocks),
                         });
+                        handedOver.resolve(undefined);
                     }
 
                     const hasTurnAgentEvidence = (): boolean =>
@@ -5348,6 +5362,9 @@ export class AcpDriver implements SdkSessionDriver {
                             terminal: isTeardown,
                         });
                     }
+                } finally {
+                    // Whatever else ended the turn shows in the transcript.
+                    handedOver.resolve(undefined);
                 }
             })();
         };
@@ -5430,8 +5447,18 @@ export class AcpDriver implements SdkSessionDriver {
                         );
                     }
                 }
-                pendingPrompts.push({ text, images, preparedImageBlocks });
+                const prompt: PendingPrompt = {
+                    text,
+                    images,
+                    preparedImageBlocks,
+                    handedOver: Promise.withResolvers<undefined>(),
+                };
+                // Nobody waits for one that starts only after another turn.
+                prompt.handedOver.promise.catch(() => undefined);
+                pendingPrompts.push(prompt);
                 drainPendingPrompts();
+                // Until the agent has it, stopping the chat must still keep the message.
+                if (!pendingPrompts.includes(prompt)) await prompt.handedOver.promise;
             },
 
             interrupt: async (opts?: { force?: boolean }): Promise<void> => {
