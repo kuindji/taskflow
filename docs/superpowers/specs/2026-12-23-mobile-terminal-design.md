@@ -186,10 +186,10 @@ Opening a CLI session, on the iPhone screen or in the iPad pane, shows:
 ### Mobile: interrupted, ended and new sessions
 
 - An interrupted session shows its saved output read-only with **Resume** and **Close**, as chats do.
-  - That output was written for the desktop's width, and the log doesn't record it. The session
-    record therefore starts keeping its last grid.
-  - The backend replays the log at that grid and sends the resulting screen. The phone then narrows
-    it as it does for a live terminal, so long lines wrap instead of garbling.
+  - That output was written for the desktop's width, and the log doesn't record it. Each log line
+    therefore starts recording the grid it was printed at.
+  - The backend replays the log at those grids, narrows the result to the phone's width and sends
+    that screen, so long lines wrap instead of garbling.
   - Logs from before this change are replayed at 120 columns.
   - A live session that has to fall back to history uses the same path.
 - A session that ends while open stays on screen with its exit line until the owner leaves it. The
