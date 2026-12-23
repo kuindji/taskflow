@@ -19,6 +19,7 @@ import {
     type WsEvent,
 } from "@taskflow/shared";
 
+import { errorMessage } from "../lib/composer-state";
 import { encodeTerminalPaste } from "../lib/terminal-input";
 import type { TerminalViewHandle } from "../native/terminal-view";
 
@@ -59,10 +60,6 @@ interface Run {
     input: Promise<void> | null;
     /** Why the last screen couldn't be used. */
     problem: { kind: "empty" | "gap" } | { kind: "error"; error: unknown };
-}
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
 }
 
 /** Runs one terminal in a native view: attaching, loading, output, input and what can go wrong. */
