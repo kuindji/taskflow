@@ -837,6 +837,23 @@ describe("cancelling", () => {
         expect(f.events).toEqual(["freeze", "stop", "install"]);
     });
 
+    test("a second Cancel also reaches the current commit while the first one has no answer", async () => {
+        const f = setup();
+        f.reply("commit", "hang");
+        f.reply("cancel", "hang");
+        void f.wait.begin("update");
+        await f.advance(1_000);
+        void f.wait.cancel();
+        await f.advance(2_500);
+        void f.wait.force(FORCE);
+        await f.advance(2_500);
+        const current = f.sent("commit").at(-1)?.waitId;
+        void f.wait.cancel();
+        await f.settle();
+        expect(f.sent("cancel").at(-1)?.waitId).toBe(current);
+        expect(current).not.toBe(f.sent("commit")[0]?.waitId);
+    });
+
     test("every ended wait is cancelled, also when a newer one was cancelled first", async () => {
         const f = setup();
         await f.waitForChat();
