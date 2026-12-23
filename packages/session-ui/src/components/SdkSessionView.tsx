@@ -81,8 +81,15 @@ function isSameMessage(
     );
 }
 
-/** Whether the chat shows this message as the owner's, after what was last there when it was sent. */
-function isSaidAfter(session: SdkSessionState | undefined, sent: SdkSentMessage): boolean {
+/**
+ * Whether the chat shows this message as the owner's, after what was last there when it was sent.
+ * A cut text that `unedited` begins with as well doesn't tell which of the two went out.
+ */
+function isSaidAfter(
+    session: SdkSessionState | undefined,
+    sent: SdkSentMessage,
+    unedited?: string,
+): boolean {
     if (!session) return false;
     const { afterItemId } = sent;
     const { itemOrder, itemsById, hasMoreHistory } = session;
@@ -92,7 +99,8 @@ function isSaidAfter(session: SdkSessionState | undefined, sent: SdkSentMessage)
     const newer = itemOrder.slice(after + 1);
     return newer.some((id) => {
         const item = itemsById[id];
-        return item?.kind === "user_message" && isSameMessage(item, sent);
+        if (item?.kind !== "user_message" || !isSameMessage(item, sent)) return false;
+        return !(item.textTruncated && unedited?.startsWith(item.text));
     });
 }
 
@@ -285,7 +293,10 @@ export const SdkSessionView = memo(function SdkSessionView({
             if (row.text !== queuedEdit.originalText) setActionError(CHANGED_ELSEWHERE);
             return;
         }
-        if (lostSave && isSaidAfter(store.sessions[sessionKey], lostSave)) {
+        if (
+            lostSave &&
+            isSaidAfter(store.sessions[sessionKey], lostSave, queuedEdit.originalText)
+        ) {
             // The save went through and the message is out. What was typed since is kept.
             composerImages?.remove(lostSave.imageIds);
             store.endEditSave(sessionKey, queuedEdit.promptId, "taken");

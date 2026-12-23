@@ -627,6 +627,29 @@ describe("a restored queued edit", () => {
         expect(chats().queuedEditsBySession["local:s1"]?.restored).toBe(false);
     });
 
+    for (const [name, shown, draft] of [
+        ["isn't taken for sent when the chat shows only what the old text has, too", "a log", true],
+        ["is taken for sent when what the chat shows is only in the new text", "a log: new", false],
+    ] as const) {
+        test(name, async () => {
+            const row = { ...queued(), text: "a log: old end" };
+            saveAnswer = () => new Promise(() => {});
+            snapshotOf = () => snapshot([row]);
+            await open("local");
+            act(() => {
+                chats().beginQueuedEdit("local:s1", row);
+                chats().updateQueuedEditText("local:s1", "a log: new end");
+            });
+            await pressEnter();
+            await relaunch();
+            const cut = { ...said("u-1", shown), textTruncated: true };
+            snapshotOf = () => ({ ...snapshot(), items: [cut] });
+            await open("local");
+            expect(chats().queuedEditsBySession).toEqual({});
+            expect(input().value).toBe(draft ? "a log: new end" : "");
+        });
+    }
+
     test("becomes the draft, with its images, when the row is gone", async () => {
         chats().setDraft("local:s1", "my draft");
         await editAndRelaunch("queued, changed");
