@@ -7,9 +7,10 @@
 - Plan review by Sol. Round 1: 10 findings, all confirmed. Round 2: 7, all confirmed. Most came from keeping closed Radix content mounted for the fade, so that approach was dropped for an inert copy (Section 1, Task 1). Round 3: 6 P2, all details of the copy, all fixed in the plan. No round 4: Section 1 gets Sol's review on the real code. Left as a follow-up: the media and approval menus in `session-ui` never register as overlays, so a browser view beside them can cover them. True before this work too.
 - Section 1: done. Commits `4072b4b2`..`0bdcf496`. Five review rounds by Sol, 10 findings. Eight were handled: seven fixed, plus one whose cause was wrong but whose colours were improved anyway. The two from round 5 were judged minor by Claude and left, see Known minor issues. 467 tests in 72 files passed before the last two fixes; after them, the tests of the changed parts, type check and lint. Nothing has been looked at in the running app yet: that is Section 4.
 - Section 2: done. Commits `7dcf68b1`..`e654ce6e`. Two review rounds by Sol, 6 findings, all confirmed and fixed. The last fix only put one icon back to its old colour, so there was no third round. Not looked at in the running app: that is Section 4. All 190 test files in `ui` and `session-ui`, type check and lint pass.
-- Sections 3–4: not started.
+- Section 3: done. Commits `583ddb54`..`43fe0cfb`. Two review rounds by Sol, 6 findings, all confirmed: five fixed, one old bug left as a follow-up. The last fixes were one guard line and test cleanup, so there was no third round. The New Task, alert, shortcuts and Appearance dialogs were rendered in headless Chrome with the default theme: centring, the 5px rise, frame colours and spacing are right. The real app is Section 4. All 192 test files in `ui` and `session-ui` pass, apart from one flaky focus test (see Facts). Type check and lint pass.
+- Section 4: not started.
 
-**Next step:** Section 3.
+**Next step:** Section 4.
 
 ## Facts
 
@@ -33,7 +34,12 @@
   - `AlertDialogAction` takes `variant="destructive"`. Radix joins a child's classes with the button's without merging, so colour classes on it don't reliably win.
   - `--muted-foreground` drops to 1.7:1 in some themes, and the raw `--destructive` to 2.7:1. On anything restyled use `text-ansi-comment` and `text-destructive-text`. In Deus `--muted` equals `--foreground`, so never put foreground text or icons on `bg-muted`. `text-destructive-text` isn't corrected for `bg-muted` either: the revert icon in `ChangesPane` keeps the raw red for that reason.
   - Buttons in a row with fields are `default` size (28px), footers `sm`.
-- Run tests from the repo root, one process per file. The whole set takes about 45 seconds: `git ls-files 'packages/ui/src/*.test.ts*' 'packages/session-ui/src/*.test.ts*' | xargs -P 5 -n 1 bun test`. From `packages/ui` the DOM preload is missing and everything fails. `MarkdownPane.edit.test.tsx` once failed in teardown (`Backend local was detached`) under parallel load, and passes alone.
+- From Section 3, ready for 4:
+  - The fading copy is now cloned in `captureExit`, while the overlay is whole, not a microtask later. React empties portals inside a closing dialog, so every select lost its value in the copy. Overlays open inside the dialog are taken out of its copy, since they get their own.
+  - `hooks/useLastValue.ts` holds what a dialog shows while it fades. Forms reset in an effect once `open` is false, never in the close handler. Tests: `components/dialog-exit.test.tsx`.
+  - The Monaco editor is disposed of when its element goes, not in the close handler.
+  - To see dialogs without the app: a throwaway page in `packages/ui` served by `bunx vite`, opened in headless Chrome. It takes no focus from the owner.
+- Run tests from the repo root, one process per file. The whole set takes about 45 seconds: `git ls-files 'packages/ui/src/*.test.ts*' 'packages/session-ui/src/*.test.ts*' | xargs -P 5 -n 1 bun test`. From `packages/ui` the DOM preload is missing and everything fails. The "swaps to a fallback input" test in `menu-primitives.test.tsx` fails now and then under parallel load, on the code before Section 3 as well (8 of 60 runs, 5 of 60 after). `MarkdownPane.edit.test.tsx` once failed in teardown (`Backend local was detached`) under parallel load, and passes alone.
 - For Section 4, to look at in the app: a clicked row loses its highlight as the fade starts, because the copy can't hold focus. If it looks like a flicker, highlight with `data-highlighted:` instead of `focus:`.
 
 ## Deviations in Section 1
@@ -53,6 +59,20 @@
 - Buttons beside fields grew to 28px in Manage Machines, agent accounts and the flow input dialog.
 - Select and picker chevrons lost their 50% opacity, which put them near 2:1. Muted and red text on buttons moved to the corrected colours. The delete icon in the schedule form hovers in a red tint.
 - `SimPane.tsx` was never formatted with `bun fmt`. Left so, to keep the diff small.
+
+## Deviations in Section 3
+
+- More dialogs blanked out than the plan names. Also fixed: Commit, Add Project (path and error), Manage Backends (error), agent options, re-run action, delete account, mobile pairing, the expanded text editor, and a subtask form that turned into a task form.
+- The command palette got the quiet row style too (12px, neutral highlight): the spec keeps the accent for the main button.
+- Group headings in Keyboard Shortcuts, What Agents Can Do and the palette lost their uppercase. Tinted boxes there use the foreground at low opacity, not `bg-muted`.
+- Notification details: Go to session is the main button, Dismiss is secondary.
+- Commit: the pull request link is underlined foreground text, and the "Pull before committing" note is foreground too. Accent and info text measured 3.4:1 on the dialog in Posterpole.
+- Scroll areas in New Task, Keyboard Shortcuts and What Agents Can Do no longer clip the focus ring, and their content lines up with the footer.
+- Commit and Connect ignore replies that arrive after they were closed. An old bug found in review: a late failed push took over the next draft.
+
+## Follow-ups, not for this plan
+
+- Add Project: cancel while a folder is being added, reopen and pick another, and the first reply closes the form. Old, and needs three steps within one short local request.
 
 ## Known minor issues, left on purpose
 
