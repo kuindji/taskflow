@@ -471,6 +471,26 @@ describe("restore", () => {
         await until(() => tabIds().length === 2);
     });
 
+    it("leaves the new tab of a chat that came back before its close ended", async () => {
+        openChat("other");
+        openChat("a");
+        const projects = gate();
+        answers[MSG.PROJECT_LIST] = async () => {
+            await projects.wait;
+            answers[MSG.PROJECT_LIST] = undefined;
+            return respond(MSG.PROJECT_LIST, {});
+        };
+        const closing = useSessionStore.getState().closeTab(KEY, "a");
+        await until(() => !tabIds().includes("a"));
+        restoreOnBackend("a");
+        await useTaskStore.getState().fetchTasks(BACKEND);
+        useSessionStore.getState().setActiveTab(KEY, "a");
+        projects.release();
+        await closing;
+        expect(tabIds()).toEqual(["other", "a"]);
+        expect(useSessionStore.getState().activeTabByWorkspace[KEY]).toBe("a");
+    });
+
     it("brings no unsent draft back", async () => {
         const { setBuffer } = useMarkdownInputStore.getState();
         const draft = (id: string) => useMarkdownInputStore.getState().editors[id]?.buffer;
@@ -498,20 +518,15 @@ describe("restore", () => {
 
     it("opens a new tab for a chat that another client restores during its close", async () => {
         openChat("a");
-        const projects = gate();
-        answers[MSG.PROJECT_LIST] = async () => {
-            await projects.wait;
-            answers[MSG.PROJECT_LIST] = undefined;
-            return respond(MSG.PROJECT_LIST, {});
+        // The records never show it as gone.
+        answers[MSG.SESSION_CLOSE] = () => {
+            closeOnBackend("a");
+            restoreOnBackend("a");
+            // As the close's SESSION_EXITED does.
+            forgetSession("a");
+            return { success: true };
         };
-        const closing = useSessionStore.getState().closeTab(KEY, "a");
-        await until(() => history[KEY]?.length === 1);
-        restoreOnBackend("a");
-        await useTaskStore.getState().fetchTasks(BACKEND);
-        // As the close's SESSION_EXITED does.
-        forgetSession("a");
-        projects.release();
-        await closing;
+        await useSessionStore.getState().closeTab(KEY, "a");
         // Its terminal has to go first: the restored agent counts its output anew.
         expect(tabIds()).toEqual([]);
         await until(() => tabIds().includes("a"));

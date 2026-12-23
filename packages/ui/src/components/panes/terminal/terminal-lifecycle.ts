@@ -254,6 +254,7 @@ function getOrCreateTerminal(
             ),
         onReady: onBackendReady,
         resync: () => attachment.resync(),
+        reconnect: () => attachment.reconnect(),
         resize: () => {
             // A hidden terminal sends its size when it is shown again.
             if (writer.visible) {

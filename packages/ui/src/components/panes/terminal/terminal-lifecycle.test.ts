@@ -27,6 +27,10 @@ function fixture() {
             calls++;
             return Promise.reject(new Error("offline"));
         },
+        reconnect() {
+            calls++;
+            return Promise.reject(new Error("offline"));
+        },
         resize() {
             resizes++;
         },

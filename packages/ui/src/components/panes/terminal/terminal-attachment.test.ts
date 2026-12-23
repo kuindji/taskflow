@@ -97,6 +97,22 @@ function fixture() {
 }
 
 describe("terminal attachment replay", () => {
+    it("mixes no output from before a lost connection into a new process", async () => {
+        const f = fixture();
+        const loading = f.attachment.ensureLoaded();
+        f.snapshots[0].resolve(snapshot("", 0));
+        await loading;
+        for (const sequence of [1, 2, 3, 4]) f.output(sequence, `old${sequence}`);
+        const recovery = f.attachment.reconnect();
+        f.snapshots[1].resolve(snapshot("new", 2));
+        await tick();
+        f.histories[0].resolve({ data: "new", lastSequence: 2 });
+        await tick();
+        f.snapshots[2].resolve(snapshot("new", 2));
+        await recovery;
+        f.output(3, "three");
+        expect(f.writes).toEqual(["new", "three"]);
+    });
     it("follows a restored chat's new process, which counts its output from the start", async () => {
         const f = fixture();
         await f.load();

@@ -12,20 +12,18 @@ export function subscribeTerminalRecovery(deps: {
     onResync(handler: (payload: TerminalResyncEvent, backendId: string) => void): () => void;
     onReady(handler: (backendId: string) => void): () => void;
     resync(): Promise<void>;
+    reconnect(): Promise<void>;
     /** Resizes made while the connection was down never reached the PTY. */
     resize(): void;
 }): () => void {
-    const recover = () => {
-        void deps.resync().catch(() => undefined);
-    };
     const offResync = deps.onResync((payload, backendId) => {
         if (backendId === deps.backendId() && payload.sessionIds.includes(deps.sessionId))
-            recover();
+            void deps.resync().catch(() => undefined);
     });
     const offReady = deps.onReady((backendId) => {
         if (backendId !== deps.backendId()) return;
         deps.resize();
-        recover();
+        void deps.reconnect().catch(() => undefined);
     });
     return () => {
         offResync();
@@ -49,6 +47,8 @@ export function createTerminalAttachment(deps: {
 }): {
     ensureLoaded(): Promise<void>;
     resync(): Promise<void>;
+    /** Resync after a lost connection. */
+    reconnect(): Promise<void>;
     receiveOutput(event: TerminalOutputEvent): void;
     receiveExit(exitCode: number): void;
     forwardInput(data: string, send: (data: string) => void): void;
@@ -93,10 +93,14 @@ export function createTerminalAttachment(deps: {
     function forgetProcess(): void {
         lastAccepted = null;
         highestReceived = 0;
-        recent.length = 0;
-        recentBytes = 0;
+        forgetRecent();
         pending = [];
         exits.length = 0;
+    }
+
+    function forgetRecent(): void {
+        recent.length = 0;
+        recentBytes = 0;
     }
 
     async function replace(): Promise<void> {
@@ -199,6 +203,12 @@ export function createTerminalAttachment(deps: {
             return loaded ? Promise.resolve() : (active ?? start());
         },
         resync: start,
+        reconnect() {
+            // The session may have been closed and restored since. Its new process uses
+            // the same numbers, so what was received before must not fill any gap.
+            forgetRecent();
+            return start();
+        },
         receiveOutput(event) {
             if (disposed || event.sessionId !== deps.sessionId) return;
             if (lastAccepted !== null && event.sequence <= lastAccepted) return;

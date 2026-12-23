@@ -429,6 +429,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                     if (!detached) throw error;
                 }
                 exitedSessions.delete(tab.sessionId);
+                // The records took the tab, and brought another for a chat restored since.
+                if (isGone && findSessionTab(tab.sessionId)) return;
             }
             set((s) => {
                 const tabs = (s.tabsByWorkspace[workspaceKey] ?? []).filter((t) => t.id !== tabId);
@@ -453,12 +455,18 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         };
         // Looked up now: nothing may know it once the session is gone.
         const backendId = tab?.sessionId ? sessionBackend(tab.sessionId) : null;
-        const closing = close().then(() => {
-            if (!backendId || !tab?.sessionId || !isRecorded(tab.sessionId)) return;
-            // Another client restored the chat meanwhile: it gets a new tab. This one had to
-            // go, because its terminal can't follow the new process.
-            void refetchRecords(backendId, { tasks: true, projects: true });
+        let isGone = false;
+        const stopWatching: () => void = useSessionStore.subscribe(() => {
+            if (tab?.sessionId && !findSessionTab(tab.sessionId)) isGone = true;
         });
+        const closing = close()
+            .finally(stopWatching)
+            .then(() => {
+                if (!backendId || !tab?.sessionId || !isRecorded(tab.sessionId)) return;
+                // Another client restored the chat meanwhile: it gets a new tab. This one had to
+                // go, because its terminal can't follow the new process.
+                void refetchRecords(backendId, { tasks: true, projects: true });
+            });
         if (tab?.sessionId) {
             const { sessionId } = tab;
             closingSessions.set(sessionId, closing);
