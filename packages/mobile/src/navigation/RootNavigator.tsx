@@ -51,8 +51,14 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
         if (startsConnection(shownState, state)) setSelected("projects");
     }
 
-    // An alert tap shows its workspace, which is in Projects.
-    useEffect(() => workspaceTarget.subscribe(() => setSelected("projects")), []);
+    // An alert tap shows its workspace, which is in Projects. A restored chat only gets its tab.
+    useEffect(
+        () =>
+            workspaceTarget.subscribe((target) => {
+                if (!target.restored) setSelected("projects");
+            }),
+        [],
+    );
 
     const chrome = homeChrome(state.kind);
     if (chrome === "pair") {

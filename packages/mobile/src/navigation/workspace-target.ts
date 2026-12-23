@@ -19,7 +19,7 @@ export interface WorkspaceTarget {
 let pending: WorkspaceTarget | null = null;
 let version = 0;
 const busySheets = new Set<string>();
-const listeners = new Set<() => void>();
+const listeners = new Set<(target: WorkspaceTarget) => void>();
 
 /**
  * Hands an alert tap's workspace to `HomeSplit`, which owns the selection. One slot: a newer tap
@@ -29,7 +29,7 @@ export const workspaceTarget = {
     post(target: WorkspaceTarget): void {
         pending = target;
         version += 1;
-        for (const listener of listeners) listener();
+        for (const listener of listeners) listener(target);
     },
     /** Returns the waiting target and empties the slot. */
     take(): WorkspaceTarget | null {
@@ -54,7 +54,7 @@ export const workspaceTarget = {
     isSheetBusy(): boolean {
         return busySheets.size > 0;
     },
-    subscribe(listener: () => void): () => void {
+    subscribe(listener: (target: WorkspaceTarget) => void): () => void {
         listeners.add(listener);
         return () => {
             listeners.delete(listener);
