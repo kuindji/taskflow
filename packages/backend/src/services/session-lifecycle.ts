@@ -56,7 +56,7 @@ import {
 import { normalizePiLaunchOptions } from "./pi-options";
 import { normalizeCodexLaunchOptions } from "./codex-options";
 import type { fetchCodexModels, fetchPiModels } from "./runtime-detector";
-import { normalizeClaudeLaunchOptions } from "./claude-options";
+import { claudeAutoCompactEnv, normalizeClaudeLaunchOptions } from "./claude-options";
 import { KIMI_LOCAL_BUILTIN_COMMANDS, parseKimiSlashCommand } from "./sdk/acp-protocol";
 import { hasPriorSdkTurns } from "./sdk/prior-turns";
 import { firstMessageFromTranscript } from "./first-message";
@@ -1717,6 +1717,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             let effectiveSystemPrompt = systemPrompt;
             let effectiveAgentOptions: AgentLaunchOptions | undefined;
             let accountHomeDir: string | undefined;
+            let autoCompactTokens: number | undefined;
+            let autoCompactEnv: Record<string, string> = {};
             let accountName: string | null = null;
             let accountSpawnEnv: Record<string, string> = {};
             let command = "";
@@ -1816,6 +1818,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     }
                     effectiveAgentOptions = resolvedAgentOptions;
                     if (isAccountAgentType(type)) {
+                        // From Settings on a resume, too: the limit isn't part of the chat.
+                        autoCompactTokens = currentSettings[type].autoCompactTokens;
+                        if (type === "claude")
+                            autoCompactEnv = claudeAutoCompactEnv(autoCompactTokens);
                         if (opts.resumeSession) {
                             accountHomeDir = opts.resumeSession.agentHomeDir;
                             accountSpawnEnv = accountEnv(
@@ -1883,6 +1889,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         opts.resumeSession
                             ? { mode: "resume", id: opts.resumeSession.nativeSessionId }
                             : { mode: "new", id: newNativeSessionId },
+                        autoCompactTokens,
                     );
                     if (spec.instructionFile) {
                         mkdirSync(dirname(spec.instructionFile.path), { recursive: true });
@@ -1960,6 +1967,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     TASKFLOW_API_TOKEN: scopedAgentToken,
                     TASKFLOW_SESSION_ID: sessionId,
                     ...accountSpawnEnv,
+                    ...autoCompactEnv,
                 };
                 if (task) sdkEnv.TASKFLOW_TASK_ID = task.id;
                 if (project) sdkEnv.TASKFLOW_PROJECT_ID = project.id;
@@ -2005,6 +2013,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             env: sdkEnv,
                             agentOptions: effectiveAgentOptions,
                             accountHomeDir,
+                            autoCompactTokens,
                             systemPrompt: fullSystemPrompt,
                             skillPath,
                             media: deps.mediaSinkFor?.(sessionId) ?? DISABLED_MEDIA_SINK,
@@ -2675,7 +2684,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     command,
                     args,
                     cwd,
-                    env: { ...taskflowEnv, ...specEnv, ...accountSpawnEnv },
+                    env: { ...taskflowEnv, ...specEnv, ...accountSpawnEnv, ...autoCompactEnv },
                     initialInput: specInitialInput,
                     ...(opts.resumeSession && {
                         initialOutput: priorHistory.data,

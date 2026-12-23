@@ -60,6 +60,8 @@ export interface SdkDriverStartContext {
     env: Record<string, string>;
     agentOptions?: AgentLaunchOptions;
     accountHomeDir?: string;
+    /** Codex only: Claude takes its limit from `env`. */
+    autoCompactTokens?: number;
     systemPrompt: string;
     skillPath: string;
     resumeNativeSessionId?: string;

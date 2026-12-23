@@ -20,6 +20,7 @@ import browserCommandsMd from "./taskflow-cli-browser-commands.md" with { type: 
 import simCommandsMd from "./taskflow-cli-sim-commands.md" with { type: "text" };
 import otherCommandsMd from "./taskflow-cli-other-commands.md" with { type: "text" };
 import type { AgentLaunchOptions, AgentType, LinkedProject } from "@taskflow/shared";
+import { CODEX_AUTO_COMPACT_CONFIG_KEY } from "./codex-options";
 import {
     ANTIGRAVITY_EFFORT_LEVELS,
     ANTIGRAVITY_MODES,
@@ -271,6 +272,8 @@ export function buildAgentLaunchSpec(
     isProjectScope?: boolean,
     isFlowScope?: boolean,
     nativeSession?: { mode: "new" | "resume"; id?: string },
+    /** Codex only: Claude takes its limit from the environment. */
+    autoCompactTokens?: number,
 ): {
     command: string;
     args: string[];
@@ -500,6 +503,9 @@ export function buildAgentLaunchSpec(
                 ? ["resume", nativeSession.id]
                 : []),
             ...optionArgs,
+            ...(autoCompactTokens !== undefined
+                ? ["-c", `${CODEX_AUTO_COMPACT_CONFIG_KEY}=${autoCompactTokens}`]
+                : []),
             "-c",
             `developer_instructions="${escapeTomlBasicString(systemPrompt)}"`,
             "-c",

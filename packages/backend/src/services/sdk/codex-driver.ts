@@ -8,6 +8,7 @@ import {
 } from "@taskflow/shared";
 import { resolveToolHtmlRender } from "../html-render/tool-render";
 import type { SdkHtmlRender } from "@taskflow/shared";
+import { CODEX_AUTO_COMPACT_CONFIG_KEY } from "../codex-options";
 import { randomUUID } from "crypto";
 import {
     CODEX_APPROVAL_POLICIES,
@@ -3401,6 +3402,9 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     Authorization: ctx.mcp.authorization,
                 },
                 [`mcp_servers.${HTML_RENDER_MCP_SERVER}.tool_timeout_sec`]: 120,
+                ...(ctx.autoCompactTokens !== undefined
+                    ? { [CODEX_AUTO_COMPACT_CONFIG_KEY]: ctx.autoCompactTokens }
+                    : {}),
             };
 
             const startFreshThread = async (): Promise<void> => {

@@ -59,6 +59,7 @@ export * from "./utils/sdk-search-output";
 export * from "./utils/slash-command";
 export * from "./utils/sdk-background-work";
 export * from "./utils/sdk-context-usage";
+export * from "./utils/auto-compact";
 export * from "./utils/pairing";
 export * from "./utils/pending-kind";
 export * from "./utils/display-status";

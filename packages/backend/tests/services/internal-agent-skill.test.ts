@@ -450,6 +450,25 @@ printf '{}'
         expect(spec.args).toContain('model_reasoning_effort="xhigh"');
     });
 
+    it("passes the auto-compact limit to a new and a resumed Codex", () => {
+        const args = (mode: "new" | "resume", tokens?: number) =>
+            buildAgentLaunchSpec(
+                "codex",
+                undefined,
+                "/tmp/ignored/SKILL.md",
+                undefined,
+                undefined,
+                false,
+                false,
+                { mode, id: "thread-1" },
+                tokens,
+            ).args;
+        for (const mode of ["new", "resume"] as const) {
+            expect(args(mode, 150_000)).toContain("model_auto_compact_token_limit=150000");
+            expect(args(mode).join(" ")).not.toContain("model_auto_compact_token_limit");
+        }
+    });
+
     it("autoApprove forces permission allow for OpenCode", () => {
         const spec = buildAgentLaunchSpec("opencode", "Do it", "/tmp/ignored/SKILL.md", {
             type: "opencode",

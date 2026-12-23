@@ -862,6 +862,21 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
         expect(h.closeCalls.length).toBe(1);
     });
 
+    test("a thread starts with the auto-compact limit from Settings", async () => {
+        const rpcFactory = createFakeRpcFactory((method) =>
+            method === "thread/start" ? { thread: { id: "thr-1" } } : {},
+        );
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+        await driver.start(makeStartCtx({ autoCompactTokens: 150_000 }), makeCallbacks().callbacks);
+        expect(requestParams(rpcFactory.getHarness(), "thread/start")).toMatchObject({
+            config: { model_auto_compact_token_limit: 150_000 },
+        });
+    });
+
     test("a start may be given more time than the driver's own limit", async () => {
         const rpcFactory = createFakeRpcFactory((method) =>
             method === "thread/start" ? { thread: { id: "thr-1" } } : {},

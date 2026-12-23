@@ -441,6 +441,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
                 defaultModel: "claude-newer-model",
                 defaultEffort: "max",
                 permissionMode: "plan",
+                autoCompactTokens: 200_000,
             },
         });
 
@@ -494,6 +495,9 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         const resumedInst = driver.last();
         // Saved agentOptions restored verbatim without re-merging newer defaultEffort: "max"
         expect(resumedInst.ctx.agentOptions).toEqual(savedOptions);
+        // The auto-compact limit isn't part of the chat: a resume takes the current one.
+        expect(firstInst.ctx.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+        expect(resumedInst.ctx.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("200000");
         const agentToken = resumedInst.ctx.env.TASKFLOW_API_TOKEN;
         expect(rebootSdkManager.verifyAgentToken(agentToken)).not.toBeNull();
 
