@@ -11,9 +11,9 @@
 - Section 4: done on 2026-12-23, commits `3b9db35a` to `d39b99ff`. See "Section 4 as built".
 - Section 5: done on 2026-12-23, commits `af0104f0` to `396f071e`. See "Section 5 as built".
 - Section 6: done on 2026-12-23, commits `c13d3afa` to `48a727ba`. See "Section 6 as built".
-- Section 7: not started.
+- Section 7: done on 2026-12-23 up to 7.8, commits `6bb68cd9` to `51e9e940`. See "Section 7: what was run".
 
-**Next step:** Section 7.
+**Next step:** the owner's: 7.8, and the merge into `main` (see "Before the merge").
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -201,6 +201,41 @@ Not checked by hand: the data folder change from the settings, a hosted browser 
 
 Start the sandbox with a clean environment (`env -i HOME=… PATH=… open …`). `open` passes the session's `TASKFLOW_*` variables on, and they point to the owner's running app. The wrapper also needs a `dist` link to `electron/dist`, or the preload isn't found.
 
+## Section 7: what was run
+
+Sandboxed dev app (Electron 45.3.3, macOS arm64) with 15 real Claude chats (Haiku, SDK 0.3.341), on 2026-12-23. The machine was loaded (load average 26–143).
+
+- **Restart Taskflow, waiting (7.2).** The chats: two in a turn, one in a turn with a queue that was stopped during the wait, four idle, one waiting for an answer, one with a background command, one with a registered dev server, one with a queue, one with a queue on hold, one with its own timer, one that started another chat during the wait, one never used. The dialog said "9 of 16 ready". After the answer and the last background command the app restarted by itself, and all 16 were back 13 s after the list was saved. Queues went on in order, both held queues stayed on hold, a message sent during the wait went out afterwards, "Send now" was refused with the reason, the starter was told that its chat runs, unread marks were back. No chat got a continue message.
+- **Restart now (7.3).** Run twice. The second had every state, also a chat waiting for an approval: 7 cut-off chats with exactly one new continue message each, the other 10 with none; back in 9.8 s. The first hit chats that were still being resumed from the restart before; they carried over and came back.
+- **Cancel (7.4).** The queue and the new chat went out, a queue put on hold by Stop stayed on hold. Dev backends own no schedules, so that part ran on a backend without a window: a schedule due during the wait started right after Cancel.
+- **A chat whose folder was gone (7.5).** One notification, `Couldn't resume 1 chat after the restart: lostfolder.` The other 18 were live.
+- After four restarts 14 of 14 chats still knew the number from their first turn, the timer still ran, and the never-used chat answered its first message.
+- The full set with **Restart now** once more, twice: 8 and 9 cut-off chats with one new continue message each, the others with none, the list gone after 38.7 and 24.6 s. The second time was on `8c413035`; the three small fixes after it (typing in browser tabs, two about queued edits) have only their tests. An ordinary quit before that left every chat stopped, and no list.
+
+**Not tested:** a real packaged update (7.8), Windows, Linux, and Kimi, whose CLI still isn't logged in on this Mac.
+
+**Open, for the owner to decide:** in one of seven forced restarts the commands that the agents had running (five `sleep`, one dev server) went on after their agents were gone. Taskflow asks `ps` which processes belong to an agent; that time every `ps` hung past its 2.5 s limit, twice in a row, so only the agents themselves were stopped. It normally takes 0.05 s, and 0.3 s for 54 at once; why it hung wasn't found, but other agents were loading the machine heavily (load average 143). This branch changed neither that code nor its limits, and an ordinary quit uses them, too. After such a restart, a cut-off build can still be running while its agent is told that it was stopped. The continue message asks the agent to check first, and in the run one agent did find its old command. A fix would be a longer limit during a restart, one shared `ps` for all chats, or trying again after the start.
+
+Seen and left alone:
+
+- A chat whose background command or dev server was stopped by the restart shows one empty turn after it comes back. The Claude CLI reports the stopped command that way.
+- Entries of stopped dev servers stay in the dev server list until they are removed, as after any quit. The count in the dialog leaves them out.
+- The restart that took 38.7 s did so because one step waited for its 30 s limit. The chats were live after a few seconds.
+- While a remote machine is the primary one, a row for a chat in this machine's Master workspace does nothing, like the rows for schedules. Switching machines detaches the others, so a row doesn't do that.
+
+Tests: everything passes except these, which fail without this branch's changes, too (the last full run was under load, and what else failed in it is listed after them): `flow-runner` ("pauses and marks the action failed if session launch fails"), `controller.test.ts` in the TUI ("returns to interrupted after a failed resume…"), `ChatFeed.test.tsx` and `HtmlRender.test.tsx` in the phone app. `wiki-index` fails now and then, on `main` as well. `git-service` and `git-history` run into their 5 s limit now and then; neither they nor their code differ from `main`. `platform.test.ts` ("starts and stops an isolated backend") fails now and then with code 143, see "Before the merge". `WebSocketProvider.test.tsx`, `SdkSessionPane.test.tsx`, `menu-primitives.test.tsx`, `git-worktree`, `file-watcher`, `sdk-session-queue`, `session-sdk` and "bounded wait reports installing" failed once under load and pass alone. Typecheck, lint and format are clean.
+
+Whole-branch review by Codex (7.6): eleven rounds. The last one was clear apart from a small follow-up, which was fixed without another round. Fixed on the way, each with a test that failed first: messages or edits that could go out twice or get lost when an answer was lost, a Kimi skill prompt cut off before it was sent, held messages after Quit, a Stop during a release, **Try again** in the dialog, slow dev server checks that could keep a restart from finishing, a window that didn't open while the backend hung, an agent that refuses to continue late, and typing in browser tabs. Declined, because each needs a rare coincidence:
+
+- An ACP prompt still on its way to an agent that has stopped reading, during a forced restart.
+- A second forced restart while an agent hasn't accepted the continue message yet: its queue stays on hold. If the agent refuses the message during that restart, nobody is told. No queued message is lost.
+- After a crash of the window, the wait goes on behind the blank window until it is reloaded.
+- Typing that begins in a browser tab in the moment of the restart, after ten quiet seconds.
+
+## Before the merge
+
+`main` had 134 commits this branch doesn't have when Section 7 ran. `git merge-tree` shows conflicts in 13 files, most of them in the chat code both sides changed: `sdk-session-manager.ts`, `session-lifecycle.ts`, `claude-driver.ts`, `data-dir-gate.ts`, `dev-server-service.ts`, `session-routes.ts`, `index.ts`, `SdkSessionView.tsx`, `SdkComposer.tsx`, `sdk-session-store.ts` and three test files. In `index.ts`, keep `main`'s early signal handlers (`d7e1475e`): on this branch a SIGTERM right after the port file is written still ends the backend without cleanup, with code 143. The branch's `shutdown` must stay what those handlers call once the server is up. Run the tests and one restart with a few chats again after resolving them.
+
 ## Measured (Section 1, 2026-12-22)
 
 15 Claude chats (Haiku, SDK 0.3.341, one short turn each) in a sandboxed backend. The machine was busy with the owner's builds: load average 145–200 on 12 cores, 41–49% of memory free before each run. So these are times for a loaded machine.
@@ -224,6 +259,7 @@ Start the sandbox with a clean environment (`env -i HOME=… PATH=… open …`)
 
 ## Log
 
+- 2026-12-23, Section 7: verified in a sandbox and reviewed as a whole by Codex, see "Section 7: what was run". The chain ends here.
 - 2026-12-23, Section 6: built and reviewed by Codex (five rounds; the last one's finding was fixed without another round; what was declined is under "Section 6 as built"). No later section changed.
 - 2026-12-23, Section 5: built and reviewed by Codex (six rounds; the last one's finding was fixed without another round; what was declined is under "Section 5 as built"). Section 6 got notes about the bridge and the cover.
 - 2026-12-23, Section 4: built and reviewed by Codex (four rounds; what was declined is under "Section 4 as built"). No later section changed.
