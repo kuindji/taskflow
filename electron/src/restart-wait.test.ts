@@ -815,6 +815,28 @@ describe("cancelling", () => {
         }
     });
 
+    test("a second Cancel keeps the cover until the first commit can't win any more", async () => {
+        const f = setup();
+        f.reply("commit", "hang");
+        f.reply("cancel", "hang");
+        void f.wait.begin("update");
+        await f.settle();
+        const first = f.sent("commit")[0]?.waitId;
+        void f.wait.cancel();
+        await f.advance(2_500);
+        void f.wait.force(FORCE);
+        await f.settle();
+        const answer = deferred<Reply>();
+        f.replies.cancel = ({ waitId }) => (waitId === first ? answer.promise : CANCELLED);
+        void f.wait.cancel();
+        await f.settle();
+        expect(f.events).toEqual(["freeze"]);
+        expect(f.phase()).toBe("committing");
+        answer.resolve({ body: { outcome: "committed" } });
+        await f.settle();
+        expect(f.events).toEqual(["freeze", "stop", "install"]);
+    });
+
     test("every ended wait is cancelled, also when a newer one was cancelled first", async () => {
         const f = setup();
         await f.waitForChat();

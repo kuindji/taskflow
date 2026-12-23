@@ -224,6 +224,10 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
             pollMissed();
             return;
         }
+        if (ended === "committed" && view.phase === "waiting") {
+            await finish();
+            return;
+        }
         if (view.phase !== "waiting") return;
 
         const status = await ask(
@@ -379,22 +383,20 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
 
     async function cancelCommit(run: Commit): Promise<void> {
         run.cancelling = true;
+        endedWaitIds.push(waitId);
         for (;;) {
-            const result = await askToCancel(waitId);
+            // All of them: a commit of an earlier id may still win.
+            const ended = await tellEndedWaits();
             if (commit !== run) return;
-            if (result?.outcome === "committed" || deps.backendExited()) {
+            if (ended === "committed" || deps.backendExited()) {
                 await finish();
                 return;
             }
-            if (result) {
+            if (ended === "told") {
                 commit = null;
                 deps.releaseWindow();
-                if (quitAnswer) {
-                    abandon();
-                    return;
-                }
-                update(IDLE);
-                await pollNow();
+                if (quitAnswer) abandon();
+                else update(IDLE);
                 return;
             }
             update({ backendUnreachable: true });
@@ -519,7 +521,6 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
                 const { prepared, cancelling } = commit;
                 if (cancelling) {
                     // The cancel may have arrived, and the backend then refuses this id.
-                    endedWaitIds.push(waitId);
                     waitId = randomUUID();
                     accepted = false;
                 }
