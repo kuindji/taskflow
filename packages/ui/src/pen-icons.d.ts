@@ -40,6 +40,7 @@ declare module "pen-icons/react" {
     export const LucideLoaderCircle: PenIcon;
     export const LucideMaximize2: PenIcon;
     export const LucideMessageCircle: PenIcon;
+    export const LucideMessageCircleWarning: PenIcon;
     export const LucideMinus: PenIcon;
     export const LucideMonitor: PenIcon;
     export const LucideNotebookText: PenIcon;
@@ -110,6 +111,7 @@ declare module "~pen-icons/react" {
     export const LucideLoaderCircle: PenIcon;
     export const LucideMaximize2: PenIcon;
     export const LucideMessageCircle: PenIcon;
+    export const LucideMessageCircleWarning: PenIcon;
     export const LucideMinus: PenIcon;
     export const LucideMonitor: PenIcon;
     export const LucideNotebookText: PenIcon;
