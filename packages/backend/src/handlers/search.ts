@@ -11,12 +11,17 @@ import type {
 import type { SearchFileResult, SearchMatch } from "@taskflow/shared";
 import type { Router } from "../ws/router";
 import type { TaskStore } from "../services/task-store";
-import { assertWorkspacePath, assertMutableWorkspacePath } from "../utils/path-validation";
+import {
+    assertWorkspacePath,
+    assertMutableWorkspacePath,
+    findSecretsDirBelow,
+} from "../utils/path-validation";
 import { readFile, writeFile } from "fs/promises";
 import { spawn, type ChildProcess } from "child_process";
 import { buildShellPath } from "../services/shell-path";
 import { getRgPath } from "../services/ripgrep";
 import { randomUUID } from "crypto";
+import { join, resolve as resolvePath, sep } from "path";
 
 interface SearchHandlerDeps {
     router: Router;
@@ -48,11 +53,29 @@ function toRgReplacement(replacement: string): string {
 }
 
 /**
+ * rg patterns that leave out exactly this folder. rg matches a pattern against
+ * the path as it is, or without its working directory when the path starts with
+ * that, even in the middle of a name (`/a/b` in `/a/b-c`).
+ */
+function toRgFolderExcludes(folder: string): string[] {
+    const toGlob = (path: string) =>
+        path
+            .split(sep)
+            .filter(Boolean)
+            .map((name) => name.replace(/[\\*?[\]{}!]/g, "\\$&"))
+            .join("/");
+    const excludes = [`!**/${toGlob(folder)}`];
+    const cwd = process.cwd();
+    if (folder.startsWith(cwd)) excludes.push(`!/${toGlob(folder.slice(cwd.length))}`);
+    return excludes;
+}
+
+/**
  * rg arguments for a search. With `replacement` (a regex replace all), rg also
  * reports each match's replacement, expanded by the same PCRE2 match that
  * found it.
  */
-function buildRgArgs(payload: SearchQueryPayload, replacement?: string): string[] {
+async function buildRgArgs(payload: SearchQueryPayload, replacement?: string): Promise<string[]> {
     const args = ["--json", "--line-number", "--column", "--path-separator", "/"];
 
     if (!payload.caseSensitive) {
@@ -79,7 +102,16 @@ function buildRgArgs(payload: SearchQueryPayload, replacement?: string): string[
         }
     }
 
-    args.push("--", payload.query, payload.path);
+    // Last, so that no include pattern brings the owner's keys back.
+    const root = resolvePath(payload.path);
+    const secretsDir = await findSecretsDirBelow(root);
+    if (secretsDir) {
+        for (const exclude of toRgFolderExcludes(join(root, secretsDir))) {
+            args.push("--glob", exclude);
+        }
+    }
+
+    args.push("--", payload.query, root);
     return args;
 }
 
@@ -241,7 +273,7 @@ export function registerSearchHandlers(deps: SearchHandlerDeps): void {
         await assertWorkspacePath(taskStore, path);
 
         const searchId = randomUUID();
-        const args = buildRgArgs(payload as SearchQueryPayload);
+        const args = await buildRgArgs(payload as SearchQueryPayload);
 
         return new Promise<SearchQueryResponse>((resolve) => {
             const child = spawn(getRgPath(), args, {
@@ -293,7 +325,7 @@ export function registerSearchHandlers(deps: SearchHandlerDeps): void {
         const p = payload as SearchReplaceAllPayload;
         await assertWorkspacePath(taskStore, p.path);
 
-        const args = buildRgArgs(
+        const args = await buildRgArgs(
             {
                 path: p.path,
                 query: p.query,

@@ -221,6 +221,8 @@ export const config = {
     /** Shared by every backend on this machine: they update the same agent CLIs. */
     providerUpdateLockFile: join(BASE_DIR, "provider-update.lock"),
     providerUpdateLogsDir: join(BASE_DIR, "provider-update-logs"),
+    /** The owner's answers to `request_secret`. Never in the data dir: that can be synced. */
+    secretsDir: join(BASE_DIR, "secrets"),
     /** Downloaded Claude Agent SDKs. Never in the data dir: that can be synced, and this is code. */
     claudeSdkDir: join(BASE_DIR, "claude-sdk"),
     mobileSessionsFile: join(BASE_DIR, `mobile-sessions-${instanceId}.json`),

@@ -20,7 +20,8 @@ import {
 import { join } from "path";
 import { tmpdir } from "os";
 import { MSG } from "@taskflow/shared";
-import type { FileDiskText, FileWriteResponse } from "@taskflow/shared";
+import type { FileDiskText, FileReadResponse, FileWriteResponse } from "@taskflow/shared";
+import { config } from "../../src/config";
 import { contentHash } from "../../src/services/file-preview";
 import { expectRejects as expectPromiseRejects } from "../expect-rejects";
 import { resolveEditorCommand, type EditorResolverDeps } from "../../src/services/editor-resolver";
@@ -72,6 +73,86 @@ describe("file handlers", () => {
         else process.env.EDITOR = originalEditor;
         await fileWatcher.stopAll();
         await rm(tempDir, { recursive: true, force: true });
+    });
+
+    describe("a project that contains Taskflow's config folder", () => {
+        const originalSecretsDir = config.secretsDir;
+        const refused = "Path is outside known workspaces";
+        const read = async (path: string) =>
+            ((await router.handle(MSG.FILE_READ, { path })) as FileReadResponse).content;
+        let configDir: string;
+        let secret: string;
+
+        beforeEach(async () => {
+            configDir = join(projectDir, "config");
+            config.secretsDir = join(configDir, "secrets");
+            await mkdir(config.secretsDir, { recursive: true });
+            secret = join(config.secretsDir, "0".repeat(32));
+            await writeFile(secret, "made-up-value");
+            await writeFile(join(configDir, "settings.json"), "{}");
+        });
+
+        afterEach(() => {
+            config.secretsDir = originalSecretsDir;
+        });
+
+        it("doesn't open, change or move a saved key", async () => {
+            const moved = join(projectDir, "moved");
+            for (const [message, payload] of [
+                [MSG.FILE_READ, { path: secret }],
+                [MSG.FILE_LIST_DIR, { path: config.secretsDir }],
+                [MSG.FILE_WRITE, { path: secret, content: "x" }],
+                [MSG.FILE_CREATE, { path: join(config.secretsDir, "new") }],
+                [MSG.FILE_RENAME, { oldPath: secret, newPath: moved }],
+                [MSG.FILE_RENAME, { oldPath: config.secretsDir, newPath: moved }],
+                [MSG.FILE_DELETE_FILE, { path: secret }],
+            ] as const) {
+                await expectRejects(() => router.handle(message, payload), refused);
+            }
+            expect(await readFile(secret, "utf-8")).toBe("made-up-value");
+        });
+
+        it("doesn't open one through a symlink", async () => {
+            const toFile = join(projectDir, "file-link");
+            const toDir = join(projectDir, "dir-link");
+            await symlink(secret, toFile);
+            await symlink(config.secretsDir, toDir);
+            await expectRejects(() => read(toFile), refused);
+            await expectRejects(() => read(join(toDir, "0".repeat(32))), refused);
+
+            // The link itself is the owner's to delete.
+            await router.handle(MSG.FILE_DELETE_FILE, { path: toDir });
+            expect(await readFile(secret, "utf-8")).toBe("made-up-value");
+        });
+
+        it("recognizes the folder when the config folder is reached through a symlink", async () => {
+            const link = join(tempDir, "config-link");
+            await symlink(configDir, link);
+            config.secretsDir = join(link, "secrets");
+            await expectRejects(() => read(secret), refused);
+        });
+
+        it("recognizes the folder in another spelling", async () => {
+            const respelled = join(configDir, "SECRETS");
+            // Only a case-insensitive volume finds it under that name.
+            if (!(await stat(respelled).catch(() => null))) return;
+            await expectRejects(() => read(join(respelled, "0".repeat(32))), refused);
+            await expectRejects(
+                () =>
+                    router.handle(MSG.FILE_RENAME, {
+                        oldPath: respelled,
+                        newPath: join(projectDir, "moved"),
+                    }),
+                refused,
+            );
+        });
+
+        it("still opens the other files there", async () => {
+            expect(await read(join(configDir, "settings.json"))).toBe("{}");
+            const similar = join(configDir, "secrets-notes.txt");
+            await writeFile(similar, "notes");
+            expect(await read(similar)).toBe("notes");
+        });
     });
 
     describe("FILE_OPEN_EXTERNAL", () => {
