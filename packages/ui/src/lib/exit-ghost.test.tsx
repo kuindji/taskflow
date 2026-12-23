@@ -496,6 +496,35 @@ test("a focused area that isn't a control keeps its own look, without a pass ove
     }
 });
 
+test("what shows through a lit group around it stays, and so does a visible scrollbar", async () => {
+    const sheet = document.createElement("style");
+    sheet.textContent =
+        ".group:focus { scrollbar-color: red blue; } .group:focus .group-focus\\:opacity-100 { opacity: 1; }";
+    document.head.appendChild(sheet);
+    try {
+        await render(
+            <Dialog open>
+                <DialogContent aria-describedby={undefined}>
+                    <DialogTitle>Themes</DialogTitle>
+                    <div className="group" role="presentation" tabIndex={-1}>
+                        <button type="button" className="opacity-0 group-focus:opacity-100">
+                            Delete
+                        </button>
+                    </div>
+                </DialogContent>
+            </Dialog>,
+        );
+        await act(async () => document.querySelector<HTMLElement>(".group[tabindex]")?.focus());
+        await render(null);
+        const copy = ghosts().find((ghost) => ghost.textContent?.includes("Themes"));
+        const group = copy?.querySelector<HTMLElement>(".group[tabindex]");
+        expect(group?.querySelector("button")?.style.opacity).toBe("1");
+        expect(group?.style.getPropertyValue("scrollbar-color")).toBe("red blue");
+    } finally {
+        sheet.remove();
+    }
+});
+
 test("embedded pages and media in the copy have nothing to load", async () => {
     await render(
         <Dialog open>

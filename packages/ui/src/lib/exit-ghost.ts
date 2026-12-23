@@ -119,6 +119,8 @@ function emptyMedia(node: Element): void {
 /** Controls restyle their icons and hints along with themselves. Rows and text areas don't. */
 const CONTROLS =
     "button, a, [role=button], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=option]";
+/** What Tailwind restyles when the group around it is hovered or focused. */
+const GROUP_STYLED = "[class*='group-hover'], [class*='group-focus']";
 const LIT_STYLES = [
     "color",
     "background-color",
@@ -127,6 +129,7 @@ const LIT_STYLES = [
     "outline",
     "opacity",
     "text-decoration-line",
+    "scrollbar-color",
 ] as const;
 
 /** The copy can't be hovered or focused, so it would drop those looks as its fade starts. */
@@ -139,7 +142,8 @@ function keepLitStyles(originals: Element[], nodes: Element[]): void {
     );
     originals.forEach((node, i) => {
         const copy = nodes[i];
-        if (!lit.has(node) || !(copy instanceof HTMLElement || copy instanceof SVGElement)) return;
+        if (!lit.has(node) && !node.matches(GROUP_STYLED)) return;
+        if (!(copy instanceof HTMLElement || copy instanceof SVGElement)) return;
         const style = getComputedStyle(node);
         for (const name of LIT_STYLES) copy.style.setProperty(name, style.getPropertyValue(name));
     });
