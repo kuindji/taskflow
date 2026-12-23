@@ -23,6 +23,11 @@ export function KeyboardAvoider(props: { children: ReactNode }): ReactElement {
     const [inset, setInset] = useState(0);
 
     useEffect(() => {
+        let current = 0;
+        const apply = (next: number) => {
+            current = next;
+            setInset(next);
+        };
         const show = Keyboard.addListener(SHOW_EVENT, (event) => {
             // iOS reports a zero-origin frame during cross-fade transitions; it is not a keyboard.
             if (event.endCoordinates.screenY === 0) return;
@@ -38,17 +43,19 @@ export function KeyboardAvoider(props: { children: ReactNode }): ReactElement {
                     },
                     Dimensions.get("window").height,
                 );
-                LayoutAnimation.configureNext(
-                    LayoutAnimation.create(
-                        event.duration > 0 ? event.duration : 250,
-                        "keyboard",
-                        "opacity",
-                    ),
-                );
-                setInset(next);
+                // This animates whatever commit comes next. Without a change here that would be
+                // somebody else's, such as the one that opens another chat.
+                if (next === current) return;
+                // Updates only: animating removed views too crashes the app when the screen
+                // around them goes away first.
+                LayoutAnimation.configureNext({
+                    duration: event.duration > 0 ? event.duration : 250,
+                    update: { type: "keyboard" },
+                });
+                apply(next);
             });
         });
-        const hide = Keyboard.addListener("keyboardDidHide", () => setInset(0));
+        const hide = Keyboard.addListener("keyboardDidHide", () => apply(0));
         return () => {
             show.remove();
             hide.remove();

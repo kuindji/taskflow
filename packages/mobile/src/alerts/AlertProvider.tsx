@@ -1,4 +1,8 @@
-import { StackActions, type NavigationContainerRefWithCurrent } from "@react-navigation/native";
+import {
+    StackActions,
+    type NavigationAction,
+    type NavigationContainerRefWithCurrent,
+} from "@react-navigation/native";
 import { useMobileStore } from "@taskflow/mobile-core";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
@@ -125,7 +129,12 @@ export function AlertProvider(props: {
         // An iPhone opens the session as a screen; everything else is the sidebar's selection.
         if (!regularRef.current) {
             workspaceTarget.post({ ...target, reveal: false });
-            openSession(navigationRef, alert.sessionId, alert.requestId ?? undefined);
+            // The container's own `getState` has none until something has navigated.
+            const navigation = {
+                getState: () => navigationRef.getRootState(),
+                dispatch: (action: NavigationAction) => navigationRef.dispatch(action),
+            };
+            openSession(navigation, alert.sessionId, alert.requestId ?? undefined);
             return;
         }
         if ((navigationRef.getRootState()?.routes.length ?? 0) > 1) {
