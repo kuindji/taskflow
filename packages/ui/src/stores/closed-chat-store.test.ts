@@ -7,6 +7,7 @@ import type {
     SessionRef,
     Task,
 } from "@taskflow/shared";
+import { makeSdkSessionKey, useSdkSessionStore } from "@taskflow/session-ui";
 import { notifyBackendReady } from "@/lib/backend-ready";
 import type { Scoped } from "@/lib/backend-scope";
 import { closeConnection, openConnection } from "@/lib/connection-registry";
@@ -489,6 +490,34 @@ describe("restore", () => {
         await closing;
         expect(tabIds()).toEqual(["other", "a"]);
         expect(useSessionStore.getState().activeTabByWorkspace[KEY]).toBe("a");
+    });
+
+    it("closes the new tab of a chat that came back before its first close ended", async () => {
+        openChat("a");
+        const projects = gate();
+        answers[MSG.PROJECT_LIST] = async () => {
+            await projects.wait;
+            answers[MSG.PROJECT_LIST] = undefined;
+            return respond(MSG.PROJECT_LIST, {});
+        };
+        const first = useSessionStore.getState().closeTab(KEY, "a");
+        await until(() => !tabIds().includes("a"));
+        restoreOnBackend("a");
+        await useTaskStore.getState().fetchTasks(BACKEND);
+        noteSessionBackend("a", BACKEND);
+        const second = useSessionStore.getState().closeTab(KEY, "a");
+        projects.release();
+        await Promise.all([first, second]);
+        expect(sentTo(MSG.SESSION_CLOSE)).toHaveLength(2);
+        expect(tabIds()).toEqual([]);
+    });
+
+    it("brings no unsent draft of an SDK chat back", async () => {
+        const draftKey = makeSdkSessionKey(BACKEND, "a");
+        history[KEY] = [chat("a")];
+        useSdkSessionStore.getState().setDraft(draftKey, "unsent");
+        await store().restore(KEY, "a");
+        expect(useSdkSessionStore.getState().draftsBySession[draftKey]).toBeUndefined();
     });
 
     it("brings no unsent draft back", async () => {

@@ -457,9 +457,15 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         const backendId = tab?.sessionId ? sessionBackend(tab.sessionId) : null;
         let isGone = false;
         const stopWatching: () => void = useSessionStore.subscribe(() => {
-            if (tab?.sessionId && !findSessionTab(tab.sessionId)) isGone = true;
+            if (!tab?.sessionId || findSessionTab(tab.sessionId)) return;
+            isGone = true;
+            // A tab with this id from now on is a restored chat's, closed by itself.
+            forget(tab.sessionId);
         });
-        const closing = close()
+        const forget = (sessionId: string) => {
+            if (closingSessions.get(sessionId) === closing) closingSessions.delete(sessionId);
+        };
+        const closing: Promise<void> = close()
             .finally(stopWatching)
             .then(() => {
                 if (!backendId || !tab?.sessionId || !isRecorded(tab.sessionId)) return;
@@ -470,8 +476,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         if (tab?.sessionId) {
             const { sessionId } = tab;
             closingSessions.set(sessionId, closing);
-            const forget = () => closingSessions.delete(sessionId);
-            closing.then(forget, forget);
+            const settle = () => forget(sessionId);
+            closing.then(settle, settle);
             noteRunningClose(workspaceKey, sessionId, closing);
         }
         return closing;

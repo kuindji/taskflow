@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useSdkSessionStore } from "@taskflow/session-ui";
 import { MSG } from "@taskflow/shared";
 import type {
     ClosedChat,
@@ -195,7 +196,9 @@ async function restoreNow(
     try {
         // A close still finishing would take the restored tab away: it has the same id.
         await runningClosesSettled(workspaceKey, sessionId);
+        // As when it closes, which this client may have missed. Drafts are not kept.
         useMarkdownInputStore.getState().cleanup(sessionId);
+        useSdkSessionStore.getState().forgetSession(backendId, sessionId);
         const size = useSessionStore.getState().lastTerminalSize;
         const payload: ClosedChatRestorePayload = { sessionId, ...size };
         activation = activateWhenOpen(sessionId);

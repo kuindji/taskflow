@@ -207,6 +207,8 @@ export function createTerminalAttachment(deps: {
             // The session may have been closed and restored since. Its new process uses
             // the same numbers, so what was received before must not fill any gap.
             forgetRecent();
+            pending = [];
+            highestReceived = lastAccepted ?? 0;
             return start();
         },
         receiveOutput(event) {

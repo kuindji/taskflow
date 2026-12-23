@@ -113,6 +113,23 @@ describe("terminal attachment replay", () => {
         f.output(3, "three");
         expect(f.writes).toEqual(["new", "three"]);
     });
+    it("drops output that waited for a resync when the connection was lost", async () => {
+        const f = fixture();
+        await f.load();
+        const resync = f.attachment.resync().catch(() => undefined);
+        f.output(5, "old5");
+        f.snapshots[1].reject(new Error("offline"));
+        await tick();
+        f.histories[0].reject(new Error("offline"));
+        await resync;
+        const recovery = f.attachment.reconnect();
+        f.snapshots[2].resolve(snapshot("new", 4));
+        await tick();
+        f.histories[1]?.resolve({ data: "new", lastSequence: 4 });
+        await recovery;
+        f.output(5, "new5");
+        expect(f.writes).toEqual(["new", "new5"]);
+    });
     it("follows a restored chat's new process, which counts its output from the start", async () => {
         const f = fixture();
         await f.load();
