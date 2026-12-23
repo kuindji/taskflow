@@ -47,9 +47,8 @@ export async function loadClosedChats(
 
 export function restoreClosedChat(
     transport: SdkTransport,
-    sessionId: string,
+    payload: ClosedChatRestorePayload,
 ): Promise<ClosedChatRestoreResponse> {
-    const payload: ClosedChatRestorePayload = { sessionId };
     return transport.sendRequest(MSG.CLOSED_CHAT_RESTORE, payload, RESTORE_TIMEOUT_MS);
 }
 

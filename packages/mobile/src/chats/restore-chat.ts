@@ -4,6 +4,7 @@ import {
     useSdkSessionStore,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
+import type { ThemeColors } from "@taskflow/shared";
 import { create } from "zustand";
 
 import { findSessionContext } from "../lib/session-lookup";
@@ -31,8 +32,10 @@ export async function restoreChat(options: {
     transport: SdkTransport;
     backendId: string;
     sessionId: string;
+    /** What a terminal chat will be drawn with. */
+    terminalColors: ThemeColors;
 }): Promise<boolean> {
-    const { transport, backendId, sessionId } = options;
+    const { transport, backendId, sessionId, terminalColors } = options;
     if (useRestoring.getState().ids.has(sessionId)) return false;
     setRestoring(sessionId, true);
     try {
@@ -43,7 +46,7 @@ export async function restoreChat(options: {
             useSdkSessionStore.getState().forgetSession(backendId, sessionId);
             forgetSessionState(makeSdkSessionKey(backendId, sessionId));
         }
-        const { outcome } = await restoreClosedChat(transport, sessionId);
+        const { outcome } = await restoreClosedChat(transport, { sessionId, terminalColors });
         if (outcome === "not-restorable") return false;
         await refreshTasks(transport);
         return true;
