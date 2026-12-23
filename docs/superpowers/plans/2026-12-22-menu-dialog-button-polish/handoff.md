@@ -8,9 +8,9 @@
 - Section 1: done. Commits `4072b4b2`..`0bdcf496`. Five review rounds by Sol, 10 findings. Eight were handled: seven fixed, plus one whose cause was wrong but whose colours were improved anyway. The two from round 5 were judged minor by Claude and left, see Known minor issues. 467 tests in 72 files passed before the last two fixes; after them, the tests of the changed parts, type check and lint. Nothing has been looked at in the running app yet: that is Section 4.
 - Section 2: done. Commits `7dcf68b1`..`e654ce6e`. Two review rounds by Sol, 6 findings, all confirmed and fixed. The last fix only put one icon back to its old colour, so there was no third round. Not looked at in the running app: that is Section 4. All 190 test files in `ui` and `session-ui`, type check and lint pass.
 - Section 3: done. Commits `583ddb54`..`43fe0cfb`. Two review rounds by Sol, 6 findings, all confirmed: five fixed, one old bug left as a follow-up. The last fixes were one guard line and test cleanup, so there was no third round. The New Task, alert, shortcuts and Appearance dialogs were rendered in headless Chrome with the default theme: centring, the 5px rise, frame colours and spacing are right. The real app is Section 4. All 192 test files in `ui` and `session-ui` pass, apart from one flaky focus test (see Facts). Type check and lint pass.
-- Section 4: not started.
+- Section 4: done. Commits `3868d0aa`..`54875fd4`. Five review rounds by Sol: 6 findings in the first four, all confirmed and fixed, and the fifth was clear. Checked in headless Chrome and in a sandboxed Electron dev build. All 192 test files in `ui` and `session-ui` pass, apart from two that fail now and then on a loaded machine (see Facts). Type check and lint pass. The format check only names `SimPane.tsx`, as on main.
 
-**Next step:** Section 4.
+**Next step:** none. Stopped at the gate: the owner tries it. Merge, version bump and push are theirs to ask for.
 
 ## Facts
 
@@ -22,7 +22,6 @@
 - The icon rule `[&_svg:not([class*='size-'])]:size-*` beats `h-3.5 w-3.5` at call sites, so icon size is set by the primitive.
 - `--ansi-comment` is contrast-corrected per theme in `packages/shared/src/themes/derive.ts`. `--destructive-text` and `--accent-button-foreground` come from `deriveUiColors` (Section 1, Task 2).
 - Sandboxed backend: `TASKFLOW_CONFIG_DIR=<absolute scratch dir>` and `TASKFLOW_PORT_FILE`, seeded by `packages/mobile/scripts/dev-seed.ts`. A bare `TASKFLOW_DEV` shares the owner's real data. UI in a browser: `VITE_BACKEND_TOKEN` (line 2 of the port file), and `TASKFLOW_UI_ORIGINS=http://localhost:<port>` on the backend.
-- Approved values as live CSS: variant `.a` in `/tmp/tf-preview/build.py`, if it still exists. Its delete colours were replaced (see the spec).
 - From Section 1, ready for 2 and 3:
   - `components/ui/overlay-styles.ts` holds the shared strings. `overlay-shadow` and `dialog-shadow` are utilities in `global.css`. `dialog-shadow` has no user yet, so it isn't in the built CSS.
   - `--destructive-text` and `--accent-button-foreground` are set by `useTheme`, with classes `text-destructive-text` and `text-accent-button-foreground`.
@@ -39,8 +38,7 @@
   - `hooks/useLastValue.ts` holds what a dialog shows while it fades. Forms reset in an effect once `open` is false, never in the close handler. Tests: `components/dialog-exit.test.tsx`.
   - The Monaco editor is disposed of when its element goes, not in the close handler.
   - To see dialogs without the app: a throwaway page in `packages/ui` served by `bunx vite`, opened in headless Chrome. It takes no focus from the owner.
-- Run tests from the repo root, one process per file. The whole set takes about 45 seconds: `git ls-files 'packages/ui/src/*.test.ts*' 'packages/session-ui/src/*.test.ts*' | xargs -P 5 -n 1 bun test`. From `packages/ui` the DOM preload is missing and everything fails. The "swaps to a fallback input" test in `menu-primitives.test.tsx` fails now and then under parallel load, on the code before Section 3 as well (8 of 60 runs, 5 of 60 after). `MarkdownPane.edit.test.tsx` once failed in teardown (`Backend local was detached`) under parallel load, and passes alone.
-- For Section 4, to look at in the app: a clicked row loses its highlight as the fade starts, because the copy can't hold focus. If it looks like a flicker, highlight with `data-highlighted:` instead of `focus:`.
+- Run tests from the repo root, one process per file. The whole set takes about 45 seconds: `git ls-files 'packages/ui/src/*.test.ts*' 'packages/session-ui/src/*.test.ts*' | xargs -P 5 -n 1 bun test`. From `packages/ui` the DOM preload is missing and everything fails. The "swaps to a fallback input" test in `menu-primitives.test.tsx` fails now and then under parallel load, on the code before Section 3 as well (8 of 60 runs, 5 of 60 after). `MarkdownPane.edit.test.tsx` sometimes fails in teardown (`Backend local was detached`) under parallel load, and `SdkSessionPane.test.tsx` failed once in "visits its outcome". Both pass alone, and this branch touches neither.
 
 ## Deviations in Section 1
 
@@ -70,8 +68,23 @@
 - Scroll areas in New Task, Keyboard Shortcuts and What Agents Can Do no longer clip the focus ring, and their content lines up with the footer.
 - Commit and Connect ignore replies that arrive after they were closed. An old bug found in review: a late failed push took over the next draft.
 
+## Section 4: what was checked
+
+- Baby Sleep and Journal Light: task, project and file menus, submenus to the right and to the left, new-session and machines menus, select lists, notifications, tooltip, every Settings section, Appearance, Schedules, Flows. Gruvbox Dark, Nordic and Posterpole: a menu, New Task and a delete confirmation.
+- Dialogs, all seen open. In the app: `CommandPaletteDialog`, `SettingsModal`, `ScheduleManagementDialog`, `AppearanceDialog`, `KeyboardShortcutsDialog`, `NotificationPopover`, `FlowManagementDialog`, `NewProjectDialog`, `NewTaskDialog`, `AgentOperationsHelpDialog`, `FlowPanel`, `TaskCard`, `DialogHost`, `Workspace`. Rendered on their own with sample data: `UpdateDialog`, `ManageBackendsDialog` (empty list only), `FlowInputDialog`, `MissingLocationDialog`, `TrustHostKeyDialog`, `RenameProjectDialog`, `ConnectBackendDialog`, `confirm-delete-dialog`, `RemoveProjectDialog`, `MobileAccessSection`, `CommitDialog`, `AgentOptionsDialog`, `ForkProjectDialog`, `DeleteFileDialog`, `MoveFileDialog`, `RenameFileDialog`, `CreateFileDialog`, `monaco-editor-dialog`. Not opened: Settings' "Existing Data Found" alert, which uses the same parts as the others.
+- 900×600 with long text: nothing clipped, footers reachable.
+- Motion: every duration, easing and drift matches the spec. With Reduce Motion the drift is gone and the fade stays.
+- The copy, frozen and compared pixel by pixel with the open state: identical for a menu, a scrolled dialog, Settings, New Task with text, and Schedules. None appears while something stays open.
+- Focus and keys: Review focus 1 and 2 hold. Two Enters run a row once.
+- Electron: in seven closes over a web page (menus and a dialog), the page came back about 10ms after the copy was gone, never during the fade.
+
+Fixed there: the fading copy lost, on its first frame, the look of the hovered or focused row or field, icons shown through `group-hover`, and visible scrollbars, and an overlay closed while opening jumped to full opacity first (all in `keepLitStyles` in `exit-ghost.ts`); text in 22px buttons sat a pixel high; Cancel in Schedules was not the secondary button; Retry in Commit was indented; the help and expand icons above text areas were nearly invisible in Nordic; lint errors in `button.test.tsx`.
+
+To drive the dev Electron without taking focus: launch it with Playwright's `_electron` and `-r` a hook that sets `app.setActivationPolicy("accessory")` and swaps in a `BrowserWindow` subclass that opens with `showInactive()`. The subclass must be named `BrowserWindow`, or `getAllWindows()` skips it.
+
 ## Follow-ups, not for this plan
 
+- Pair Mobile Device: the copy button takes the focus on opening, so its tooltip covers Done. Old.
 - Add Project: cancel while a folder is being added, reopen and pick another, and the first reply closes the form. Old, and needs three steps within one short local request.
 
 ## Known minor issues, left on purpose
