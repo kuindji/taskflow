@@ -262,6 +262,10 @@ const WorkGroupOutputsOnly = memo(function WorkGroupOutputsOnly({
     );
 });
 
+function countLabel(count: number, one: string, many = `${one}s`): string | null {
+    return count === 0 ? null : `${count} ${count === 1 ? one : many}`;
+}
+
 const WorkLogGroupRow = memo(function WorkLogGroupRow({
     sessionKey,
     itemIds,
@@ -341,89 +345,47 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
             : isActivelyRunning
               ? `Working · ${stepLabel}`
               : `Worked through ${stepLabel}`;
-    const preview = stepCount === 0 ? "" : groupSummary.preview;
+    // What it does now while it runs, what it did once it is done.
+    const details = isActivelyRunning
+        ? [stepCount === 0 ? "" : groupSummary.preview].filter(Boolean)
+        : [
+              countLabel(groupSummary.readCount, "read"),
+              countLabel(groupSummary.searchCount, "search", "searches"),
+              countLabel(groupSummary.editCount, "edit"),
+              countLabel(groupSummary.commandCount, "command"),
+              countLabel(groupSummary.toolCount, "tool"),
+              countLabel(groupSummary.todoCount, "checklist"),
+          ].flatMap((label) => label ?? []);
 
     return (
         <WorkLogBlock layout="standalone">
-            <div className="border-border/70 rounded-xl border bg-[color-mix(in_srgb,var(--card)_96%,var(--foreground))] px-2 py-1">
+            <div>
                 <WorkLogButton
                     aria-expanded={stepCount > 0 ? expanded : undefined}
                     disabled={stepCount === 0}
-                    wrapLabel
                     onClick={() => setUserExpanded(!expanded)}
                     icon={
                         isActivelyRunning ? (
                             <span
                                 aria-hidden="true"
-                                className="bg-accent inline-block size-2 animate-pulse rounded-full"
+                                className="bg-accent inline-block size-1.5 animate-pulse rounded-full"
                             />
                         ) : (
-                            <span aria-hidden="true" className="text-muted-foreground text-xs">
+                            <span
+                                aria-hidden="true"
+                                className="text-muted-foreground/70 text-[10px]">
                                 {expanded ? "▾" : "▸"}
                             </span>
                         )
                     }
                     label={
-                        <span className="flex min-w-0 flex-col gap-1 text-xs">
-                            <span className="flex min-w-0 items-baseline gap-2">
-                                <span className="text-foreground shrink-0 font-medium">
-                                    {headerTitle}
-                                </span>
-                                {preview ? (
-                                    <span className="text-muted-foreground min-w-0 truncate font-mono">
-                                        {preview}
-                                    </span>
-                                ) : null}
-                            </span>
-                            {stepCount > 0 ? (
-                                <span className="flex flex-wrap items-center gap-1 font-mono text-[11px]">
-                                    {groupSummary.readCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-cyan,var(--accent))]">
-                                            {groupSummary.readCount} read
-                                        </span>
-                                    ) : null}
-                                    {groupSummary.searchCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-blue,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-blue,var(--accent))]">
-                                            {groupSummary.searchCount} search
-                                        </span>
-                                    ) : null}
-                                    {groupSummary.editCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-green,var(--success))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-green,var(--success))]">
-                                            {groupSummary.editCount} edit
-                                        </span>
-                                    ) : null}
-                                    {groupSummary.commandCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-yellow,var(--warning))]">
-                                            {groupSummary.commandCount} cmd
-                                        </span>
-                                    ) : null}
-                                    {groupSummary.toolCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-magenta,var(--accent))]">
-                                            {groupSummary.toolCount} tool
-                                        </span>
-                                    ) : null}
-                                    {groupSummary.todoCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-accent,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-accent,var(--accent))]">
-                                            {groupSummary.todoCount}{" "}
-                                            {groupSummary.todoCount === 1
-                                                ? "checklist"
-                                                : "checklists"}
-                                        </span>
-                                    ) : null}
-                                </span>
-                            ) : null}
+                        <span className="text-muted-foreground group-hover/timeline-row:text-foreground text-xs transition-colors">
+                            {[headerTitle, ...details].join(" · ")}
                         </span>
-                    }
-                    trailing={
-                        stepCount > 0 ? (
-                            <span className="text-muted-foreground shrink-0 text-xs">
-                                {expanded ? "Hide" : "Show"}
-                            </span>
-                        ) : null
                     }
                 />
                 {expanded ? (
-                    <div className="border-border/50 mt-1 border-t pt-1">
+                    <div className="border-border/60 ml-3.5 border-l pl-2">
                         <WorkLogList>
                             {itemIds.map((itemId) => (
                                 <WorkLogLeafRow

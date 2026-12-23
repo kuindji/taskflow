@@ -30,7 +30,7 @@ interface RestartResumerDeps {
             ctx?: ClientContext,
             opts?: {
                 startTimeoutMs?: number;
-                onSessionExited?: (sessionId: string, exitCode: number) => void;
+                onSessionExited?: (sessionId: string, exitCode: number, stopped?: boolean) => void;
                 startedBySessionId?: string;
             },
         ): Promise<string>;
@@ -248,7 +248,9 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
             const resumedId = await runStep(async () => {
                 const id = await sessions.resumeSession(sessionId, cols, rows, ctx, {
                     startTimeoutMs: START_TIMEOUT_MS,
-                    onSessionExited: () => onAgentExited(chat),
+                    onSessionExited: (_id, _exitCode, stopped) => {
+                        if (!stopped) onAgentExited(chat);
+                    },
                     startedBySessionId: request.startedBySessionId,
                 });
                 if (startedBySessionId !== null) {

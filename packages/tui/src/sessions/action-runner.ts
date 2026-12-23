@@ -1,4 +1,4 @@
-import { MSG } from "@taskflow/shared";
+import { MSG, savedModeLaunch } from "@taskflow/shared";
 import type { ActionDefinition, AppSettings, ShellListResponse } from "@taskflow/shared";
 import type { NetLike } from "../net/client";
 import { configuredShellPath } from "./create-model";
@@ -20,10 +20,13 @@ class ActionRunner {
     async run(owner: SessionOwner, action: ActionDefinition): Promise<string> {
         if (!action.standalone) throw new Error("Only standalone actions can be run directly");
         if (action.sessionType !== "shell") {
+            // Without a mode in the request, the machine's default applies.
+            const { mode, cliFallback } = savedModeLaunch(action.sessionMode, action.sessionType);
             return this.controller.create(owner, {
                 ...ownerRequest(owner),
                 type: action.sessionType,
-                mode: "cli",
+                ...(mode && { mode }),
+                ...(cliFallback && { cliFallback }),
                 label: action.name,
                 prompt: action.prompt,
                 agentOptions: action.agentOptions,

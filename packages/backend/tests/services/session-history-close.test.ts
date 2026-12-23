@@ -214,6 +214,22 @@ describe("closing a chat into history", () => {
             expect(closedChats.get(id)).toBeDefined();
         });
 
+        it("tries a stop that fails again before it gives up", async () => {
+            const { lifecycle, closedChats, driver } = harness;
+            const id = await startSdkChat();
+            const { handle } = driver.last();
+            const close = handle.close.bind(handle);
+            let attempts = 0;
+            handle.close = () => {
+                attempts += 1;
+                return attempts < 3 ? Promise.reject(new Error("still running")) : close();
+            };
+            await lifecycle.closeClientSession(id);
+            expect(attempts).toBe(3);
+            expect(await sessionsOf()).toEqual([]);
+            expect(closedChats.get(id)).toBeDefined();
+        });
+
         it("goes into history when the driver exits by itself", async () => {
             const id = await startSdkChat();
             harness.driver.last().callbacks.onExit(1);

@@ -34,6 +34,8 @@ export interface ClaudeSettings {
     defaultAccount: string;
     /** SDK sessions stay on the SDK this release was built with. */
     useBuiltInSdk: boolean;
+    /** Context size in tokens at which the agent compacts by itself. Unset: the CLI decides. */
+    autoCompactTokens?: number;
 }
 
 export interface CodexSettings {
@@ -45,6 +47,8 @@ export interface CodexSettings {
     accounts: AgentAccount[];
     /** Account id or "default". */
     defaultAccount: string;
+    /** Context size in tokens at which the agent compacts by itself. Unset: the CLI decides. */
+    autoCompactTokens?: number;
 }
 
 export interface OpenCodeSettings {

@@ -1,5 +1,6 @@
 import type {
     SdkAgentType,
+    SdkBackgroundWork,
     SdkSessionConfig,
     SdkSessionRuntimeStatus,
     SdkTurnStatus,
@@ -35,6 +36,11 @@ export interface SdkSessionHostCallbacks {
     onDownloadMedia?: (url: string) => void;
     /** Opens a web URL outside the app (the system browser); a new tab when absent. */
     onOpenExternalUrl?: (url: string) => void;
+    /**
+     * The text that names these files to the agent, for the ones it can't take as images; null
+     * when it can't reach them. Without it only images can be added.
+     */
+    filePathText?: (files: File[]) => string | null;
 }
 
 export interface SdkSessionMeta {
@@ -55,6 +61,8 @@ export interface SdkSessionMeta {
     imageInput?: boolean;
     /** The live driver supports mid-turn steering. */
     activeSteering?: boolean;
+    /** What the agent waits for between turns. */
+    backgroundWork?: SdkBackgroundWork;
 }
 
 export interface SdkConfigOption {

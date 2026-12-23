@@ -181,6 +181,8 @@ export interface SessionCreatePayload {
     master?: boolean;
     type: "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity" | "shell" | "editor";
     mode?: SessionMode;
+    /** With `mode: "sdk"`: run as CLI when the agent's options rule SDK out, instead of failing. */
+    cliFallback?: boolean;
     label?: string;
     prompt?: string;
     shell?: string; // full path, e.g. "/bin/zsh" — required when type is 'shell'

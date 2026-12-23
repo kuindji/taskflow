@@ -386,7 +386,8 @@ describe("ClaudeSdkDriver", () => {
             queryFn,
             resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
         });
-        const handle = await driver.start(makeStartCtx(), createEventCollector().callbacks);
+        const { events, callbacks } = createEventCollector();
+        const handle = await driver.start(makeStartCtx(), callbacks);
         const ctrl = getLast();
         const pushTasks = async (tasks: Array<Record<string, unknown>>) => {
             ctrl.pushMessage({
@@ -406,6 +407,10 @@ describe("ClaudeSdkDriver", () => {
             { task_type: "local_bash", ambient: true },
         ]);
         expect(handle.backgroundWork?.()).toEqual({ commands: 1, other: 1 });
+        expect(events.at(-1)).toEqual({
+            type: "session.background",
+            work: { commands: 1, other: 1 },
+        });
 
         await pushTasks([]);
         expect(handle.backgroundWork?.()).toEqual({ commands: 0, other: 0 });

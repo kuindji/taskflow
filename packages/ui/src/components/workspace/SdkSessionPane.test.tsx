@@ -866,6 +866,57 @@ describe("SdkSessionPane", () => {
         ).toEqual({ sessionId: "sdk-1", requestId: "req-1", decision: "allow_once" });
     });
 
+    test("a shown chat takes the focus, but not in the other split pane or another panel", async () => {
+        await attach((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE
+                ? ({ kind: "snapshot", snapshot: snapshot() } satisfies SdkSessionSubscribeResponse)
+                : {},
+        );
+        const tree = (paneFocused: boolean) => (
+            <TabContent
+                tabs={[sdkTab]}
+                activeTabId={sdkTab.id}
+                workspaceKey={WORKSPACE}
+                paneFocused={paneFocused}
+            />
+        );
+        useUIStore.setState({ focusedPanel: "workspace" });
+        const el = mount(tree(false));
+        await settle();
+        const input = el.querySelector("textarea");
+        expect(input).not.toBeNull();
+        expect(document.activeElement).not.toBe(input);
+        // A click in the pane activates it; the focus goes where the click went.
+        act(() => root?.render(tree(true)));
+        await settle();
+        expect(document.activeElement).not.toBe(input);
+
+        act(() => useUIStore.setState({ focusedPanel: "sidebar" }));
+        await settle();
+        expect(document.activeElement).not.toBe(input);
+        act(() => useUIStore.setState({ focusedPanel: "workspace" }));
+        await settle();
+        expect(document.activeElement).toBe(input);
+
+        // A click on a control in the chat activates the panel too, and that control has the focus.
+        act(() => useUIStore.setState({ focusedPanel: "sidebar" }));
+        const control = el.querySelector<HTMLElement>(
+            "[data-sdk-chat-pane] button:not([disabled])",
+        );
+        expect(control).not.toBeNull();
+        control?.focus();
+        act(() => useUIStore.setState({ focusedPanel: "workspace" }));
+        await settle();
+        expect(document.activeElement).toBe(control);
+
+        // Shown in the active pane from the start: once it has loaded.
+        act(() => root?.render(null));
+        act(() => root?.render(tree(true)));
+        await settle();
+        expect(document.activeElement).toBe(el.querySelector("textarea"));
+        expect(document.activeElement).not.toBeNull();
+    });
+
     test("Escape in the composer interrupts a running turn", async () => {
         const { requests } = await attach((type) =>
             type === MSG.SDK_SESSION_SUBSCRIBE

@@ -110,7 +110,7 @@ class FlowRun {
                     current?.sessionId &&
                     this.deps.sessionState(current.sessionId) === "interrupted"
                 ) {
-                    this.error = "Resume the interrupted session from its terminal tab.";
+                    this.error = "Resume the interrupted session from its tab.";
                     this.rebuild();
                 } else void this.runControl(() => this.deps.resume());
             }

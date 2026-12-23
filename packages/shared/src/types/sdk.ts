@@ -232,6 +232,14 @@ export interface SdkSessionConfig {
 export type SdkSessionRuntimeStatus =
     "initializing" | "idle" | "working" | "attention" | "closed" | "error";
 
+/** Work an agent left running outside its turns. */
+export interface SdkBackgroundWork {
+    /** Shell commands. */
+    commands: number;
+    /** Everything else, such as background subagents. */
+    other: number;
+}
+
 export type SdkPromptFollowUpMode = "queue" | "steer";
 
 export interface SdkQueuedPrompt {
@@ -282,6 +290,8 @@ export interface SdkSessionSnapshot {
     queuedPrompts?: SdkQueuedPrompt[];
     queueHeld?: boolean;
     queueRevision?: number;
+    /** What the agent waits for between turns; dev servers are left out. */
+    backgroundWork?: SdkBackgroundWork;
 }
 
 export type SdkStreamEvent =
@@ -331,6 +341,11 @@ export type SdkStreamEvent =
     | {
           type: "session.usage";
           usage: SdkUsageTotals;
+      }
+    | {
+          /** Live only, never in the transcript. */
+          type: "session.background";
+          work: SdkBackgroundWork;
       };
 
 export interface SdkStreamEnvelope {

@@ -30,6 +30,7 @@ const MOBILE_ALLOWED_READ_WS_TYPES = new Set<string>([
     MSG.PROJECT_LIST,
     MSG.TASK_LIST,
     MSG.TASK_LIST_ARCHIVED,
+    MSG.MASTER_SESSIONS_LIST,
     MSG.AGENTS_LIST,
     MSG.SETTINGS_GET,
     MSG.CODEX_MODELS,
@@ -40,6 +41,9 @@ const MOBILE_ALLOWED_READ_WS_TYPES = new Set<string>([
     MSG.THEMES_LIST,
     MSG.GIT_STATUS,
     MSG.USAGE_LIMITS_GET,
+    // Added without a new MOBILE_PROTOCOL_VERSION: that would make the phone refuse every older
+    // machine, and a phone that is refused this list simply shows no actions.
+    MSG.FLOW_ACTIONS_LIST,
 ]);
 
 const MOBILE_SCOPED_SESSION_WS_TYPES = new Set<string>([
@@ -76,6 +80,7 @@ const MOBILE_ALLOWED_GLOBAL_BROADCASTS = new Set<string>([
     MSG.TASK_UPDATED,
     MSG.TASK_DELETED,
     MSG.TASK_LOG_ADDED,
+    MSG.MASTER_SESSIONS_LIST,
     MSG.GIT_CHANGE_STATS,
     MSG.CLOSED_CHATS_CHANGED,
     MSG.SETTINGS_UPDATED,
@@ -225,10 +230,8 @@ export function createMobileWsGuard(
             if (body.line !== undefined) {
                 throw new MobilePolicyForbiddenError("Mobile clients cannot specify line");
             }
-            if (body.master === true || (body.master !== undefined && body.master !== false)) {
-                throw new MobilePolicyForbiddenError(
-                    "Mobile clients cannot create master sessions",
-                );
+            if (body.master !== undefined && typeof body.master !== "boolean") {
+                throw new MobilePolicyForbiddenError('Field "master" must be a boolean');
             }
             if (body.mode !== "sdk") {
                 throw new MobilePolicyForbiddenError(
@@ -240,10 +243,18 @@ export function createMobileWsGuard(
                     `Agent type "${String(body.type)}" does not support SDK mode`,
                 );
             }
+            if (body.master) {
+                if (body.taskId || body.projectId) {
+                    throw new MobilePolicyForbiddenError(
+                        "A master session cannot have a taskId or projectId",
+                    );
+                }
+                return;
+            }
             await assertActiveOwner(
                 deps.taskStore,
                 body,
-                "Mobile sessions require an active taskId or projectId",
+                "Mobile sessions require an active taskId, a projectId or master",
             );
             return;
         }

@@ -33,6 +33,7 @@ describe("record YAML", () => {
             projectId: "p1",
             name: "New schedule",
             prompt: "Describe the scheduled task",
+            sessionMode: "default",
             expression: "rate(1 hour)",
             expressionType: "rate",
             timeout: 30,
@@ -260,5 +261,93 @@ describe("record YAML", () => {
                 true,
             ),
         ).toContain("projectId: p1");
+    });
+});
+
+describe("session mode in records", () => {
+    const review: ActionDefinition = { ...visibleAction, sessionType: "claude" };
+    const nightly: Schedule = {
+        id: "s1",
+        projectId: "p1",
+        name: "Nightly",
+        prompt: "Work",
+        expression: "rate(1 hour)",
+        expressionType: "rate",
+        timeout: 30,
+        enabled: true,
+        lastRunAt: null,
+        lastError: null,
+        nextRunAt: null,
+        runningSessionId: null,
+        createdAt: now,
+        updatedAt: now,
+    };
+    const flow = (sessionMode?: "sdk") => ({
+        id: "f1",
+        name: "Flow",
+        description: "",
+        actions: [
+            {
+                id: "e1",
+                inline: {
+                    name: "Step",
+                    prompt: "Go",
+                    sessionType: "claude" as const,
+                    ...(sessionMode && { sessionMode }),
+                },
+            },
+        ],
+        createdAt: now,
+        updatedAt: now,
+    });
+    const withoutMode = (yaml: string) => yaml.replace(/^ *sessionMode: sdk\n/m, "");
+
+    it("survives an edit of an action, a flow step and a schedule", () => {
+        const action = parseActionDraft(
+            serializeAction({ ...review, sessionMode: "sdk" }),
+            context,
+        );
+        expect(action.sessionMode).toBe("sdk");
+        const step = parseFlowDraft(serializeFlow(flow("sdk"), []), context).actions[0];
+        expect(step.inline?.sessionMode).toBe("sdk");
+        const schedule = parseScheduleDraft(
+            serializeSchedule({ ...nightly, sessionMode: "sdk" }, false),
+            context,
+            false,
+        );
+        expect(schedulePayload(schedule, nightly)).toMatchObject({ sessionMode: "sdk" });
+    });
+
+    it("refuses an unknown mode with the list of modes", () => {
+        const yaml = serializeAction({ ...review, sessionMode: "sdk" });
+        expect(yaml).toContain("# sessionMode: cli, sdk, default");
+        expect(() =>
+            parseActionDraft(yaml.replace("sessionMode: sdk", "sessionMode: chat"), context),
+        ).toThrow("cli, sdk, default");
+    });
+
+    it("leaves a record that never had one without it", () => {
+        const yaml = serializeAction(review);
+        expect(yaml).not.toMatch(/^sessionMode/m);
+        expect(actionRecord(parseActionDraft(yaml, context), review).sessionMode).toBeUndefined();
+        const schedule = parseScheduleDraft(serializeSchedule(nightly, false), context, false);
+        expect(schedulePayload(schedule, nightly).sessionMode).toBeUndefined();
+        const stored = flowRecord(parseFlowDraft(serializeFlow(flow(), []), context), flow());
+        expect(stored.actions[0].inline?.sessionMode).toBeUndefined();
+    });
+
+    it("turns a removed key into CLI, because a missing one would keep the stored mode", () => {
+        const action = { ...review, sessionMode: "sdk" as const };
+        const draft = parseActionDraft(withoutMode(serializeAction(action)), context);
+        expect(actionRecord(draft, action).sessionMode).toBe("cli");
+        const edited = parseFlowDraft(withoutMode(serializeFlow(flow("sdk"), [])), context);
+        expect(flowRecord(edited, flow("sdk")).actions[0].inline?.sessionMode).toBe("cli");
+        const schedule = { ...nightly, sessionMode: "sdk" as const };
+        const change = parseScheduleDraft(
+            withoutMode(serializeSchedule(schedule, false)),
+            context,
+            false,
+        );
+        expect(schedulePayload(change, schedule).sessionMode).toBe("cli");
     });
 });

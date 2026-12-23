@@ -1,10 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
     isVersionAtLeast,
-    isSessionMode,
     supportsSdkMode,
-    ALL_SESSION_MODES,
-    SESSION_MODE_LABELS,
     INHERIT_AGENT_ACCOUNT,
     type AgentLaunchOptions,
     type AgentType,
@@ -17,17 +14,10 @@ import {
     type KimiPermissionMode,
     type AntigravityEffortLevel,
     type AntigravityMode,
+    type SavedSessionMode,
     type SessionMode,
 } from "@taskflow/shared";
 import { Button } from "@/components/ui/button";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select";
-import { SettingRow } from "@/components/settings/sections/SettingRow";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useBackendStore } from "@/stores/backend-store";
 import { loadCodexDiscovery } from "@/lib/agent-discovery";
@@ -41,6 +31,7 @@ import { KimiOptions } from "@/components/shared/KimiOptions";
 import { AntigravityOptions } from "@/components/shared/AntigravityOptions";
 import { AgentAccountSelect } from "@/components/shared/AgentAccountSelect";
 import { useAgentAvailability } from "@/hooks/useAgentAvailability";
+import { SessionModeSelect } from "./SessionModeSelect";
 import { normalizeAgentOptions } from "@/lib/normalize-agent-options";
 import type { Inheritable } from "@/components/shared/launch-defaults";
 
@@ -68,6 +59,8 @@ interface AgentOptionsPanelProps {
      * goes to `onRun` separately so saved options never carry it.
      */
     showSessionMode?: boolean;
+    /** The mode saved with these options, which whoever saves them keeps. */
+    savedSessionMode?: { value: SavedSessionMode; onChange: (value: SavedSessionMode) => void };
     /** `mode` is undefined when the machine's default session mode applies. */
     onRun?: (options: AgentLaunchOptions, mode?: SessionMode) => void;
     onChange?: (options: AgentLaunchOptions) => void;
@@ -83,6 +76,7 @@ function AgentOptionsPanel({
     emitOnMount = false,
     headless = false,
     showSessionMode = false,
+    savedSessionMode,
     onRun,
     onChange,
     onReset,
@@ -182,12 +176,11 @@ function AgentOptionsPanel({
         defaultAntigravityRemoteControl,
     );
     const [account, setAccount] = useState<string>(defaultAccount);
-    const [sessionMode, setSessionMode] = useState<SessionMode | "default">("default");
-    const sessionModeShown = showSessionMode && !headless && supportsSdkMode(agentType);
-    // Read only when shown: saved-options editors may hold partial settings.
-    const machineSessionMode = sessionModeShown
-        ? (settings?.general.defaultSessionMode ?? "cli")
-        : "cli";
+    const [sessionMode, setSessionMode] = useState<SavedSessionMode>("default");
+    const sessionModeShown =
+        (showSessionMode || savedSessionMode !== undefined) &&
+        !headless &&
+        supportsSdkMode(agentType);
 
     const isFirstRender = useRef(true);
     const onChangeRef = useRef(onChange);
@@ -390,29 +383,11 @@ function AgentOptionsPanel({
     return (
         <div className="flex flex-col gap-3">
             {sessionModeShown && (
-                <SettingRow
-                    label="Session Mode"
-                    hint="CLI runs the agent in a terminal; SDK runs it as a chat">
-                    <Select
-                        value={sessionMode}
-                        onValueChange={(value) =>
-                            setSessionMode(isSessionMode(value) ? value : "default")
-                        }>
-                        <SelectTrigger id="agent-session-mode">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="default">
-                                {`Default (${machineSessionMode === "sdk" ? "SDK" : "CLI"})`}
-                            </SelectItem>
-                            {ALL_SESSION_MODES.map((mode) => (
-                                <SelectItem key={mode} value={mode}>
-                                    {SESSION_MODE_LABELS[mode]}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </SettingRow>
+                <SessionModeSelect
+                    backendId={backendId}
+                    value={savedSessionMode?.value ?? sessionMode}
+                    onChange={savedSessionMode?.onChange ?? setSessionMode}
+                />
             )}
             {agentType === "claude" ? (
                 <>

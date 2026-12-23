@@ -12,6 +12,9 @@ import {
     CODEX_REASONING_EFFORTS,
     CODEX_SANDBOX_MODES,
     KIMI_PERMISSION_MODES,
+    formatAutoCompactTokens,
+    parseAutoCompactTokens,
+    type AccountAgentType,
     type AppSettings,
     type Project,
     type SettingsUpdatePayload,
@@ -47,6 +50,8 @@ function optionsWithCurrent(options: readonly Choice[], current: string): Choice
     return [{ value: current, label: `${current} (unavailable)` }, ...unique];
 }
 
+const AUTO_COMPACT_CHOICES = ["100k", "150k", "200k", "300k", "400k", "500k", "800k"];
+
 function textOptions(values: readonly string[]): Choice[] {
     return values.map((value) => ({ value, label: value }));
 }
@@ -70,6 +75,17 @@ function settingsItems(
         options: optionsWithCurrent(options, value),
         payload,
     });
+    const autoCompactItem = (agent: AccountAgentType, label: string): SettingsItem => {
+        const current = formatAutoCompactTokens(settings[agent].autoCompactTokens) || "default";
+        return item(
+            `${agent}-auto-compact`,
+            label,
+            current,
+            // The desktop takes any number, so the current one may not be among the choices.
+            textOptions([...new Set(["default", ...AUTO_COMPACT_CHOICES, current])]),
+            (value) => ({ [agent]: { autoCompactTokens: parseAutoCompactTokens(value) } }),
+        );
+    };
     const booleanOptions = textOptions(["false", "true"]);
     const collapsed = settings.layout.panels.collapsedProjectIds;
     return [
@@ -120,6 +136,7 @@ function settingsItems(
                 claude: { permissionMode: value as AppSettings["claude"]["permissionMode"] },
             }),
         ),
+        autoCompactItem("claude", "Claude compacts at"),
         item(
             "codex-model",
             "Codex model",
@@ -138,6 +155,7 @@ function settingsItems(
                 },
             }),
         ),
+        autoCompactItem("codex", "Codex compacts at"),
         item(
             "codex-sandbox",
             "Codex sandbox",

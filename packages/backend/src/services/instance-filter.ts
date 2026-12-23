@@ -26,7 +26,7 @@ function filterOwnerSessions(
 ): SessionRef[] {
     const result: SessionRef[] = [];
     for (const session of sessions) {
-        if (session.instance !== instanceId) continue;
+        if (session.instance !== instanceId || session.internal) continue;
 
         if (
             gate &&

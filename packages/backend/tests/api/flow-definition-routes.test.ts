@@ -3,9 +3,10 @@ import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { ActionDefinition, AgentAvailability, FlowDefinition } from "@taskflow/shared";
-import { ApiRouter } from "../../src/api/router";
+import { ApiRouter, type ApiRequestContext } from "../../src/api/router";
 import { registerFlowRoutes } from "../../src/api/routes/flow-routes";
 import { FlowStore } from "../../src/services/flow-store";
+import type { CreateSessionOpts } from "../../src/services/session-lifecycle";
 
 const CREATED = "2026-10-01T00:00:00.000Z";
 
@@ -14,6 +15,7 @@ describe("flow and action definition routes", () => {
     let apiRouter: ApiRouter;
     let flowStore: FlowStore;
     let agents: AgentAvailability[];
+    let launches: CreateSessionOpts[];
 
     const action: ActionDefinition = {
         id: "a1",
@@ -41,13 +43,19 @@ describe("flow and action definition routes", () => {
         updatedAt: CREATED,
     };
 
-    async function call(method: string, path: string, body?: unknown): Promise<Response> {
+    async function call(
+        method: string,
+        path: string,
+        body?: unknown,
+        ctx?: ApiRequestContext,
+    ): Promise<Response> {
         const res = await apiRouter.handle(
             new Request(`http://localhost${path}`, {
                 method,
                 body: body === undefined ? undefined : JSON.stringify(body),
                 headers: body === undefined ? undefined : { "Content-Type": "application/json" },
             }),
+            ctx,
         );
         if (!res) throw new Error(`No route matched ${method} ${path}`);
         return res;
@@ -60,6 +68,7 @@ describe("flow and action definition routes", () => {
         await flowStore.saveAction(action);
         await flowStore.saveFlow(flow);
         apiRouter = new ApiRouter();
+        launches = [];
         agents = [{ type: "claude", available: false, path: "", version: "" }];
         registerFlowRoutes({
             apiRouter,
@@ -69,7 +78,12 @@ describe("flow and action definition routes", () => {
             scheduleStore: {} as never,
             broadcast: () => {},
             agents,
-            sessionLifecycle: { createSession: () => Promise.resolve("") },
+            sessionLifecycle: {
+                createSession: (opts) => {
+                    launches.push(opts);
+                    return Promise.resolve("");
+                },
+            },
         });
     });
 
@@ -140,5 +154,70 @@ describe("flow and action definition routes", () => {
 
         expect(await flowStore.getFlows()).toEqual([flow]);
         expect(await flowStore.getActions()).toEqual([action]);
+    });
+
+    describe("session mode", () => {
+        const storedMode = async () => (await flowStore.getActions())[0].sessionMode;
+
+        it("stores a valid mode and refuses another one", async () => {
+            const patch = (sessionMode: unknown) =>
+                call("PATCH", "/api/flow-actions/a1", { sessionMode });
+            expect((await patch("sdk")).status).toBe(200);
+            expect(await storedMode()).toBe("sdk");
+            expect((await patch("bogus")).status).toBe(400);
+            expect(
+                (await call("POST", "/api/flow-actions", { ...action, sessionMode: "bogus" }))
+                    .status,
+            ).toBe(400);
+            expect(await storedMode()).toBe("sdk");
+        });
+
+        it("keeps the mode through a rename and drops it for a shell action", async () => {
+            await flowStore.saveAction({ ...action, sessionMode: "sdk" });
+            await call("PATCH", "/api/flow-actions/a1", { name: "Renamed" });
+            expect(await storedMode()).toBe("sdk");
+            await call("PATCH", "/api/flow-actions/a1", { sessionType: "shell" });
+            expect(await storedMode()).toBeUndefined();
+        });
+
+        it("a create without a mode stores none", async () => {
+            const res = await call("POST", "/api/flow-actions", { ...action, id: "a2" });
+            expect(res.status).toBe(201);
+            expect((await flowStore.getActions())[1].sessionMode).toBeUndefined();
+        });
+
+        it("answers a save by an older client with the mode it kept", async () => {
+            await flowStore.saveAction({ ...action, sessionMode: "sdk" });
+            const res = await call("POST", "/api/flow-actions", { ...action, name: "Renamed" });
+            expect(await res.json()).toMatchObject({ name: "Renamed", sessionMode: "sdk" });
+        });
+
+        it("links a chat an SDK chat starts to that chat, so its phones can be revoked", async () => {
+            Object.assign(agents[0], { available: true, path: "agent", version: "1" });
+            const run = (ctx?: ApiRequestContext) =>
+                call("POST", "/api/flow-actions/a1/run", { projectId: "p1" }, ctx);
+            await run({ principal: "sdk-agent", sessionId: "parent", owner: { projectId: "p1" } });
+            expect(launches.at(-1)?.startedBySessionId).toBe("parent");
+            await run();
+            expect(launches.at(-1)?.startedBySessionId).toBeUndefined();
+        });
+
+        it("runs an action in its saved mode", async () => {
+            Object.assign(agents[0], { available: true, path: "agent", version: "1" });
+            const run = async (sessionMode?: ActionDefinition["sessionMode"]) => {
+                await flowStore.saveAction({ ...action, id: String(sessionMode), sessionMode });
+                await call("POST", `/api/flow-actions/${String(sessionMode)}/run`, {
+                    projectId: "p1",
+                });
+                const { mode, useDefaultSessionMode, cliFallback } = launches.at(-1)!;
+                return { mode, useDefaultSessionMode, cliFallback };
+            };
+            expect(await run()).toMatchObject({ mode: "cli" });
+            expect(await run("sdk")).toMatchObject({ mode: "sdk", cliFallback: true });
+            expect(await run("default")).toMatchObject({
+                mode: undefined,
+                useDefaultSessionMode: true,
+            });
+        });
     });
 });

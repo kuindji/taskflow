@@ -653,6 +653,19 @@ describe("SettingsStore", () => {
         expect((await store.get()).claude.useBuiltInSdk).toBe(true);
     });
 
+    it("keeps a usable auto-compact limit, repairs others, and clears it", async () => {
+        await store.update({
+            claude: { autoCompactTokens: 20_000 },
+            codex: { autoCompactTokens: 120_000 },
+        });
+        expect((await store.get()).claude.autoCompactTokens).toBe(100_000);
+        expect((await store.get()).codex.autoCompactTokens).toBe(120_000);
+        const cleared = await store.update({ claude: { autoCompactTokens: null } });
+        expect("autoCompactTokens" in cleared.claude).toBe(false);
+        await writeFile(settingsFile, JSON.stringify({ codex: { autoCompactTokens: "lots" } }));
+        expect("autoCompactTokens" in (await store.get()).codex).toBe(false);
+    });
+
     it("accepts current Claude manual and ultracode settings", async () => {
         const settings = await store.update({
             claude: { permissionMode: "manual", defaultEffort: "ultracode" },

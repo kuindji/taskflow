@@ -3,6 +3,7 @@ import type { SdkHtmlRender } from "@taskflow/shared";
 import type {
     AgentLaunchOptions,
     SdkAgentType,
+    SdkBackgroundWork,
     SdkCommand,
     SdkImageAttachment,
     SdkOutputImage,
@@ -59,6 +60,8 @@ export interface SdkDriverStartContext {
     env: Record<string, string>;
     agentOptions?: AgentLaunchOptions;
     accountHomeDir?: string;
+    /** Codex only: Claude takes its limit from `env`. */
+    autoCompactTokens?: number;
     systemPrompt: string;
     skillPath: string;
     resumeNativeSessionId?: string;
@@ -145,14 +148,6 @@ export class SdkSteerUnsupportedError extends SdkDefinitivePreDeliveryError {
     }
 }
 
-/** Work an agent left running outside its turns. */
-export interface SdkBackgroundWork {
-    /** Shell commands; a dev server started by the agent is one of these. */
-    commands: number;
-    /** Everything else, such as background subagents. */
-    other: number;
-}
-
 export interface SdkDriverHandle {
     /**
      * When true, `interrupt({ force: true })` and `close()` own full process-tree
@@ -190,7 +185,10 @@ export interface SdkDriverHandle {
     /** Returns true while process-tree discovery or termination signaling is actively in flight. */
     hasPendingSignals?(): boolean;
     getPid?(): number | null;
-    /** Background work running right now. Absent = the agent can't tell. */
+    /**
+     * Background work running right now, dev servers included. Absent = the agent can't tell.
+     * A driver that has it sends `session.background` whenever it changes.
+     */
     backgroundWork?(): SdkBackgroundWork;
 }
 

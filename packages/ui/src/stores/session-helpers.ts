@@ -243,8 +243,25 @@ function stepHistory(tab: Tab, delta: -1 | 1): Tab {
     };
 }
 
+/** The tabs that are shown: the ones being closed are not. */
+function withoutClosing(tabs: Tab[], closingTabs: Record<string, true>): Tab[] {
+    return tabs.filter((tab) => !closingTabs[tab.id]);
+}
+
+/** The tab in front of `shown`. A sync knows nothing of closing, and can activate such a tab. */
+function frontTab(
+    shown: Tab[],
+    closingTabs: Record<string, true>,
+    activeTabId: string | undefined,
+): Tab | undefined {
+    if (activeTabId !== undefined && closingTabs[activeTabId]) return shown.at(-1);
+    return shown.find((tab) => tab.id === activeTabId);
+}
+
 export type { PendingRequests, Tab };
 export {
+    withoutClosing,
+    frontTab,
     pushHistory,
     stepHistory,
     getDefaultSessionLabel,

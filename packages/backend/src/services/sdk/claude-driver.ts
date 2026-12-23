@@ -32,6 +32,7 @@ import type {
     ClaudeLaunchOptions,
     SdkApprovalDecision,
     SdkApprovalRequestKind,
+    SdkBackgroundWork,
     SdkFileSearchMatch,
     SdkItemStatus,
     SdkOutputImage,
@@ -64,7 +65,6 @@ import { isSendableCommandName, toSdkCommand } from "./sdk-commands";
 import type { ClaudeSdkStore } from "./claude-sdk-store";
 import type {
     SdkDriverCallbacks,
-    SdkBackgroundWork,
     SdkDriverHandle,
     SdkDriverStartContext,
     SdkMediaSink,
@@ -3669,6 +3669,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 const tasks = msg.tasks.filter((task) => !task.ambient);
                 const commands = tasks.filter((task) => task.task_type === "local_bash").length;
                 backgroundWork = { commands, other: tasks.length - commands };
+                if (started)
+                    callbacks.onEvent({ type: "session.background", work: backgroundWork });
                 return;
             }
 

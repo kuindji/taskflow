@@ -11,9 +11,11 @@ import {
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
     type SdkUserMessageItem,
+    formatBackgroundWork,
     formatSdkContextUsage,
 } from "@taskflow/shared";
 import {
+    draftAfterSent,
     makeSdkSessionKey,
     useSdkSessionStore,
     type SdkOptimisticQueuedPrompt,
@@ -148,6 +150,8 @@ export interface SdkSessionViewProps {
     composerImages?: ComposerImageStore;
     /** Something to know before sending, shown above the composer's input. */
     composerNotice?: string | null;
+    /** Told of the composer's text input, so that the host can focus it. Must be stable. */
+    onComposerInputChange?: (input: HTMLTextAreaElement | null) => void;
     className?: string;
 }
 
@@ -172,6 +176,7 @@ export const SdkSessionView = memo(function SdkSessionView({
     followUpBehavior = DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
     composerImages,
     composerNotice,
+    onComposerInputChange,
     className,
 }: SdkSessionViewProps) {
     const sessionKey = makeSdkSessionKey(backendId, sessionId);
@@ -208,6 +213,10 @@ export const SdkSessionView = memo(function SdkSessionView({
             }
         },
         [setDraft, updateQueuedEditText, sessionKey],
+    );
+    const handleHeldPaths = useCallback(
+        (paths: string) => useSdkSessionStore.getState().addPathsToDraft(sessionKey, paths),
+        [sessionKey],
     );
     const subscribeError = useSdkSessionStore((state) => state.sessions[sessionKey]?.error);
     const snapshotMeta = useSdkSessionStore((state) => state.sessions[sessionKey]?.snapshotMeta);
@@ -336,10 +345,11 @@ export const SdkSessionView = memo(function SdkSessionView({
     });
     useEffect(() => {
         if (!submitted || !submittedArrived || !queueKnown) return;
-        const { clientMessageId, text, imageIds } = submitted;
+        const { clientMessageId, imageIds } = submitted;
         const store = useSdkSessionStore.getState();
         composerImages?.remove(imageIds);
-        if (store.draftsBySession[sessionKey]?.trim() === text) store.setDraft(sessionKey, "");
+        const rest = draftAfterSent(store.draftsBySession[sessionKey] ?? "", submitted);
+        if (rest !== null) store.setDraft(sessionKey, rest);
         store.endSubmit(sessionKey, clientMessageId, "taken");
     }, [submitted, submittedArrived, queueKnown, composerImages, sessionKey]);
     const hasPlanApproval =
@@ -940,6 +950,10 @@ export const SdkSessionView = memo(function SdkSessionView({
                         imageInput={snapshotMeta?.imageInput === true}
                         attachmentTarget={attachmentTarget}
                         imageStore={composerImages}
+                        filePathText={callbacks?.filePathText}
+                        onHeldPaths={handleHeldPaths}
+                        onInputChange={onComposerInputChange}
+                        waitingLabel={formatBackgroundWork(snapshotMeta?.backgroundWork)}
                         notice={composerNotice}
                         commands={commands}
                         onCommandsNeeded={handleCommandsNeeded}

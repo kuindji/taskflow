@@ -1,4 +1,4 @@
-import type { ClosedChatOwner, MobileStoreState } from "@taskflow/mobile-core";
+import type { MobileSessionOwner, MobileStoreState } from "@taskflow/mobile-core";
 import {
     aggregateDisplayStatus,
     attentionOf,
@@ -18,6 +18,8 @@ import {
 } from "@taskflow/shared";
 
 export const PROJECT_WORKSPACE_PREFIX = "project:";
+export const MASTER_WORKSPACE_ID = "master";
+export const MASTER_WORKSPACE_TITLE = "Master Workspace";
 
 /** A pill's dot: `input` is an SDK session with open requests (see `displaySessionStatus`). */
 export type PillStatus = DisplaySessionStatus | "idle";
@@ -57,8 +59,9 @@ export function projectGitBadgeMode(git: GitBadgeModel | null): ProjectGitBadgeM
 
 export interface WorkspaceModel {
     id: string;
-    kind: "project" | "task";
-    projectId: string;
+    kind: "project" | "task" | "master";
+    /** Null for the master workspace. */
+    projectId: string | null;
     taskId: string | null;
     title: string;
     description: string;
@@ -68,9 +71,10 @@ export interface WorkspaceModel {
     pinnedSeparatorBefore: boolean;
 }
 
-/** The task or project a workspace's sessions belong to. */
-export function workspaceOwner(workspace: WorkspaceModel): ClosedChatOwner {
-    return workspace.kind === "project"
+/** The task, project or master workspace that a workspace's sessions belong to. */
+export function workspaceOwner(workspace: WorkspaceModel): MobileSessionOwner {
+    if (workspace.kind === "master") return { master: true };
+    return workspace.projectId !== null && workspace.kind === "project"
         ? { projectId: workspace.projectId }
         : { taskId: workspace.taskId ?? workspace.id };
 }
@@ -201,14 +205,33 @@ export function getSelectableProjects(
     );
 }
 
-/** Count of archived (hidden) projects omitted from the default sidebar view. */
-export function countHiddenProjects(projects: readonly Project[], tasks: readonly Task[]): number {
-    const visibleIds = new Set(getSelectableProjects(projects, tasks).map((project) => project.id));
-    let hidden = 0;
-    for (const project of projects) {
-        if (!visibleIds.has(project.id)) hidden += 1;
-    }
-    return hidden;
+/** Ids of the archived (hidden) projects omitted from the default sidebar view. */
+export function archivedProjectIds(
+    projects: readonly Project[],
+    tasks: readonly Task[],
+): ReadonlySet<string> {
+    const archived = new Set(projects.map((project) => project.id));
+    for (const { id } of getSelectableProjects(projects, tasks)) archived.delete(id);
+    return archived;
+}
+
+/** The master workspace's row; null while its sessions aren't known (see `masterSessions`). */
+export function buildMasterWorkspace(
+    input: PillInput & Pick<MobileStoreState, "masterSessions">,
+): WorkspaceModel | null {
+    if (input.masterSessions === null) return null;
+    return {
+        id: MASTER_WORKSPACE_ID,
+        kind: "master",
+        projectId: null,
+        taskId: null,
+        title: MASTER_WORKSPACE_TITLE,
+        description: "",
+        git: null,
+        recovery: null,
+        pills: buildPills(input.masterSessions, input),
+        pinnedSeparatorBefore: false,
+    };
 }
 
 export function buildSidebar(input: SidebarInput): ProjectSection[] {
@@ -298,12 +321,14 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
     return sections;
 }
 
-/** A workspace (project or top-level task) in the sidebar, with its project's name. */
+/** A workspace (master, project or top-level task) in the sidebar, with its project's name. */
 export function findWorkspace(
     sections: readonly ProjectSection[],
+    master: WorkspaceModel | null,
     workspaceId: string | null,
 ): { workspace: WorkspaceModel; projectName: string } | null {
     if (!workspaceId) return null;
+    if (master?.id === workspaceId) return { workspace: master, projectName: "" };
     for (const section of sections) {
         if (section.workspace.id === workspaceId) {
             return { workspace: section.workspace, projectName: section.name };
@@ -320,14 +345,14 @@ export function findWorkspace(
 /** The id of the sidebar workspace that shows this session as a pill, if any. */
 export function workspaceOfSession(
     sections: readonly ProjectSection[],
+    master: WorkspaceModel | null,
     sessionId: string,
 ): string | null {
-    for (const section of sections) {
-        for (const workspace of [section.workspace, ...section.tasks]) {
-            if (workspace.pills.some((pill) => pill.sessionId === sessionId)) return workspace.id;
-        }
-    }
-    return null;
+    const workspaces = sections.flatMap((section) => [section.workspace, ...section.tasks]);
+    if (master) workspaces.push(master);
+    const shows = (workspace: WorkspaceModel) =>
+        workspace.pills.some((pill) => pill.sessionId === sessionId);
+    return workspaces.find(shows)?.id ?? null;
 }
 
 export function buildArchivedList(

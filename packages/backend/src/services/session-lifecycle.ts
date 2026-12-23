@@ -1,5 +1,6 @@
 import { realFolder } from "../utils/real-folder";
 import { ConflictError, ForbiddenError } from "./errors";
+import type { RecoveredFlowStep } from "./flow-runner";
 import type { HtmlRenderService } from "./html-render/html-render-service";
 import {
     MSG,
@@ -56,7 +57,7 @@ import {
 import { normalizePiLaunchOptions } from "./pi-options";
 import { normalizeCodexLaunchOptions } from "./codex-options";
 import type { fetchCodexModels, fetchPiModels } from "./runtime-detector";
-import { normalizeClaudeLaunchOptions } from "./claude-options";
+import { claudeAutoCompactEnv, normalizeClaudeLaunchOptions } from "./claude-options";
 import { KIMI_LOCAL_BUILTIN_COMMANDS, parseKimiSlashCommand } from "./sdk/acp-protocol";
 import { hasPriorSdkTurns } from "./sdk/prior-turns";
 import { firstMessageFromTranscript } from "./first-message";
@@ -85,7 +86,6 @@ import { normalizeOwner, ownerFromKey, ownerIdOf, ownerKey, sameOwner } from "./
 import { buildShellPath } from "./shell-path";
 import { createInputReader } from "./terminal-input";
 import type { ClientContext } from "../ws/router";
-import type { MediaAudience } from "./media/media-access";
 import { SdkSessionLiveError, type SdkSessionManager } from "./sdk/sdk-session-manager";
 import type {
     SdkDriverHandle,
@@ -127,8 +127,11 @@ interface CliLaunch {
 }
 
 /** How long a restore waits for the chat's old process. */
+/** Lets the answer reach a session that closes itself before its process stops. */
+const SELF_CLOSE_DELAY_MS = 300;
 const CLOSING_TIMEOUT_MS = 5_000;
 const CLOSING_POLL_MS = 20;
+const STOP_ATTEMPTS = 3;
 /** Another instance writes a shared task file in place in a few milliseconds. */
 const UNREADABLE_OWNER_TIMEOUT_MS = 1_000;
 const UNREADABLE_OWNER_POLL_MS = 50;
@@ -185,6 +188,8 @@ interface CreateSessionOpts {
      * takes `settings.general.defaultSessionMode`. Everyone else stays CLI.
      */
     useDefaultSessionMode?: boolean;
+    /** With `mode: "sdk"`: run as CLI when the agent's options rule SDK out, instead of failing. */
+    cliFallback?: boolean;
     label?: string;
     prompt?: string;
     systemPrompt?: string;
@@ -200,7 +205,10 @@ interface CreateSessionOpts {
     };
     cols?: number;
     rows?: number;
-    onSessionExited?: (sessionId: string, exitCode: number) => void;
+    /** `stopped`: somebody closed the chat, so its agent did not end by itself. */
+    onSessionExited?: (sessionId: string, exitCode: number, stopped?: boolean) => void;
+    /** Called when a turn of a chat ends in an error; the chat itself goes on. */
+    onTurnFailed?: (sessionId: string, error: string) => void;
     /** Called on every PTY data event for this session. */
     onSessionData?: (sessionId: string) => void;
     /** When true, the session is not registered as a tab in the UI. */
@@ -261,6 +269,8 @@ interface SessionLifecycleDeps {
     nativeSessionDiscovery?: NativeSessionDiscovery;
     /** Tests answer this without the real agent homes. */
     nativeConversationExists?: typeof nativeConversationExists;
+    /** Work nobody awaits that a restart must still wait for. */
+    track?: (work: Promise<void>) => void;
     /** Names new chats. Without it they keep their default name. */
     chatNamer?: ChatNamer;
 }
@@ -828,11 +838,19 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     let recoveredSessionExitHandler:
         ((session: SessionRef, owner: SessionOwner, exitCode: number) => void) | undefined;
     let recoveredSessionResumeHandler:
-        | ((session: SessionRef, owner: SessionOwner) => Promise<(() => Promise<void>) | undefined>)
+        | ((session: SessionRef, owner: SessionOwner) => Promise<RecoveredFlowStep | undefined>)
         | undefined;
     const resumingSessionIds = new Set<string>();
     /** SDK sessions being stopped: whoever stops one retires its chat, not the driver's exit. */
     const stoppingSessions = new Set<string>();
+    /**
+     * Tell whoever started a chat that it ended. A driver stays silent when it was
+     * told to close, so whoever stops the chat calls this.
+     */
+    const exitReporters = new Map<string, (exitCode: number, stopped: boolean) => void>();
+    function reportStopped(sessionId: string): void {
+        exitReporters.get(sessionId)?.(0, true);
+    }
     const cliLaunches = new Map<string, CliLaunch>();
     /** The last launch of each terminal chat, also after its process ended. */
     const lastLaunchIds = new Map<string, string>();
@@ -1064,7 +1082,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     async function isOwnerActiveForMobile(owner: SessionOwner): Promise<boolean> {
-        if (owner.master) return false;
+        if (owner.master) return true;
         if (owner.taskId) {
             const task = await taskStore.getTask(owner.taskId);
             return Boolean(task && task.status === "active");
@@ -1520,12 +1538,17 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             return resumedMode;
         }
 
+        /** Antigravity Remote Control exists only in the CLI; ACP rejects it. */
+        const optionsNeedCli = (type: AgentType, settings: AppSettings): boolean => {
+            const effective = mergeAgentOptions(
+                settingsToAgentOptions(type, settings),
+                opts.agentOptions,
+            );
+            return effective.type === "antigravity" && !!effective.remoteControl;
+        };
+
         const forcedCli =
-            opts.type === "shell" ||
-            opts.type === "editor" ||
-            Boolean(opts.flow) ||
-            Boolean(opts.remoteControl) ||
-            Boolean(opts.internal);
+            opts.type === "shell" || opts.type === "editor" || Boolean(opts.remoteControl);
         if (forcedCli) {
             if (opts.mode === "sdk") {
                 throw new Error(`SDK mode is not supported for ${opts.type} sessions`);
@@ -1537,7 +1560,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             if (!supportsSdkMode(opts.type)) {
                 throw new Error(`SDK mode is not supported for agent type: ${opts.type}`);
             }
-            return "sdk";
+            return opts.cliFallback && settings && optionsNeedCli(opts.type, settings)
+                ? "cli"
+                : "sdk";
         }
         if (opts.mode === "cli") {
             return "cli";
@@ -1551,15 +1576,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         ) {
             return "cli";
         }
-        // Antigravity Remote Control exists only in the CLI; ACP rejects it.
-        const effectiveOptions = mergeAgentOptions(
-            settingsToAgentOptions(opts.type, settings),
-            opts.agentOptions,
-        );
-        if (effectiveOptions.type === "antigravity" && effectiveOptions.remoteControl) {
-            return "cli";
-        }
-        return "sdk";
+        return optionsNeedCli(opts.type, settings) ? "cli" : "sdk";
     }
 
     /** The phones a launch acts for: the one that asked, or those of the SDK session that did. */
@@ -1716,6 +1733,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             let effectiveSystemPrompt = systemPrompt;
             let effectiveAgentOptions: AgentLaunchOptions | undefined;
             let accountHomeDir: string | undefined;
+            let autoCompactTokens: number | undefined;
+            let autoCompactEnv: Record<string, string> = {};
             let accountName: string | null = null;
             let accountSpawnEnv: Record<string, string> = {};
             let command = "";
@@ -1815,6 +1834,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     }
                     effectiveAgentOptions = resolvedAgentOptions;
                     if (isAccountAgentType(type)) {
+                        // From Settings on a resume, too: the limit isn't part of the chat.
+                        autoCompactTokens = currentSettings[type].autoCompactTokens;
+                        if (type === "claude")
+                            autoCompactEnv = claudeAutoCompactEnv(autoCompactTokens);
                         if (opts.resumeSession) {
                             accountHomeDir = opts.resumeSession.agentHomeDir;
                             accountSpawnEnv = accountEnv(
@@ -1882,6 +1905,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         opts.resumeSession
                             ? { mode: "resume", id: opts.resumeSession.nativeSessionId }
                             : { mode: "new", id: newNativeSessionId },
+                        autoCompactTokens,
                     );
                     if (spec.instructionFile) {
                         mkdirSync(dirname(spec.instructionFile.path), { recursive: true });
@@ -1925,6 +1949,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     mobileSessionIds,
                     // Resuming a chat doesn't make it one that the caller started.
                     startedBySessionId: opts.resumeSession ? undefined : opts.startedBySessionId,
+                    internal: opts.internal,
                 });
                 sdkLaunchRegistered = true;
 
@@ -1937,7 +1962,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 }
 
                 const skillPath = await ensureInternalAgentSkillFile(config.agentSkillsDir);
-                const basePrompt = buildSystemPrompt(!task);
+                const basePrompt = buildSystemPrompt(!task, !!flow);
                 const fullSystemPrompt = effectiveSystemPrompt
                     ? `${basePrompt}\n\n${effectiveSystemPrompt}`
                     : basePrompt;
@@ -1959,9 +1984,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     TASKFLOW_API_TOKEN: scopedAgentToken,
                     TASKFLOW_SESSION_ID: sessionId,
                     ...accountSpawnEnv,
+                    ...autoCompactEnv,
                 };
                 if (task) sdkEnv.TASKFLOW_TASK_ID = task.id;
                 if (project) sdkEnv.TASKFLOW_PROJECT_ID = project.id;
+                if (flow) {
+                    sdkEnv.TASKFLOW_FLOW_ID = flow.flowId;
+                    sdkEnv.TASKFLOW_ACTION_ENTRY_ID = flow.actionEntryId;
+                }
 
                 if (!opts.internal && !opts.trayExclude) {
                     trayStateTracker.registerSession(sessionId, type);
@@ -1974,6 +2004,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     published: false,
                     exitedBeforePublish: false,
                     aborted: false,
+                };
+                let exitReported = false;
+                const reportExit = (exitCode: number, stopped: boolean) => {
+                    if (exitReported) return;
+                    exitReported = true;
+                    if (exitReporters.get(sessionId) === reportExit)
+                        exitReporters.delete(sessionId);
+                    onSessionExited?.(sessionId, exitCode, stopped);
                 };
 
                 let liveRegistration: ReturnType<SdkSessionManager["registerLiveSession"]> | null =
@@ -2004,6 +2042,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             env: sdkEnv,
                             agentOptions: effectiveAgentOptions,
                             accountHomeDir,
+                            autoCompactTokens,
                             systemPrompt: fullSystemPrompt,
                             skillPath,
                             media: deps.mediaSinkFor?.(sessionId) ?? DISABLED_MEDIA_SINK,
@@ -2042,6 +2081,15 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 // pre-publish exit or rollback leaves durable `.sdk.jsonl` unchanged.
                                 if (launch.published && liveRegistration) {
                                     liveRegistration.onEvent(event);
+                                    if (
+                                        event.type === "turn.completed" &&
+                                        event.status === "failed"
+                                    ) {
+                                        opts.onTurnFailed?.(
+                                            sessionId,
+                                            event.error ?? "The agent's turn failed",
+                                        );
+                                    }
                                 } else {
                                     earlyEvents.push(event);
                                 }
@@ -2109,10 +2157,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 if (stoppingSessions.has(sessionId)) {
                                     // Its last events are still being written. Whoever stops it
                                     // retires the chat and tells the clients.
-                                    if (launch.published) onSessionExited?.(sessionId, exitCode);
+                                    if (launch.published) reportExit(exitCode, true);
                                     return;
                                 }
-                                void sessionQueue
+                                const retired = sessionQueue
                                     .run(sessionId, async () => {
                                         // Must re-check inside queued closure so an aborted or
                                         // pre-publish exit never deletes a rolled-back interrupted ref or .sdk.jsonl.
@@ -2135,7 +2183,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                             err,
                                         );
                                     });
-                                if (launch.published && !opts.internal) {
+                                deps.track?.(retired);
+                                if (!launch.published) return;
+                                if (!opts.internal) {
                                     const exitingOwner = ownerNow();
                                     const mobileVisible =
                                         isOwnerVisibleToMobileBroadcast(exitingOwner);
@@ -2151,8 +2201,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                     } finally {
                                         exitingMobileEligibleSessionIds.delete(sessionId);
                                     }
-                                    onSessionExited?.(sessionId, exitCode);
                                 }
+                                reportExit(exitCode, false);
                             },
                         },
                     );
@@ -2310,8 +2360,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     cwd,
                     ...(effectiveAgentOptions && { agentOptions: effectiveAgentOptions }),
                     ...(accountHomeDir && { agentHomeDir: accountHomeDir }),
+                    ...(flow && { flow }),
                     ...(capturedNativeSessionId && { nativeSessionId: capturedNativeSessionId }),
                     ...(opts.trayExclude && { trayExclude: true }),
+                    ...(opts.internal && { internal: true }),
                 };
 
                 const checkPreOrPostPublishInvalidReason = async (): Promise<string | null> => {
@@ -2428,6 +2480,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 ownerKey: targetOwnerKey,
                             });
                             owners.set(sessionId, spawnOwner);
+                            exitReporters.set(sessionId, reportExit);
                             startingOwners.delete(sessionId);
                             priorInterruptedRefs.delete(sessionId);
                             inFlight.settledSessionId = sessionId;
@@ -2505,7 +2558,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     }
                 }
 
-                if (prompt && !opts.resumeSession && !arePhonesPaired()) {
+                if (opts.internal) {
+                    // Whoever runs it sends the prompt, once it has written down the run.
+                } else if (prompt && !opts.resumeSession && !arePhonesPaired()) {
                     manager.reportSessionError(
                         sessionId,
                         "Mobile session was revoked before the first prompt was sent",
@@ -2674,7 +2729,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     command,
                     args,
                     cwd,
-                    env: { ...taskflowEnv, ...specEnv, ...accountSpawnEnv },
+                    env: { ...taskflowEnv, ...specEnv, ...accountSpawnEnv, ...autoCompactEnv },
                     initialInput: specInitialInput,
                     ...(opts.resumeSession && {
                         initialOutput: priorHistory.data,
@@ -3009,6 +3064,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return result.sessionId;
     }
 
+    /** Sends the prompt of an internal chat. Rejects when the chat doesn't take it. */
+    async function startInternalChat(sessionId: string, prompt: string): Promise<void> {
+        await sdkSessionManager?.sendPrompt(sessionId, prompt);
+    }
+
     async function findSession(
         sessionId: string,
     ): Promise<{ session: SessionRef; owner: SessionOwner } | null> {
@@ -3068,18 +3128,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     async function isSessionMobileEligible(sessionId: string): Promise<boolean> {
-        if (ptyManager.has(sessionId)) return false;
+        if (ptyManager.has(sessionId) || sdkSessionManager?.isInternal(sessionId)) return false;
         const liveOwner = getLiveOrStartingOwner(sessionId);
-        if (liveOwner) {
-            if (liveOwner.master) return false;
-            if (!sdkSessionManager?.has(sessionId) && !(await isSdkSession(sessionId))) {
-                return false;
-            }
+        if (liveOwner && sdkSessionManager?.has(sessionId)) {
             return isOwnerActiveForMobile(liveOwner);
         }
         const found = await findSession(sessionId);
-        if (!found || found.session.mode !== "sdk") return false;
-        return isOwnerActiveForMobile(found.owner);
+        if (found?.session.mode !== "sdk" || found.session.internal) return false;
+        return isOwnerActiveForMobile(liveOwner ?? found.owner);
     }
 
     /** The launch cwd of a session whose ref names none: the task's worktree, else the project root. */
@@ -3095,25 +3151,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /**
-     * Whether `audience` may read media of a session with this owner: a local
-     * principal any owner not being removed (master included), mobile only a
-     * task or project owner (`isOwnerVisibleToMobileBroadcast`).
-     */
-    function isOwnerReadableForMedia(owner: SessionOwner, audience: MediaAudience): boolean {
-        if (audience === "mobile") return isOwnerVisibleToMobileBroadcast(owner);
-        return !isOwnerRemoving(ownerKey(owner));
-    }
-
-    /**
      * Media mint and redemption (`MediaAccessDeps.sessionContext`): live sessions,
-     * published or not, and saved transcripts alike, whose owner `audience` may
-     * read (`isOwnerReadableForMedia`). Null when the session is gone, closing or
-     * not readable. Master sessions have no workspace fallback: their cwd is the
+     * published or not, and saved transcripts alike. Null when the session is gone
+     * or closing, or its owner is being removed. Master sessions have no workspace fallback: their cwd is the
      * SessionRef's, else null. Not `loadSdkTranscript`, which refuses live sessions.
      */
     async function getMediaSessionContext(
         sessionId: string,
-        audience: MediaAudience,
     ): Promise<{ cwd: string | null } | null> {
         if (!getLiveOrStartingOwner(sessionId)) {
             // Saved transcript: resolve and validate the persisted owner under
@@ -3121,34 +3165,32 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const saved = await sessionQueue.run(sessionId, async () => {
                 if (getLiveOrStartingOwner(sessionId)) return "live" as const;
                 const found = await findSession(sessionId);
-                if (!found || !isOwnerReadableForMedia(found.owner, audience)) return null;
+                if (!found || isOwnerRemoving(ownerKey(found.owner))) return null;
                 const cwd = found.session.cwd ?? (await ownerWorkspaceDir(found.owner));
                 if (getLiveOrStartingOwner(sessionId)) return "live" as const;
                 // A close marks the session closing, then leaves the queue for teardown.
                 if (sdkSessionManager?.isClosing(sessionId)) return null;
-                return isOwnerReadableForMedia(found.owner, audience)
-                    ? { cwd, owner: found.owner }
-                    : null;
+                return isOwnerRemoving(ownerKey(found.owner)) ? null : { cwd, owner: found.owner };
             });
             if (saved === null) return null;
             if (saved !== "live") {
-                // Synchronously after leaving the queue: still not closing, owner still readable.
+                // Synchronously after leaving the queue: still not closing, owner still not being removed.
                 if (sdkSessionManager?.isClosing(sessionId)) return null;
-                return isOwnerReadableForMedia(saved.owner, audience) ? { cwd: saved.cwd } : null;
+                return isOwnerRemoving(ownerKey(saved.owner)) ? null : { cwd: saved.cwd };
             }
         }
 
         const owner = getLiveOrStartingOwner(sessionId);
-        if (!owner || !isOwnerReadableForMedia(owner, audience)) return null;
+        if (!owner || isOwnerRemoving(ownerKey(owner))) return null;
         const found = await findSession(sessionId);
         const refCwd =
             found && ownerKey(found.owner) === ownerKey(owner) ? found.session.cwd : undefined;
         const cwd = refCwd ?? (await ownerWorkspaceDir(owner));
         // Synchronously after the last await (the SDK read path's pattern): the
-        // session's current owner, readable by `audience`, not being removed, not closing.
+        // session's current owner, not being removed, not closing.
         const current = getLiveOrStartingOwner(sessionId);
         if (!current || ownerKey(current) !== ownerKey(owner)) return null;
-        if (!isOwnerReadableForMedia(current, audience)) return null;
+        if (isOwnerRemoving(ownerKey(current))) return null;
         if (sdkSessionManager?.isClosing(sessionId)) return null;
         return { cwd };
     }
@@ -3193,11 +3235,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         });
     }
 
-    /** A task or project owner that is not being removed; master sessions never qualify. */
+    /** Any owner that is not being removed. */
     function isOwnerVisibleToMobileBroadcast(owner: SessionOwner | undefined): boolean {
-        if (!owner || owner.master) return false;
-        if (!owner.taskId && !owner.projectId) return false;
-        return !isOwnerRemoving(ownerKey(owner));
+        return owner !== undefined && !isOwnerRemoving(ownerKey(owner));
     }
 
     function isSessionVisibleToMobileBroadcast(sessionId: string): boolean {
@@ -3209,6 +3249,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             return isOwnerVisibleToMobileBroadcast(owner);
         }
         if (!publishedLiveGenerations.has(sessionId)) return false;
+        if (sdkSessionManager?.isInternal(sessionId)) return false;
         return isOwnerVisibleToMobileBroadcast(owner) && Boolean(sdkSessionManager?.has(sessionId));
     }
 
@@ -3383,7 +3424,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         resumeOpts: ResumeOpts = {},
     ): Promise<string> {
         const sessionId = reservation.session.id;
-        let rollback: (() => Promise<void>) | undefined;
+        let flowStep: RecoveredFlowStep | undefined;
         try {
             try {
                 await assertNoFailedStartupTeardown(sessionId);
@@ -3392,7 +3433,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     teardownErr instanceof Error ? teardownErr : new Error(String(teardownErr));
                 throw teardownErr;
             }
-            rollback = await recoveredSessionResumeHandler?.(
+            flowStep = await recoveredSessionResumeHandler?.(
                 reservation.session,
                 reservation.owner,
             );
@@ -3403,6 +3444,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 cwd: reservation.session.cwd,
                 agentOptions: reservation.session.agentOptions,
                 flow: reservation.session.flow,
+                // A terminal resumes with the command line it had, as it always did.
+                systemPrompt:
+                    reservation.session.mode === "sdk" ? flowStep?.systemPrompt : undefined,
                 cols,
                 rows,
                 resumeSession: reservation.session,
@@ -3410,16 +3454,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 startTimeoutMs: resumeOpts.startTimeoutMs,
                 startedBySessionId: resumeOpts.startedBySessionId,
                 _preRegisteredLaunch: reservation.inFlight,
-                onSessionExited: (id, exitCode) => {
+                onSessionExited: (id, exitCode, stopped) => {
                     recoveredSessionExitHandler?.(reservation.session, reservation.owner, exitCode);
-                    resumeOpts.onSessionExited?.(id, exitCode);
+                    resumeOpts.onSessionExited?.(id, exitCode, stopped);
                 },
             });
         } catch (error) {
             if (reservation.session.mode === "sdk") {
                 sdkSessionManager?.endSessionLaunch(sessionId, { cleanupToken: true });
             }
-            await rollback?.();
+            await flowStep?.rollback();
             throw error;
         } finally {
             resumingSessionIds.delete(sessionId);
@@ -3656,7 +3700,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
     async function stopSession(sessionId: string): Promise<void> {
         if (sdkSessionManager?.has(sessionId)) {
-            const wasPublished = publishedLiveGenerations.has(sessionId);
+            const isAnnounced =
+                publishedLiveGenerations.has(sessionId) && !sdkSessionManager.isInternal(sessionId);
             stoppingSessions.add(sessionId);
             try {
                 await sdkSessionManager.stopSession(sessionId);
@@ -3668,7 +3713,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             publishedLiveGenerations.delete(sessionId);
             owners.delete(sessionId);
             startingOwners.delete(sessionId);
-            if (wasPublished) {
+            reportStopped(sessionId);
+            if (isAnnounced) {
                 broadcast({
                     type: MSG.SESSION_EXITED,
                     payload: { sessionId, exitCode: 0 },
@@ -4040,7 +4086,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         handler: (
             session: SessionRef,
             owner: SessionOwner,
-        ) => Promise<(() => Promise<void>) | undefined>,
+        ) => Promise<RecoveredFlowStep | undefined>,
     ): void {
         recoveredSessionResumeHandler = handler;
     }
@@ -4147,9 +4193,68 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
+    /**
+     * End a session Taskflow itself started, terminal or chat. Never rejects. With
+     * `self`, the session is asking for it in a request that is about to be answered.
+     * From the first step of a shutdown on, chats stay, to be resumed.
+     */
+    async function closeManagedSession(
+        sessionId: string,
+        { self = false }: { self?: boolean } = {},
+    ): Promise<void> {
+        try {
+            if (ptyManager.has(sessionId)) {
+                ptyManager.close(sessionId);
+                return;
+            }
+            if (self) await Bun.sleep(SELF_CLOSE_DELAY_MS);
+            if (!acceptingLaunches || !(await isSdkSession(sessionId))) return;
+            await closeClientSession(sessionId);
+        } catch (error) {
+            console.error(`[session] Failed to close ${sessionId}:`, error);
+        }
+    }
+
+    /**
+     * Put the internal chats that an earlier start left open into history. Only schedules
+     * run such chats, and those belong to projects.
+     */
+    async function retireStaleInternalChats(): Promise<void> {
+        for (const { id: projectId, sessions } of await taskStore.listProjects()) {
+            for (const { id, internal, instance, bootId } of sessions) {
+                if (!internal || instance !== config.instanceId || bootId === config.bootId) {
+                    continue;
+                }
+                await sessionQueue
+                    .run(id, () => retireQueued(id, { projectId }))
+                    .catch((error: unknown) => {
+                        console.error(`[session] Failed to retire background chat ${id}:`, error);
+                    });
+            }
+        }
+    }
+
+    /**
+     * On a busy machine a stop can run out of time while the agent is still going down. The
+     * chat takes no more messages by then, so try again instead of handing back a dead one.
+     */
+    async function stopPersistently(sessionId: string): Promise<void> {
+        for (let attempt = 1; ; attempt += 1) {
+            try {
+                await sdkSessionManager?.stopSession(sessionId);
+                return;
+            } catch (error) {
+                if (attempt === STOP_ATTEMPTS) throw error;
+                console.warn(`[session] Stopping ${sessionId} failed, trying again:`, error);
+            }
+        }
+    }
+
     /** Phases 2 and 3 of `closeClientSession`: stop the SDK driver, then retire its chat. */
     async function stopAndRetire(sessionId: string, knownOwner?: SessionOwner): Promise<void> {
-        await sdkSessionManager?.stopSession(sessionId);
+        // Read before the stop, which forgets it.
+        const isInternal = Boolean(sdkSessionManager?.isInternal(sessionId));
+        await stopPersistently(sessionId);
 
         // Phase 3 (inside sessionQueue): retire the chat, clear closing, broadcast.
         let closedOwner: SessionOwner | undefined;
@@ -4166,15 +4271,17 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             priorInterruptedRefs.delete(sessionId);
             // The process is gone either way, so clients hear that first.
             const result = await Promise.allSettled([retireQueued(sessionId, owner)]);
+            reportStopped(sessionId);
             sdkSessionManager?.clearClosing(sessionId);
             return result[0];
         });
-        const mobileVisible =
-            wasPublished &&
-            closedOwner !== undefined &&
-            !closedOwner.master &&
-            Boolean(closedOwner.taskId || closedOwner.projectId) &&
-            !isOwnerRemoving(ownerKey(closedOwner));
+        if (!isInternal) announceStopped(sessionId, wasPublished ? closedOwner : undefined);
+        if (retired.status === "rejected") throw retired.reason;
+    }
+
+    /** Tells the clients that a chat was stopped; phones only if they could see its `owner`. */
+    function announceStopped(sessionId: string, owner: SessionOwner | undefined): void {
+        const mobileVisible = isOwnerVisibleToMobileBroadcast(owner);
         if (mobileVisible) {
             exitingMobileEligibleSessionIds.add(sessionId);
         }
@@ -4186,7 +4293,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         } finally {
             exitingMobileEligibleSessionIds.delete(sessionId);
         }
-        if (retired.status === "rejected") throw retired.reason;
     }
 
     /** What an active owner lists, other instances' sessions included. */
@@ -4260,6 +4366,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 sdkSessionManager?.isLive(sessionId) && !sdkSessionManager.isClosing(sessionId),
             );
         if (!source || !isLive) throw new Error("Session is not running");
+        if (sdkSessionManager?.isInternal(sessionId)) {
+            throw new Error("A background session can't be moved");
+        }
         const sourceKey = ownerKey(source);
         const destKey = ownerKey(destination);
         const lockKeys = [sourceKey, destKey];
@@ -4332,7 +4441,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     ownerKey: destKey,
                 });
             }
-            sdkSessionManager?.onSessionOwnerChanged(sessionId, destination);
             if (rename) {
                 // Unless it was renamed again, at its new place.
                 await patchOwnedSessionRef(destination, sessionId, (current) =>
@@ -4358,10 +4466,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const source = await move;
             await broadcastOwner(source);
             await broadcastOwner(destination);
-            // A move out of master makes a session visible to mobile, which missed its
-            // earlier transitions.
-            broadcastCurrentCliStatus(sessionId);
-            sdkSessionManager?.publishCurrentStatus(sessionId, "all");
         } finally {
             movesInFlight.delete(move);
         }
@@ -4499,6 +4603,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         readSessionHistory,
         drainSessionOutput,
         closeClientSession,
+        closeManagedSession,
+        startInternalChat,
+        retireStaleInternalChats,
         stopSession,
         drainOwnerSessionsForRemoval,
         withDrainedOwnersForRemoval,
@@ -4536,6 +4643,7 @@ function shellName(shellPath: string): string {
 }
 
 export {
+    SELF_CLOSE_DELAY_MS,
     createSessionLifecycle,
     collectDrainSessionIds,
     extractLastSdkSessionConfig,

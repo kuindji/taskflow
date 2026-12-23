@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { MSG } from "@taskflow/shared";
-import type { ActionDefinition } from "@taskflow/shared";
+import type { ActionDefinition, SessionCreatePayload } from "@taskflow/shared";
 import type { NetLike } from "../net/client";
 import { ActionRunner } from "./action-runner";
 
@@ -66,6 +66,23 @@ describe("ActionRunner", () => {
                 prompt: "echo ok",
                 agentOptions: { type: "codex", reasoningEffort: "high" },
             },
+        ]);
+    });
+
+    it("sends the saved mode, and none for the machine's default", async () => {
+        const test = setup();
+        const owner = { kind: "project" as const, projectId: "p1" };
+        await test.runner.run(owner, { ...base, sessionType: "codex", sessionMode: "sdk" });
+        await test.runner.run(owner, { ...base, sessionType: "codex", sessionMode: "default" });
+        await test.runner.run(owner, { ...base, sessionType: "pi", sessionMode: "sdk" });
+        const modes = (test.creates as SessionCreatePayload[]).map((create) => [
+            create.mode,
+            create.cliFallback,
+        ]);
+        expect(modes).toEqual([
+            ["sdk", true],
+            [undefined, undefined],
+            ["cli", undefined],
         ]);
     });
 

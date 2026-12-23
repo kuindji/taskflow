@@ -380,6 +380,9 @@ export function createServer(
                         server.timeout(req, 120);
                     else if (req.method === "DELETE" && /^\/api\/tasks\/[^/]+$/.test(path))
                         server.timeout(req, TASK_DELETE_TIMEOUT_MS / 1000);
+                    // Answers once the next step's agent has started.
+                    else if (req.method === "POST" && path === "/api/flow/action-complete")
+                        server.timeout(req, 60);
                     else if (req.method === "POST" && path === "/api/sim/tabs")
                         server.timeout(req, 120);
                     else if (

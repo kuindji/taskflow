@@ -9,7 +9,7 @@ interface NewSessionAgentPartition {
     readonly defaultAgent: SdkAgentType | null;
     /** Default agent across all installed SDK agents (used when expanding "More"). */
     readonly fallbackAgent: SdkAgentType | null;
-    /** When exactly one SDK agent is installed, skip the dialog and launch it directly. */
+    /** The lone installed SDK agent, launched without the dialog; null when there are actions. */
     readonly autoLaunchAgent: SdkAgentType | null;
 }
 
@@ -17,7 +17,8 @@ interface NewSessionAgentPartition {
  * Splits installed SDK agents into toolbar favorites (`primary`) and hidden (`more`) agents,
  * following desktop's `settings.general.favoriteAgents` setting.
  *
- * When exactly one SDK agent is installed, `autoLaunchAgent` is set so callers skip the picker.
+ * When exactly one SDK agent is installed, `autoLaunchAgent` is set so callers skip the picker,
+ * unless the workspace has actions, which only the picker shows.
  * When `favoriteAgents` is explicitly empty (or contains no installed SDK agents) while two or
  * more SDK agents are installed, `primary` stays empty and every installed agent stays under
  * `more` rather than exposing them all.
@@ -25,6 +26,7 @@ interface NewSessionAgentPartition {
 export function partitionNewSessionAgents(
     installed: readonly SdkAgentType[],
     settings: Pick<AppSettings, "general"> | null | undefined,
+    hasActions = false,
 ): NewSessionAgentPartition {
     if (installed.length === 0) {
         return {
@@ -50,7 +52,7 @@ export function partitionNewSessionAgents(
             more: [],
             defaultAgent: only,
             fallbackAgent: only,
-            autoLaunchAgent: only,
+            autoLaunchAgent: hasActions ? null : only,
         };
     }
 

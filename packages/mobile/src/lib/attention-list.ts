@@ -12,13 +12,16 @@ export interface AttentionRow {
     sessionId: string;
     pill: PillModel;
     workspaceId: string;
-    /** "Project / Task" or "Project". */
+    /** "Project / Task", "Project" or "Master Workspace". */
     place: string;
     attention: Attention;
 }
 
 /** The chats in these workspaces that wait on the owner, in the order they are shown. */
-export function buildAttentionList(sections: readonly ProjectSection[]): AttentionRow[] {
+export function buildAttentionList(
+    sections: readonly ProjectSection[],
+    master: WorkspaceModel | null,
+): AttentionRow[] {
     const rows: AttentionRow[] = [];
     const add = (workspace: WorkspaceModel, place: string) => {
         for (const pill of workspace.pills) {
@@ -27,6 +30,7 @@ export function buildAttentionList(sections: readonly ProjectSection[]): Attenti
             rows.push({ sessionId, pill, workspaceId: workspace.id, place, attention });
         }
     };
+    if (master) add(master, master.title);
     for (const { name, workspace, tasks } of sections) {
         add(workspace, name);
         for (const task of tasks) add(task, `${name} / ${task.title}`);

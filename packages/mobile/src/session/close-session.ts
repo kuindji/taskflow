@@ -7,6 +7,8 @@ export interface CloseSessionOptions {
     sessionId: string;
     label: string;
     interrupted: boolean;
+    /** Whether its workspace keeps closed chats (see `closedChatOwner`). */
+    restorable: boolean;
     refreshTasks: (transport: SdkTransport) => Promise<void>;
     onConfirm?: () => void;
     onClosed?: () => void;
@@ -23,9 +25,14 @@ function errorMessage(error: unknown): string {
 export function closeSessionAlertCopy(
     label: string,
     interrupted: boolean,
+    restorable: boolean,
 ): { title: string; message: string } {
     const trimmed = label.trim();
     const title = `Close ${trimmed || "this session"}?`;
+    if (!restorable) {
+        const gone = "The master workspace keeps no closed chats, so you can't restore it.";
+        return { title, message: interrupted ? gone : `This stops the agent. ${gone}` };
+    }
     const message = interrupted
         ? "You can restore it from Chats for 30 days."
         : "This stops the agent. You can restore the chat from Chats for 30 days.";
@@ -58,7 +65,11 @@ export async function executeCloseSession(options: CloseSessionOptions): Promise
 /** Prompts for confirmation before closing an SDK session on the connected machine. */
 export function confirmAndCloseSession(options: CloseSessionOptions): void {
     if (closingSessionIds.has(options.sessionId)) return;
-    const { title, message } = closeSessionAlertCopy(options.label, options.interrupted);
+    const { title, message } = closeSessionAlertCopy(
+        options.label,
+        options.interrupted,
+        options.restorable,
+    );
     Alert.alert(title, message, [
         { text: "Cancel", style: "cancel" },
         {

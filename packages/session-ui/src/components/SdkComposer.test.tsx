@@ -155,6 +155,32 @@ describe("SdkComposer session options", () => {
         expect(container.querySelector("[data-composer-context]")).toBeNull();
     });
 
+    test("shows what an idle agent waits for, and the turn's own status during one", () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+        const whisper = () =>
+            container.querySelector("[data-composer-running-whisper]")?.textContent;
+        const show = (isRunning: boolean, waitingLabel: string | null) =>
+            act(() =>
+                root?.render(
+                    <SdkComposer
+                        isRunning={isRunning}
+                        waitingLabel={waitingLabel}
+                        onSendPrompt={() => {}}
+                        onInterrupt={() => {}}
+                    />,
+                ),
+            );
+        show(false, "Waiting for 1 background command");
+        expect(whisper()).toBe("Waiting for 1 background command");
+        expect(container.querySelector("button[aria-label='Send']")).not.toBeNull();
+        show(true, "Waiting for 1 background command");
+        expect(whisper()).toBe("Working…");
+        show(false, null);
+        expect(whisper()).toBeUndefined();
+    });
+
     test("Plan mode shows on the closed button and marks capsule as plan mode", () => {
         const { button } = renderComposer("plan");
         expect(button.textContent).toContain("Plan");
@@ -297,6 +323,8 @@ describe("SdkComposer image attachments", () => {
         upload?: UploadFn;
         onSendPrompt?: (text: string, attachments: string[]) => Promise<void> | void;
         value?: string;
+        filePathText?: SdkComposerProps["filePathText"];
+        onHeldPaths?: SdkComposerProps["onHeldPaths"];
     }
 
     function setup() {
@@ -325,6 +353,8 @@ describe("SdkComposer image attachments", () => {
                         }
                         uploadAttachment={next.upload ?? uploader.upload}
                         value={next.value}
+                        filePathText={next.filePathText}
+                        onHeldPaths={next.onHeldPaths}
                         onSendPrompt={(text, attachments) => {
                             sent.push({ text, attachments });
                             return next.onSendPrompt?.(text, attachments);
@@ -530,6 +560,93 @@ describe("SdkComposer image attachments", () => {
         expect(alert?.textContent).toBe("notes.txt: PNG, JPEG, GIF or WebP only");
         expect(env.fake.creates).toHaveLength(0);
         expect(env.container.querySelector("[data-composer-attachments] img")).toBeNull();
+    });
+
+    const pdf = () => new File(["pdf"], "a b.pdf", { type: "application/pdf" });
+    const quotedNames = (files: File[]) => files.map(({ name }) => `'/docs/${name}'`).join(" ");
+
+    test("a file the agent can't take as an image goes in the text as its path", async () => {
+        const env = await setup1({ filePathText: quotedNames });
+        const input = textarea(env.container);
+        await paste(input, [pdf(), png()], ["Files", "text/plain"]);
+        expect(input.value).toBe("'/docs/a b.pdf' ");
+        expect(document.activeElement).toBe(input);
+        expect(env.fake.creates.map(({ name }) => name)).toEqual(["shot.png"]);
+        expect(env.container.querySelector("[role='alert']")).toBeNull();
+
+        await act(async () => input.setSelectionRange(0, 0));
+        await paste(input, [pdf()]);
+        expect(input.value).toBe("'/docs/a b.pdf' '/docs/a b.pdf' ");
+        expect(input.selectionStart).toBe("'/docs/a b.pdf' ".length);
+    });
+
+    test("a path added while a message goes out is for the next one", async () => {
+        let answer = () => {};
+        const held: string[] = [];
+        const env = await setup1({
+            filePathText: quotedNames,
+            onHeldPaths: (paths) => held.push(paths),
+            onSendPrompt: () => new Promise<void>((resolve) => (answer = resolve)),
+        });
+        const input = textarea(env.container);
+        await paste(input, [pdf()]);
+        await pressEnter(input);
+        expect(env.sent).toEqual([{ text: "'/docs/a b.pdf'", attachments: [] }]);
+        await paste(input, [png("no.svg"), new File(["x"], "next.txt")]);
+        expect(input.value).toBe("'/docs/a b.pdf' ");
+        expect(held).toEqual(["'/docs/next.txt'"]);
+        await act(async () => answer());
+        expect(input.value).toBe("");
+    });
+
+    test("an image without a path is reported when the agent takes no images", async () => {
+        const env = await setup1({ filePathText: () => null, imageInput: false });
+        await paste(textarea(env.container), [png()]);
+        expect(env.container.querySelector("[role='alert']")?.textContent).toBe(
+            "shot.png: can't be attached here",
+        );
+    });
+
+    test("paths work for an agent that takes no images", async () => {
+        const env = await setup1({ filePathText: quotedNames, imageInput: false });
+        await paste(textarea(env.container), [png()]);
+        expect(textarea(env.container).value).toBe("'/docs/shot.png' ");
+        expect(env.container.querySelector("button[aria-label='Attach files']")).not.toBeNull();
+    });
+
+    test("a file out of the agent's reach shows the validation message, until the next send", async () => {
+        const env = await setup1({ filePathText: () => null });
+        const input = textarea(env.container);
+        await paste(input, [pdf(), png()]);
+        const alert = () => env.container.querySelector("[role='alert']")?.textContent;
+        expect(alert()).toBe("a b.pdf: PNG, JPEG, GIF or WebP only");
+        await act(async () => {
+            env.uploader.uploads[0]?.resolve();
+            await Bun.sleep(0);
+        });
+        await pressEnter(input);
+        expect(env.sent).toHaveLength(1);
+        expect(alert()).toBeUndefined();
+    });
+
+    test("the input keeps the focus through a send, also one by the button", async () => {
+        let answer = () => {};
+        const env = await setup1({
+            onSendPrompt: () => new Promise<void>((resolve) => (answer = resolve)),
+        });
+        const input = textarea(env.container);
+        await paste(input, [png()]);
+        await act(async () => {
+            env.uploader.uploads[0]?.resolve();
+            await Bun.sleep(0);
+        });
+        await act(async () => sendButton(env.container).click());
+        expect(document.activeElement).toBe(input);
+        expect(input.readOnly).toBe(true);
+        expect(input.disabled).toBe(false);
+        await act(async () => answer());
+        expect(input.readOnly).toBe(false);
+        expect(document.activeElement).toBe(input);
     });
 
     test("a failed upload shows an error badge that retries", async () => {
@@ -893,6 +1010,7 @@ describe("SdkComposer queue, steer, resume, and edit controls", () => {
 
         // Editing mode: Escape cancels edit instead of interrupting running turn
         let cancelledEdit = 0;
+        let saved = () => {};
         let interrupted = 0;
         act(() => {
             root?.render(
@@ -906,7 +1024,7 @@ describe("SdkComposer queue, steer, resume, and edit controls", () => {
                     onCancelEditingQueued={() => {
                         cancelledEdit += 1;
                     }}
-                    onSendPrompt={() => {}}
+                    onSendPrompt={() => new Promise<void>((resolve) => (saved = resolve))}
                     onInterrupt={() => {
                         interrupted += 1;
                     }}
@@ -918,6 +1036,18 @@ describe("SdkComposer queue, steer, resume, and edit controls", () => {
         pressEscape(textarea);
         expect(cancelledEdit).toBe(1);
         expect(interrupted).toBe(0);
+
+        // While the edit is being saved it can't be cancelled: the save may fail.
+        await act(async () =>
+            container
+                .querySelector<HTMLButtonElement>("button[aria-label='Save queued message']")
+                ?.click(),
+        );
+        pressEscape(textarea);
+        expect(cancelledEdit).toBe(1);
+        await act(async () => saved());
+        pressEscape(textarea);
+        expect(cancelledEdit).toBe(2);
     });
 
     test("does not offer Save and Send for queued slash commands during an active steerable turn", async () => {

@@ -1,6 +1,6 @@
 # Handoff: Attention screen (TSK-65)
 
-**Status:** all four sections done and reviewed 2026-12-23. The code is `263befd7..d1ee2bb0`; Section 4 changed no code. **Next step:** the owner tries it. Merge, push, version bump and TestFlight wait for the owner.
+**Status:** done and merged into `main` 2026-12-23. The version bump and TestFlight wait for the owner.
 
 Read the plan index, then only your section's file, then the parts of the spec it covers. Line numbers drift; go by names.
 
@@ -55,7 +55,7 @@ Two rounds: fifteen findings, thirteen taken. The fixes after round two were not
 - One sandboxed backend with desktop (headless Chrome) and iPhone simulator together: same rows, order, times and dots. An approval answered on the phone left both lists; a finished chat viewed on desktop left the phone's list. A CLI session in `attention` had its dot and was on neither list.
 - Restart through `/api/system/restart`: the finished chat was still listed with its old time on both apps.
 - Both apps against the backend from `main` (`6e3985df`): rows without times, open request first, and a viewed chat left both lists.
-- `main` has moved 20 commits on. A trial merge has one conflict, the `export` lines at the end of `packages/ui/src/stores/session-helpers.ts`: keep both sides.
+- Merge with `main`: the phone can open the Master workspace now, so its Attention tab lists Master chats too (checked on the iPhone simulator: listed, opened, answered, gone). Background chats (`isInternal`) are on none of the status lists, times included. A chat that waits for background work is `working`, so it isn't listed until its last turn ends.
 - Not from this branch, not fixed: the phone's chat header shows an amber dot while a request is open, where the lists show blue. `RootNavigator` passes the raw status instead of `displaySessionStatus`.
 - For an approval in a sandbox chat, ask for a `node -e` command: the owner's global Claude setting is `acceptEdits`, so edits don't ask.
 

@@ -190,7 +190,7 @@ function useSidebarData(connected: boolean) {
     const visibleProjects = useMemo(
         () =>
             projects.filter((project) => {
-                if (project.hidden && !showArchivedProjects) return false;
+                if (Boolean(project.hidden) !== showArchivedProjects) return false;
                 if (!showArchive) return true;
                 return (tasksByProject.get(project.id) ?? []).length > 0;
             }),

@@ -39,7 +39,7 @@ An SDK chat is listed when its display status (`displaySessionStatus`) is:
 
 - Group 1 comes first. Within a group, the newest is on top. Chats without a time go last in their group.
 - A failed turn also says "your turn", as in the sidebar today. The status messages don't tell the two apart.
-- Only chats in workspaces the app can open are listed: on iOS, projects and top-level active tasks (the same rule as the alert banners); on desktop, also subtasks and the primary machine's Master workspace.
+- Only chats in workspaces the app can open are listed: on iOS, projects, top-level active tasks and the Master workspace (the same rule as the alert banners; Master since the phone can open it, TSK-58); on desktop, also subtasks, with Master from the primary machine.
 
 ## Waiting since (backend)
 

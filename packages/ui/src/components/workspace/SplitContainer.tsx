@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
     DndContext,
     DragOverlay,
@@ -9,6 +9,7 @@ import {
 } from "@dnd-kit/core";
 import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import type { Tab } from "@/stores/session-store";
+import { frontTab, withoutClosing } from "@/stores/session-helpers";
 import { useSessionStore } from "@/stores/session-store";
 import { useUIStore } from "@/stores/ui-store";
 import type { PaneId } from "@/stores/ui-store";
@@ -39,17 +40,24 @@ export type { SplitContainerProps };
 
 const emptyTabs: Tab[] = [];
 
+/** The pane's tabs without the ones being closed, and which of them is in front. */
+function useShownTabs(workspaceKey: string): { tabs: Tab[]; activeTabId: string } {
+    const tabs = useSessionStore((s) => s.tabsByWorkspace[workspaceKey] ?? emptyTabs);
+    const closingTabs = useSessionStore((s) => s.closingTabs);
+    const activeTabId = useSessionStore((s) => s.activeTabByWorkspace[workspaceKey]);
+    const shown = useMemo(() => withoutClosing(tabs, closingTabs), [tabs, closingTabs]);
+    return { tabs: shown, activeTabId: frontTab(shown, closingTabs, activeTabId)?.id ?? "" };
+}
+
 export function SplitContainer({ workspaceKey, ...sharedProps }: SplitContainerProps) {
     const split = useUIStore((s) => s.splitByWorkspace[workspaceKey]);
     const setSplitRatio = useUIStore((s) => s.setSplitRatio);
     const setActivePane = useUIStore((s) => s.setActivePane);
 
-    const leftTabs = useSessionStore((s) => s.tabsByWorkspace[workspaceKey] ?? emptyTabs);
-    const leftActiveTabId = useSessionStore((s) => s.activeTabByWorkspace[workspaceKey] ?? "");
+    const { tabs: leftTabs, activeTabId: leftActiveTabId } = useShownTabs(workspaceKey);
 
     const rightKey = `${workspaceKey}:right`;
-    const rightTabs = useSessionStore((s) => s.tabsByWorkspace[rightKey] ?? emptyTabs);
-    const rightActiveTabId = useSessionStore((s) => s.activeTabByWorkspace[rightKey] ?? "");
+    const { tabs: rightTabs, activeTabId: rightActiveTabId } = useShownTabs(rightKey);
 
     const containerRef = useRef<HTMLDivElement>(null);
     const [draggedTab, setDraggedTab] = useState<Tab | null>(null);

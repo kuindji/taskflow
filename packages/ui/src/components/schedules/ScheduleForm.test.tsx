@@ -1,9 +1,16 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { ActionDefinition, Project, Schedule } from "@taskflow/shared";
 import type { Scoped } from "@/lib/backend-scope";
-import { ScheduleForm } from "./ScheduleForm";
+import { chooseOption, sessionModePicker } from "@/lib/test-select";
+
+// Monaco listens on the body once loaded, and made-up events make it throw there.
+void mock.module("@/components/ui/monaco-editor-dialog", () => ({
+    MonacoEditorDialog: () => null,
+}));
+
+const { ScheduleForm } = await import("./ScheduleForm");
 
 // @ts-expect-error react act env flag, no upstream type for this global
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -183,7 +190,6 @@ test("allows editing a schedule's project and reassigning from an archived proje
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
-    container.addEventListener("click", (event) => event.stopPropagation());
     container.addEventListener("keydown", (event) => event.stopPropagation());
     cleanups.push(() => {
         act(() => root.unmount());
@@ -250,7 +256,6 @@ test("changing project drops an action scoped to the previous project on save", 
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
-    container.addEventListener("click", (event) => event.stopPropagation());
     container.addEventListener("keydown", (event) => event.stopPropagation());
     cleanups.push(() => {
         act(() => root.unmount());
@@ -299,4 +304,77 @@ test("changing project drops an action scoped to the previous project on save", 
         actionId: null,
         prompt: "fallback prompt",
     });
+});
+
+async function openForm(item: Schedule | null) {
+    const saved: unknown[] = [];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+        act(() => root.unmount());
+        container.remove();
+    });
+    await act(async () =>
+        root.render(
+            <ScheduleForm
+                schedule={item}
+                projects={[project]}
+                actions={[{ ...action, sessionMode: "sdk" }]}
+                defaultProjectId="p1"
+                onSave={async (payload) => {
+                    saved.push(payload);
+                }}
+                onCancel={() => {}}
+            />,
+        ),
+    );
+    const submit = [...container.querySelectorAll("button")].find((b) =>
+        ["Save", "Create"].includes(b.textContent ?? ""),
+    );
+    if (!submit) throw new Error("no submit button");
+    return { container, saved, submit };
+}
+
+const custom: Schedule = { ...schedule, actionId: undefined };
+
+for (const agentType of [undefined, "claude"] as const) {
+    test(`the mode of a schedule with ${agentType ?? "the default agent"} can be changed`, async () => {
+        const { saved, submit } = await openForm({
+            ...custom,
+            agentType,
+            agentOptions: agentType && { type: agentType },
+        });
+        const picker = sessionModePicker();
+        if (!picker) throw new Error("no mode picker");
+        expect(picker.textContent?.trim()).toBe("CLI (Terminal)");
+        expect(submit.disabled).toBe(true);
+        await chooseOption(picker, "SDK (Chat)");
+        await act(async () => submit.click());
+        expect(saved).toMatchObject([{ id: "s1", sessionMode: "sdk" }]);
+    });
+}
+
+test("a new schedule follows the machine's default", async () => {
+    const { container, saved, submit } = await openForm(null);
+    const prompt = container.querySelector<HTMLTextAreaElement>("textarea");
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+            prompt,
+            "Work",
+        );
+        prompt?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => submit.click());
+    expect(saved).toMatchObject([{ prompt: "Work", sessionMode: "default" }]);
+});
+
+test("a shell schedule has no mode, and an action brings its own", async () => {
+    await openForm({ ...custom, agentType: "shell" });
+    expect(sessionModePicker()).toBeNull();
+    for (const cleanup of cleanups.splice(0)) cleanup();
+
+    const { container } = await openForm(schedule);
+    expect(sessionModePicker()).toBeNull();
+    expect(container.textContent).toContain("SDK (Chat)");
 });

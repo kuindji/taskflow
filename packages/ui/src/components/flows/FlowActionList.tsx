@@ -1,9 +1,4 @@
-import type {
-    FlowActionEntry,
-    ActionDefinition,
-    SessionType,
-    AgentLaunchOptions,
-} from "@taskflow/shared";
+import type { FlowActionEntry, ActionDefinition, ActionInline } from "@taskflow/shared";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,15 +20,7 @@ interface FlowActionListProps {
     onRemove: (index: number) => void;
     onAddGlobal: (action: ActionDefinition) => void;
     onAddInline: () => void;
-    onUpdateInline: (
-        entryId: string,
-        updates: Partial<{
-            name: string;
-            prompt: string;
-            sessionType: SessionType;
-            agentOptions: AgentLaunchOptions | undefined;
-        }>,
-    ) => void;
+    onUpdateInline: (entryId: string, updates: Partial<ActionInline>) => void;
     onInlineSessionTypeChange: (entryId: string, value: string) => void;
 }
 

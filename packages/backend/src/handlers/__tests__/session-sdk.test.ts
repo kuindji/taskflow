@@ -208,7 +208,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         expect(log.join("\n")).not.toContain("compact");
     });
 
-    test("the pending list says since when chats wait, without Master chats for mobile", async () => {
+    test("the pending list says since when chats wait, Master chats included, for mobile too", async () => {
         const task = await store.createTask({ projectId, title: "Waiting", description: "" });
         const startedAt = "2026-12-23T10:00:00.000Z";
         const openedAt = "2026-12-23T10:01:00.000Z";
@@ -265,10 +265,8 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             {},
             { clientId: "m1", principal: "mobile", mobileSessionId: "mob-1" },
         )) as SdkPendingRequestsListResponse;
-        expect(mobile.since).toEqual({ [waiting]: openedAt });
-        expect(mobile.outcomeTimes).toEqual({
-            [finished]: local.outcomeTimes?.[finished] ?? "missing",
-        });
+        expect(mobile.since).toEqual(local.since);
+        expect(mobile.outcomeTimes).toEqual(local.outcomeTimes);
     });
 
     test("worktree init-timeout and nonzero-exit set setupError, block CLI+SDK launches, cancel pending starts, and support atomic + partial-failure retry disable", async () => {
@@ -505,6 +503,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
                 defaultModel: "claude-newer-model",
                 defaultEffort: "max",
                 permissionMode: "plan",
+                autoCompactTokens: 200_000,
             },
         });
 
@@ -558,6 +557,9 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         const resumedInst = driver.last();
         // Saved agentOptions restored verbatim without re-merging newer defaultEffort: "max"
         expect(resumedInst.ctx.agentOptions).toEqual(savedOptions);
+        // The auto-compact limit isn't part of the chat: a resume takes the current one.
+        expect(firstInst.ctx.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+        expect(resumedInst.ctx.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("200000");
         const agentToken = resumedInst.ctx.env.TASKFLOW_API_TOKEN;
         expect(rebootSdkManager.verifyAgentToken(agentToken)).not.toBeNull();
 

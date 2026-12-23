@@ -52,6 +52,7 @@ import { PiSection } from "./sections/PiSection";
 import { KimiSection } from "./sections/KimiSection";
 import { AntigravitySection } from "./sections/AntigravitySection";
 import { ClaudeOptions } from "@/components/shared/ClaudeOptions";
+import { AutoCompactRow } from "./sections/AutoCompactRow";
 import { ClaudeSdkRow } from "./sections/ClaudeSdkRow";
 import { RemoteSection } from "./sections/RemoteSection";
 import { MobileAccessSection } from "./sections/MobileAccessSection";
@@ -332,6 +333,20 @@ function SettingsModal() {
         [updateSettings],
     );
 
+    const handleClaudeAutoCompact = useCallback(
+        (autoCompactTokens: number | null) => {
+            void updateSettings({ claude: { autoCompactTokens } });
+        },
+        [updateSettings],
+    );
+
+    const handleCodexAutoCompact = useCallback(
+        (autoCompactTokens: number | null) => {
+            void updateSettings({ codex: { autoCompactTokens } });
+        },
+        [updateSettings],
+    );
+
     const handleClaudeAccounts = useCallback(
         (patch: { accounts?: AgentAccount[]; defaultAccount?: string }) =>
             updateSettings({ claude: patch }),
@@ -589,6 +604,11 @@ function SettingsModal() {
                                     onEffortChange={handleClaudeEffort}
                                     onPermissionModeChange={handleClaudePermissionMode}
                                 />
+                                <AutoCompactRow
+                                    agent="claude"
+                                    value={settings.claude.autoCompactTokens}
+                                    onChange={handleClaudeAutoCompact}
+                                />
                                 <ClaudeSdkRow
                                     backendId={primaryId}
                                     value={settings.claude.useBuiltInSdk}
@@ -626,6 +646,11 @@ function SettingsModal() {
                                     onDangerouslyBypassApprovalsAndSandboxChange={
                                         handleCodexDangerouslyBypass
                                     }
+                                />
+                                <AutoCompactRow
+                                    agent="codex"
+                                    value={settings.codex.autoCompactTokens}
+                                    onChange={handleCodexAutoCompact}
                                 />
                                 <AgentAccountsSection
                                     agent="codex"

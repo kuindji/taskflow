@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { SdkPendingAttentionKind, UnseenOutcome } from "@taskflow/shared";
+import type { SdkPendingAttentionKind, SessionRef, UnseenOutcome } from "@taskflow/shared";
 
 import { attentionPlaceholder, attentionRowLabel, buildAttentionList } from "./attention-list";
-import { buildSidebar } from "./sidebar-model";
+import { buildMasterWorkspace, buildSidebar } from "./sidebar-model";
 import { makeProject, makeSession, makeTask } from "./sidebar-test-fixtures";
 
 const T1 = "2026-12-23T10:00:00.000Z";
@@ -12,7 +12,9 @@ const chat = (id: string, label = id) => makeSession({ id, type: "claude", mode:
 
 /** The list for these workspaces; `asked` have an open request, `done` an unseen finished turn. */
 function list(
-    from: Partial<Pick<Parameters<typeof buildSidebar>[0], "projects" | "tasks">>,
+    from: Partial<Pick<Parameters<typeof buildSidebar>[0], "projects" | "tasks">> & {
+        masterSessions?: SessionRef[];
+    },
     waiting: {
         asked?: Record<string, { kind?: SdkPendingAttentionKind; since?: string }>;
         done?: Record<string, UnseenOutcome>;
@@ -20,6 +22,7 @@ function list(
     },
 ) {
     const { asked = {}, done = {}, statuses = {} } = waiting;
+    const { masterSessions = null, ...workspaces } = from;
     const input: Parameters<typeof buildSidebar>[0] = {
         projects: [makeProject({ id: "p1", name: "Taskflow" })],
         tasks: [],
@@ -30,7 +33,7 @@ function list(
         pendingCountsBySession: {},
         pendingKindBySession: {},
         pendingSinceBySession: {},
-        ...from,
+        ...workspaces,
     };
     for (const id of [...Object.keys(asked), ...Object.keys(done)]) {
         input.sessionStatuses[id] = "attention";
@@ -40,7 +43,10 @@ function list(
         if (kind) input.pendingKindBySession[id] = kind;
         if (since) input.pendingSinceBySession[id] = since;
     }
-    return buildAttentionList(buildSidebar(input));
+    return buildAttentionList(
+        buildSidebar(input),
+        buildMasterWorkspace({ ...input, masterSessions }),
+    );
 }
 
 describe("buildAttentionList", () => {
@@ -87,6 +93,23 @@ describe("buildAttentionList", () => {
                 { reason: "finished", since: T2 },
                 "in-project",
             ],
+        ]);
+    });
+
+    test("the master workspace's chats are listed under its name", () => {
+        const rows = list(
+            {
+                projects: [makeProject({ id: "p1", name: "Taskflow", sessions: [chat("a")] })],
+                masterSessions: [chat("in-master"), chat("quiet")],
+            },
+            {
+                asked: { "in-master": { kind: "question", since: T1 } },
+                done: { a: { id: "o1", at: T2 } },
+            },
+        );
+        expect(rows.map((row) => [row.sessionId, row.workspaceId, row.place])).toEqual([
+            ["in-master", "master", "Master Workspace"],
+            ["a", "project:p1", "Taskflow"],
         ]);
     });
 

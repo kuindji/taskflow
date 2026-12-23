@@ -4,8 +4,10 @@ import type { ChangeStats } from "@taskflow/shared";
 import { makeProject, makeSession, makeTask } from "./sidebar-test-fixtures";
 import {
     buildArchivedList,
+    buildMasterWorkspace,
     buildSidebar,
-    countHiddenProjects,
+    archivedProjectIds,
+    findWorkspace,
     getSelectableProjects,
     PROJECT_WORKSPACE_PREFIX,
     cliActivityLabel,
@@ -15,6 +17,8 @@ import {
     sessionRowLabel,
     tabAccessibilityLabel,
     workspaceAccessibilityLabel,
+    workspaceOfSession,
+    workspaceOwner,
     type GitBadgeModel,
     type PillModel,
 } from "./sidebar-model";
@@ -362,6 +366,69 @@ describe("buildSidebar", () => {
     });
 });
 
+describe("the master workspace", () => {
+    const statuses = {
+        sessionStatuses: { s1: "attention" as const },
+        pendingCountsBySession: { s1: 1 },
+        pendingKindBySession: { s1: "approval" as const },
+        pendingSinceBySession: {},
+        sessionOutcomes: {},
+    };
+    const master = buildMasterWorkspace({
+        ...statuses,
+        masterSessions: [makeSession({ id: "s1", type: "claude", mode: "sdk" })],
+    });
+    const sections = buildSidebar({
+        projects: [
+            makeProject({
+                id: "p1",
+                name: "Demo",
+                sessions: [makeSession({ id: "s2", type: "codex", mode: "sdk" })],
+            }),
+        ],
+        tasks: [makeTask({ id: "t1", projectId: "p1", title: "Fix" })],
+        archivedTasks: [],
+        changeStats: {},
+        sessionStatuses: {},
+        pendingCountsBySession: {},
+        pendingKindBySession: {},
+        pendingSinceBySession: {},
+        sessionOutcomes: {},
+    });
+
+    test("is absent on a machine that doesn't offer it, and present without sessions", () => {
+        expect(buildMasterWorkspace({ ...statuses, masterSessions: null })).toBeNull();
+        expect(buildMasterWorkspace({ ...statuses, masterSessions: [] })?.pills).toEqual([]);
+    });
+
+    test("has its sessions' pills and pending requests", () => {
+        expect(master).toMatchObject({
+            id: "master",
+            kind: "master",
+            title: "Master Workspace",
+            projectId: null,
+            taskId: null,
+            pills: [{ sessionId: "s1", pending: 1, pendingKind: "approval" }],
+        });
+    });
+
+    test("is found by its id and by its sessions", () => {
+        expect(findWorkspace(sections, master, "master")?.workspace ?? null).toBe(master);
+        expect(findWorkspace(sections, null, "master")).toBeNull();
+        expect(findWorkspace(sections, master, "t1")?.projectName).toBe("Demo");
+        expect(workspaceOfSession(sections, master, "s1")).toBe("master");
+        expect(workspaceOfSession(sections, master, "s2")).toBe(`${PROJECT_WORKSPACE_PREFIX}p1`);
+        expect(workspaceOfSession(sections, null, "s1")).toBeNull();
+    });
+
+    test("owns its sessions as master", () => {
+        const owners = [master, sections[0]?.workspace, sections[0]?.tasks[0]].map(
+            (workspace) => workspace && workspaceOwner(workspace),
+        );
+        expect(owners).toEqual([{ master: true }, { projectId: "p1" }, { taskId: "t1" }]);
+    });
+});
+
 describe("buildArchivedList", () => {
     test("drops archived subtasks and sorts top-level archived tasks like the sidebar", () => {
         const projects = [makeProject({ id: "p1", name: "taskflow" })];
@@ -555,9 +622,9 @@ describe("getSelectableProjects", () => {
             tasks,
         );
         expect(selectable.map((p) => p.id)).toEqual(["p1", "p2", "p3"]);
-        expect(
-            countHiddenProjects([visible, hiddenWithTask, hiddenWithSession, hiddenEmpty], tasks),
-        ).toBe(1);
+        expect([
+            ...archivedProjectIds([visible, hiddenWithTask, hiddenWithSession, hiddenEmpty], tasks),
+        ]).toEqual(["p4"]);
 
         const withArchived = buildSidebar({
             projects: [visible, hiddenWithTask, hiddenWithSession, hiddenEmpty],

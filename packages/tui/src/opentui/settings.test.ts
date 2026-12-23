@@ -84,6 +84,21 @@ describe("Settings", () => {
         expect(editor?.payload("nvim")).toEqual({ editor: { internalEditor: "nvim" } });
     });
 
+    test("offers automatic compaction for Claude and Codex, any saved limit included", () => {
+        const items = settingsItems(
+            { ...settings, claude: { ...settings.claude, autoCompactTokens: 250_000 } },
+            choices,
+            [project],
+        );
+        const claude = items.find((item) => item.id === "claude-auto-compact");
+        expect(claude?.value).toBe("250k");
+        expect(claude?.options.map((option) => option.label)).toContain("250k");
+        expect(claude?.payload("200k")).toEqual({ claude: { autoCompactTokens: 200_000 } });
+        const codex = items.find((item) => item.id === "codex-auto-compact");
+        expect(codex?.value).toBe("default");
+        expect(codex?.payload("default")).toEqual({ codex: { autoCompactTokens: null } });
+    });
+
     test("cycles a typed choice and saves one minimal payload", async () => {
         const test = await createTestRenderer({ width: 90, height: 24 });
         const saves: unknown[] = [];
