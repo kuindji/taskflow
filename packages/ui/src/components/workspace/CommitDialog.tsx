@@ -139,6 +139,8 @@ export function CommitDialogBody({
     const [lookup, setLookup] = useState<GitCheckPrResult | null>(null);
     const [retry, setRetry] = useState(0);
     const generation = useRef(0);
+    // Which opening of the dialog this is: a reply to an earlier one must not touch it.
+    const opening = useRef(0);
     const labels = pullRequestLabels(lookup?.provider ?? null);
     const canCreate = lookup?.status === "none";
 
@@ -169,6 +171,7 @@ export function CommitDialogBody({
         setUnpublished(false);
         // Not in the close handler: the dialog fades out with what it showed last.
         if (!open) {
+            opening.current += 1;
             resetForm();
             return;
         }
@@ -242,6 +245,11 @@ export function CommitDialogBody({
             ((createPr || prOnly) && !canCreate)
         )
             return;
+        const submittedIn = opening.current;
+        const isCurrent = () => opening.current === submittedIn;
+        const close = () => {
+            if (isCurrent()) onOpenChange(false);
+        };
         setError(null);
         setLoading(true);
         // A failed push whose commit landed: the dialog already knows what is left.
@@ -255,8 +263,10 @@ export function CommitDialogBody({
                     taskId,
                 });
             } catch (err) {
-                setRequestPending(true);
-                setMessage(title);
+                if (isCurrent()) {
+                    setRequestPending(true);
+                    setMessage(title);
+                }
                 throw err;
             }
         };
@@ -272,7 +282,7 @@ export function CommitDialogBody({
                     title,
                     taskId,
                 });
-                onOpenChange(false);
+                close();
                 return;
             }
 
@@ -284,10 +294,10 @@ export function CommitDialogBody({
                     pushLeft = pushPending;
                     throw err;
                 }
-                setPushPending(false);
+                if (isCurrent()) setPushPending(false);
                 // The landed commit's message, else the branch name or a generic title
                 if (createPr) await requestAfter(message.trim() || branch || "update");
-                onOpenChange(false);
+                close();
                 return;
             }
 
@@ -324,7 +334,7 @@ export function CommitDialogBody({
                     undefined,
                     "cli",
                 );
-                onOpenChange(false);
+                close();
                 return;
             }
 
@@ -352,16 +362,19 @@ export function CommitDialogBody({
                     await request(MSG.GIT_PUSH, { path: repoPath });
                 } catch (err) {
                     pushLeft = true;
-                    setPushPending(true);
-                    setMessage(commitResult.message);
+                    if (isCurrent()) {
+                        setPushPending(true);
+                        setMessage(commitResult.message);
+                    }
                     throw err;
                 }
             }
 
             if (createPr) await requestAfter(commitResult.message);
 
-            onOpenChange(false);
+            close();
         } catch (err) {
+            if (!isCurrent()) return;
             setError(err instanceof Error ? err.message : String(err));
             if (pushLeft) return;
             // The failed step may follow ones that landed (the commit before
@@ -381,7 +394,7 @@ export function CommitDialogBody({
                 () => {},
             );
         } finally {
-            setLoading(false);
+            if (isCurrent()) setLoading(false);
         }
     }, [
         commitButtonDisabled,
@@ -533,7 +546,7 @@ export function CommitDialogBody({
                                 event.preventDefault();
                                 openPullRequestUrl(lookup.pr.url);
                             }}
-                            className="text-accent text-xs">
+                            className="text-foreground text-xs underline underline-offset-2">
                             {labels.short} {labels.short === "MR" ? "!" : "#"}
                             {lookup.pr.number} {lookup.pr.state}
                         </a>
@@ -550,7 +563,7 @@ export function CommitDialogBody({
                         </div>
                     )}
                     {behind > 0 && (
-                        <p className="text-info text-xs">
+                        <p className="text-foreground text-xs">
                             There {behind === 1 ? "is" : "are"} {behind} remote{" "}
                             {behind === 1 ? "commit" : "commits"}. Pull before committing.
                         </p>

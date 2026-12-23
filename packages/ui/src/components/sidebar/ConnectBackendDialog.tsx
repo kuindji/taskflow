@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SyntheticEvent } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,9 +30,14 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
+    // Which opening of the dialog this is: a reply to an earlier one must not touch it.
+    const opening = useRef(0);
+
     // Not in the close handler: the dialog fades out with what it showed last.
     useEffect(() => {
         if (open) return;
+        opening.current += 1;
+        setBusy(false);
         setHost("");
         setPort("");
         setToken("");
@@ -51,6 +56,8 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
             setError("Ports must be whole numbers from 1 to 65535.");
             return;
         }
+        const submittedIn = opening.current;
+        const isCurrent = () => opening.current === submittedIn;
         setBusy(true);
         setError(null);
         try {
@@ -64,14 +71,14 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
             // `attach` reports progress on the machine's row, so the row must
             // exist first; a patch to a missing row is dropped.
             await refresh();
-            onOpenChange(false);
+            if (isCurrent()) onOpenChange(false);
             // Failures land on the row: its sidebar section says why, and a
             // host-key failure opens the trust dialog from the machines menu.
             void attach(record.id);
         } catch (submitError) {
-            setError(ipcErrorMessage(submitError, "Could not add that backend."));
+            if (isCurrent()) setError(ipcErrorMessage(submitError, "Could not add that backend."));
         } finally {
-            setBusy(false);
+            if (isCurrent()) setBusy(false);
         }
     }
 

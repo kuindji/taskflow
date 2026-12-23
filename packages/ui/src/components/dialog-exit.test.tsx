@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { AgentAccount, Notification, Project } from "@taskflow/shared";
+import { MSG, type AgentAccount, type Notification, type Project } from "@taskflow/shared";
 import type { Scoped } from "@/lib/backend-scope";
 import { stubGhostAnimation } from "@/lib/test-exit-ghost";
+import { useBackendStore } from "@/stores/backend-store";
 import { alert, confirm, useDialogStore } from "@/stores/dialog-store";
 import { useNotificationStore } from "@/stores/notification-store";
 import { DialogHost } from "./DialogHost";
@@ -353,4 +354,92 @@ test("deleting an account keeps its name in the question", async () => {
     expect(live().textContent).toContain('"Work"');
     await click("Cancel");
     expect(ghost().textContent).toContain('Delete account "Work"?');
+});
+
+/** A reply that arrives after its dialog was closed belongs to nobody. */
+test("a push that fails after closing leaves the next commit draft alone", async () => {
+    let failPush: (error: Error) => void = () => {};
+    const status = {
+        branch: "main",
+        stagedFiles: [],
+        unstagedFiles: [{ path: "a.ts", status: "modified", staged: false }],
+        ahead: 0,
+        behind: 0,
+    };
+    const request = <T,>(type: string): Promise<T> => {
+        if (type === MSG.GIT_PUSH) return new Promise((_, reject) => (failPush = reject));
+        if (type === MSG.GIT_COMMIT) return Promise.resolve({ message: "Old" } as T);
+        return Promise.resolve({ status } as T);
+    };
+    const checkPr = () =>
+        Promise.resolve({ status: "none" as const, provider: "github" as const, pr: null });
+    await render(
+        <Toggled>
+            {(open, setOpen) => (
+                <CommitDialogBody
+                    open={open}
+                    onOpenChange={setOpen}
+                    repoPath="/tmp/web"
+                    sessionOwner={{ projectId: "web" }}
+                    backendId="local"
+                    defaultAgent="claude"
+                    request={request}
+                    checkPr={checkPr}
+                    createSession={() => Promise.resolve("s1")}
+                />
+            )}
+        </Toggled>,
+    );
+    await type("commit-message", "Old");
+    await act(async () => document.getElementById("commit-push")?.click());
+    await click("Commit & Push");
+    await click("Cancel");
+    await reopen();
+    await type("commit-message", "New");
+    await act(async () => failPush(new Error("rejected")));
+    expect(fieldValues(live())).toEqual(["New"]);
+    expect(live().textContent).not.toContain("rejected");
+});
+
+test("a machine added after closing leaves the next draft open", async () => {
+    const bridge = window.taskflow;
+    let added: () => void = () => {};
+    const stub: Pick<NonNullable<Window["taskflow"]>, "addBackend"> = {
+        addBackend: () =>
+            new Promise((resolve) => {
+                added = () =>
+                    resolve({ id: "old" } as Awaited<
+                        ReturnType<NonNullable<Window["taskflow"]>["addBackend"]>
+                    >);
+            }),
+    };
+    window.taskflow = stub as NonNullable<Window["taskflow"]>;
+    const { refresh, attach } = useBackendStore.getState();
+    const attached: string[] = [];
+    useBackendStore.setState({
+        refresh: () => Promise.resolve(),
+        attach: (id: string) => {
+            attached.push(id);
+            return Promise.resolve(null);
+        },
+    });
+    try {
+        await render(
+            <Toggled>
+                {(open, setOpen) => <ConnectBackendDialog open={open} onOpenChange={setOpen} />}
+            </Toggled>,
+        );
+        await type("connect-backend-host", "old.lan");
+        await click("Connect");
+        await click("Cancel");
+        await reopen();
+        await type("connect-backend-host", "new.lan");
+        await act(async () => added());
+        expect(fieldValues(live())[0]).toBe("new.lan");
+        // The machine was still added, so it still connects.
+        expect(attached).toEqual(["old"]);
+    } finally {
+        window.taskflow = bridge;
+        useBackendStore.setState({ refresh, attach });
+    }
 });
