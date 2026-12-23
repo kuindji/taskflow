@@ -2,7 +2,8 @@
 
 One section per fresh Taskflow session, so each keeps a small context.
 
-- **Implementer and reviewer:** see `handoff.md`, "Roles". The reviewer is Sol (`gpt-6.2-sol`, Codex CLI).
+- **Implementer:** Claude Opus, for every section. The session writes the code itself.
+- **Reviewer:** Neon (`gemini-4-neon-high`, Antigravity CLI `agy`).
 - **Where:** this task's worktree, branch `task/terminal-session-management`. Never `cd` to the main checkout. Never use bare `git stash`.
 
 ## Every session
@@ -38,11 +39,20 @@ One section per fresh Taskflow session, so each keeps a small context.
 
 ## Review
 
-Put the diff, the prompt and the report in a `mktemp -d` folder. The prompt names the diff, the spec, the section and the Global Constraints, asks for P1/P2 problems with file and line, says the plan's decisions are not up for debate, and forbids edits, network calls and running agent CLIs. Run it in the background, without an effort flag. An empty report means the run failed.
+Put the diff of your own commits, the prompt and the reports in a `mktemp -d` folder. The prompt names the diff, the spec, the section, the Global Constraints and the accepted limits in `handoff.md`. It asks for P1/P2 problems with file and line, says the plan's decisions are not up for debate, and forbids edits, network calls and running agent CLIs. Run it in the background.
 
 ```bash
-codex exec -m gpt-6.2-sol -s read-only -C "$PWD" --add-dir "$ART" -o "$ART/report.md" - < "$ART/prompt.md" > "$ART/log" 2>&1
+agy -p "$(cat "$ART/prompt.md")" --model gemini-4-neon-high --mode plan --dangerously-skip-permissions --add-dir "$ART" > "$ART/report.md" 2> "$ART/log"
 ```
+
+- Don't pass an effort flag. An empty report means the run failed, not that the code is clean.
+- Record `git status --short` and `git rev-parse HEAD` before each run and compare after: the reviewer must leave the tree alone.
+- Check claims that an Apple API doesn't exist against the SDK headers.
+- If Neon is out of quota or keeps failing, use Sol and note it in the handoff:
+
+  ```bash
+  codex exec -m gpt-6.2-sol -s read-only -C "$PWD" --add-dir "$ART" -o "$ART/report.md" - < "$ART/prompt.md" > "$ART/log" 2>&1
+  ```
 
 ## Gates: stop, write it in the handoff, tell the owner, don't chain
 

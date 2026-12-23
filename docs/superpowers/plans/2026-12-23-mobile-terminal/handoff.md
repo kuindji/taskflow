@@ -3,16 +3,16 @@
 ## Status
 
 - Spec approved by the owner on 2026-12-23 (`21495eaf`).
-- Plan written 2026-12-23, base `6369f437`. Not approved yet.
+- Plan written 2026-12-23, base `6369f437`. Approved by the owner on 2026-12-23, to run as chained Taskflow sessions.
 - Codex reviewed it three times; every finding was fixed in the plan or is an accepted limit below. The main change since the first draft: once a phone has used a terminal, the backend answers its queries, instead of the phone. The spec says the same now.
 
-**Next step:** the owner approves the plan and picks how it is carried out.
+**Next step:** Section 1, `01-native-module.md`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
 ## Roles
 
-To be set by the owner.
+Set by the owner on 2026-12-23: Opus implements, Neon reviews. See `chain.md`.
 
 ## Facts
 

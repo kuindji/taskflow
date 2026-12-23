@@ -15,6 +15,6 @@ Use a sandbox backend (see `handoff.md`), never the owner's running one. Run one
 - [ ] **6.5 Data.** With `yes` running in terminal B and terminal A open on the phone, the phone's socket receives nothing of B.
 - [ ] **6.6 iPad.** Pane and tabs, hardware keys (ctrl+c, arrows, esc, ⌘V), rotation, text size kept after a relaunch.
 - [ ] **6.7 Mixed versions.** The new desktop UI against a backend built from `6369f437`: terminals work as before. The new app against it: the "Update Taskflow…" message in the terminal, New session and Chats, and SDK chats work. Today's app against the new backend: chats work. A desktop UI built from `6369f437` beside the phone on the new backend: 6.4's script still gets one answer, and the desktop has its size back when the phone leaves. Its picture may be wrong while the phone shows the terminal.
-- [ ] **6.8 Final review** of the whole branch by Sol, in two halves (backend, desktop and TUI; mobile and native). Then the handoff, TaskTray to **In review**, simulators off, build products and clones deleted.
+- [ ] **6.8 Final review** of the whole branch by Neon, in two halves (backend, desktop and TUI; mobile and native). Then the handoff, TaskTray to **In review**, simulators off, build products and clones deleted.
 
 **Owner checks to list in the handoff:** the TestFlight build and real use on mobile data. Merge, version bump and TestFlight upload are the owner's call.
