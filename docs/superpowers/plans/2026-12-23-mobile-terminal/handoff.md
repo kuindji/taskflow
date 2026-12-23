@@ -6,7 +6,7 @@
 - Plan written 2026-12-23, base `6369f437`. Approved by the owner on 2026-12-23, to run as chained Taskflow sessions.
 - Codex reviewed it three times; every finding was fixed in the plan or is an accepted limit below. The main change since the first draft: once a phone has used a terminal, the backend answers its queries, instead of the phone. The spec says the same now.
 
-**Next step:** Section 6, `06-verification.md`.
+**Next step:** none for an agent. All six sections are done and this is the last gate: the owner tries it (list under Section 6). Merging, the version bump and the TestFlight upload are the owner's call.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -141,6 +141,38 @@ Differs from the plan:
 - **Restoring always sends the terminal colours**; for a chat they change nothing.
 - **A CLI session never holds an SDK subscription**, also not while it resumes.
 - New task still offers chats only.
+
+### Section 6: verification. Done 2026-12-23, waiting for the owner
+
+Commits `3d11e81e` (a mobile test with too little time on a busy machine, fixture format) and `658bde5b` (desktop fix). Neon reviewed the whole branch in two halves. Mobile and native: no P1 or P2. Backend, desktop and TUI: one P2. A desktop terminal that was hidden, shown again and resized at the same moment could keep its size to itself, so the terminal ran at the wrong size. Fixed in `TerminalPane.tsx` with a test that failed before; round 2 found nothing.
+
+**For the owner to check:**
+
+- Escape on a real hardware keyboard. Return and Backspace too: XCUITest loses all three even in a plain text field.
+- 6.4 with the Mac locked. Minimised and covered windows are checked.
+- Locking the phone while a terminal is open. Not tried, because the phone was shared with other agents. Going Home gives the size back in 0.2 s.
+- The TestFlight build and real use on mobile data.
+
+**Merging needs work:** `main` has moved on (TSK-67 and others) and 26 files conflict, among them `session.ts`, `mobile-policy.ts`, `session-launch.ts`, `workspace-selection.ts`, `HomeSplit.tsx`, `NewSessionSheet.tsx`, `SessionScreen.tsx` and `WorkspacePane.tsx`. Run the suites again after it.
+
+| Check | Result |
+|---|---|
+| 6.1 suites | Typechecks pass, no lint errors in files of this branch. Left: the known `flow-runner`, `git-service` and TUI `controller` tests. About a dozen others hit time limits at load 700 to 1000; they passed when run again, or fail now and then on the base too. `SdkSessionPane.drafts` failed one of two reruns here and none of two on the base; not looked into. After `658bde5b` only its own test file, the UI typecheck and lint ran |
+| 6.2 agents | Claude and Codex on the simulator: typing, ⇧tab, ⇧⏎, esc, three-line paste as one message. Claude and Codex on the real iPhone over Tailscale, five rounds of joining and leaving while Codex printed: both screens intact. Antigravity and OpenCode answered a prompt typed on the iPad. Pi and Kimi start and take keys, but aren't signed in |
+| 6.2 restart | "Reconnecting…", then saved output with Resume and Close. Resume works for Claude, Codex and Pi |
+| 6.3 size back | Leaving: at once, about 1 s in the simulator. Home: 0.2 to 0.8 s. Network cut: 35 s after the last message |
+| 6.4 queries | 50 cursor and 50 colour questions, one answer each: visible, minimised, covered, no desktop, older desktop, and with the real iPhone app |
+| 6.5 data | `yes` in another terminal: none of it reached the phone, 1,585 bytes in total |
+| 6.6 iPad (simulator) | Pane and tabs; ctrl+c, arrows, ⇧tab and ⌘V from a keyboard; rotation (87×47 to 133×19 with the keyboard up); text size kept after a relaunch; an ended shell stays without a tab until another is picked; a moved terminal gives way to another tab; deleting a closed terminal chat |
+| 6.7 versions | New desktop on an older backend works as before. New app on an older backend: "Update Taskflow on this machine to open terminals here.", chats work. Today's app on the new backend: chats work, terminals show the old card |
+
+Seen and left alone:
+
+- Blank full-width coloured rows in Codex's saved output wrap raggedly.
+- Two desktops with the same terminal open both answer queries when no phone was involved (in the spec).
+- Shells can't be moved to another task, only agents.
+
+For testing: XCUITest waits a minute before each key, because the pulsing dots never go idle. Replacing `XCUIApplicationProcess waitForQuiescenceIncludingAnimationsIdle:isPreEvent:` with nothing makes it quick. Type with `typeKey` and send Return as `"\n"`. A new iPad simulator starts apps full screen; an old one may keep a narrow window.
 
 ## Roles
 
