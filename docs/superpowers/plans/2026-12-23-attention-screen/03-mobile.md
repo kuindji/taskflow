@@ -49,7 +49,7 @@ export function useSidebarSections(showArchivedProjects?: boolean): ProjectSecti
 
 Needs the `attention` entry in `PLUGIN_ICONS` from Task 2.3.
 
-**Produces:** `HomeTab` gains `"attention"`, second in `TABS`. `NativeTabBar` and `HomeTabs` take `badges: Partial<Record<HomeTab, number>>`, and `NativeTabBar` takes `badgeColor` and `badgeTextColor`.
+**Produces:** `HomeTab` gains `"attention"`, second in `TABS`. `NativeTabBar` and `HomeTabs` take an optional `badges?: Partial<Record<HomeTab, number>>`, and `NativeTabBar` takes `badgeColor` and `badgeTextColor`.
 
 `badges` is a separate native prop (`[String: Int]`), not a field of `TaskflowTab`: a change of `tabs` rebuilds every item, which would drop the selection highlight on each new badge. The view sets `badgeValue` on the existing items in one `updateBadges()`, called when `badges` or a colour changes and at the end of `updateItems()`. 0 or missing → nil; above 99 → "99+". Colours are `theme.warning` and `pendingForeground(theme)`, which `PendingCountBadge` uses on it (export it from `AgentPill.tsx`).
 

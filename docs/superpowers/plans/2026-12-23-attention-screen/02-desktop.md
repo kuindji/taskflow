@@ -6,7 +6,7 @@ Run React component tests one file at a time: `mock.module` leaks between files.
 
 **Files:**
 - Modify: `packages/ui/src/stores/session-store.ts`, `session-subscriptions.ts`, `sdk-session-visits.ts`
-- Test: `session-sync.sdk.test.ts`, `session-subscriptions.test.ts`, `sdk-session-visits.test.ts`; `components/workspace/SdkSessionPane.test.tsx` changes with the type
+- Test: `session-sync.sdk.test.ts`, `session-subscriptions.test.ts`, `sdk-session-visits.test.ts`; the fixtures in `components/workspace/SdkSessionPane.test.tsx` and `TabItem.test.tsx` change with the types; run both
 
 **Consumes:** `UnseenOutcome` and the wire fields of Section 1.
 

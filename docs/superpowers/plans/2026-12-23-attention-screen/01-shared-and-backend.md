@@ -36,7 +36,7 @@ export function attentionReasonText(reason: AttentionReason): string;
 export function shortElapsed(iso: string, now?: Date): string;
 ```
 
-`attentionOf` goes through `displaySessionStatus`, so the list can't disagree with the dots. `formatRelativeTime` becomes `shortElapsed` plus " ago", with "just now" for "now". `sessionRowLabel` takes its words for `input` and `attention` from `attentionReasonText`; its output and tones don't change. Its `attention` branch keeps honouring `pendingKind`, as now.
+`attentionOf` goes through `displaySessionStatus`, so the list can't disagree with the dots. "finished" also needs an `outcome`: a backend from before outcomes (2026-12-18) reports `attention` for every chat with a finished turn, and such a row could never be cleared. `formatRelativeTime` becomes `shortElapsed` plus " ago", with "just now" for "now". `sessionRowLabel` takes its words for `input` and `attention` from `attentionReasonText`; its output and tones don't change. Its `attention` branch keeps honouring `pendingKind`, as now.
 
 - [ ] **Step 1: Failing tests**
 
@@ -54,9 +54,10 @@ test("a request wins over an unseen outcome", () => {
 test("a request without a kind", () => {
     expect(attentionOf(SDK, facts({ status: "attention", pendingCount: 1 }))).toEqual({ reason: "input", since: null });
 });
-test("a finished chat, with and without a time", () => {
+test("a finished chat, with and without a time, and without an outcome", () => {
     expect(attentionOf(SDK, facts({ status: "attention", outcome: { id: "o", at: T2 } }))).toEqual({ reason: "finished", since: T2 });
-    expect(attentionOf(SDK, facts({ status: "attention" }))).toEqual({ reason: "finished", since: null });
+    expect(attentionOf(SDK, facts({ status: "attention", outcome: { id: "o", at: null } }))).toEqual({ reason: "finished", since: null });
+    expect(attentionOf(SDK, facts({ status: "attention" }))).toBeNull();
 });
 test("nothing to list", () => {
     for (const status of [undefined, "working", "initializing"] as const) expect(attentionOf(SDK, facts({ status }))).toBeNull();
@@ -110,9 +111,9 @@ Manager: `unseenOutcomeId: string | null` becomes `unseenOutcome: UnseenOutcome 
 
 When the coordinator merges with an earlier entry, a chat that is unread now keeps its own time; one that is unread only through `earlier.unread` takes `earlier.unreadSince`. `continueAfterRestart` records a new outcome id with `at: unreadSince`, never the restart's time.
 
-The hand-off can come late, because it waits for chats this one started. So it restores the mark only when nothing newer happened: no turn has started since the resume and there is no unseen outcome. The session gets a flag that `trackOutcome` sets on a live `turn.started`; replayed records don't go through it.
+The hand-off can come late, because it waits for chats this one started. So it restores the mark only when nothing newer happened: `newerActivity`, a session flag that `trackOutcome` sets on a live `turn.started` and on every outcome it records (an error can come without a turn). Replayed records don't go through it. The flag is also in the chat activity: when it is set, the coordinator's merge takes neither `unread` nor `unreadSince` from the earlier entry, so a second restart can't bring the old mark back.
 
-- [ ] **Step 1: Failing tests:** the file reads a list whose entries have no `unreadSince`, and rejects one where it is a number; the coordinator writes the chat's time, and in both merge cases above the right one; the resumer passes it on, and `null` for an old entry; the manager publishes `outcomeAt` equal to the given `unreadSince`; when a new turn finished before `continueAfterRestart`, its own outcome and time stay; when that turn was also viewed, the chat isn't marked again.
+- [ ] **Step 1: Failing tests:** the file reads a list whose entries have no `unreadSince`, and rejects one where it is a number; the coordinator writes the chat's time, and in both merge cases above the right one; the resumer passes it on, and `null` for an old entry; the manager publishes `outcomeAt` equal to the given `unreadSince`; when a new turn finished before `continueAfterRestart`, its own outcome and time stay; when that turn was also viewed, the chat isn't marked again; the coordinator, with an earlier unread entry and a chat that has `newerActivity` and nothing unread, writes `unread: false`.
 - [ ] **Step 2:** Run the four files → the new ones fail.
 - [ ] **Step 3:** Implement; the helpers and option literals in those tests, `defaults` in the queue suite included, get `unreadSince: null`.
 - [ ] **Step 4:** Run the backend suite in parts: `bash docs/superpowers/plans/2026-12-22-chat-names-and-history/run-backend-tests.sh`. Known failures are in `handoff.md`.

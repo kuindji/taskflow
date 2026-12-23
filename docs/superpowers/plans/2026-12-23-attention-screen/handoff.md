@@ -19,7 +19,7 @@ Read the plan index, then only your section's file, then the parts of the spec i
 
 ## Plan review (Sol, 2026-12-23)
 
-Ten findings, nine taken. Declined: hiding desktop rows between a reconnect and the fresh status list. The dots show the same data in that moment, and the list is requested in the same handshake.
+Two rounds: fifteen findings, thirteen taken. The fixes after round two were not reviewed again. Declined, both for the same reason: hiding or marking rows for the moment between a reconnect (desktop) or a retry (phone) and the fresh status list. The dots show the same data in that moment.
 
 ## Deviations
 
