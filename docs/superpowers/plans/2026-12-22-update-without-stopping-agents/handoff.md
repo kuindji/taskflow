@@ -10,9 +10,10 @@
 - Section 3: done on 2026-12-22, commits `c727d386` to `e5761e90`. See "Section 3 as built".
 - Section 4: done on 2026-12-23, commits `3b9db35a` to `d39b99ff`. See "Section 4 as built".
 - Section 5: done on 2026-12-23, commits `af0104f0` to `396f071e`. See "Section 5 as built".
-- Sections 6–7: not started.
+- Section 6: done on 2026-12-23, commits `c13d3afa` to `48a727ba`. See "Section 6 as built".
+- Section 7: not started.
 
-**Next step:** Section 6.
+**Next step:** Section 7.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -126,7 +127,6 @@ Tests:
 What Section 6 and 7 need to know beyond `05-desktop-main.md`:
 
 - `restart-wait.ts` is the wait, tested with a fake clock and backend. Around it: `window-freeze.ts` (asks the window), `restart-menu.ts` (menu items), `relaunch-options.ts`. `main.ts` only wires them.
-- **Not usable yet without Section 6:** there is no dialog and no cover, so a wait shows only in the menu, unsaved work isn't reported, and what is typed in the last moment is lost. Don't merge before Section 6.
 - The view's types (`RestartView`, `UnsavedReport`, `ForceRestartOptions`) are in shared, and `RestartCommitResult` moved there from the coordinator.
 - `quitAndInstallUpdate` is gone from the bridge; the update dialog calls `beginRestart("update")`. `retry()` of the update controller only checks or downloads again: an install always goes through the wait.
 - `stopBackendGracefully` now waits up to 5 s for the exit after a kill, on every quit.
@@ -167,6 +167,40 @@ Tests: `WebSocketProvider.test.tsx` and `MarkdownPane.edit.test.tsx` failed once
 
 How to run it again: the worktree has no Electron binary; unpack `~/Library/Caches/electron/electron-v45.3.3-darwin-arm64.zip` into a scratch folder and start it with `open -g -n … --env TASKFLOW_DEV=1 --env TASKFLOW_CONFIG_DIR=<scratch>` and a small wrapper app that sets the activation policy to `accessory`, turns `show()` into `showInactive()`, answers the native dialogs and then requires `electron/dist/main.js`. That way it never takes the focus.
 
+## Section 6 as built
+
+What Section 7 needs to know beyond `06-desktop-ui.md`:
+
+- `stores/restart-store.ts` holds what main says; `isCovered` decides about the cover. `lib/input-block.ts` stops input under it and must stay the first import in `index.tsx`. `isDialogOpen()` counts the cover, so the native menu's commands stop, too.
+- `lib/unsaved-work.ts` is the report to main, `lib/draft-writes.ts` says which parts of unsent messages aren't stored, `lib/window-freeze.ts` answers the freeze.
+- Drafts: `lib/draft-persistence.ts` (text and queued edits in `localStorage`, names start with `taskflow.`), `lib/draft-images.ts` and `lib/draft-image-db.ts` (IndexedDB `taskflow-drafts`). The composer knows only the `ComposerImageStore` it gets as an optional prop; the phone app passes none and works as before.
+- `lib/data-dir-change.ts` is the only way the settings change the data folder.
+
+Different from the plan:
+
+- For a plain restart the texts say "Restarting now may stop…", `Restart anyway` and `Restart without resuming`. The dialog also opens by itself on a new error and when main asks about unsaved work.
+- Detaching a machine keeps its drafts in memory, also those that couldn't be stored. The plan let them go and loaded them back.
+- A message still on its way holds the composer of that chat, also after switching tabs. Before, a second Enter there sent it twice.
+- A message that a forced restart cut off is in the queue as `uncertain`. The window recognizes it by its `clientMessageId` and doesn't offer it as a draft as well.
+- Removed images are noted in `localStorage` until the database has deleted them. Sending waits up to 5 s for the stored images after a start.
+- A message or an edit that arrived although its answer was lost is recognized, too: by `clientMessageId` in the queue, by its text after the last known item in the transcript, or by the new revision of the queued message. While an edit is being saved, its composer takes no images.
+- Only an error the backend answered (`RequestRefusedError` in shared) counts as a refusal. After any other error the outcome is unknown, and the window looks for the message.
+- Images that don't fit a draft when an edit's images join it stay stored and are added when there is room.
+- An edit moves to the new revision when its queued message is changed elsewhere, with a notice. Otherwise every save would be refused. When the message goes out meanwhile, the edit's new images join the draft.
+- Failed draft writes are tried again every 30 s and before a restart.
+- A row for a scheduled run opens the schedules only while this machine is the primary one. The dialog would show another machine's schedules otherwise.
+- The "Data Folder Changed" message is gone: the cover is up at that moment.
+
+Checked on 2026-12-23 in a sandboxed dev app with a real Claude chat (Haiku): text and an attached image were back after Restart Taskflow; sending them emptied both storages; with the chat working, the dialog and the hint showed, and the app restarted once when the turn ended. Repeated on `ddc1f1df` (after review round 3; the two later commits only change queued edits), also with text typed while the restart waited: it was back afterwards.
+
+Declined in the review: after 5 s of waiting for the image database, sending is allowed, or a broken database would block the chat (the images stay stored). A message is recognized in the transcript by its text and place, so the same words sent from another device after a lost answer count as arrived. Native view toggles such as Word Wrap still work under the cover; nothing is lost by that.
+
+Failing before this section, too: `ChatFeed.test.tsx` and `HtmlRender.test.tsx` in the phone app (one test each, their stand-in button doesn't take a function as children). `menu-primitives.test.tsx` and `MarkdownPane.edit.test.tsx` fail now and then.
+
+Not checked by hand: the data folder change from the settings, a hosted browser view under the cover.
+
+Start the sandbox with a clean environment (`env -i HOME=… PATH=… open …`). `open` passes the session's `TASKFLOW_*` variables on, and they point to the owner's running app. The wrapper also needs a `dist` link to `electron/dist`, or the preload isn't found.
+
 ## Measured (Section 1, 2026-12-22)
 
 15 Claude chats (Haiku, SDK 0.3.341, one short turn each) in a sandboxed backend. The machine was busy with the owner's builds: load average 145–200 on 12 cores, 41–49% of memory free before each run. So these are times for a loaded machine.
@@ -190,6 +224,7 @@ How to run it again: the worktree has no Electron binary; unpack `~/Library/Cach
 
 ## Log
 
+- 2026-12-23, Section 6: built and reviewed by Codex (five rounds; the last one's finding was fixed without another round; what was declined is under "Section 6 as built"). No later section changed.
 - 2026-12-23, Section 5: built and reviewed by Codex (six rounds; the last one's finding was fixed without another round; what was declined is under "Section 5 as built"). Section 6 got notes about the bridge and the cover.
 - 2026-12-23, Section 4: built and reviewed by Codex (four rounds; what was declined is under "Section 4 as built"). No later section changed.
 - 2026-12-22, Section 3: built and reviewed by Codex (three rounds; what was declined is under "Section 3 as built"). No later section changed.
