@@ -61,6 +61,8 @@ export * from "./utils/sdk-context-usage";
 export * from "./utils/pairing";
 export * from "./utils/pending-kind";
 export * from "./utils/display-status";
+export * from "./utils/attention";
+export * from "./utils/short-elapsed";
 export * from "./types/html-render";
 export * from "./utils/html-render";
 export * from "./types/usage-limits";

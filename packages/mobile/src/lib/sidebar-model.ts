@@ -1,6 +1,7 @@
 import type { ClosedChatOwner, MobileStoreState } from "@taskflow/mobile-core";
 import {
     aggregateDisplayStatus,
+    attentionReasonText,
     displaySessionStatus,
     getFailedWorktreeRecovery,
     getWorktreeState,
@@ -351,11 +352,11 @@ export function sessionRowLabel(pill: PillModel): { text: string; tone: "warning
     if (pill.status === "working") return { text: "working", tone: "muted" };
     if (pill.status === "initializing") return { text: "starting", tone: "muted" };
     if (pill.status === "input" || pill.status === "attention") {
-        if (pill.pendingKind === "approval") return { text: "needs approval", tone: "warning" };
-        if (pill.pendingKind === "question") return { text: "has a question", tone: "warning" };
-        if (pill.pendingKind === "plan") return { text: "plan ready", tone: "warning" };
-        if (pill.status === "input") return { text: "needs input", tone: "warning" };
-        return { text: "your turn", tone: "muted" };
+        const reason = pill.pendingKind ?? (pill.status === "input" ? "input" : "finished");
+        return {
+            text: attentionReasonText(reason),
+            tone: reason === "finished" ? "muted" : "warning",
+        };
     }
     return { text: "idle", tone: "muted" };
 }
