@@ -216,6 +216,11 @@ export const config = {
     restartResumeFile: join(BASE_DIR, `restart-resume-${instanceId}.json`),
     browserTabsFile: join(BASE_DIR, `browser-tabs-${instanceId}.json`),
     tailscaleOwnershipFile: join(BASE_DIR, `tailscale-serve-${instanceId}.json`),
+    /** Shared by every backend on this machine: they update the same agent CLIs. */
+    providerUpdateLockFile: join(BASE_DIR, "provider-update.lock"),
+    providerUpdateLogsDir: join(BASE_DIR, "provider-update-logs"),
+    /** Downloaded Claude Agent SDKs. Never in the data dir: that can be synced, and this is code. */
+    claudeSdkDir: join(BASE_DIR, "claude-sdk"),
     mobileSessionsFile: join(BASE_DIR, `mobile-sessions-${instanceId}.json`),
     /**
      * Stable backend identity. See readOrCreateBackendUid. Minted on first read,

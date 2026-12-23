@@ -17,6 +17,15 @@ import {
     useMenuTypeahead,
     useMenuTypeaheadTracker,
 } from "./menu-shared";
+import {
+    floatingMotion,
+    floatingSurface,
+    menuItem,
+    menuLabel,
+    menuSeparator,
+    menuSubTrigger,
+    submenuMotion,
+} from "./overlay-styles";
 
 // Only one context menu is open at a time across triggers so right-clicking
 // a second row immediately dismisses the first and opens the new one.
@@ -24,14 +33,17 @@ let activeContextMenuCloser: (() => void) | null = null;
 
 interface ContextMenuState {
     open: boolean;
+    /** Counts how often the menu was opened, to tell a late callback from the current one. */
+    opening: number;
     openAt: (x: number, y: number, invoker: HTMLElement | null) => void;
     markOutsideInteraction: () => void;
     registerContentEl: (el: HTMLDivElement | null) => void;
-    getRestoreTarget: () => HTMLElement | null;
+    getRestoreTarget: (opening: number) => HTMLElement | null;
 }
 
 const ContextMenuStateContext = React.createContext<ContextMenuState>({
     open: false,
+    opening: 0,
     openAt: () => {},
     markOutsideInteraction: () => {},
     registerContentEl: () => {},
@@ -48,6 +60,8 @@ function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
     ensureModalityListeners();
     const [open, setOpen] = React.useState(false);
     const [point, setPoint] = React.useState({ x: 0, y: 0 });
+    const [opening, setOpening] = React.useState(0);
+    const openingRef = React.useRef(0);
     const invokerRef = React.useRef<HTMLElement | null>(null);
     const contentElRef = React.useRef<HTMLDivElement | null>(null);
     const interactedOutsideRef = React.useRef(false);
@@ -94,6 +108,8 @@ function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
             activeContextMenuCloser = closerRef.current;
             invokerRef.current = invoker;
             interactedOutsideRef.current = false;
+            openingRef.current += 1;
+            setOpening(openingRef.current);
             setPoint({ x, y });
             handleOpenChange(true);
         },
@@ -108,7 +124,10 @@ function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
         contentElRef.current = el;
     }, []);
 
-    const getRestoreTarget = React.useCallback((): HTMLElement | null => {
+    const getRestoreTarget = React.useCallback((forOpening: number): HTMLElement | null => {
+        // Radix calls back from a timer, so the menu may have been opened again since. The
+        // refs below are the new opening's then.
+        if (forOpening !== openingRef.current) return null;
         const outside = interactedOutsideRef.current;
         interactedOutsideRef.current = false;
         if (outside) return null;
@@ -125,12 +144,13 @@ function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
     const stateValue = React.useMemo<ContextMenuState>(
         () => ({
             open,
+            opening,
             openAt,
             markOutsideInteraction,
             registerContentEl,
             getRestoreTarget,
         }),
-        [open, openAt, markOutsideInteraction, registerContentEl, getRestoreTarget],
+        [open, opening, openAt, markOutsideInteraction, registerContentEl, getRestoreTarget],
     );
 
     const virtualAnchor = (
@@ -217,7 +237,7 @@ function ContextMenuContent({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
     const overlayRef = useOverlayRef(ref);
     const typeahead = useMenuTypeaheadTracker();
-    const { markOutsideInteraction, registerContentEl, getRestoreTarget } =
+    const { opening, markOutsideInteraction, registerContentEl, getRestoreTarget } =
         React.useContext(ContextMenuStateContext);
     const composedRef = React.useCallback(
         (el: HTMLDivElement | null) => {
@@ -243,7 +263,7 @@ function ContextMenuContent({
                         onCloseAutoFocus?.(event);
                         // Never focus the hidden zero-size virtual pointer anchor.
                         event.preventDefault();
-                        const restoreTarget = getRestoreTarget();
+                        const restoreTarget = getRestoreTarget(opening);
                         if (restoreTarget) {
                             restoreTarget.focus();
                         }
@@ -263,7 +283,9 @@ function ContextMenuContent({
                         if (!event.defaultPrevented) markOutsideInteraction();
                     }}
                     className={cn(
-                        "bg-card text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 border-border z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-md",
+                        floatingSurface,
+                        floatingMotion,
+                        "max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] overflow-x-hidden overflow-y-auto p-1",
                         className,
                     )}
                     {...props}
@@ -284,10 +306,7 @@ function ContextMenuItem({
         <DropdownMenuPrimitive.Item
             data-slot="context-menu-item"
             data-variant={variant}
-            className={cn(
-                "group focus:bg-accent focus:text-accent-foreground focus:[&_svg:not([class*='text-'])]:text-accent-foreground data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive! relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-                className,
-            )}
+            className={cn(menuItem, className)}
             {...props}
         />
     );
@@ -300,7 +319,7 @@ function ContextMenuSeparator({
     return (
         <DropdownMenuPrimitive.Separator
             data-slot="context-menu-separator"
-            className={cn("bg-border -mx-1 my-1 h-px", className)}
+            className={cn(menuSeparator, className)}
             {...props}
         />
     );
@@ -317,10 +336,7 @@ function ContextMenuLabel({
         <DropdownMenuPrimitive.Label
             data-slot="context-menu-label"
             data-inset={inset}
-            className={cn(
-                "text-muted-foreground px-2 py-1.5 text-xs font-medium data-inset:pl-8",
-                className,
-            )}
+            className={cn(menuLabel, className)}
             {...props}
         />
     );
@@ -360,7 +376,7 @@ function ContextMenuSubTrigger({
             data-inset={inset}
             disabled={disabled}
             className={cn(
-                "group focus:bg-accent focus:text-accent-foreground focus:[&_svg:not([class*='text-'])]:text-accent-foreground data-[state=open]:bg-accent/15 data-[state=open]:text-foreground focus:data-[state=open]:bg-accent focus:data-[state=open]:text-accent-foreground [&_svg:not([class*='text-'])]:text-muted-foreground flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[inset]:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+                menuSubTrigger,
                 onActivate && !disabled ? "cursor-pointer" : "cursor-default",
                 className,
             )}
@@ -373,10 +389,10 @@ function ContextMenuSubTrigger({
                     data-slot="submenu-chevron"
                     aria-label="Open submenu"
                     className="hover:bg-foreground/10 -my-1 -mr-1 ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-sm">
-                    <PenIcon name="chevron" className="size-4" />
+                    <PenIcon name="chevron" />
                 </span>
             ) : (
-                <PenIcon name="chevron" className="ml-auto size-4" />
+                <PenIcon name="chevron" className="ml-auto" />
             )}
         </DropdownMenuPrimitive.SubTrigger>
     );
@@ -434,7 +450,9 @@ function ContextMenuSubContent({
                         if (!interactive) typeahead.handleBlur(event);
                     }}
                     className={cn(
-                        "bg-card text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 border-border z-50 max-h-[var(--radix-dropdown-menu-content-available-height,calc(100svh-1rem))] min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-lg",
+                        floatingSurface,
+                        submenuMotion,
+                        "max-h-[var(--radix-dropdown-menu-content-available-height,calc(100svh-1rem))] min-w-[8rem] overflow-x-hidden overflow-y-auto p-1",
                         className,
                     )}
                     {...props}>

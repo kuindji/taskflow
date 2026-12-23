@@ -5,12 +5,7 @@ import type {
     DevServerStopResult,
     WsEvent,
 } from "@taskflow/shared";
-import {
-    DevServerForbiddenError,
-    type DevServerInput,
-    type DevServerOwnerScope,
-    type DevServerStore,
-} from "./dev-server-store";
+import { type DevServerInput, type DevServerStore } from "./dev-server-store";
 import { createProcessStopper, createRegisteredProcessCheck } from "./process-stopper";
 import type { RegisteredProcessCheck, StopProcess } from "./process-stopper";
 
@@ -22,9 +17,9 @@ interface DevServerService {
     list(): Promise<DevServer[]>;
     /** Pids of the sessions' dev servers that still run, by session id. */
     listRunningPids(sessionIds: ReadonlySet<string>): Promise<Map<string, number[]>>;
-    add(input: DevServerInput, scope?: DevServerOwnerScope): Promise<DevServer>;
-    remove(id: string, scope?: DevServerOwnerScope): Promise<boolean>;
-    removeByPid(pid: number, scope?: DevServerOwnerScope): Promise<boolean>;
+    add(input: DevServerInput, assertAuthorized?: () => void): Promise<DevServer>;
+    remove(id: string, assertAuthorized?: () => void): Promise<boolean>;
+    removeByPid(pid: number, assertAuthorized?: () => void): Promise<boolean>;
     stop(id: string): Promise<DevServerStopResult>;
 }
 
@@ -83,20 +78,20 @@ function createDevServerService(deps: DevServerServiceDeps): DevServerService {
             return running;
         },
 
-        async add(input, scope) {
-            const server = await store.add(validate(input), scope);
+        async add(input, assertAuthorized) {
+            const server = await store.add(validate(input), assertAuthorized);
             await publish();
             return server;
         },
 
-        async remove(id, scope) {
-            const removed = await store.remove(id, scope);
+        async remove(id, assertAuthorized) {
+            const removed = await store.remove(id, assertAuthorized);
             if (removed) await publish();
             return removed;
         },
 
-        async removeByPid(pid, scope) {
-            const removed = await store.removeByPid(pid, scope);
+        async removeByPid(pid, assertAuthorized) {
+            const removed = await store.removeByPid(pid, assertAuthorized);
             if (removed) await publish();
             return removed;
         },
@@ -113,5 +108,5 @@ function createDevServerService(deps: DevServerServiceDeps): DevServerService {
     };
 }
 
-export { createDevServerService, DevServerInputError, DevServerForbiddenError };
+export { createDevServerService, DevServerInputError };
 export type { DevServerService };

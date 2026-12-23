@@ -132,29 +132,20 @@ function ActionEditor({
 
                 <div className="flex flex-col gap-4">
                     <div className="flex flex-col gap-1.5">
-                        <Label
-                            htmlFor="action-name"
-                            className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
-                            Name
-                        </Label>
+                        <Label htmlFor="action-name">Name</Label>
                         <Input
                             id="action-name"
-                            size="sm"
                             value={name}
                             onChange={(e) => setName(e.target.value)}
                             placeholder="e.g., Plan Review"
                         />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                        <Label
-                            htmlFor="action-project"
-                            className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
-                            Project
-                        </Label>
+                        <Label htmlFor="action-project">Project</Label>
                         <Select
                             value={projectId ?? "__global__"}
                             onValueChange={(v) => setProjectId(v === "__global__" ? undefined : v)}>
-                            <SelectTrigger size="sm">
+                            <SelectTrigger>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -168,13 +159,9 @@ function ActionEditor({
                         </Select>
                     </div>
                     <div className="flex flex-col gap-1.5">
-                        <Label
-                            htmlFor="action-session-type"
-                            className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
-                            Session Type
-                        </Label>
+                        <Label htmlFor="action-session-type">Session Type</Label>
                         <Select value={sessionType} onValueChange={handleSessionTypeChange}>
-                            <SelectTrigger size="sm">
+                            <SelectTrigger>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -208,9 +195,7 @@ function ActionEditor({
                         </Tooltip>
                     </div>
                     <div className="flex flex-col gap-1.5">
-                        <Label
-                            htmlFor="action-prompt"
-                            className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
+                        <Label htmlFor="action-prompt">
                             {sessionType === "shell" ? "Command" : "Prompt"}
                         </Label>
                         <ExpandableTextarea
@@ -222,7 +207,7 @@ function ActionEditor({
                                     ? "Command to run in the terminal..."
                                     : "Instructions for the agent..."
                             }
-                            className="min-h-[200px] text-sm"
+                            className="min-h-[200px]"
                             dialogTitle="Action Prompt"
                         />
                     </div>

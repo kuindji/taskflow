@@ -1,9 +1,13 @@
 import { describe, it, expect } from "bun:test";
+import { mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
 import {
     fetchCodexModels,
     fetchPiModels,
     detectRuntimes,
     detectAgents,
+    getRuntimeVersion,
     parseCodexAppServerOutput,
     parsePiModelsOutput,
     parseKimiModelsOutput,
@@ -30,6 +34,23 @@ describe("detectRuntimes", () => {
             expect(rt.name).toBeTruthy();
             expect(rt.path).toBeTruthy();
             expect(typeof rt.version).toBe("string");
+        }
+    });
+});
+
+describe("getRuntimeVersion", () => {
+    it("gives up on a launcher that closes its output and then hangs", async () => {
+        const dir = await mkdtemp(join(tmpdir(), "taskflow-hanging-cli-"));
+        try {
+            const launcher = join(dir, "cli");
+            await writeFile(launcher, "#!/bin/sh\necho 1.2.3\nexec >&- 2>&-\nexec sleep 3\n", {
+                mode: 0o755,
+            });
+            const started = performance.now();
+            expect(await getRuntimeVersion(launcher, "/usr/bin:/bin", 300)).toBe("unknown");
+            expect(performance.now() - started).toBeLessThan(2000);
+        } finally {
+            await rm(dir, { recursive: true, force: true });
         }
     });
 });

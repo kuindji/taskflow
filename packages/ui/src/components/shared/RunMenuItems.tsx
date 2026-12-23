@@ -53,7 +53,7 @@ function RunMenuItems({ data, callbacks, components }: RunMenuItemsProps) {
                             <Item key={name} onSelect={() => callbacks.onRunScript(name)}>
                                 <PenIcon name="terminal" className="h-4 w-4" />
                                 {name}
-                                <span className="text-muted-foreground group-focus:text-accent-foreground/75 ml-auto text-xs">
+                                <span className="text-ansi-comment group-focus:text-foreground ml-auto text-xs">
                                     {data.defaultRuntime}
                                 </span>
                             </Item>
@@ -74,7 +74,7 @@ function RunMenuItems({ data, callbacks, components }: RunMenuItemsProps) {
                                 onSelect={() => callbacks.onRunAgentCommand(cmd)}>
                                 <ClaudeIcon className="h-4 w-4" />
                                 {cmd.name}
-                                <span className="text-muted-foreground group-focus:text-accent-foreground/75 ml-auto text-xs">
+                                <span className="text-ansi-comment group-focus:text-foreground ml-auto text-xs">
                                     {cmd.source}
                                 </span>
                             </Item>
@@ -120,7 +120,7 @@ function RunMenuItems({ data, callbacks, components }: RunMenuItemsProps) {
                                         <Item key={a.id} onSelect={() => callbacks.onRunAction(a)}>
                                             <PenIcon name="terminal" className="h-4 w-4" />
                                             <span className="truncate">{a.name}</span>
-                                            <span className="text-muted-foreground group-focus:text-accent-foreground/75 ml-auto text-xs">
+                                            <span className="text-ansi-comment group-focus:text-foreground ml-auto text-xs">
                                                 shell
                                             </span>
                                         </Item>
@@ -152,7 +152,7 @@ function RunMenuItems({ data, callbacks, components }: RunMenuItemsProps) {
                                             <span className="min-w-0 flex-1 truncate">
                                                 {a.name}
                                             </span>
-                                            <span className="text-muted-foreground group-focus:text-accent-foreground/75 shrink-0 text-xs">
+                                            <span className="text-ansi-comment group-focus:text-foreground shrink-0 text-xs">
                                                 {AGENT_DISPLAY_NAMES[defaultAgent]}
                                             </span>
                                         </SubTrigger>

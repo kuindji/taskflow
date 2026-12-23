@@ -84,7 +84,7 @@ function registerSettingsRoutes(deps: SettingsRouteDeps): void {
     });
 
     apiRouter.register("POST", "/api/system/shutdown", async (_req, _params, ctx) => {
-        if (ctx && ctx.principal !== "local") {
+        if (ctx && ctx.principal !== "local" && ctx.principal !== "sdk-agent") {
             return errorResponse("Forbidden", 403);
         }
         // From here on it is an ordinary quit, unless a restart already won.

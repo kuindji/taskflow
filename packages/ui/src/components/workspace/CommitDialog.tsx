@@ -139,6 +139,8 @@ export function CommitDialogBody({
     const [lookup, setLookup] = useState<GitCheckPrResult | null>(null);
     const [retry, setRetry] = useState(0);
     const generation = useRef(0);
+    // Which opening of the dialog this is: a reply to an earlier one must not touch it.
+    const opening = useRef(0);
     const labels = pullRequestLabels(lookup?.provider ?? null);
     const canCreate = lookup?.status === "none";
 
@@ -158,14 +160,6 @@ export function CommitDialogBody({
         setPushPending(false);
     }, []);
 
-    const handleOpenChange = useCallback(
-        (nextOpen: boolean) => {
-            if (!nextOpen) resetForm();
-            onOpenChange(nextOpen);
-        },
-        [onOpenChange, resetForm],
-    );
-
     // Status and lookup belong to this open dialog and machine only.
     useEffect(() => {
         const attempt = ++generation.current;
@@ -175,7 +169,12 @@ export function CommitDialogBody({
         setHasChanges(null);
         setAhead(null);
         setUnpublished(false);
-        if (!open) return;
+        // Not in the close handler: the dialog fades out with what it showed last.
+        if (!open) {
+            opening.current += 1;
+            resetForm();
+            return;
+        }
         let active = true;
         void request<GitStatusResponse>(MSG.GIT_STATUS, { path: repoPath }).then(
             async (res) => {
@@ -225,7 +224,7 @@ export function CommitDialogBody({
         return () => {
             active = false;
         };
-    }, [open, repoPath, backendId, request, checkPr, retry]);
+    }, [open, repoPath, backendId, request, checkPr, retry, resetForm]);
 
     const handlePushChange = useCallback((checked: boolean) => {
         setPush(checked);
@@ -246,6 +245,11 @@ export function CommitDialogBody({
             ((createPr || prOnly) && !canCreate)
         )
             return;
+        const submittedIn = opening.current;
+        const isCurrent = () => opening.current === submittedIn;
+        const close = () => {
+            if (isCurrent()) onOpenChange(false);
+        };
         setError(null);
         setLoading(true);
         // A failed push whose commit landed: the dialog already knows what is left.
@@ -259,8 +263,10 @@ export function CommitDialogBody({
                     taskId,
                 });
             } catch (err) {
-                setRequestPending(true);
-                setMessage(title);
+                if (isCurrent()) {
+                    setRequestPending(true);
+                    setMessage(title);
+                }
                 throw err;
             }
         };
@@ -276,7 +282,7 @@ export function CommitDialogBody({
                     title,
                     taskId,
                 });
-                handleOpenChange(false);
+                close();
                 return;
             }
 
@@ -288,10 +294,10 @@ export function CommitDialogBody({
                     pushLeft = pushPending;
                     throw err;
                 }
-                setPushPending(false);
+                if (isCurrent()) setPushPending(false);
                 // The landed commit's message, else the branch name or a generic title
                 if (createPr) await requestAfter(message.trim() || branch || "update");
-                handleOpenChange(false);
+                close();
                 return;
             }
 
@@ -328,7 +334,7 @@ export function CommitDialogBody({
                     undefined,
                     "cli",
                 );
-                handleOpenChange(false);
+                close();
                 return;
             }
 
@@ -356,16 +362,19 @@ export function CommitDialogBody({
                     await request(MSG.GIT_PUSH, { path: repoPath });
                 } catch (err) {
                     pushLeft = true;
-                    setPushPending(true);
-                    setMessage(commitResult.message);
+                    if (isCurrent()) {
+                        setPushPending(true);
+                        setMessage(commitResult.message);
+                    }
                     throw err;
                 }
             }
 
             if (createPr) await requestAfter(commitResult.message);
 
-            handleOpenChange(false);
+            close();
         } catch (err) {
+            if (!isCurrent()) return;
             setError(err instanceof Error ? err.message : String(err));
             if (pushLeft) return;
             // The failed step may follow ones that landed (the commit before
@@ -373,6 +382,7 @@ export function CommitDialogBody({
             // moved, read it again so a retry offers only what is left.
             void request<GitStatusResponse>(MSG.GIT_STATUS, { path: repoPath }).then(
                 ({ status }) => {
+                    if (!isCurrent()) return;
                     const changed =
                         status.stagedFiles.length > 0 || status.unstagedFiles.length > 0;
                     if (
@@ -385,7 +395,7 @@ export function CommitDialogBody({
                 () => {},
             );
         } finally {
-            setLoading(false);
+            if (isCurrent()) setLoading(false);
         }
     }, [
         commitButtonDisabled,
@@ -409,7 +419,7 @@ export function CommitDialogBody({
         taskId,
         sessionOwner,
         createSession,
-        handleOpenChange,
+        onOpenChange,
     ]);
 
     const handleKeyDown = useCallback(
@@ -432,7 +442,7 @@ export function CommitDialogBody({
     const dialogTitle = prOnly ? labels.title : pushOnly ? "Push" : "Commit & Push";
 
     return (
-        <Dialog open={open} onOpenChange={handleOpenChange}>
+        <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="sm:max-w-md" onKeyDown={handleKeyDown}>
                 <DialogHeader>
                     <DialogTitle>{dialogTitle}</DialogTitle>
@@ -442,10 +452,7 @@ export function CommitDialogBody({
                     {prOnly && (
                         <div className="flex flex-col gap-1.5">
                             <Label htmlFor="pr-title">
-                                {labels.titleField}{" "}
-                                <span className="text-muted-foreground/60 text-xs tracking-normal normal-case">
-                                    (optional — defaults to branch name)
-                                </span>
+                                {labels.titleField} (optional — defaults to branch name)
                             </Label>
                             <ExpandableTextarea
                                 id="pr-title"
@@ -462,10 +469,7 @@ export function CommitDialogBody({
                         <>
                             <div className="flex flex-col gap-1.5">
                                 <Label htmlFor="commit-message">
-                                    Message{" "}
-                                    <span className="text-muted-foreground/60 text-xs tracking-normal normal-case">
-                                        (optional — auto-generated if empty)
-                                    </span>
+                                    Message (optional — auto-generated if empty)
                                 </Label>
                                 <ExpandableTextarea
                                     id="commit-message"
@@ -484,15 +488,13 @@ export function CommitDialogBody({
                                         checked={useAgent}
                                         onCheckedChange={setUseAgent}
                                     />
-                                    <Label
-                                        htmlFor="commit-use-agent"
-                                        className="cursor-pointer tracking-normal normal-case">
+                                    <Label htmlFor="commit-use-agent" className="cursor-pointer">
                                         Use agent
                                     </Label>
                                 </div>
 
                                 {useAgent && (
-                                    <p className="text-muted-foreground ml-6 text-xs">
+                                    <p className="text-ansi-comment ml-6 text-xs">
                                         Configured in Actions and Flows → Built-in
                                     </p>
                                 )}
@@ -505,7 +507,7 @@ export function CommitDialogBody({
                                     />
                                     <Label
                                         htmlFor="commit-include-unstaged"
-                                        className="cursor-pointer tracking-normal normal-case">
+                                        className="cursor-pointer">
                                         Include unstaged changes
                                     </Label>
                                 </div>
@@ -516,9 +518,7 @@ export function CommitDialogBody({
                                         checked={push}
                                         onCheckedChange={handlePushChange}
                                     />
-                                    <Label
-                                        htmlFor="commit-push"
-                                        className="cursor-pointer tracking-normal normal-case">
+                                    <Label htmlFor="commit-push" className="cursor-pointer">
                                         Push
                                     </Label>
                                 </div>
@@ -534,9 +534,7 @@ export function CommitDialogBody({
                                 onCheckedChange={setCreatePr}
                                 disabled={!push || !canCreate}
                             />
-                            <Label
-                                htmlFor="commit-create-pr"
-                                className={`cursor-pointer tracking-normal normal-case ${!push ? "text-muted-foreground" : ""}`}>
+                            <Label htmlFor="commit-create-pr" className="cursor-pointer">
                                 {labels.create}
                             </Label>
                         </div>
@@ -549,34 +547,38 @@ export function CommitDialogBody({
                                 event.preventDefault();
                                 openPullRequestUrl(lookup.pr.url);
                             }}
-                            className="text-accent text-sm">
+                            className="text-foreground text-xs underline underline-offset-2">
                             {labels.short} {labels.short === "MR" ? "!" : "#"}
                             {lookup.pr.number} {lookup.pr.state}
                         </a>
                     )}
                     {lookup?.status === "unavailable" && (
-                        <div className="text-muted-foreground text-sm">
-                            <p>{lookup.message}</p>
-                            <Button variant="ghost" onClick={() => setRetry((value) => value + 1)}>
+                        <div className="text-ansi-comment flex items-center justify-between gap-2 text-xs">
+                            <p className="min-w-0 break-words">{lookup.message}</p>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setRetry((value) => value + 1)}>
                                 Retry
                             </Button>
                         </div>
                     )}
                     {behind > 0 && (
-                        <p className="text-info text-sm">
+                        <p className="text-foreground text-xs">
                             There {behind === 1 ? "is" : "are"} {behind} remote{" "}
                             {behind === 1 ? "commit" : "commits"}. Pull before committing.
                         </p>
                     )}
 
-                    {error && <p className="text-destructive text-sm">{error}</p>}
+                    {error && <p className="text-destructive-text text-xs">{error}</p>}
                 </div>
 
                 <DialogFooter>
-                    <Button variant="secondary" onClick={() => handleOpenChange(false)}>
+                    <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
                     <Button
+                        size="sm"
                         onClick={() => void handleSubmit()}
                         loading={loading || hasChanges === null || ahead === null}
                         disabled={commitButtonDisabled}
@@ -584,8 +586,7 @@ export function CommitDialogBody({
                             commitButtonDisabled && !prOnly
                                 ? "No staged changes to commit"
                                 : undefined
-                        }
-                        className="bg-accent text-accent-foreground hover:bg-accent/90">
+                        }>
                         {submitLabel}
                     </Button>
                 </DialogFooter>

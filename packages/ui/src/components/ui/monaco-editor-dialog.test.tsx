@@ -1,6 +1,7 @@
 import { expect, test, beforeEach, afterEach, mock } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { finishGhosts, stubGhostAnimation } from "@/lib/test-exit-ghost";
 
 /**
  * The expanded editor of a task field stays open while an agent or another
@@ -11,15 +12,20 @@ import { createRoot, type Root } from "react-dom/client";
 
 let editorText = "";
 let changeContent: () => void = () => {};
+let disposed = 0;
 await mock.module("monaco-editor", () => ({
     editor: {
         defineTheme: () => {},
-        create: (_node: HTMLElement, options: { value: string }) => {
+        create: (node: HTMLElement, options: { value: string }) => {
             editorText = options.value;
+            node.textContent = options.value;
             return {
                 getValue: () => editorText,
                 focus: () => {},
-                dispose: () => {},
+                dispose: () => {
+                    disposed += 1;
+                    node.textContent = "";
+                },
                 onDidChangeModelContent: (listener: () => void) => {
                     changeContent = listener;
                 },
@@ -67,6 +73,7 @@ beforeEach(() => {
     closed = [];
     edits = [];
     editorText = "";
+    disposed = 0;
 });
 
 afterEach(() => {
@@ -90,4 +97,28 @@ test("closing after an edit reports the edited text", () => {
     expect(closed).toEqual([]);
     clickClose();
     expect(closed).toEqual(["User edit"]);
+});
+
+test("the text stays while the dialog fades, and the editor is disposed of", async () => {
+    const restore = stubGhostAnimation();
+    try {
+        render("Original description", true);
+        await act(async () => {
+            clickClose();
+            root.render(
+                <MonacoEditorDialog
+                    open={false}
+                    onOpenChange={() => {}}
+                    value=""
+                    onClose={() => {}}
+                />,
+            );
+        });
+        const ghost = document.querySelector("[data-exit-ghost][role=dialog]");
+        expect(ghost?.textContent).toContain("Original description");
+        expect(disposed).toBe(1);
+    } finally {
+        finishGhosts();
+        restore();
+    }
 });

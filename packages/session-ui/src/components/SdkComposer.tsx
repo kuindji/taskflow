@@ -2,7 +2,9 @@ import {
     memo,
     useCallback,
     useEffect,
+    useId,
     useLayoutEffect,
+    useMemo,
     useRef,
     useState,
     type ReactNode,
@@ -17,7 +19,14 @@ import {
     type SdkSessionConfig,
     type SdkSessionSetConfigPayload,
 } from "@taskflow/shared";
-import type { SdkOptimisticQueuedPreview } from "../store/sdk-session-store";
+import type { SdkCommandsState, SdkOptimisticQueuedPreview } from "../store/sdk-session-store";
+import {
+    applySlashPick,
+    buildSlashMenu,
+    isExactCommand,
+    slashOptionId,
+    slashQuery,
+} from "../commands/slash-menu";
 import {
     buildPermissionConfigPatch,
     ensureConfigOptionPresent,
@@ -40,6 +49,7 @@ import { localMediaItem, type MediaItem } from "../media/media-items";
 import { cn } from "../utils/cn";
 import { FORCE_STOP_AFTER_MS } from "../timeline/segments";
 import { turnKeyFor } from "../timeline/turn-key";
+import { SdkSlashMenu } from "./SdkSlashMenu";
 
 export type SdkConfigPatch = Omit<SdkSessionSetConfigPayload, "sessionId">;
 
@@ -115,6 +125,10 @@ export interface SdkComposerProps {
     imageStore?: ComposerImageStore;
     /** Something to know before sending, shown above the input. */
     notice?: string | null;
+    /** What the agent can run, for the `/` menu. */
+    commands?: SdkCommandsState;
+    /** The `/` menu opened: the host refreshes `commands`. */
+    onCommandsNeeded?: () => void;
     className?: string;
 }
 
@@ -169,6 +183,8 @@ export const SdkComposer = memo(function SdkComposer({
     uploadAttachment = fetchUpload,
     imageStore,
     notice = null,
+    commands,
+    onCommandsNeeded,
     className,
 }: SdkComposerProps) {
     const [optionsOpen, setOptionsOpen] = useState(false);
@@ -194,7 +210,94 @@ export const SdkComposer = memo(function SdkComposer({
     const [forceReadyTurnKey, setForceReadyTurnKey] = useState<string | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const rootRef = useRef<HTMLDivElement>(null);
+    const [capsule, setCapsule] = useState<HTMLDivElement | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+
+    /** The caret, with the text it was in: the host can swap the draft without a caret event. */
+    const [slashCaret, setSlashCaret] = useState<{ text: string; caret: number } | null>(null);
+    const trackCaret = ({ value: nextText, selectionStart, selectionEnd }: HTMLTextAreaElement) => {
+        setSlashCaret((prev) => {
+            // Only a draft that starts with a slash can open the menu, and a selection has no caret.
+            if (!nextText.startsWith("/") || selectionStart !== selectionEnd) return null;
+            if (prev?.text === nextText && prev.caret === selectionEnd) return prev;
+            return { text: nextText, caret: selectionEnd };
+        });
+    };
+    const [slashDismissed, setSlashDismissed] = useState(false);
+    if (slashDismissed && !text.startsWith("/")) setSlashDismissed(false);
+    const slashWord =
+        slashCaret?.text === text && isTextareaFocused && !slashDismissed && !disabled && !sending
+            ? slashQuery(text, slashCaret.caret)
+            : null;
+    const slashWanted = slashWord !== null;
+    const onCommandsNeededRef = useRef(onCommandsNeeded);
+    useEffect(() => {
+        onCommandsNeededRef.current = onCommandsNeeded;
+    }, [onCommandsNeeded]);
+    useEffect(() => {
+        if (slashWanted) onCommandsNeededRef.current?.();
+    }, [slashWanted]);
+
+    const slashRows = useMemo(
+        () =>
+            slashWord === null || !commands || commands.status === "failed"
+                ? []
+                : buildSlashMenu(commands.commands, slashWord),
+        [commands, slashWord],
+    );
+    const slashLoading =
+        slashWanted && commands?.status === "loading" && commands.commands.length === 0;
+    const slashOpen = slashLoading || slashRows.length > 0;
+    const slashNameAt = (row: number) => {
+        const entry = slashRows[row];
+        return entry?.type === "command" ? entry.command.name : null;
+    };
+    /** The row moved to; null until then, and again once the query changes or the menu closes. */
+    const [slashHighlight, setSlashHighlight] = useState<{
+        query: string;
+        row: number;
+        name: string;
+    } | null>(null);
+    if (slashHighlight && slashHighlight.query !== slashWord) setSlashHighlight(null);
+    const findSlashIndex = () => {
+        if (slashHighlight?.query === slashWord) {
+            const { row, name } = slashHighlight;
+            if (slashNameAt(row) === name) return row;
+            // A refreshed list can move the command to another row.
+            const moved = slashRows.findIndex((_, index) => slashNameAt(index) === name);
+            if (moved !== -1) return moved;
+        }
+        return slashRows.findIndex((entry) => entry.type === "command");
+    };
+    const slashIndex = findSlashIndex();
+    const highlightSlash = (row: number) => {
+        const name = slashNameAt(row);
+        if (slashWord !== null && name !== null) setSlashHighlight({ query: slashWord, row, name });
+    };
+    /** Moves the highlight one command up or down, over headings; it stays put at the ends. */
+    const moveSlashHighlight = (step: 1 | -1) => {
+        let row = slashIndex + step;
+        while (slashRows[row]?.type === "heading") row += step;
+        highlightSlash(row);
+    };
+    const slashListboxId = useId();
+
+    /** Where a pick puts the caret, once the textarea shows the picked text. */
+    const pickedCaretRef = useRef<{ text: string; caret: number } | null>(null);
+    useLayoutEffect(() => {
+        const picked = pickedCaretRef.current;
+        const textarea = textareaRef.current;
+        if (!picked || textarea?.value !== picked.text) return;
+        pickedCaretRef.current = null;
+        textarea.setSelectionRange(picked.caret, picked.caret);
+    });
+    const pickSlashCommand = (name: string) => {
+        const picked = applySlashPick(text, name);
+        pickedCaretRef.current = picked;
+        setSlashCaret(picked);
+        updateText(picked.text);
+        textareaRef.current?.focus();
+    };
 
     const media = useSessionMedia();
     const canAttach = imageInput && media?.attachmentsSupported === true;
@@ -410,6 +513,8 @@ export const SdkComposer = memo(function SdkComposer({
             }
 
             setSending(true);
+            // Closed for good: a rejected send must not bring the menu back over its error.
+            setSlashDismissed(true);
             // An unmount meanwhile disposes the drafts: it must not discard what this send claims.
             const release = submit(attachmentIds);
             const imageIds = storedIds(attachmentIds);
@@ -466,7 +571,61 @@ export const SdkComposer = memo(function SdkComposer({
         }
     }, [disabled, sending, onResumeQueue]);
 
+    /** The last key the menu took; until it is pressed anew, its repeats are the same press. */
+    const slashHeldKeyRef = useRef<string | null>(null);
+    /** The open menu's keys; false leaves the key to the composer. */
+    const handleSlashKey = (event: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+        if (!slashOpen || slashWord === null) return false;
+        if (event.key === "Escape") {
+            setSlashDismissed(true);
+            return true;
+        }
+        const active = slashRows[slashIndex];
+        if (
+            active?.type !== "command" ||
+            event.shiftKey ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey
+        ) {
+            return false;
+        }
+        switch (event.key) {
+            case "ArrowDown":
+                moveSlashHighlight(1);
+                return true;
+            case "ArrowUp":
+                moveSlashHighlight(-1);
+                return true;
+            case "Enter":
+                // A command typed in full is sent, wherever the highlight is.
+                if (isExactCommand(commands?.commands ?? [], slashWord)) return false;
+                pickSlashCommand(active.command.name);
+                return true;
+            case "Tab":
+                pickSlashCommand(active.command.name);
+                return true;
+            default:
+                return false;
+        }
+    };
+
     const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (!event.nativeEvent.isComposing) {
+            // A key held past the menu's closing does nothing more: Enter must not go on to
+            // send the pick, nor Escape to interrupt.
+            const sameKey = slashHeldKeyRef.current === event.key;
+            if (handleSlashKey(event)) {
+                slashHeldKeyRef.current = event.key;
+                event.preventDefault();
+                return;
+            }
+            if (sameKey && event.repeat) {
+                event.preventDefault();
+                return;
+            }
+            if (sameKey) slashHeldKeyRef.current = null;
+        }
         const modPressed = isMac
             ? event.metaKey && !event.ctrlKey
             : event.ctrlKey && !event.metaKey;
@@ -647,7 +806,20 @@ export const SdkComposer = memo(function SdkComposer({
                     </div>
                 ) : null}
 
+                {slashOpen && capsule ? (
+                    <SdkSlashMenu
+                        anchor={capsule}
+                        rows={slashRows}
+                        activeIndex={slashIndex}
+                        listboxId={slashListboxId}
+                        loading={slashLoading}
+                        onPick={pickSlashCommand}
+                        onHover={highlightSlash}
+                    />
+                ) : null}
+
                 <div
+                    ref={setCapsule}
                     data-composer-capsule=""
                     className={cn(
                         "border transition-[border-radius,border-color,box-shadow,background-color] duration-150",
@@ -915,12 +1087,23 @@ export const SdkComposer = memo(function SdkComposer({
                             rows={1}
                             value={text}
                             disabled={disabled || sending}
-                            onChange={(event) => updateText(event.target.value)}
+                            onChange={(event) => {
+                                trackCaret(event.target);
+                                updateText(event.target.value);
+                            }}
+                            onSelect={(event) => trackCaret(event.currentTarget)}
                             onFocus={() => setIsTextareaFocused(true)}
                             onBlur={() => setIsTextareaFocused(false)}
                             onKeyDown={handleKeyDown}
                             placeholder={placeholder}
                             aria-label="Prompt input"
+                            aria-autocomplete="list"
+                            aria-controls={slashRows.length > 0 ? slashListboxId : undefined}
+                            aria-activedescendant={
+                                slashRows.length > 0
+                                    ? slashOptionId(slashListboxId, slashIndex)
+                                    : undefined
+                            }
                             className="text-foreground placeholder:text-muted-foreground max-h-40 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-base leading-5 focus:outline-none disabled:opacity-50 sm:text-sm"
                         />
 

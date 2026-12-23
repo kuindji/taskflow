@@ -31,6 +31,7 @@ interface RestartResumerDeps {
             opts?: {
                 startTimeoutMs?: number;
                 onSessionExited?: (sessionId: string, exitCode: number) => void;
+                startedBySessionId?: string;
             },
         ): Promise<string>;
         /** Rejects unless this phone may resume the chat. */
@@ -60,6 +61,8 @@ interface RestartResumer extends RestartResumerControl {
         cols?: number,
         rows?: number,
         ctx?: ClientContext,
+        /** The chat that asks for it; its phones are linked to this one, too. */
+        startedBySessionId?: string,
     ): Promise<string> | null;
 }
 
@@ -67,6 +70,7 @@ interface ResumeRequest {
     cols?: number;
     rows?: number;
     ctx?: ClientContext;
+    startedBySessionId?: string;
 }
 
 interface ListedChat {
@@ -214,7 +218,8 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
         await saveOrLog();
     }
 
-    async function resume(chat: ListedChat, { cols, rows, ctx }: ResumeRequest): Promise<string> {
+    async function resume(chat: ListedChat, request: ResumeRequest): Promise<string> {
+        const { cols, rows, ctx } = request;
         const { sessionId, startedBySessionId } = chat.entry;
         try {
             await runStep(async () => {
@@ -244,6 +249,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                 const id = await sessions.resumeSession(sessionId, cols, rows, ctx, {
                     startTimeoutMs: START_TIMEOUT_MS,
                     onSessionExited: () => onAgentExited(chat),
+                    startedBySessionId: request.startedBySessionId,
                 });
                 if (startedBySessionId !== null) {
                     chats.restoreStartedBy(sessionId, startedBySessionId);
@@ -440,7 +446,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
             running = false;
         },
 
-        resumeNow(sessionId, cols, rows, ctx) {
+        resumeNow(sessionId, cols, rows, ctx, startedBySessionId) {
             const chat = listed.get(sessionId);
             if (!chat || chat.resumeEnded || (chat.resume === null && !isWaiting(chat)))
                 return null;
@@ -449,7 +455,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                 if (ctx?.principal === "mobile") {
                     await sessions.assertResumableFromMobile(sessionId, ctx);
                 }
-                return tryChat(chat, { cols, rows, ctx });
+                return tryChat(chat, { cols, rows, ctx, startedBySessionId });
             })();
         },
 

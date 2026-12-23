@@ -86,7 +86,7 @@ function OpenCodeOptions({
                 </div>
             </SettingRow>
             {!headless && (
-                <SettingRow label={l.autoApprove} hint={l.autoApproveHint} className="h-8">
+                <SettingRow label={l.autoApprove} hint={l.autoApproveHint} className="h-7">
                     {inheritsSettings ? (
                         <Select
                             value={String(autoApprove)}
@@ -95,7 +95,7 @@ function OpenCodeOptions({
                                     value === "default" ? "default" : value === "true",
                                 )
                             }>
-                            <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                            <SelectTrigger className="w-[220px]">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -117,9 +117,7 @@ function OpenCodeOptions({
                                 checked={effectiveAutoApprove}
                                 onCheckedChange={onAutoApproveChange}
                             />
-                            <Label
-                                htmlFor={autoApproveId}
-                                className="text-muted-foreground cursor-pointer text-[13px] font-normal normal-case">
+                            <Label htmlFor={autoApproveId} className="cursor-pointer">
                                 {autoApproveLabel(effectiveAutoApprove)}
                             </Label>
                         </div>

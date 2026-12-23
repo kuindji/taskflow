@@ -112,6 +112,7 @@ describe("OpenTuiApp", () => {
                 permissionMode: "default",
                 accounts: [],
                 defaultAccount: "default",
+                useBuiltInSdk: false,
             },
             codex: {
                 defaultModel: "",

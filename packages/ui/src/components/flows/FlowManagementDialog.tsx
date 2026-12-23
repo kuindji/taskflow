@@ -210,7 +210,7 @@ function FlowManagementDialog() {
     return (
         <Dialog open={open} onOpenChange={handleOpenChange}>
             <DialogContent
-                className="bg-dialog-shell border-border w-4xl max-w-[calc(100vw-2rem)] gap-0 rounded-xl p-1.5 sm:max-w-[calc(100vw-2rem)]"
+                className="bg-dialog-shell border-foreground/11 w-4xl max-w-[calc(100vw-2rem)] gap-0 rounded-xl p-1.5 sm:max-w-[calc(100vw-2rem)]"
                 aria-describedby={undefined}>
                 <DialogHeader className="px-2 py-2">
                     <DialogTitle className="text-[15px]">Actions and Flows</DialogTitle>
@@ -249,7 +249,7 @@ function FlowManagementDialog() {
                                     setSelectedId(null);
                                     setCreating(false);
                                 }}>
-                                <SelectTrigger className="h-7 w-full text-xs">
+                                <SelectTrigger className="w-full">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -364,7 +364,6 @@ function FlowManagementDialog() {
                                 <Button
                                     variant="ghost"
                                     size="icon"
-                                    className="h-7 w-7"
                                     onClick={startCreating}
                                     title={tab === "flows" ? "New flow" : "New action"}>
                                     <PenIcon name="plus" className="h-4 w-4" />

@@ -202,17 +202,18 @@ export const SdkPendingApprovalCard = memo(function SdkPendingApprovalCard({
                             </button>
                         </DropdownMenu.Trigger>
                         <DropdownMenu.Portal>
+                            {/* The look of the menus in `ui`, which can't be imported here. */}
                             <DropdownMenu.Content
                                 side="top"
                                 align="end"
                                 sideOffset={6}
-                                className="border-border bg-popover text-popover-foreground z-50 min-w-[180px] rounded-lg border p-1 shadow-lg">
+                                className="bg-card text-card-foreground border-foreground/11 overlay-shadow data-[state=open]:animate-in fade-in-0 ease-quiet motion-safe:data-[side=bottom]:slide-in-from-top-[3px] motion-safe:data-[side=left]:slide-in-from-right-[3px] motion-safe:data-[side=right]:slide-in-from-left-[3px] motion-safe:data-[side=top]:slide-in-from-bottom-[3px] z-50 min-w-[180px] rounded-lg border p-1 duration-130">
                                 {overflow.map((decision) => (
                                     <DropdownMenu.Item
                                         key={decision}
                                         disabled={isDisabled}
                                         onSelect={() => handleDecision(decision)}
-                                        className="hover:bg-secondary focus:bg-secondary flex min-h-[44px] cursor-pointer items-center rounded-md px-3 py-2 text-sm font-medium outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50">
+                                        className="hover:bg-foreground/8 focus:bg-foreground/8 flex min-h-[44px] cursor-pointer items-center rounded-[5px] px-2 py-[5px] text-xs outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50">
                                         {DECISION_LABELS[decision]}
                                     </DropdownMenu.Item>
                                 ))}

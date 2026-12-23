@@ -1599,6 +1599,12 @@ export function normalizeToolCallPayload(
     };
 }
 
+export interface AcpAvailableCommand {
+    name: string;
+    description?: string;
+    argumentHint?: string;
+}
+
 export type AcpNormalizedUpdatePayload =
     | {
           kind: "agent_message_chunk";
@@ -1660,7 +1666,7 @@ export type AcpNormalizedUpdatePayload =
       }
     | {
           kind: "available_commands_update";
-          commandNames: string[];
+          commands: AcpAvailableCommand[];
       }
     | {
           kind: "state_update";
@@ -2010,18 +2016,27 @@ export function normalizeSessionUpdate(
             const rawCommands = Array.isArray(rawUpdate.availableCommands)
                 ? rawUpdate.availableCommands
                 : [];
-            const commandNames: string[] = [];
+            const commands: AcpAvailableCommand[] = [];
             for (const entry of rawCommands) {
                 if (!isRecord(entry)) continue;
                 const name = asNonEmptyString(entry.name);
-                if (name) commandNames.push(name);
+                if (!name) continue;
+                const description = asNonEmptyString(entry.description);
+                const argumentHint = isRecord(entry.input)
+                    ? asNonEmptyString(entry.input.hint)
+                    : undefined;
+                commands.push({
+                    name,
+                    ...(description ? { description } : {}),
+                    ...(argumentHint ? { argumentHint } : {}),
+                });
             }
             return {
                 sessionId,
                 isReplay,
                 update: {
                     kind: "available_commands_update",
-                    commandNames,
+                    commands,
                 },
             };
         }

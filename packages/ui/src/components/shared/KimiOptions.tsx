@@ -88,7 +88,7 @@ function KimiOptions({
                         onValueChange={(v) =>
                             onPermissionModeChange(v as Inheritable<KimiPermissionMode>)
                         }>
-                        <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                        <SelectTrigger className="w-[220px]">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>

@@ -132,15 +132,11 @@ function BuiltinActionEditor({
 
                 <div className="flex flex-col gap-4">
                     <div className="flex flex-col gap-1.5">
-                        <Label
-                            htmlFor="builtin-action-agent"
-                            className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
-                            Agent
-                        </Label>
+                        <Label htmlFor="builtin-action-agent">Agent</Label>
                         <Select
                             value={sessionType ?? DEFAULT_AGENT_VALUE}
                             onValueChange={handleAgentChange}>
-                            <SelectTrigger id="builtin-action-agent" size="sm">
+                            <SelectTrigger id="builtin-action-agent">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -159,16 +155,12 @@ function BuiltinActionEditor({
                     </div>
 
                     <div className="flex flex-col gap-1.5">
-                        <Label
-                            htmlFor="builtin-action-prompt"
-                            className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
-                            Prompt
-                        </Label>
+                        <Label htmlFor="builtin-action-prompt">Prompt</Label>
                         <ExpandableTextarea
                             id="builtin-action-prompt"
                             value={prompt}
                             onChange={(e) => setPrompt(e.target.value)}
-                            className="min-h-[200px] text-sm"
+                            className="min-h-[200px]"
                             dialogTitle={action.name}
                         />
                         <ul className="text-muted-foreground flex flex-col gap-0.5 text-xs">

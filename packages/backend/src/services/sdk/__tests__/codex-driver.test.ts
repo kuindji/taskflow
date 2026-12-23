@@ -29,7 +29,12 @@ import {
     type JsonRpcServerRequestResponder,
     type JsonRpcStdioClientOptions,
 } from "../jsonrpc-stdio";
-import type { SdkDriverCallbacks, SdkDriverStartContext, SdkPromptImage } from "../types";
+import {
+    SdkDefinitivePreDeliveryError,
+    type SdkDriverCallbacks,
+    type SdkDriverStartContext,
+    type SdkPromptImage,
+} from "../types";
 import codexSchemasFixture from "./fixtures/codex-schemas.json";
 import { createMediaStore, type MediaStore } from "../../media/media-store";
 import {
@@ -223,6 +228,8 @@ function createFakeRpcFactory(
         pid?: number;
         stderrTail?: string;
         closeError?: Error;
+        /** Answers the `skills/list` every session sends at startup. Default: no skills. */
+        skillsList?: (params: unknown) => unknown;
     } = {},
 ): {
     createRpcClient: (options: JsonRpcStdioClientOptions) => CodexRpcClient;
@@ -250,6 +257,9 @@ function createFakeRpcFactory(
                 reqOpts?: JsonRpcRequestOptions,
             ): Promise<T> {
                 requests.push({ method, params, opts: reqOpts });
+                if (method === "skills/list") {
+                    return (opts.skillsList ? await opts.skillsList(params) : { data: [] }) as T;
+                }
                 return (await onRequest(method, params, reqOpts)) as T;
             },
             async notify(method: string, params?: unknown): Promise<void> {
@@ -321,6 +331,15 @@ function createFakeRpcFactory(
             return harness;
         },
     };
+}
+
+/** Methods requested so far, without the skill lookup every session starts in the background. */
+function rpcMethods(h: FakeRpcHarness): string[] {
+    return h.requests.map((r) => r.method).filter((method) => method !== "skills/list");
+}
+
+function requestParams(h: FakeRpcHarness, method: string, nth = 0): unknown {
+    return h.requests.filter((r) => r.method === method)[nth]?.params;
 }
 
 function makeStartCtx(overrides: Partial<SdkDriverStartContext> = {}): SdkDriverStartContext {
@@ -589,13 +608,13 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
 
         // Send a prompt and validate turn/start against schema.
         await handle.sendPrompt("Fix the build");
-        expect(h.requests[2]?.method).toBe("turn/start");
+        expect(rpcMethods(h)).toEqual(["initialize", "thread/start", "turn/start"]);
         assertValidSchema(
-            h.requests[2]?.params,
+            requestParams(h, "turn/start"),
             codexSchemasFixture.schemas["turn/start"],
             "turn/start",
         );
-        expect(h.requests[2]?.params).toEqual({
+        expect(requestParams(h, "turn/start")).toEqual({
             threadId: "thr-100",
             input: [{ type: "text", text: "Fix the build" }],
             model: "gpt-6.2",
@@ -1070,7 +1089,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
         const h = rpcFactory.getHarness();
         expect(h.spawnOptions.env?.CODEX_HOME).toBe("/Users/test/.codex-alt");
 
-        expect(h.requests.map((r) => r.method)).toEqual([
+        expect(rpcMethods(h)).toEqual([
             "initialize",
             "thread/resume",
             "thread/unarchive",
@@ -1105,11 +1124,11 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
 
         await handle.sendPrompt("Continue");
         assertValidSchema(
-            h.requests[4]?.params,
+            requestParams(h, "turn/start"),
             codexSchemasFixture.schemas["turn/start"],
             "resumed turn/start",
         );
-        expect(h.requests[4]?.params).toEqual({
+        expect(requestParams(h, "turn/start")).toEqual({
             threadId: "thr-archived-1",
             input: [{ type: "text", text: "Continue" }],
             model: "gpt-6.2",
@@ -1165,7 +1184,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
                 "mcp_servers.taskflow.tool_timeout_sec": 120,
             },
         });
-        expect(h.requests[2]?.params).toEqual({
+        expect(requestParams(h, "turn/start")).toEqual({
             threadId: "thr-yolo",
             input: [{ type: "text", text: "Run freely" }],
             approvalPolicy: "never",
@@ -1177,7 +1196,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
             "yolo thread/start",
         );
         assertValidSchema(
-            h.requests[2]?.params,
+            requestParams(h, "turn/start"),
             codexSchemasFixture.schemas["turn/start"],
             "yolo turn/start",
         );
@@ -1596,7 +1615,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
         const h = rpcFactory.getHarness();
 
         await handle.sendPrompt("Turn 1");
-        const turn1Params = h.requests[2]?.params as Record<string, unknown>;
+        const turn1Params = requestParams(h, "turn/start", 0) as Record<string, unknown>;
         assertValidSchema(
             turn1Params,
             codexSchemasFixture.schemas["turn/start"],
@@ -1614,7 +1633,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
 
         await handle.setConfig?.({ sandbox: "read-only" });
         await handle.sendPrompt("Turn 2");
-        const turn2Params = h.requests[3]?.params as Record<string, unknown>;
+        const turn2Params = requestParams(h, "turn/start", 1) as Record<string, unknown>;
         expect(turn2Params.sandboxPolicy).toEqual({ type: "readOnly" });
 
         const turn2Id = (
@@ -1627,7 +1646,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
 
         await handle.setConfig?.({ sandbox: "workspace-write" });
         await handle.sendPrompt("Turn 3");
-        const turn3Params = h.requests[4]?.params as Record<string, unknown>;
+        const turn3Params = requestParams(h, "turn/start", 2) as Record<string, unknown>;
         expect(turn3Params.sandboxPolicy).toEqual(configuredPolicy);
 
         await handle.close();
@@ -2008,7 +2027,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
             }),
             cb1.callbacks,
         );
-        expect(unused.rpcFactory.getHarness().requests.map((r) => r.method)).toEqual([
+        expect(rpcMethods(unused.rpcFactory.getHarness())).toEqual([
             "initialize",
             "thread/resume",
             "thread/start",
@@ -4690,5 +4709,1463 @@ describe("CodexAppServerDriver prompt images", () => {
         expect(items.length).toBe(1);
         expect("attachments" in items[0]).toBe(false);
         await handle.close();
+    });
+});
+
+describe("CodexAppServerDriver commands", () => {
+    const THREAD = "thr-cmd";
+    const UNSLOP = skill("unslop", "/skills/unslop/SKILL.md", { description: "Cut AI tells" });
+    const COMPACT = {
+        name: "compact",
+        description: "Summarize the conversation to free up context",
+        kind: "command",
+    } as const;
+    const REVIEW = {
+        name: "review",
+        description: "Review uncommitted changes",
+        argumentHint: "[instructions]",
+        kind: "command",
+    } as const;
+
+    function skill(
+        name: string,
+        path: string,
+        extra: Record<string, unknown> = {},
+    ): Record<string, unknown> {
+        return {
+            name,
+            path,
+            description: `${name} description`,
+            enabled: true,
+            scope: "user",
+            pluginId: null,
+            ...extra,
+        };
+    }
+
+    function skillsReply(...skills: Array<Record<string, unknown>>): unknown {
+        return { data: [{ cwd: "/repo/project", skills, errors: [] }] };
+    }
+
+    async function startSession(
+        opts: {
+            skillsList?: () => unknown;
+            onRequest?: (method: string, params: unknown) => unknown;
+            startCtx?: Partial<SdkDriverStartContext>;
+            initTimeoutMs?: number;
+            interruptTimeoutMs?: number;
+            closeError?: Error;
+        } = {},
+    ) {
+        let turnCount = 0;
+        const rpcFactory = createFakeRpcFactory(
+            (method, params) => {
+                const answer = opts.onRequest?.(method, params);
+                if (answer !== undefined) return answer;
+                if (method === "thread/start") return { thread: { id: THREAD } };
+                if (method === "turn/start") {
+                    turnCount += 1;
+                    return { turn: { id: `turn-${turnCount}`, status: "inProgress", items: [] } };
+                }
+                return {};
+            },
+            { skillsList: opts.skillsList, closeError: opts.closeError },
+        );
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+            initTimeoutMs: opts.initTimeoutMs,
+            interruptTimeoutMs: opts.interruptTimeoutMs,
+        });
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(opts.startCtx), cb.callbacks);
+        return { cb, handle, h: rpcFactory.getHarness() };
+    }
+
+    describe("list", () => {
+        test("compact and review come first, then enabled skills with their shortest description", async () => {
+            const { handle, h } = await startSession({
+                skillsList: () =>
+                    skillsReply(
+                        skill("a", "/a", {
+                            interface: { shortDescription: "from interface" },
+                            shortDescription: "legacy",
+                        }),
+                        skill("b", "/b", { shortDescription: "legacy" }),
+                        skill("off", "/off", { enabled: false }),
+                        skill("review", "/review"),
+                        UNSLOP,
+                        skill("unslop", "/other/unslop"),
+                    ),
+            });
+            expect(await handle.listCommands?.()).toEqual([
+                COMPACT,
+                REVIEW,
+                { name: "a", description: "from interface", kind: "skill" },
+                { name: "b", description: "legacy", kind: "skill" },
+                { name: "unslop", description: "Cut AI tells", kind: "skill" },
+            ]);
+            const listed = h.requests.filter((r) => r.method === "skills/list");
+            expect(listed.length).toBe(1);
+            expect(listed[0]?.params).toEqual({ cwds: ["/repo/project"] });
+            expect(listed[0]?.opts?.timeoutMs).toBeGreaterThan(9_000);
+            expect(listed[0]?.opts?.timeoutMs).toBeLessThanOrEqual(10_000);
+            assertValidSchema(
+                listed[0]?.params,
+                codexSchemasFixture.schemas["skills/list"],
+                "skills/list",
+            );
+            await handle.close();
+        });
+
+        test("a skill whose name can't be typed as one command is left out", async () => {
+            const { handle } = await startSession({
+                skillsList: () =>
+                    skillsReply(skill("two words", "/w"), skill("a/b", "/ab"), UNSLOP),
+            });
+            const names = (await handle.listCommands?.())?.map((c) => c.name);
+            expect(names).toEqual(["compact", "review", "unslop"]);
+            await handle.close();
+        });
+
+        test("a failed lookup still lists compact and review, and the next request asks again", async () => {
+            let fail = true;
+            const { handle } = await startSession({
+                skillsList: () => {
+                    if (fail) throw new Error("no skills today");
+                    return skillsReply(UNSLOP);
+                },
+            });
+            expect(await handle.listCommands?.()).toEqual([COMPACT, REVIEW]);
+            fail = false;
+            expect((await handle.listCommands?.())?.map((c) => c.name)).toEqual([
+                "compact",
+                "review",
+                "unslop",
+            ]);
+            await handle.close();
+        });
+
+        test("skills/changed drops the list, and a failed refresh never falls back to it", async () => {
+            let reply: () => unknown = () => skillsReply(UNSLOP);
+            const { handle, h } = await startSession({ skillsList: () => reply() });
+            expect((await handle.listCommands?.())?.length).toBe(3);
+
+            reply = () => skillsReply(skill("fresh", "/fresh"));
+            h.emitNotification("skills/changed", {});
+            expect((await handle.listCommands?.())?.map((c) => c.name)).toEqual([
+                "compact",
+                "review",
+                "fresh",
+            ]);
+
+            reply = () => {
+                throw new Error("gone");
+            };
+            h.emitNotification("skills/changed", {});
+            expect(await handle.listCommands?.()).toEqual([COMPACT, REVIEW]);
+            await handle.close();
+        });
+
+        test("skills/changed during a lookup: the old reply is never listed", async () => {
+            const lookups: Array<ReturnType<typeof Promise.withResolvers<unknown>>> = [];
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    const lookup = Promise.withResolvers<unknown>();
+                    lookups.push(lookup);
+                    return lookup.promise;
+                },
+            });
+            const listed = handle.listCommands?.();
+            h.emitNotification("skills/changed", {});
+            lookups[0]?.resolve(skillsReply(skill("stale", "/stale")));
+            await Bun.sleep(1);
+            expect(lookups.length).toBe(2);
+            lookups[1]?.resolve(skillsReply(UNSLOP));
+            expect((await listed)?.map((c) => c.name)).toEqual(["compact", "review", "unslop"]);
+            await handle.close();
+        });
+
+        test("skills/changed during a lookup that then fails: the new list is still loaded", async () => {
+            const first = Promise.withResolvers<unknown>();
+            let calls = 0;
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    calls += 1;
+                    return calls === 1 ? first.promise : skillsReply(UNSLOP);
+                },
+            });
+            const listed = handle.listCommands?.();
+            h.emitNotification("skills/changed", {});
+            first.reject(new Error("rescan interrupted"));
+            expect((await listed)?.map((c) => c.name)).toEqual(["compact", "review", "unslop"]);
+            await handle.close();
+        });
+
+        test("a pending lookup holds up neither the start nor an ordinary prompt", async () => {
+            const { handle, h } = await startSession({ skillsList: () => new Promise(() => {}) });
+            await handle.sendPrompt("hello");
+            expect(rpcMethods(h)).toEqual(["initialize", "thread/start", "turn/start"]);
+            await handle.close();
+        });
+    });
+
+    function userItems(events: SdkStreamEvent[]) {
+        return events.flatMap((e) =>
+            e.type === "item.upsert" && e.item.kind === "user_message" ? [e.item] : [],
+        );
+    }
+
+    async function caught(promise: Promise<unknown> | undefined): Promise<unknown> {
+        try {
+            await promise;
+        } catch (err) {
+            return err;
+        }
+        throw new Error("Expected a rejection");
+    }
+
+    describe("skills", () => {
+        const IMAGE: SdkPromptImage = {
+            id: "att-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 1,
+            file: "/store/att-1.png",
+        };
+
+        function echo(h: FakeRpcHarness, id: string, text: string, method = "item/started") {
+            h.emitNotification(method, {
+                threadId: THREAD,
+                turnId: "turn-1",
+                item: { type: "userMessage", id, content: [{ type: "text", text }] },
+            });
+        }
+
+        test("validatePrompt refuses what can't run and passes what isn't known yet", async () => {
+            const lookup = Promise.withResolvers<unknown>();
+            const { handle } = await startSession({ skillsList: () => lookup.promise });
+            expect(() => handle.validatePrompt?.("/nope")).not.toThrow();
+            expect(() => handle.validatePrompt?.("/review", [IMAGE])).toThrow(
+                new SdkDefinitivePreDeliveryError("/review can't take images"),
+            );
+            lookup.resolve(skillsReply(UNSLOP));
+            await handle.listCommands?.();
+            expect(() => handle.validatePrompt?.("/unslop x", [IMAGE])).not.toThrow();
+            expect(() => handle.validatePrompt?.("/nope")).toThrow(
+                new SdkDefinitivePreDeliveryError("Codex has no /nope command in SDK chat."),
+            );
+            await handle.close();
+        });
+
+        test("a skill goes out as a skill entry, its mention, then images", async () => {
+            const { cb, handle, h } = await startSession({ skillsList: () => skillsReply(UNSLOP) });
+            await handle.sendPrompt("/unslop fix this", [IMAGE]);
+            const params = requestParams(h, "turn/start");
+            expect(params).toMatchObject({
+                input: [
+                    { type: "skill", name: "unslop", path: "/skills/unslop/SKILL.md" },
+                    { type: "text", text: "$unslop fix this" },
+                    { type: "localImage", path: "/store/att-1.png" },
+                ],
+            });
+            assertValidSchema(params, codexSchemasFixture.schemas["turn/start"], "skill turn");
+
+            echo(h, "native-1", "$unslop fix this");
+            echo(h, "native-1", "$unslop fix this", "item/completed");
+            const items = userItems(cb.events);
+            expect(new Set(items.map((i) => i.id)).size).toBe(1);
+            expect(new Set(items.map((i) => i.text))).toEqual(new Set(["/unslop fix this"]));
+            await handle.close();
+        });
+
+        test("an echo before the turn/start reply also shows what was typed", async () => {
+            const reply = Promise.withResolvers<unknown>();
+            const { cb, handle, h } = await startSession({
+                skillsList: () => skillsReply(UNSLOP),
+                onRequest: (method) => (method === "turn/start" ? reply.promise : undefined),
+            });
+            await handle.listCommands?.();
+            const sent = handle.sendPrompt("/unslop");
+            await Bun.sleep(1);
+            echo(h, "native-1", "$unslop");
+            reply.resolve({ turn: { id: "turn-1", status: "inProgress", items: [] } });
+            await sent;
+            echo(h, "native-1", "$unslop", "item/completed");
+            const items = userItems(cb.events);
+            expect(new Set(items.map((i) => i.id)).size).toBe(1);
+            expect(new Set(items.map((i) => i.text))).toEqual(new Set(["/unslop"]));
+            await handle.close();
+        });
+
+        test("a late echo with a steer pending: both messages keep their own text", async () => {
+            const steer = Promise.withResolvers<unknown>();
+            const { cb, handle, h } = await startSession({
+                skillsList: () => skillsReply(UNSLOP),
+                onRequest: (method) => (method === "turn/steer" ? steer.promise : undefined),
+            });
+            await handle.sendPrompt("/unslop fix this");
+            const steered = handle.steerPrompt?.("and that");
+            echo(h, "native-1", "$unslop fix this");
+            echo(h, "native-2", "and that");
+            steer.resolve({});
+            await steered;
+            const textById = new Map(userItems(cb.events).map((i) => [i.id, i.text]));
+            expect([...textById.values()].sort()).toEqual(["/unslop fix this", "and that"]);
+            await handle.close();
+        });
+
+        test("an unloaded list is asked for once more, and the skill runs", async () => {
+            let calls = 0;
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    calls += 1;
+                    if (calls === 1) throw new Error("not yet");
+                    return skillsReply(UNSLOP);
+                },
+            });
+            await Bun.sleep(1);
+            await handle.sendPrompt("/unslop");
+            expect(calls).toBe(2);
+            expect(requestParams(h, "turn/start")).toMatchObject({
+                input: [{ type: "skill" }, { type: "text", text: "$unslop" }],
+            });
+            await handle.close();
+        });
+
+        test("a send that joined a failing startup lookup still gets its own try", async () => {
+            const first = Promise.withResolvers<unknown>();
+            let calls = 0;
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    calls += 1;
+                    return calls === 1 ? first.promise : skillsReply(UNSLOP);
+                },
+            });
+            const sent = handle.sendPrompt("/unslop");
+            first.reject(new Error("not yet"));
+            await sent;
+            expect(calls).toBe(2);
+            expect(rpcMethods(h).at(-1)).toBe("turn/start");
+            await handle.close();
+        });
+
+        test("a list that still can't load refuses the prompt without sending it", async () => {
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    throw new Error("broken");
+                },
+            });
+            await Bun.sleep(1);
+            const err = await caught(handle.sendPrompt("/unslop"));
+            expect(err).toBeInstanceOf(SdkDefinitivePreDeliveryError);
+            expect((err as Error).message).toBe("Couldn't load Codex skills");
+            expect(rpcMethods(h)).not.toContain("turn/start");
+
+            // The session is still usable.
+            await handle.sendPrompt("hello");
+            expect(rpcMethods(h)).toContain("turn/start");
+            await handle.close();
+        });
+
+        test("skills/changed while a skill waits: the old path is never used", async () => {
+            const lookups: Array<ReturnType<typeof Promise.withResolvers<unknown>>> = [];
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    const lookup = Promise.withResolvers<unknown>();
+                    lookups.push(lookup);
+                    return lookup.promise;
+                },
+            });
+            const sent = handle.sendPrompt("/unslop");
+            h.emitNotification("skills/changed", {});
+            lookups[0]?.resolve(skillsReply(skill("unslop", "/old")));
+            await Bun.sleep(1);
+            expect(rpcMethods(h)).not.toContain("turn/start");
+            lookups[1]?.resolve(skillsReply(skill("unslop", "/new")));
+            await sent;
+            expect(requestParams(h, "turn/start")).toMatchObject({
+                input: [{ type: "skill", name: "unslop", path: "/new" }, {}],
+            });
+            await handle.close();
+        });
+
+        test("a change that lands just after the lookup: the refreshed list is used", async () => {
+            for (let ticks = 0; ticks < 20; ticks += 1) {
+                const lookups: Array<ReturnType<typeof Promise.withResolvers<unknown>>> = [];
+                const { handle, h } = await startSession({
+                    skillsList: () => {
+                        const lookup = Promise.withResolvers<unknown>();
+                        lookups.push(lookup);
+                        return lookup.promise;
+                    },
+                });
+                let listSettled = false;
+                const listed = handle.listCommands?.().finally(() => {
+                    listSettled = true;
+                });
+                const sent = handle.sendPrompt("/unslop");
+                lookups[0]?.resolve(skillsReply(skill("unslop", "/old", { description: "old" })));
+                for (let i = 0; i < ticks; i += 1) await Promise.resolve();
+                const sentBeforeChange = rpcMethods(h).includes("turn/start");
+                h.emitNotification("skills/changed", {});
+                // A list already built may take a few ticks more to reach its caller.
+                for (let i = 0; i < 5; i += 1) await Promise.resolve();
+                const listedBeforeChange = listSettled;
+                await Bun.sleep(1);
+                lookups[1]?.resolve(skillsReply(skill("unslop", "/new", { description: "new" })));
+                await sent;
+                expect((await listed)?.at(-1)).toMatchObject({
+                    name: "unslop",
+                    description: listedBeforeChange ? "old" : "new",
+                });
+                expect(h.requests.filter((r) => r.method === "turn/start").length).toBe(1);
+                expect(requestParams(h, "turn/start")).toMatchObject({
+                    input: [{ path: sentBeforeChange ? "/old" : "/new" }, {}],
+                });
+                await handle.close();
+            }
+        });
+
+        test("text led by a root directory is a skill only if one has that name", async () => {
+            let reply: () => unknown = () => skillsReply(skill("run", "/run-skill"));
+            const { handle, h } = await startSession({ skillsList: () => reply() });
+            await handle.sendPrompt("/run the tests");
+            expect(requestParams(h, "turn/start", 0)).toMatchObject({
+                input: [{ type: "skill", name: "run" }, { text: "$run the tests" }],
+            });
+            turnCompleted(h, "turn-1");
+            await handle.sendPrompt("/tmp is full");
+            turnCompleted(h, "turn-2");
+            h.emitNotification("skills/changed", {});
+            reply = () => {
+                throw new Error("broken");
+            };
+            await handle.sendPrompt("/tmp is still full");
+            turnCompleted(h, "turn-3");
+            // It was a skill when last seen, so it isn't quietly sent as text.
+            expect((await caught(handle.sendPrompt("/run the tests"))) as Error).toEqual(
+                new SdkDefinitivePreDeliveryError("Couldn't load Codex skills"),
+            );
+            const inputs = h.requests
+                .filter((r) => r.method === "turn/start")
+                .map((r) => (r.params as { input: unknown }).input);
+            expect(inputs.slice(1)).toEqual([
+                [{ type: "text", text: "/tmp is full" }],
+                [{ type: "text", text: "/tmp is still full" }],
+            ]);
+            await handle.close();
+        });
+
+        test("closing while a skill waits for the list sends nothing", async () => {
+            const lookup = Promise.withResolvers<unknown>();
+            const { handle, h } = await startSession({ skillsList: () => lookup.promise });
+            const sent = caught(handle.sendPrompt("/unslop"));
+            await handle.close();
+            lookup.resolve(skillsReply(UNSLOP));
+            expect(await sent).toBeInstanceOf(SdkDefinitivePreDeliveryError);
+            expect(rpcMethods(h)).not.toContain("turn/start");
+        });
+    });
+
+    function notify(h: FakeRpcHarness, method: string, params: Record<string, unknown>) {
+        h.emitNotification(method, { threadId: THREAD, ...params });
+    }
+
+    function turnStarted(h: FakeRpcHarness, id: string, rootTurnId: string | null = id) {
+        notify(h, "turn/started", { turn: { id, rootTurnId, status: "inProgress", items: [] } });
+    }
+
+    function turnCompleted(h: FakeRpcHarness, id: string, status = "completed") {
+        notify(h, "turn/completed", { turn: { id, status, items: [] } });
+    }
+
+    function itemEvent(
+        h: FakeRpcHarness,
+        phase: "started" | "completed",
+        turnId: string,
+        item: Record<string, unknown>,
+    ) {
+        notify(h, `item/${phase}`, { turnId, item });
+    }
+
+    function tokenUsage(h: FakeRpcHarness, turnId: string, total: number, last: number) {
+        const count = (inputTokens: number) => ({
+            inputTokens,
+            cachedInputTokens: 0,
+            outputTokens: 0,
+            reasoningOutputTokens: 0,
+            totalTokens: inputTokens,
+        });
+        notify(h, "thread/tokenUsage/updated", {
+            turnId,
+            tokenUsage: { total: count(total), last: count(last), modelContextWindow: 200_000 },
+        });
+    }
+
+    function assistantTexts(events: SdkStreamEvent[]): string[] {
+        return events.flatMap((e) =>
+            e.type === "item.upsert" && e.item.kind === "assistant_message" ? [e.item.text] : [],
+        );
+    }
+
+    /** The final text of each assistant row, by item id. */
+    function assistantRows(events: SdkStreamEvent[]): string[] {
+        const rows = new Map<string, string>();
+        for (const e of events) {
+            if (e.type === "item.upsert" && e.item.kind === "assistant_message") {
+                rows.set(e.item.id, e.item.text);
+            }
+        }
+        return [...rows.values()];
+    }
+
+    function ofType<T extends SdkStreamEvent["type"]>(events: SdkStreamEvent[], type: T) {
+        return events.filter((e): e is Extract<SdkStreamEvent, { type: T }> => e.type === type);
+    }
+
+    /** Whether `promise` has settled by now, one macrotask later. */
+    async function isSettled(promise: Promise<unknown>): Promise<boolean> {
+        let settled = false;
+        const mark = () => {
+            settled = true;
+        };
+        promise.then(mark, mark);
+        await Bun.sleep(1);
+        return settled;
+    }
+
+    describe("compact", () => {
+        const COMPACTION = { type: "contextCompaction", id: "item-compact" };
+
+        /** The recorded order of a compact, from `turn/started` on. */
+        function playCompact(
+            h: FakeRpcHarness,
+            opts: { status?: string; tokens?: boolean; turnId?: string } = {},
+        ) {
+            const turnId = opts.turnId ?? "T";
+            turnStarted(h, turnId);
+            itemEvent(h, "started", turnId, COMPACTION);
+            if (opts.tokens !== false) tokenUsage(h, turnId, 5_000, 1_200);
+            itemEvent(h, "completed", turnId, COMPACTION);
+            turnCompleted(h, turnId, opts.status);
+        }
+
+        /** Sends `/compact` and waits until Codex has the request; `sent` is still pending. */
+        async function requestCompact({
+            handle,
+            h,
+        }: Pick<Awaited<ReturnType<typeof startSession>>, "handle" | "h">) {
+            const sent = handle.sendPrompt("/compact");
+            expect(await isSettled(sent)).toBe(false);
+            expect(rpcMethods(h).at(-1)).toBe("thread/compact/start");
+            return { sent };
+        }
+
+        test("resolves once the turn has started, and shows the typed text and the outcome", async () => {
+            const { cb, handle, h } = await startSession();
+            const sent = handle.sendPrompt("/compact");
+            expect(await isSettled(sent)).toBe(false);
+            const params = requestParams(h, "thread/compact/start");
+            expect(params).toEqual({ threadId: THREAD });
+            assertValidSchema(
+                params,
+                codexSchemasFixture.schemas["thread/compact/start"],
+                "thread/compact/start",
+            );
+
+            turnStarted(h, "T");
+            await sent;
+            expect(ofType(cb.events, "turn.started").map((e) => e.turnId)).toEqual(["T"]);
+            expect(userItems(cb.events)).toMatchObject([{ turnId: "T", text: "/compact" }]);
+            expect(assistantTexts(cb.events)).toEqual([]);
+
+            itemEvent(h, "started", "T", COMPACTION);
+            itemEvent(h, "completed", "T", COMPACTION);
+            expect(assistantTexts(cb.events)).toEqual([]);
+            turnCompleted(h, "T");
+            expect(assistantTexts(cb.events)).toEqual(["Conversation compacted"]);
+            const types = cb.events.map((e) => e.type);
+            expect(types.lastIndexOf("item.upsert")).toBeLessThan(types.indexOf("turn.completed"));
+            expect(ofType(cb.events, "turn.completed")).toMatchObject([
+                { turnId: "T", status: "completed" },
+            ]);
+
+            await handle.sendPrompt("next");
+            expect(rpcMethods(h).at(-1)).toBe("turn/start");
+            await handle.close();
+        });
+
+        test("the chat's current settings reach the thread before the compact", async () => {
+            const { handle, h } = await startSession();
+            const switched = handle.setConfig?.({ model: "gpt-6.2-mini", sandbox: "read-only" });
+            const { sent } = await requestCompact({ handle, h });
+            await switched;
+            expect(rpcMethods(h).slice(-2)).toEqual([
+                "thread/settings/update",
+                "thread/compact/start",
+            ]);
+            expect(requestParams(h, "thread/settings/update")).toMatchObject({
+                threadId: THREAD,
+                model: "gpt-6.2-mini",
+                effort: "high",
+                sandboxPolicy: { type: "readOnly" },
+            });
+            playCompact(h);
+            await sent;
+            await handle.close();
+        });
+
+        test("a failed settings update doesn't stop the compact", async () => {
+            for (const failure of [new JsonRpcError(-32601, "no"), new Error("timed out")]) {
+                const { cb, handle, h } = await startSession({
+                    onRequest: (method) => {
+                        if (method === "thread/settings/update") throw failure;
+                        return undefined;
+                    },
+                });
+                const { sent } = await requestCompact({ handle, h });
+                expect(rpcMethods(h)).toContain("thread/settings/update");
+                playCompact(h);
+                await sent;
+                expect(assistantTexts(cb.events)).toEqual(["Conversation compacted"]);
+                await handle.close();
+            }
+        });
+
+        test("a session that ends during the settings update never sends the compact", async () => {
+            const update = Promise.withResolvers<unknown>();
+            const { handle, h } = await startSession({
+                onRequest: (method) =>
+                    method === "thread/settings/update" ? update.promise : undefined,
+            });
+            const sent = caught(handle.sendPrompt("/compact"));
+            expect(await isSettled(sent)).toBe(false);
+            expect(rpcMethods(h).at(-1)).toBe("thread/settings/update");
+            const closing = handle.close();
+            update.reject(new Error("closed"));
+            expect(await sent).toBeInstanceOf(SdkDefinitivePreDeliveryError);
+            await closing;
+            expect(rpcMethods(h)).not.toContain("thread/compact/start");
+        });
+
+        test("the reply and the whole turn may arrive in one read", async () => {
+            const reply = Promise.withResolvers<unknown>();
+            const { cb, handle, h } = await startSession({
+                onRequest: (method) =>
+                    method === "thread/compact/start" ? reply.promise : undefined,
+            });
+            const { sent } = await requestCompact({ handle, h });
+            reply.resolve({});
+            playCompact(h);
+            await sent;
+            expect(userItems(cb.events).length).toBe(1);
+            expect(assistantTexts(cb.events)).toEqual(["Conversation compacted"]);
+            expect(ofType(cb.events, "turn.completed").length).toBe(1);
+            await handle.sendPrompt("next");
+            expect(rpcMethods(h).at(-1)).toBe("turn/start");
+            await handle.close();
+        });
+
+        test("nothing claims success after a failed or interrupted compact", async () => {
+            for (const status of ["failed", "interrupted"]) {
+                const { cb, handle, h } = await startSession();
+                const { sent } = await requestCompact({ handle, h });
+                playCompact(h, { status, tokens: false });
+                await sent;
+                expect(assistantTexts(cb.events)).toEqual([]);
+                expect(ofType(cb.events, "turn.completed")).toMatchObject([{ status }]);
+                expect(ofType(cb.events, "session.usage")).toEqual([]);
+                await handle.close();
+            }
+        });
+
+        test("Codex compacting on its own during a turn stays invisible", async () => {
+            const { cb, handle, h } = await startSession();
+            await handle.sendPrompt("long work");
+            itemEvent(h, "started", "turn-1", COMPACTION);
+            itemEvent(h, "completed", "turn-1", COMPACTION);
+            turnCompleted(h, "turn-1");
+            expect(assistantTexts(cb.events)).toEqual([]);
+            await handle.close();
+        });
+
+        test("the context size after a compact is published, or 0 when Codex reports none", async () => {
+            const { cb, handle, h } = await startSession();
+            await handle.sendPrompt("work");
+            tokenUsage(h, "turn-1", 4_000, 4_000);
+            turnCompleted(h, "turn-1");
+
+            const first = await requestCompact({ handle, h });
+            playCompact(h);
+            await first.sent;
+            expect(ofType(cb.events, "session.usage").at(-1)?.usage).toMatchObject({
+                inputTokens: 5_000,
+                contextTokens: 1_200,
+                contextWindowTokens: 200_000,
+            });
+
+            const second = await requestCompact({ handle, h });
+            playCompact(h, { turnId: "T2", tokens: false });
+            await second.sent;
+            expect(ofType(cb.events, "session.usage").at(-1)?.usage).toMatchObject({
+                inputTokens: 5_000,
+                contextTokens: 0,
+                contextWindowTokens: 200_000,
+            });
+            await handle.close();
+        });
+
+        test("a refusal is definitive, a transport failure is not", async () => {
+            for (const [failure, definitive] of [
+                [new JsonRpcError(-32600, "nothing to compact"), true],
+                [new Error("broken pipe"), false],
+            ] as const) {
+                const { cb, handle, h } = await startSession({
+                    onRequest: (method) => {
+                        if (method === "thread/compact/start") throw failure;
+                        return undefined;
+                    },
+                });
+                const err = await caught(handle.sendPrompt("/compact"));
+                expect(err instanceof SdkDefinitivePreDeliveryError).toBe(definitive);
+                expect((err as Error).message).toBe(failure.message);
+                expect(cb.events.some((e) => e.type === "turn.started")).toBe(false);
+                await handle.sendPrompt("next");
+                expect(rpcMethods(h).at(-1)).toBe("turn/start");
+                await handle.close();
+            }
+        });
+
+        test("Stop during a slow start interrupts once the turn has an id, or times out", async () => {
+            const { handle, h } = await startSession({ interruptTimeoutMs: 40 });
+            const sent = handle.sendPrompt("/compact");
+            await expectRejects(
+                handle.interrupt(),
+                "Codex interrupt timed out after 40ms while turn was starting",
+            );
+            const stopped = handle.interrupt();
+            turnStarted(h, "T");
+            await Promise.all([sent, stopped]);
+            expect(requestParams(h, "turn/interrupt")).toEqual({ threadId: THREAD, turnId: "T" });
+            await handle.close();
+        });
+
+        test("exit, close and force stop settle a compact that never started", async () => {
+            const endings: Array<
+                (s: Awaited<ReturnType<typeof startSession>>) => Promise<void> | undefined
+            > = [
+                ({ h }) => {
+                    h.triggerExit({ exitCode: 1, stderrTail: "", error: "crashed" });
+                    return undefined;
+                },
+                ({ handle }) => handle.close(),
+                ({ handle }) => handle.interrupt({ force: true }),
+            ];
+            for (const end of endings) {
+                const session = await startSession();
+                const sent = caught(session.handle.sendPrompt("/compact"));
+                expect(await isSettled(sent)).toBe(false);
+                await end(session);
+                const err = await sent;
+                expect(err).toBeInstanceOf(Error);
+                expect(err).not.toBeInstanceOf(SdkDefinitivePreDeliveryError);
+            }
+        });
+
+        test("a force stop that fails still settles a compact that never started", async () => {
+            const { handle } = await startSession({ closeError: new Error("kill failed") });
+            const sent = caught(handle.sendPrompt("/compact"));
+            expect(await isSettled(sent)).toBe(false);
+            await expectRejects(handle.interrupt({ force: true }), "kill failed");
+            expect(await isSettled(sent)).toBe(true);
+            expect(await sent).not.toBeInstanceOf(SdkDefinitivePreDeliveryError);
+        });
+    });
+
+    describe("review", () => {
+        const WORKSPACE = {
+            type: "workspaceWrite",
+            writableRoots: [],
+            networkAccess: false,
+            excludeSlashTmp: false,
+            excludeTmpdirEnvVar: false,
+        };
+        const READ_ONLY = { type: "readOnly", networkAccess: false };
+        const REPORTED = {
+            approvalPolicy: "on-request",
+            approvalsReviewer: "user",
+            sandboxPolicy: WORKSPACE,
+        };
+        const PROMPT = "Review the current code changes";
+        const REVIEW_REPLY = { turn: { id: "R", status: "inProgress", items: [] } };
+
+        function settingsUpdated(h: FakeRpcHarness, settings: Record<string, unknown>) {
+            notify(h, "thread/settings/updated", { threadSettings: { ...REPORTED, ...settings } });
+        }
+
+        /** A session on Codex's own terms: full settings from `thread/start`, and `R` for a review. */
+        async function startReviewSession(
+            opts: Omit<NonNullable<Parameters<typeof startSession>[0]>, "skillsList"> & {
+                thread?: Record<string, unknown>;
+            } = {},
+        ) {
+            return startSession({
+                ...opts,
+                onRequest: (method, params) => {
+                    const answer = opts.onRequest?.(method, params);
+                    if (answer !== undefined) return answer;
+                    if (method === "thread/start" || method === "thread/resume") {
+                        const { sandboxPolicy, ...rest } = REPORTED;
+                        return {
+                            thread: { id: THREAD },
+                            ...rest,
+                            sandbox: sandboxPolicy,
+                            ...opts.thread,
+                        };
+                    }
+                    return method === "review/start" ? REVIEW_REPLY : undefined;
+                },
+            });
+        }
+
+        function entered(h: FakeRpcHarness) {
+            const item = { type: "enteredReviewMode", id: "enter", review: "changes" };
+            itemEvent(h, "started", "R", item);
+            itemEvent(h, "completed", "R", item);
+        }
+
+        /** Everything between the start of a review and its completion, in the recorded order. */
+        function playReviewWork(h: FakeRpcHarness, finalText = "Looks good") {
+            const prompt = {
+                type: "userMessage",
+                id: "codex-prompt",
+                content: [{ type: "text", text: PROMPT }],
+            };
+            itemEvent(h, "started", "R", prompt);
+            itemEvent(h, "completed", "R", prompt);
+            itemEvent(h, "started", "R", { type: "agentMessage", id: "raw", text: "" });
+            notify(h, "item/agentMessage/delta", {
+                turnId: "R",
+                itemId: "raw",
+                delta: '{"findings":[]}',
+            });
+            const exited = { type: "exitedReviewMode", id: "exit", review: finalText };
+            itemEvent(h, "started", "R", exited);
+            itemEvent(h, "completed", "R", exited);
+            const answer = { type: "agentMessage", id: "answer", text: finalText };
+            itemEvent(h, "started", "R", answer);
+            itemEvent(h, "completed", "R", answer);
+        }
+
+        describe("access", () => {
+            test("the chat's settings are applied before the review starts", async () => {
+                const { handle, h } = await startReviewSession();
+                await handle.sendPrompt("/review");
+                expect(rpcMethods(h).slice(-2)).toEqual(["thread/settings/update", "review/start"]);
+                const params = requestParams(h, "thread/settings/update");
+                expect(params).toEqual({
+                    threadId: THREAD,
+                    model: "gpt-6.2",
+                    effort: "high",
+                    approvalPolicy: "on-request",
+                    approvalsReviewer: "user",
+                    sandboxPolicy: WORKSPACE,
+                });
+                assertValidSchema(
+                    params,
+                    codexSchemasFixture.schemas["thread/settings/update"],
+                    "thread/settings/update",
+                );
+                await handle.close();
+            });
+
+            test("a narrower sandbox chosen before /review is sent, one chosen after it applies later", async () => {
+                const { cb, handle, h } = await startReviewSession({
+                    onRequest: (method) => (method === "review/start" ? REVIEW_REPLY : undefined),
+                });
+                const before = handle.setConfig?.({ sandbox: "read-only" });
+                const sent = handle.sendPrompt("/review");
+                const after = handle.setConfig?.({ sandbox: "danger-full-access" });
+                await before;
+                await Bun.sleep(1);
+                expect(requestParams(h, "thread/settings/update")).toMatchObject({
+                    sandboxPolicy: { type: "readOnly" },
+                });
+                expect(rpcMethods(h)).not.toContain("review/start");
+                expect(ofType(cb.events, "session.config").at(-1)?.config.sandbox).toBe(
+                    "read-only",
+                );
+                settingsUpdated(h, { sandboxPolicy: READ_ONLY });
+                await Promise.all([sent, after]);
+                expect(rpcMethods(h).at(-1)).toBe("review/start");
+                expect(ofType(cb.events, "session.config").at(-1)?.config.sandbox).toBe(
+                    "danger-full-access",
+                );
+                await handle.close();
+            });
+
+            test("a setting change is not held up by the review's reply", async () => {
+                const { handle, h } = await startReviewSession({
+                    onRequest: (method) =>
+                        method === "review/start" ? new Promise(() => {}) : undefined,
+                });
+                const sent = handle.sendPrompt("/review");
+                await handle.setConfig?.({ approvalPolicy: "never" });
+                expect(rpcMethods(h).at(-1)).toBe("review/start");
+                entered(h);
+                await sent;
+                await handle.close();
+            });
+
+            test("an inherited on-request policy is sent, with the user as reviewer", async () => {
+                const { handle, h } = await startReviewSession({
+                    startCtx: { agentOptions: { type: "codex" }, resumeNativeSessionId: THREAD },
+                    thread: { approvalsReviewer: "auto_review" },
+                });
+                const sent = handle.sendPrompt("/review");
+                await Bun.sleep(1);
+                expect(requestParams(h, "thread/settings/update")).toMatchObject({
+                    approvalPolicy: "on-request",
+                    approvalsReviewer: "user",
+                });
+                expect(rpcMethods(h)).not.toContain("review/start");
+                settingsUpdated(h, {});
+                await sent;
+                expect(rpcMethods(h).at(-1)).toBe("review/start");
+                await handle.close();
+            });
+
+            test("the sandbox may be reported before the update's reply", async () => {
+                const reply = Promise.withResolvers<unknown>();
+                const { handle, h } = await startReviewSession({
+                    thread: { sandbox: { type: "dangerFullAccess" } },
+                    onRequest: (method) =>
+                        method === "thread/settings/update" ? reply.promise : undefined,
+                });
+                await handle.setConfig?.({ sandbox: "read-only" });
+                const sent = handle.sendPrompt("/review");
+                await Bun.sleep(1);
+                settingsUpdated(h, { sandboxPolicy: READ_ONLY });
+                expect(await isSettled(sent)).toBe(false);
+                expect(rpcMethods(h)).not.toContain("review/start");
+                reply.resolve({});
+                await sent;
+                await handle.close();
+            });
+
+            test("a bare report that says the same needs no notification", async () => {
+                const { handle, h } = await startReviewSession({
+                    thread: { sandbox: { type: "workspaceWrite" } },
+                });
+                await handle.sendPrompt("/review");
+                expect(rpcMethods(h).at(-1)).toBe("review/start");
+                await handle.close();
+            });
+
+            test("settings Codex reports differently, or never, refuse the review", async () => {
+                const cases: Array<[Record<string, unknown> | null, string]> = [
+                    [{ sandboxPolicy: { type: "readOnly", networkAccess: true } }, "read-only"],
+                    [
+                        { sandboxPolicy: { ...WORKSPACE, writableRoots: ["/elsewhere"] } },
+                        "workspace-write",
+                    ],
+                    [{ sandboxPolicy: READ_ONLY, approvalPolicy: "never" }, "read-only"],
+                    [{ sandboxPolicy: READ_ONLY, approvalsReviewer: "auto_review" }, "read-only"],
+                    [null, "read-only"],
+                ];
+                for (const [report, sandbox] of cases) {
+                    const { cb, handle, h } = await startReviewSession({
+                        initTimeoutMs: 30,
+                        thread: { sandbox: { type: "dangerFullAccess" } },
+                        onRequest: (method) =>
+                            method === "config/read" ? { config: {} } : undefined,
+                    });
+                    await handle.setConfig?.({ sandbox });
+                    const refused = caught(handle.sendPrompt("/review"));
+                    await Bun.sleep(1);
+                    if (report) settingsUpdated(h, report);
+                    expect(await refused).toBeInstanceOf(SdkDefinitivePreDeliveryError);
+                    expect(rpcMethods(h)).not.toContain("review/start");
+                    expect(cb.events.some((e) => e.type === "turn.started")).toBe(false);
+                    await handle.close();
+                }
+            });
+
+            test("a settings update that fails refuses the review and leaves the session usable", async () => {
+                for (const failure of [
+                    new JsonRpcError(-32601, "unknown method"),
+                    new Error('JSON-RPC request "thread/settings/update" timed out after 20000ms'),
+                ]) {
+                    const { handle, h } = await startReviewSession({
+                        onRequest: (method) => {
+                            if (method === "thread/settings/update") throw failure;
+                            return undefined;
+                        },
+                    });
+                    const err = await caught(handle.sendPrompt("/review"));
+                    expect(err).toBeInstanceOf(SdkDefinitivePreDeliveryError);
+                    expect(rpcMethods(h)).not.toContain("review/start");
+                    await handle.setConfig?.({ sandbox: "read-only" });
+                    await handle.sendPrompt("hello");
+                    expect(requestParams(h, "turn/start")).toMatchObject({
+                        sandboxPolicy: { type: "readOnly" },
+                    });
+                    await handle.close();
+                }
+            });
+
+            test("an effort the thread took, or may have taken, can't be reset after a refused review", async () => {
+                for (const [failing, failure] of [
+                    ["review/start", new JsonRpcError(-32600, "not a repository")],
+                    ["thread/settings/update", new Error("timed out")],
+                ] as const) {
+                    const { handle } = await startReviewSession({
+                        startCtx: { agentOptions: { type: "codex" } },
+                        onRequest: (method) => {
+                            if (method === failing) throw failure;
+                            return undefined;
+                        },
+                    });
+                    await handle.setConfig?.({ effort: "low" });
+                    expect(await caught(handle.sendPrompt("/review"))).toBeInstanceOf(
+                        SdkDefinitivePreDeliveryError,
+                    );
+                    const err = await caught(handle.setConfig?.({ effort: "" }));
+                    expect((err as Error).message).toContain("Cannot reset Codex reasoningEffort");
+                    await handle.close();
+                }
+            });
+        });
+
+        describe("turn", () => {
+            test("reviews uncommitted changes, or follows the typed instructions", async () => {
+                for (const [text, target] of [
+                    ["/review", { type: "uncommittedChanges" }],
+                    ["/review focus on auth", { type: "custom", instructions: "focus on auth" }],
+                ] as const) {
+                    const { handle, h } = await startReviewSession();
+                    await handle.sendPrompt(text);
+                    const params = requestParams(h, "review/start");
+                    expect(params).toEqual({ threadId: THREAD, target });
+                    assertValidSchema(
+                        params,
+                        codexSchemasFixture.schemas["review/start"],
+                        "review/start",
+                    );
+                    await handle.close();
+                }
+            });
+
+            /** One turn `R`, the typed text, the final answer once, and nothing of Codex's own. */
+            async function expectOneCleanTurn(
+                { cb, handle, h }: Awaited<ReturnType<typeof startReviewSession>>,
+                text: string,
+            ) {
+                expect(ofType(cb.events, "turn.started").map((e) => e.turnId)).toEqual(["R"]);
+                expect(ofType(cb.events, "turn.completed").map((e) => e.turnId)).toEqual(["R"]);
+                expect(userItems(cb.events)).toMatchObject([{ turnId: "R", text }]);
+                expect(assistantRows(cb.events)).toEqual(["Looks good"]);
+                expect(ofType(cb.events, "item.delta")).toEqual([]);
+                await handle.sendPrompt("next");
+                expect(rpcMethods(h).at(-1)).toBe("turn/start");
+                await handle.close();
+            }
+
+            test("the reply first, then the review", async () => {
+                const session = await startReviewSession();
+                const { handle, h } = session;
+                await handle.sendPrompt("/review focus on auth");
+                entered(h);
+                turnStarted(h, "X", "R");
+                playReviewWork(h);
+                turnCompleted(h, "R");
+                await expectOneCleanTurn(session, "/review focus on auth");
+            });
+
+            test("items, turn/started, or the whole review before the reply", async () => {
+                const scripts: Array<(h: FakeRpcHarness, reply: () => void) => void> = [
+                    (h, reply) => {
+                        entered(h);
+                        reply();
+                        turnStarted(h, "X", "R");
+                        playReviewWork(h);
+                        turnCompleted(h, "R");
+                    },
+                    (h, reply) => {
+                        turnStarted(h, "X", "R");
+                        reply();
+                        entered(h);
+                        playReviewWork(h);
+                        turnCompleted(h, "R");
+                    },
+                    (h, reply) => {
+                        entered(h);
+                        turnStarted(h, "X", "R");
+                        playReviewWork(h);
+                        turnCompleted(h, "R");
+                        reply();
+                    },
+                ];
+                for (const script of scripts) {
+                    const reply = Promise.withResolvers<unknown>();
+                    const session = await startReviewSession({
+                        onRequest: (method) =>
+                            method === "review/start" ? reply.promise : undefined,
+                    });
+                    const sent = session.handle.sendPrompt("/review");
+                    await Bun.sleep(1);
+                    script(session.h, () => reply.resolve(REVIEW_REPLY));
+                    await sent;
+                    await Bun.sleep(1);
+                    await expectOneCleanTurn(session, "/review");
+                }
+            });
+
+            test("the review's first item alone starts the turn; a reply that never comes is not missed", async () => {
+                const session = await startReviewSession({
+                    onRequest: (method) =>
+                        method === "review/start" ? new Promise(() => {}) : undefined,
+                });
+                const { cb, handle, h } = session;
+                const sent = handle.sendPrompt("/review");
+                await Bun.sleep(1);
+                entered(h);
+                expect(ofType(cb.events, "turn.started").length).toBe(1);
+                expect(userItems(cb.events)).toMatchObject([{ text: "/review" }]);
+                await sent;
+                turnStarted(h, "X", "R");
+                playReviewWork(h);
+                turnCompleted(h, "R");
+                await expectOneCleanTurn(session, "/review");
+            });
+
+            test("turn/started without a root id waits for the reply to name the turn", async () => {
+                const reply = Promise.withResolvers<unknown>();
+                const session = await startReviewSession({
+                    onRequest: (method) => (method === "review/start" ? reply.promise : undefined),
+                });
+                const { cb, handle, h } = session;
+                const sent = handle.sendPrompt("/review");
+                await Bun.sleep(1);
+                turnStarted(h, "X", null);
+                expect(ofType(cb.events, "turn.started")).toEqual([]);
+                reply.resolve(REVIEW_REPLY);
+                await sent;
+                await handle.interrupt();
+                expect(requestParams(h, "turn/interrupt")).toMatchObject({ turnId: "X" });
+                playReviewWork(h);
+                turnCompleted(h, "R");
+                await expectOneCleanTurn(session, "/review");
+            });
+
+            test("an approval request during a review opens on the review's turn", async () => {
+                const { cb, handle, h } = await startReviewSession();
+                await handle.sendPrompt("/review");
+                turnStarted(h, "X", "R");
+                h.sendServerRequest(7, "item/commandExecution/requestApproval", {
+                    threadId: THREAD,
+                    turnId: "X",
+                    itemId: "cmd-1",
+                    command: "git diff",
+                });
+                expect(lastOpenedRequest(cb.events)).toMatchObject({ turnId: "R" });
+                await handle.close();
+            });
+
+            test("force stop settles the review as interrupted", async () => {
+                const { cb, handle, h } = await startReviewSession();
+                await handle.sendPrompt("/review");
+                turnStarted(h, "X", "R");
+                await handle.interrupt({ force: true });
+                expect(ofType(cb.events, "turn.completed")).toMatchObject([
+                    { turnId: "R", status: "interrupted" },
+                ]);
+            });
+        });
+
+        describe("delivery", () => {
+            test("a refusal is definitive; a lost reply is not; evidence of the review is success", async () => {
+                const reply = () => Promise.withResolvers<unknown>();
+                const start = async (gate: ReturnType<typeof reply>) =>
+                    startReviewSession({
+                        onRequest: (method) =>
+                            method === "review/start" ? gate.promise : undefined,
+                    });
+
+                for (const [failure, definitive] of [
+                    [new JsonRpcError(-32600, "not a repository"), true],
+                    [new Error("timed out"), false],
+                ] as const) {
+                    const gate = reply();
+                    const { handle } = await start(gate);
+                    const sent = caught(handle.sendPrompt("/review"));
+                    gate.reject(failure);
+                    expect((await sent) instanceof SdkDefinitivePreDeliveryError).toBe(definitive);
+                    await handle.close();
+                }
+
+                const gate = reply();
+                const { handle, h } = await start(gate);
+                const sent = handle.sendPrompt("/review");
+                await Bun.sleep(1);
+                gate.reject(new Error("timed out"));
+                entered(h);
+                await sent;
+                await handle.close();
+            });
+
+            describe("a review Codex hasn't answered in time", () => {
+                async function startUnanswered() {
+                    const reply = Promise.withResolvers<unknown>();
+                    const session = await startReviewSession({
+                        initTimeoutMs: 20,
+                        onRequest: (method) =>
+                            method === "review/start" ? reply.promise : undefined,
+                    });
+                    const err = await caught(session.handle.sendPrompt("/review"));
+                    expect(err).not.toBeInstanceOf(SdkDefinitivePreDeliveryError);
+                    expect((err as Error).message).toContain("timed out after 20ms");
+                    return { ...session, reply };
+                }
+
+                test("holds back other prompts, and is still recognised when it starts", async () => {
+                    const { cb, handle, h } = await startUnanswered();
+                    for (const text of ["hello", "/compact", "/review"]) {
+                        const err = await caught(handle.sendPrompt(text));
+                        expect(err).toBeInstanceOf(SdkDefinitivePreDeliveryError);
+                        expect((err as Error).message).toBe(
+                            "Codex hasn't answered the last /review yet",
+                        );
+                    }
+                    expect(handle.steeringPaused?.()).toBe(false);
+                    expect(rpcMethods(h).at(-1)).toBe("review/start");
+
+                    turnStarted(h, "X", "R");
+                    playReviewWork(h);
+                    turnCompleted(h, "R");
+                    expect(ofType(cb.events, "turn.started").map((e) => e.turnId)).toEqual(["R"]);
+                    expect(ofType(cb.events, "turn.completed").map((e) => e.turnId)).toEqual(["R"]);
+                    expect(userItems(cb.events)).toMatchObject([{ text: "/review" }]);
+                    await handle.sendPrompt("next");
+                    expect(rpcMethods(h).at(-1)).toBe("turn/start");
+                    await handle.close();
+                });
+
+                test("Stop still reaches it, whether pressed before or after the deadline", async () => {
+                    const reply = Promise.withResolvers<unknown>();
+                    const { handle, h } = await startReviewSession({
+                        initTimeoutMs: 20,
+                        onRequest: (method) =>
+                            method === "review/start" ? reply.promise : undefined,
+                    });
+                    const sent = caught(handle.sendPrompt("/review"));
+                    const before = handle.interrupt();
+                    await sent;
+                    const after = handle.interrupt();
+                    expect(await isSettled(Promise.race([before, after]))).toBe(false);
+                    turnStarted(h, "X", "R");
+                    await Promise.all([before, after]);
+                    const stops = h.requests.filter((r) => r.method === "turn/interrupt");
+                    expect(stops.map((r) => r.params)).toEqual([
+                        { threadId: THREAD, turnId: "X" },
+                        { threadId: THREAD, turnId: "X" },
+                    ]);
+                    await handle.close();
+                });
+
+                test("Stop has nothing to do once it is refused", async () => {
+                    const { handle, h, reply } = await startUnanswered();
+                    const stopped = handle.interrupt();
+                    expect(await isSettled(stopped)).toBe(false);
+                    reply.reject(new JsonRpcError(-32600, "not a repository"));
+                    await stopped;
+                    expect(rpcMethods(h)).not.toContain("turn/interrupt");
+                    await handle.close();
+                });
+
+                test("a late reply starts its turn, a late refusal frees the session", async () => {
+                    const accepted = await startUnanswered();
+                    accepted.reply.resolve(REVIEW_REPLY);
+                    await Bun.sleep(1);
+                    expect(ofType(accepted.cb.events, "turn.started").length).toBe(1);
+                    await accepted.handle.close();
+
+                    const refused = await startUnanswered();
+                    refused.reply.reject(new JsonRpcError(-32600, "not a repository"));
+                    await Bun.sleep(1);
+                    await refused.handle.sendPrompt("next");
+                    expect(rpcMethods(refused.h).at(-1)).toBe("turn/start");
+                    await refused.handle.close();
+                });
+            });
+
+            test("exit, close and force stop settle a review that never started", async () => {
+                const endings: Array<
+                    (s: Awaited<ReturnType<typeof startSession>>) => Promise<void> | undefined
+                > = [
+                    ({ h }) => {
+                        h.triggerExit({ exitCode: 1, stderrTail: "", error: "crashed" });
+                        return undefined;
+                    },
+                    ({ handle }) => handle.close(),
+                    ({ handle }) => handle.interrupt({ force: true }),
+                ];
+                for (const stage of ["thread/settings/update", "review/start"]) {
+                    for (const end of endings) {
+                        const session = await startReviewSession({
+                            // Settings accepted but never reported, or a review never answered.
+                            thread:
+                                stage === "review/start"
+                                    ? {}
+                                    : {
+                                          sandbox: { type: "dangerFullAccess" },
+                                          approvalPolicy: "never",
+                                      },
+                            onRequest: (method) =>
+                                method === "review/start" ? new Promise(() => {}) : undefined,
+                        });
+                        if (stage !== "review/start") {
+                            await session.handle.setConfig?.({ sandbox: "read-only" });
+                        }
+                        const sent = caught(session.handle.sendPrompt("/review"));
+                        expect(await isSettled(sent)).toBe(false);
+                        expect(rpcMethods(session.h).at(-1)).toBe(stage);
+                        await end(session);
+                        expect((await sent) instanceof SdkDefinitivePreDeliveryError).toBe(
+                            stage !== "review/start",
+                        );
+                    }
+                }
+            });
+        });
+
+        describe("stop", () => {
+            test("interrupts with the id only turn/started carries", async () => {
+                const { handle, h } = await startReviewSession();
+                await handle.sendPrompt("/review");
+                turnStarted(h, "X", "R");
+                await handle.interrupt();
+                expect(requestParams(h, "turn/interrupt")).toEqual({
+                    threadId: THREAD,
+                    turnId: "X",
+                });
+                await handle.close();
+            });
+
+            test("pressed before that id is known, it waits for it", async () => {
+                const reply = Promise.withResolvers<unknown>();
+                const { cb, handle, h } = await startReviewSession({
+                    onRequest: (method) => (method === "review/start" ? reply.promise : undefined),
+                });
+                const sent = handle.sendPrompt("/review");
+                const early = handle.interrupt();
+                await Bun.sleep(1);
+                reply.resolve(REVIEW_REPLY);
+                await sent;
+                const late = handle.interrupt();
+                await Bun.sleep(1);
+                expect(rpcMethods(h)).not.toContain("turn/interrupt");
+                turnStarted(h, "X", "R");
+                await Promise.all([early, late]);
+                const stops = h.requests.filter((r) => r.method === "turn/interrupt");
+                expect(stops.map((r) => r.params)).toEqual([
+                    { threadId: THREAD, turnId: "X" },
+                    { threadId: THREAD, turnId: "X" },
+                ]);
+
+                const text =
+                    "Review was interrupted. Please re-run /review and wait for it to complete.";
+                playReviewWork(h, text);
+                turnCompleted(h, "R", "interrupted");
+                expect(assistantRows(cb.events)).toEqual([text]);
+                expect(ofType(cb.events, "turn.completed")).toMatchObject([
+                    { turnId: "R", status: "interrupted" },
+                ]);
+                await handle.sendPrompt("next");
+                expect(rpcMethods(h).at(-1)).toBe("turn/start");
+                await handle.close();
+            });
+
+            test("it sends nothing when the review ends while it waits", async () => {
+                const endings: Array<
+                    (s: Awaited<ReturnType<typeof startSession>>) => Promise<void> | undefined
+                > = [
+                    ({ h }) => {
+                        turnCompleted(h, "R");
+                        return undefined;
+                    },
+                    ({ h }) => {
+                        h.triggerExit({ exitCode: 1, stderrTail: "", error: "crashed" });
+                        return undefined;
+                    },
+                    ({ handle }) => handle.interrupt({ force: true }),
+                ];
+                for (const end of endings) {
+                    const session = await startReviewSession();
+                    await session.handle.sendPrompt("/review");
+                    const stopped = session.handle.interrupt();
+                    expect(await isSettled(stopped)).toBe(false);
+                    await end(session);
+                    await stopped;
+                    expect(rpcMethods(session.h)).not.toContain("turn/interrupt");
+                    await session.handle.close();
+                }
+            });
+
+            test("it fails when that id never comes", async () => {
+                const { handle } = await startReviewSession({ interruptTimeoutMs: 30 });
+                await handle.sendPrompt("/review");
+                await expectRejects(
+                    handle.interrupt(),
+                    "Codex interrupt timed out after 30ms while turn was starting",
+                );
+                await handle.close();
+            });
+        });
+
+        test("steering is paused from the dispatch of a review or compact until it completes", async () => {
+            const { cb, handle, h } = await startReviewSession();
+            const pausedAt: Array<[string, boolean | undefined]> = [];
+            const record = cb.callbacks.onEvent;
+            cb.callbacks.onEvent = (event) => {
+                record(event);
+                if (event.type === "turn.started" || event.type === "turn.completed") {
+                    pausedAt.push([event.type, handle.steeringPaused?.()]);
+                }
+            };
+            expect(handle.steeringPaused?.()).toBe(false);
+            const review = handle.sendPrompt("/review");
+            expect(handle.steeringPaused?.()).toBe(true);
+            await review;
+            turnCompleted(h, "R");
+            const compact = handle.sendPrompt("/compact");
+            expect(handle.steeringPaused?.()).toBe(true);
+            turnStarted(h, "T");
+            await compact;
+            turnCompleted(h, "T");
+            await handle.sendPrompt("hello");
+            expect(pausedAt).toEqual([
+                ["turn.started", true],
+                ["turn.completed", false],
+                ["turn.started", true],
+                ["turn.completed", false],
+                ["turn.started", false],
+            ]);
+            await handle.close();
+        });
+
+        test("a refused review does not leave steering paused", async () => {
+            const { handle } = await startReviewSession({
+                onRequest: (method) => {
+                    if (method === "thread/settings/update") throw new JsonRpcError(-1, "no");
+                    return undefined;
+                },
+            });
+            await caught(handle.sendPrompt("/review"));
+            expect(handle.steeringPaused?.()).toBe(false);
+            await handle.close();
+        });
     });
 });

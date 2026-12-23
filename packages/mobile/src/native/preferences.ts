@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const LAST_MACHINE_KEY = "taskflow.lastMachineId";
 const SIDEBAR_WIDTH_KEY = "taskflow.sidebarWidth";
+const ALERTS_ENABLED_KEY = "taskflow.alertsEnabled";
 
 let cachedSidebarWidth: number | null = null;
 
@@ -45,4 +46,14 @@ export async function saveSidebarWidth(width: number): Promise<void> {
     } catch {
         // Ignore storage errors so resizing stays responsive.
     }
+}
+
+/** Null when this device never changed it. */
+export async function loadAlertsEnabled(): Promise<boolean | null> {
+    const raw = await AsyncStorage.getItem(ALERTS_ENABLED_KEY);
+    return raw === null ? null : raw !== "false";
+}
+
+export async function saveAlertsEnabled(enabled: boolean): Promise<void> {
+    await AsyncStorage.setItem(ALERTS_ENABLED_KEY, String(enabled));
 }

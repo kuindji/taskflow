@@ -37,6 +37,7 @@ import type {
     SdkOutputImage,
     SdkPendingApprovalRequest,
     SdkPendingUserInputRequest,
+    SdkCommand,
     SdkProposedPlanItem,
     SdkSessionConfig,
     SdkSessionRespondRequestPayload,
@@ -59,6 +60,8 @@ import { extractToolOutputImageBlocks } from "../media/tool-images";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
 import { resolveClaudeLaunchDescriptor, type ClaudeLaunchDescriptor } from "./claude-executable";
+import { isSendableCommandName, toSdkCommand } from "./sdk-commands";
+import type { ClaudeSdkStore } from "./claude-sdk-store";
 import type {
     SdkDriverCallbacks,
     SdkBackgroundWork,
@@ -76,6 +79,7 @@ const DEFAULT_STOP_TIMEOUT_MS = 3_500;
 const DEFAULT_STOP_TERM_GRACE_MS = 700;
 const DEFAULT_STOP_KILL_GRACE_MS = 400;
 const STDERR_TAIL_MAX_CHARS = 4096;
+const STARTUP_TEARDOWN_ERROR_NAME = "SdkStartupTeardownError";
 const TASK_OUTPUT_FILE_MAX_BYTES = 128 * 1024;
 
 /**
@@ -130,8 +134,16 @@ export type ClaudeQueryFn = (params: {
     options?: Options;
 }) => Query;
 
+type CliVersionListener = (version: string) => void;
+
 export interface ClaudeSdkDriverDeps {
+    /** Used for every session, whatever `sdkStore` says. */
     queryFn?: ClaudeQueryFn;
+    sdkStore?: Pick<ClaudeSdkStore, "active" | "builtIn" | "markBad">;
+    /** Asked at every start: another backend may have changed the settings file. */
+    useBuiltInSdk?: () => Promise<boolean>;
+    /** The version of the CLI a session runs on, once per session. */
+    onCliVersion?: CliVersionListener;
     resolveExecutable?: (pathEnv: string) => ClaudeLaunchDescriptor;
     stopProcessTree?: StopProcess;
     spawnProcess?: typeof nodeSpawn;
@@ -142,6 +154,35 @@ export interface ClaudeSdkDriverDeps {
     stillQueuedConfirmMs?: number;
     stopTimeoutMs?: number;
     discoveryWaitTimeoutMs?: number;
+}
+
+/** Keeps what an attempt reports until it is known whether the attempt counts. */
+function holdBack(callbacks: SdkDriverCallbacks, onCliVersion: CliVersionListener) {
+    let state: "holding" | "released" | "dropped" = "holding";
+    const held: Array<() => void> = [];
+    const report = (call: () => void): void => {
+        if (state === "released") call();
+        else if (state === "holding") held.push(call);
+    };
+    const heldCallbacks: SdkDriverCallbacks = {
+        onEvent: (event) => report(() => callbacks.onEvent(event)),
+        onNativeSessionId: (id) => report(() => callbacks.onNativeSessionId(id)),
+        onChildPid: (pid, startedAt) => report(() => callbacks.onChildPid?.(pid, startedAt)),
+        onProcessExit: () => report(() => callbacks.onProcessExit?.()),
+        onExit: (exitCode, error) => report(() => callbacks.onExit(exitCode, error)),
+    };
+    return {
+        callbacks: heldCallbacks,
+        onCliVersion: (version: string) => report(() => onCliVersion(version)),
+        release(): void {
+            state = "released";
+            for (const call of held.splice(0)) call();
+        },
+        drop(): void {
+            state = "dropped";
+            held.length = 0;
+        },
+    };
 }
 
 class AsyncPromptQueue implements AsyncIterable<SDKUserMessage> {
@@ -200,6 +241,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function asString(value: unknown): string | undefined {
     return typeof value === "string" ? value : undefined;
+}
+
+/** Claude's command list for the menu; skips malformed, internal and removed entries. */
+function parseClaudeCommands(raw: readonly unknown[]): SdkCommand[] {
+    const commands = new Map<string, SdkCommand>();
+    for (const entry of raw) {
+        if (!isRecord(entry)) continue;
+        const name = asString(entry.name);
+        const description = asString(entry.description);
+        if (!name || !isSendableCommandName(name)) continue;
+        if (name.startsWith("__") || description?.startsWith("(removed)")) continue;
+        // Older versions can list a name twice; `/name` then runs the built-in.
+        if (commands.has(name) && entry.builtin !== true) continue;
+        const aliases = Array.isArray(entry.aliases) ? entry.aliases : [];
+        commands.set(
+            name,
+            toSdkCommand({
+                name,
+                // Shorter text meant for menus; not in the SDK's type.
+                description: asString(entry.menuDescription) || description,
+                argumentHint: asString(entry.argumentHint),
+                aliases: aliases.filter((alias) => typeof alias === "string" && alias.length > 0),
+                kind: entry.builtin === true ? "command" : "skill",
+            }),
+        );
+    }
+    return [...commands.values()];
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -1072,7 +1140,7 @@ function parseUserInputQuestions(rawQuestions: unknown): {
     return { questions, idToQuestionText };
 }
 
-function wrapChildProcess(child: ChildProcess): SpawnedProcess {
+export function wrapChildProcess(child: ChildProcess): SpawnedProcess {
     if (!child.stdin || !child.stdout) {
         throw new Error("Spawned Claude process did not expose piped stdin/stdout");
     }
@@ -1189,7 +1257,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
     readonly supportedAgents = ["claude"] as const;
     readonly managesProcessTree = true;
 
-    private readonly queryFn: ClaudeQueryFn;
+    private readonly queryFn: ClaudeQueryFn | undefined;
+    private readonly sdkStore: ClaudeSdkDriverDeps["sdkStore"];
+    private readonly useBuiltInSdk: () => Promise<boolean>;
+    private readonly onCliVersion: CliVersionListener;
     private readonly resolveExecutable: (pathEnv: string) => ClaudeLaunchDescriptor;
     private readonly stopProcessTree: StopProcess;
     private readonly spawnProcess: typeof nodeSpawn;
@@ -1207,7 +1278,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
     }
 
     constructor(deps: ClaudeSdkDriverDeps = {}) {
-        this.queryFn = deps.queryFn ?? query;
+        this.queryFn = deps.queryFn;
+        this.sdkStore = deps.sdkStore;
+        this.useBuiltInSdk = deps.useBuiltInSdk ?? (() => Promise.resolve(false));
+        this.onCliVersion = deps.onCliVersion ?? (() => {});
         this.resolveExecutable =
             deps.resolveExecutable ?? ((pathEnv) => resolveClaudeLaunchDescriptor({ pathEnv }));
         // Keep the full SIGTERM -> SIGKILL grace strictly inside SdkSessionManager's
@@ -1228,9 +1302,49 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         this.discoveryWaitTimeoutMs = deps.discoveryWaitTimeoutMs ?? this.stopTimeoutMs * 2;
     }
 
+    /**
+     * Starts on the active SDK. When that is a downloaded one and it fails, the same start is
+     * tried once more on the built-in SDK; if that works, the downloaded one was the cause.
+     */
     async start(
         ctx: SdkDriverStartContext,
         callbacks: SdkDriverCallbacks,
+    ): Promise<SdkDriverHandle> {
+        const store = this.sdkStore;
+        if (this.queryFn || !store) {
+            return this.startOn(this.queryFn ?? query, ctx, callbacks, this.onCliVersion);
+        }
+        const sdk = (await this.useBuiltInSdk()) ? store.builtIn() : store.active();
+        if (sdk.builtIn) return this.startOn(sdk.query, ctx, callbacks, this.onCliVersion);
+
+        const held = holdBack(callbacks, this.onCliVersion);
+        try {
+            const handle = await this.startOn(sdk.query, ctx, held.callbacks, held.onCliVersion);
+            held.release();
+            return handle;
+        } catch (error) {
+            const processesRemain =
+                error instanceof Error && error.name === STARTUP_TEARDOWN_ERROR_NAME;
+            if (ctx.signal?.aborted || processesRemain) {
+                held.release();
+                throw error;
+            }
+            held.drop();
+            console.warn(
+                `[claude-sdk] SDK ${sdk.version} could not start a session. Trying the built-in one:`,
+                error,
+            );
+        }
+        const handle = await this.startOn(store.builtIn().query, ctx, callbacks, this.onCliVersion);
+        void store.markBad(sdk.version);
+        return handle;
+    }
+
+    private async startOn(
+        queryFn: ClaudeQueryFn,
+        ctx: SdkDriverStartContext,
+        callbacks: SdkDriverCallbacks,
+        onCliVersion: CliVersionListener,
     ): Promise<SdkDriverHandle> {
         if (ctx.signal?.aborted) {
             throw new Error("Claude SDK startup was aborted");
@@ -1260,6 +1374,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         let forceInterrupted = false;
         let forceStopping = false;
 
+        let cliVersionTold = false;
         let started = false;
         let startupFailureMessage: string | null = null;
         let nativeSessionId: string | undefined =
@@ -1320,6 +1435,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         };
         let producerEchoesPromptUuid = false;
         let initHintsModernCli = false;
+        /** Null until Claude reports a list; an empty list is a report too. */
+        let agentCommands: SdkCommand[] | null = null;
         let producerIsLegacyNoUuid = false;
         let hasPendingBackgroundWork = false;
         let backgroundWork: SdkBackgroundWork = { commands: 0, other: 0 };
@@ -2470,16 +2587,74 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         };
         ctx.signal?.addEventListener("abort", onStartAbort, { once: true });
 
+        /**
+         * Stops everything a failed start has left and gives the error to throw. `runtime` is
+         * absent when the query itself failed, which can happen after it has spawned Claude.
+         */
+        const failStartup = async (
+            error: unknown,
+            runtime?: { query: Query; consumed: Promise<void> },
+        ): Promise<Error> => {
+            ctx.signal?.removeEventListener("abort", onStartAbort);
+            closing = true;
+            closed = true;
+            pendingPrompts.length = 0;
+            cancelAllPendingRequests("Startup failed");
+            const closeTransport = async (): Promise<void> => {
+                promptQueue.close();
+                queryAbortController.abort();
+                try {
+                    runtime?.query.close();
+                } catch {
+                    // Ignore close errors on a failed startup.
+                }
+                if (!runtime) return;
+                // A broken SDK may never end its messages. They are ignored by now.
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                await Promise.race([
+                    runtime.consumed.catch(() => undefined),
+                    new Promise<void>((resolve) => {
+                        timer = setTimeout(resolve, this.stopTimeoutMs);
+                    }),
+                ]).finally(() => clearTimeout(timer));
+            };
+            const stopResult = await stopRecordedProcessTree();
+            if (!stopResult.ok) {
+                const teardownErr = new Error(stopResult.error, { cause: error }) as Error & {
+                    retryTeardown?: () => Promise<void>;
+                    waitForPendingSignals?: () => Promise<void>;
+                    hasPendingSignals?: () => boolean;
+                };
+                teardownErr.name = STARTUP_TEARDOWN_ERROR_NAME;
+                teardownErr.waitForPendingSignals = waitForPendingSignals;
+                teardownErr.hasPendingSignals = hasPendingSignals;
+                teardownErr.retryTeardown = async () => {
+                    const retryRes = await stopRecordedProcessTree();
+                    if (!retryRes.ok) {
+                        throw new Error(retryRes.error, { cause: error });
+                    }
+                    await closeTransport();
+                };
+                return teardownErr;
+            }
+            await closeTransport();
+            const fallbackMessage = error instanceof Error ? error.message : String(error);
+            const finalMessage =
+                startupFailureMessage ||
+                (stderrTail.trim().length > 0 && !fallbackMessage.includes(stderrTail.trim())
+                    ? `${fallbackMessage}\n${stderrTail.trim()}`
+                    : fallbackMessage);
+            return new Error(finalMessage, { cause: error });
+        };
+
         let queryRuntime: Query;
         try {
-            queryRuntime = this.queryFn({
+            queryRuntime = queryFn({
                 prompt: promptQueue,
                 options: sdkOptions,
             });
         } catch (error) {
-            ctx.signal?.removeEventListener("abort", onStartAbort);
-            promptQueue.close();
-            throw error;
+            throw await failStartup(error);
         }
 
         const handleStreamEvent = (msg: SDKPartialAssistantMessage) => {
@@ -3471,6 +3646,11 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             }
 
             if (msg.type === "system" && msg.subtype === "init") {
+                // Every turn starts with one, and after an update this process is still the old one.
+                if (!cliVersionTold && msg.claude_code_version) {
+                    cliVersionTold = true;
+                    onCliVersion(msg.claude_code_version);
+                }
                 if (msg.model) currentConfig.model = msg.model;
                 if (msg.permissionMode) currentConfig.permissionMode = msg.permissionMode;
                 if (started) {
@@ -3489,6 +3669,11 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 const tasks = msg.tasks.filter((task) => !task.ambient);
                 const commands = tasks.filter((task) => task.task_type === "local_bash").length;
                 backgroundWork = { commands, other: tasks.length - commands };
+                return;
+            }
+
+            if (msg.type === "system" && msg.subtype === "commands_changed") {
+                if (Array.isArray(msg.commands)) agentCommands = parseClaudeCommands(msg.commands);
                 return;
             }
 
@@ -3825,6 +4010,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     initTimeoutPromise,
                 ]);
                 if (isRecord(initResult)) {
+                    // A `commands_changed` that came first is newer than this list.
+                    if (agentCommands === null && Array.isArray(initResult.commands)) {
+                        agentCommands = parseClaudeCommands(initResult.commands);
+                    }
                     const initMode = asString(initResult.current_permission_mode);
                     if (initMode && !currentConfig.permissionMode) {
                         currentConfig.permissionMode = initMode;
@@ -3842,52 +4031,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 throw new Error("Claude SDK startup was aborted");
             }
         } catch (error) {
-            ctx.signal?.removeEventListener("abort", onStartAbort);
-            closing = true;
-            closed = true;
-            pendingPrompts.length = 0;
-            cancelAllPendingRequests("Startup failed");
-            const stopResult = await stopRecordedProcessTree();
-            if (!stopResult.ok) {
-                const teardownErr = new Error(stopResult.error, { cause: error }) as Error & {
-                    retryTeardown?: () => Promise<void>;
-                    waitForPendingSignals?: () => Promise<void>;
-                    hasPendingSignals?: () => boolean;
-                };
-                teardownErr.name = "SdkStartupTeardownError";
-                teardownErr.waitForPendingSignals = waitForPendingSignals;
-                teardownErr.hasPendingSignals = hasPendingSignals;
-                teardownErr.retryTeardown = async () => {
-                    const retryRes = await stopRecordedProcessTree();
-                    if (!retryRes.ok) {
-                        throw new Error(retryRes.error, { cause: error });
-                    }
-                    promptQueue.close();
-                    queryAbortController.abort();
-                    try {
-                        queryRuntime.close();
-                    } catch {
-                        // Ignore close error on failed startup teardown retry.
-                    }
-                    await consumeLoop.catch(() => undefined);
-                };
-                throw teardownErr;
-            }
-            promptQueue.close();
-            queryAbortController.abort();
-            try {
-                queryRuntime.close();
-            } catch {
-                // Ignore close error on failed startup.
-            }
-            await consumeLoop.catch(() => undefined);
-            const fallbackMessage = error instanceof Error ? error.message : String(error);
-            const finalMessage =
-                startupFailureMessage ||
-                (stderrTail.trim().length > 0 && !fallbackMessage.includes(stderrTail.trim())
-                    ? `${fallbackMessage}\n${stderrTail.trim()}`
-                    : fallbackMessage);
-            throw new Error(finalMessage, { cause: error });
+            throw await failStartup(error, { query: queryRuntime, consumed: consumeLoop });
         } finally {
             clearTimeout(initTimer);
         }
@@ -3923,6 +4067,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             managesProcessTree: true,
             imageInput: true,
             activeSteering: true,
+            listCommands: async () => agentCommands ?? [],
             sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
                 if (closed || forceStopping || pendingStopOps.size > 0 || treeStopConfirmed) {
                     throw new SdkDefinitivePreDeliveryError(

@@ -160,7 +160,7 @@ function AntigravityOptions({
                 <Select
                     value={effortValue}
                     onValueChange={(v) => onEffortChange(v as Inheritable<AntigravityEffortLevel>)}>
-                    <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                    <SelectTrigger className="w-[220px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -179,7 +179,7 @@ function AntigravityOptions({
                         <Select
                             value={modeValue}
                             onValueChange={(v) => onModeChange(v as Inheritable<AntigravityMode>)}>
-                            <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                            <SelectTrigger className="w-[220px]">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -202,7 +202,7 @@ function AntigravityOptions({
                             </SelectContent>
                         </Select>
                     </SettingRow>
-                    <SettingRow label={l.sandbox} hint={l.sandboxHint} className="h-8">
+                    <SettingRow label={l.sandbox} hint={l.sandboxHint} className="h-7">
                         {inheritsSettings ? (
                             <Select
                                 value={String(sandboxValue)}
@@ -211,7 +211,7 @@ function AntigravityOptions({
                                         value === "default" ? "default" : value === "true",
                                     )
                                 }>
-                                <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                                <SelectTrigger className="w-[220px]">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -231,9 +231,7 @@ function AntigravityOptions({
                                     checked={effectiveSandbox}
                                     onCheckedChange={onSandboxChange}
                                 />
-                                <Label
-                                    htmlFor={sandboxId}
-                                    className="text-muted-foreground cursor-pointer text-[13px] font-normal normal-case">
+                                <Label htmlFor={sandboxId} className="cursor-pointer">
                                     {booleanLabel(effectiveSandbox)}
                                 </Label>
                             </div>
@@ -242,7 +240,7 @@ function AntigravityOptions({
                     <SettingRow
                         label={l.skipPermissions}
                         hint={l.skipPermissionsHint}
-                        className="h-8">
+                        className="h-7">
                         {inheritsSettings ? (
                             <Select
                                 value={String(dangerouslySkipPermissionsValue)}
@@ -251,7 +249,7 @@ function AntigravityOptions({
                                         value === "default" ? "default" : value === "true",
                                     )
                                 }>
-                                <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                                <SelectTrigger className="w-[220px]">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -273,15 +271,13 @@ function AntigravityOptions({
                                     checked={effectiveSkipPermissions}
                                     onCheckedChange={onDangerouslySkipPermissionsChange}
                                 />
-                                <Label
-                                    htmlFor={skipPermissionsId}
-                                    className="text-muted-foreground cursor-pointer text-[13px] font-normal normal-case">
+                                <Label htmlFor={skipPermissionsId} className="cursor-pointer">
                                     {booleanLabel(effectiveSkipPermissions)}
                                 </Label>
                             </div>
                         )}
                     </SettingRow>
-                    <SettingRow label={l.remoteControl} hint={l.remoteControlHint} className="h-8">
+                    <SettingRow label={l.remoteControl} hint={l.remoteControlHint} className="h-7">
                         {inheritsSettings ? (
                             <Select
                                 value={String(remoteControlValue)}
@@ -290,7 +286,7 @@ function AntigravityOptions({
                                         value === "default" ? "default" : value === "true",
                                     )
                                 }>
-                                <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                                <SelectTrigger className="w-[220px]">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -312,9 +308,7 @@ function AntigravityOptions({
                                     checked={effectiveRemoteControl}
                                     onCheckedChange={onRemoteControlChange}
                                 />
-                                <Label
-                                    htmlFor={remoteControlId}
-                                    className="text-muted-foreground cursor-pointer text-[13px] font-normal normal-case">
+                                <Label htmlFor={remoteControlId} className="cursor-pointer">
                                     {booleanLabel(effectiveRemoteControl)}
                                 </Label>
                             </div>

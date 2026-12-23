@@ -412,7 +412,7 @@ function EditorPaneImpl({ filePath }: EditorPaneImplProps) {
             {notice && (
                 <div
                     role="alert"
-                    className="bg-muted flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-sm">
+                    className="bg-card flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-sm">
                     <span className="flex-1">
                         {notice.kind === "changed"
                             ? "Changed on disk"

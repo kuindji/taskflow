@@ -3,11 +3,14 @@ import {
     MSG,
     SDK_TRANSCRIPT_GENERATION,
     type SdkAgentType,
+    type SdkCommand,
     type SdkImageAttachment,
     type SdkItemDeltaField,
     type SdkPendingRequest,
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
+    type SdkSessionCommandsPayload,
+    type SdkSessionCommandsResponse,
     type SdkSessionConfig,
     type SdkSessionHistoryPagePayload,
     type SdkSessionHistoryPageResponse,
@@ -142,6 +145,12 @@ export interface SdkSessionState {
     optimisticQueuedPrompts: SdkOptimisticQueuedPrompt[];
 }
 
+export interface SdkCommandsState {
+    status: "loading" | "ready" | "failed";
+    /** While loading, the list from before; empty once a load failed. */
+    commands: SdkCommand[];
+}
+
 export interface SdkSubscribeOptions {
     agentType?: SdkAgentType;
     /**
@@ -157,6 +166,8 @@ export interface SdkSessionStoreState {
     draftRevisionsBySession: Record<string, number>;
     queuedEditsBySession: Record<string, SdkQueuedEditDraft>;
     submittedBySession: Record<string, SdkSubmittedDraft>;
+    /** What each session's agent can run, once its `/` menu has been opened. */
+    commandsBySession: Record<string, SdkCommandsState>;
     setDraft: (key: string, text: string) => void;
     /** Answers with the id to send the message with. */
     beginSubmit: (key: string, sent: Omit<SdkSentMessage, "afterItemId">) => string;
@@ -244,6 +255,8 @@ export interface SdkSessionStoreState {
         itemId: string,
         field: SdkItemDeltaField,
     ) => Promise<void>;
+    /** Never rejects: a failure is the entry's `failed` status. */
+    loadCommands: (key: string, transport: SdkTransport, sessionId: string) => Promise<void>;
 }
 
 interface SessionRuntime {
@@ -267,6 +280,8 @@ const transcriptLoadTokens = new Map<string, number>();
 let nextTranscriptLoadToken = 0;
 let nextDetailLoadToken = 0;
 const activeDetailLoadTokens = new Map<string, number>();
+/** The commands request in flight per session key; an answer to any other one is dropped. */
+const commandLoads = new Map<string, Promise<void>>();
 
 export function makeSdkSessionKey(backendId: string, sessionId: string): string {
     return `${backendId}:${sessionId}`;
@@ -985,12 +1000,23 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 }
                 nextQueuedEdits[key] = edit;
             }
+            const nextCommands: Record<string, SdkCommandsState> = {};
+            let commandsChanged = false;
+            for (const [key, commands] of Object.entries(state.commandsBySession)) {
+                if (evictedKeys.has(key) || shouldEvict(key, backendOfKey(key))) {
+                    commandsChanged = true;
+                    commandLoads.delete(key);
+                    continue;
+                }
+                nextCommands[key] = commands;
+            }
             if (
                 !sessionsChanged &&
                 !draftsChanged &&
                 !revisionsChanged &&
                 !submittedChanged &&
-                !queuedEditsChanged
+                !queuedEditsChanged &&
+                !commandsChanged
             ) {
                 return state;
             }
@@ -1000,6 +1026,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 ...(revisionsChanged ? { draftRevisionsBySession: nextRevisions } : {}),
                 ...(submittedChanged ? { submittedBySession: nextSubmitted } : {}),
                 ...(queuedEditsChanged ? { queuedEditsBySession: nextQueuedEdits } : {}),
+                ...(commandsChanged ? { commandsBySession: nextCommands } : {}),
             };
         });
         for (const key of evictedKeys) {
@@ -1369,6 +1396,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         draftRevisionsBySession: {},
         queuedEditsBySession: {},
         submittedBySession: {},
+        commandsBySession: {},
 
         beginSubmit(key, sent) {
             const clientMessageId = makeClientMessageId();
@@ -2206,6 +2234,34 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                     activeDetailLoadTokens.delete(tokenKey);
                 }
             }
+        },
+
+        loadCommands(key, transport, sessionId) {
+            const inFlight = commandLoads.get(key);
+            if (inFlight) return inFlight;
+            const setEntry = (entry: SdkCommandsState) => {
+                set((state) => ({
+                    commandsBySession: { ...state.commandsBySession, [key]: entry },
+                }));
+            };
+            const payload: SdkSessionCommandsPayload = { sessionId };
+            const finish = (entry: SdkCommandsState) => {
+                if (commandLoads.get(key) !== load) return;
+                commandLoads.delete(key);
+                setEntry(entry);
+            };
+            const load: Promise<void> = transport
+                .sendRequest<SdkSessionCommandsResponse>(MSG.SDK_SESSION_COMMANDS, payload)
+                .then(
+                    ({ commands }) => finish({ status: "ready", commands }),
+                    () => finish({ status: "failed", commands: [] }),
+                );
+            commandLoads.set(key, load);
+            setEntry({
+                status: "loading",
+                commands: get().commandsBySession[key]?.commands ?? [],
+            });
+            return load;
         },
     };
 });

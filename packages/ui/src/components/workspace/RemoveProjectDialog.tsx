@@ -69,10 +69,13 @@ export function RemoveProjectDialog({
                 </div>
 
                 <DialogFooter>
-                    <Button variant="secondary" onClick={() => onOpenChange(false)}>
+                    <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
-                    <Button variant={keepData ? "default" : "destructive"} onClick={handleConfirm}>
+                    <Button
+                        variant={keepData ? "default" : "destructive"}
+                        size="sm"
+                        onClick={handleConfirm}>
                         {keepData ? "Archive" : "Remove"}
                     </Button>
                 </DialogFooter>

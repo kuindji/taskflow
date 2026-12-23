@@ -323,7 +323,7 @@ function AttributesSection({
                             onChange={(e) => handleChange(attribute, "name", e.target.value)}
                             onBlur={() => flush(`${attribute.id}:name`)}
                             placeholder="name"
-                            className="h-7 flex-1 text-xs"
+                            className="flex-1"
                         />
                         <Input
                             id={`${idPrefix}-attr-value-${attribute.id}`}
@@ -332,7 +332,7 @@ function AttributesSection({
                             onChange={(e) => handleChange(attribute, "value", e.target.value)}
                             onBlur={() => flush(`${attribute.id}:value`)}
                             placeholder="value"
-                            className="h-7 flex-1 text-xs"
+                            className="flex-1"
                         />
                         <Button
                             variant="ghost"

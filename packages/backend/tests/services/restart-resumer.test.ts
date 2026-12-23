@@ -894,6 +894,15 @@ describe("a Resume by the owner", () => {
         expect(resumer.resumeNow("a")).toBeNull();
     });
 
+    it("asked for by another chat links that chat's phones", async () => {
+        addChat("a");
+        await saveList([entry("a")]);
+        const resumer = await boot();
+        await resumer.resumeNow("a", undefined, undefined, undefined, "asking");
+        expect(resumeArgs[0]?.at(-1)).toMatchObject({ startedBySessionId: "asking" });
+        expect([...startedBy]).toEqual([]);
+    });
+
     it("joins a resume that is under way", async () => {
         addChat("a");
         const gate = deferred();

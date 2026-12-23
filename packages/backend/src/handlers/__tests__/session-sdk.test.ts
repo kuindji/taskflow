@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from "fs/promises";
 import { join, relative } from "path";
 import {
     MSG,
+    type SdkCommand,
     type SessionCreateResponse,
     type SessionRef,
     type Task,
@@ -183,6 +184,26 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             }),
             "PTY operations are not supported on SDK sessions",
         );
+    });
+
+    test("lists the agent's commands on request, without an event or a log entry", async () => {
+        const task = await store.createTask({ projectId, title: "Commands", description: "" });
+        const command: SdkCommand = { name: "compact", description: "Free up", kind: "command" };
+        driver.configureHandle = (handle) => {
+            handle.commands = [command];
+        };
+        const { sessionId } = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+        })) as SessionCreateResponse;
+        broadcasts.length = 0;
+
+        const response = await router.handle(MSG.SDK_SESSION_COMMANDS, { sessionId });
+        expect(response).toEqual({ commands: [command] });
+        expect(broadcasts).toEqual([]);
+        const log = await store.readSdkSessionEvents(task.id, sessionId);
+        expect(log.join("\n")).not.toContain("compact");
     });
 
     test("worktree init-timeout and nonzero-exit set setupError, block CLI+SDK launches, cancel pending starts, and support atomic + partial-failure retry disable", async () => {
@@ -717,12 +738,6 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
     /** The real HTTP API over this harness, with the master token `M…M` and live session tokens. */
     async function startApi() {
         const apiRouter = new ApiRouter();
-        apiRouter.setSessionControlCheck((caller, target) =>
-            sdkManager.canSessionControl(caller, target),
-        );
-        apiRouter.setTaskProjectResolver(
-            async (tid) => (await store.getTask(tid))?.projectId ?? null,
-        );
         registerApiRoutes({
             apiRouter,
             taskStore: store,
@@ -830,7 +845,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             expect(done()).toBe(true);
         }
 
-        test("start as SDK sessions with their own limited token, in the parent's project", async () => {
+        test("start as SDK sessions by default, with a token of their own", async () => {
             const parent = await startParent();
             const child = await startChild(parent.token, { projectId, prompt: "next step" });
 
@@ -847,8 +862,8 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
 
         test("say so when they start only after a restart, and only to the chat that starts them", async () => {
             const parent = await startParent();
-            const start = async (token: string) => {
-                const body = { projectId, type: "claude", mode: "sdk", prompt: "next step" };
+            const start = async (token: string, mode = "sdk") => {
+                const body = { projectId, type: "claude", mode, prompt: "next step" };
                 const res = await api.call(token, "POST", "/api/sessions", body);
                 expect(res.status).toBe(201);
                 return (await res.json()) as { sessionId: string; notice?: string };
@@ -861,9 +876,11 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             );
             expect(driver.last().handle.prompts).toEqual([]);
             expect((await start(MASTER)).notice).toBeUndefined();
+            // It starts at once.
+            expect((await start(parent.token, "cli")).notice).toBeUndefined();
         });
 
-        test("are refused as CLI sessions, whose token has no limits", async () => {
+        test("start as CLI sessions when asked", async () => {
             const parent = await startParent();
             const started = driver.instances.length;
             const res = await api.call(parent.token, "POST", "/api/sessions", {
@@ -872,9 +889,9 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
                 mode: "cli",
             });
 
-            expect(res.status).toBe(403);
-            expect(((await res.json()) as { error: string }).error).toContain("SDK mode");
-            expect(ptyManager.list()).toEqual([]);
+            expect(res.status).toBe(201);
+            const { sessionId } = (await res.json()) as { sessionId: string };
+            expect(ptyManager.has(sessionId)).toBe(true);
             expect(driver.instances.length).toBe(started);
         });
 
@@ -896,55 +913,51 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             });
         });
 
-        test("can't be asked for with more access than Settings and the parent have", async () => {
+        test("can be asked for with more access than Settings and the parent have", async () => {
             const settings = await settingsStore.get();
             await settingsStore.update({
                 claude: { ...settings.claude, permissionMode: "manual" },
             });
             const parent = await startParent();
-            const started = driver.instances.length;
-            const res = await api.call(parent.token, "POST", "/api/sessions", {
+            await startChild(parent.token, {
                 projectId,
-                type: "claude",
                 agentOptions: { type: "claude", permissionMode: "bypassPermissions" },
             });
-            expect(res.status).toBe(403);
-            expect(((await res.json()) as { error: string }).error).toContain("less approval");
-            expect(driver.instances.length).toBe(started);
+            expect(driver.last().ctx.agentOptions).toMatchObject({
+                permissionMode: "bypassPermissions",
+            });
         });
 
-        test("are refused outside the parent's project", async () => {
-            const parent = await startParent();
+        test("may be in another project, also when a phone started the parent", async () => {
             const otherPath = join(tempDir, "other");
             await mkdir(otherPath, { recursive: true });
             const other = await store.addProject({ name: "other", path: otherPath });
-            const otherTask = await store.createTask({
-                projectId: other.id,
-                title: "Elsewhere",
-                description: "",
-            });
-            const started = driver.instances.length;
-
-            for (const target of [{ projectId: other.id }, { taskId: otherTask.id }]) {
-                const res = await api.call(parent.token, "POST", "/api/sessions", {
-                    type: "claude",
-                    ...target,
-                });
-                expect(res.status).toBe(403);
-                expect(((await res.json()) as { error: string }).error).toContain("own project");
+            await store.updateProject(other.id, { hidden: true });
+            const fromPhone = { clientId: "c1", principal: "mobile", mobileSessionId: "mob-1" };
+            for (const ctx of [undefined, fromPhone as ClientContext]) {
+                const parent = await startParent(ctx);
+                const child = await startChild(parent.token, { projectId: other.id });
+                expect(sdkManager.has(child.sessionId)).toBe(true);
             }
-            expect(driver.instances.length).toBe(started);
         });
 
-        test("are refused to a session in the master workspace", async () => {
-            await router.handle(MSG.SESSION_CREATE, { master: true, type: "claude", mode: "sdk" });
-            const token = driver.last().ctx.env.TASKFLOW_API_TOKEN;
+        test("may be started by a startup hook, before the parent is live", async () => {
+            const statuses: number[] = [];
+            driver.beforeStart = async (ctx) => {
+                driver.beforeStart = null;
+                const res = await api.call(ctx.env.TASKFLOW_API_TOKEN, "POST", "/api/sessions", {
+                    projectId,
+                    type: "claude",
+                });
+                statuses.push(res.status);
+            };
+            await startParent();
+            expect(statuses).toEqual([201]);
+        });
 
-            const res = await api.call(token, "POST", "/api/sessions", {
-                projectId,
-                type: "claude",
-            });
-            expect(res.status).toBe(403);
+        test("may be started from the master workspace", async () => {
+            await router.handle(MSG.SESSION_CREATE, { master: true, type: "claude", mode: "sdk" });
+            await startChild(driver.last().ctx.env.TASKFLOW_API_TOKEN);
         });
 
         test("name an agent without SDK mode in a 400", async () => {
@@ -956,31 +969,19 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             expect(res.status).toBe(400);
         });
 
-        test("can be checked and closed by the parent, but not by others", async () => {
+        test("can be checked and closed by any SDK session, but not without a token", async () => {
             const parent = await startParent();
             const child = await startChild(parent.token);
             const stranger = await startParent();
             const path = `/api/sessions/${child.sessionId}`;
 
-            expect((await api.call(parent.token, "GET", `${path}/status`)).status).toBe(200);
-            for (const token of [stranger.token, "nobody"]) {
-                expect((await api.call(token, "GET", `${path}/status`)).status).not.toBe(200);
-                expect((await api.call(token, "POST", `${path}/done`)).status).not.toBe(200);
-            }
-            // The child doesn't control its parent, and nobody may fake a status.
-            expect(
-                (await api.call(child.token, "POST", `/api/sessions/${parent.sessionId}/done`))
-                    .status,
-            ).toBe(403);
-            expect(
-                (await api.call(parent.token, "POST", `${path}/status`, { status: "working" }))
-                    .status,
-            ).toBe(403);
+            expect((await api.call("nobody", "GET", `${path}/status`)).status).toBe(401);
+            expect((await api.call("nobody", "POST", `${path}/done`)).status).toBe(401);
             expect(sdkManager.has(child.sessionId)).toBe(true);
 
-            expect((await api.call(parent.token, "POST", `${path}/done`)).status).toBe(200);
+            expect((await api.call(stranger.token, "GET", `${path}/status`)).status).toBe(200);
+            expect((await api.call(stranger.token, "POST", `${path}/done`)).status).toBe(200);
             expect(sdkManager.has(child.sessionId)).toBe(false);
-            expect((await api.call(parent.token, "GET", `${path}/status`)).status).toBe(403);
         });
 
         test("outlive a parent that closes itself, and the parent gets its answer first", async () => {
@@ -1018,6 +1019,62 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             expect(sdkManager.verifyAgentToken(child.token)).toBeNull();
             expect(sdkManager.verifyAgentToken(grandchild.token)).toBeNull();
             expect(sdkManager.verifyAgentToken(local.token)).not.toBeNull();
+        });
+
+        test("keep the parent's phone when they are resumed, not only started", async () => {
+            const parent = await startParent({
+                clientId: "c1",
+                principal: "mobile",
+                mobileSessionId: "mob-1",
+            });
+            const task = await store.createTask({ projectId, title: "Old", description: "" });
+            await store.updateTask(task.id, {
+                sessions: [
+                    {
+                        id: "interrupted-1",
+                        type: "claude",
+                        mode: "sdk",
+                        label: "Old",
+                        createdAt: "2026-12-22T09:00:00.000Z",
+                        instance: config.instanceId,
+                        bootId: "old-boot",
+                        state: "interrupted",
+                        nativeSessionId: "native-1",
+                        cwd: projectPath,
+                        agentOptions: { type: "claude" },
+                    },
+                ],
+            });
+
+            const res = await api.call(parent.token, "POST", "/api/sessions/interrupted-1/resume");
+            expect(res.status).toBe(200);
+            const token = driver.last().ctx.env.TASKFLOW_API_TOKEN;
+            expect(sdkManager.verifyAgentToken(token)?.sessionId).toBe("interrupted-1");
+
+            sdkManager.revokeAgentTokensForMobileSession("mob-1");
+            expect(sdkManager.verifyAgentToken(token)).toBeNull();
+        });
+
+        test("don't start as CLI sessions when the phone loses its pairing on the way", async () => {
+            const parent = await startParent({
+                clientId: "c1",
+                principal: "mobile",
+                mobileSessionId: "mob-1",
+            });
+            // Registered after the first pairing check, right before the terminal starts.
+            const register = tray.registerSession.bind(tray);
+            tray.registerSession = (...args) => {
+                activeMobileSessions.delete("mob-1");
+                register(...args);
+            };
+
+            const res = await api.call(parent.token, "POST", "/api/sessions", {
+                projectId,
+                type: "claude",
+                mode: "cli",
+            });
+            expect(res.ok).toBe(false);
+            expect(ptyManager.list()).toEqual([]);
         });
 
         test("are not started for a phone that lost its pairing", async () => {
@@ -1089,35 +1146,6 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
                 type: "claude",
             });
             expect(res.status).toBe(400);
-            expect(driver.instances.length).toBe(started);
-        });
-
-        test("are refused when the parent moves to another project meanwhile", async () => {
-            const parent = await startParent();
-            const otherPath = join(tempDir, "other");
-            await mkdir(otherPath, { recursive: true });
-            const other = await store.addProject({ name: "other", path: otherPath });
-            const started = driver.instances.length;
-            const getTask = store.getTask.bind(store);
-            let moved = false;
-            store.getTask = async (id) => {
-                const task = await getTask(id);
-                if (id === parent.task.id && !moved) {
-                    moved = true;
-                    await router.handle(MSG.SESSION_MOVE, {
-                        sessionId: parent.sessionId,
-                        projectId: other.id,
-                    });
-                }
-                return task;
-            };
-
-            const res = await api.call(parent.token, "POST", "/api/sessions", {
-                projectId,
-                type: "claude",
-            });
-            expect(moved).toBe(true);
-            expect(res.status).toBe(403);
             expect(driver.instances.length).toBe(started);
         });
 
@@ -1206,11 +1234,11 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
 
         const rebooted = await createSdkSessionHarness("chain", { tempDir });
         await rebooted.lifecycle.resumeSession(child);
+        expect(rebooted.sdkManager.getStartedBy(child)).toBeNull();
         rebooted.sdkManager.restoreStartedBy(child, parent);
-        expect(rebooted.sdkManager.canSessionControl(parent, child)).toBe(false);
         await rebooted.lifecycle.resumeSession(parent);
-        expect(rebooted.sdkManager.canSessionControl(parent, child)).toBe(true);
-        expect(rebooted.sdkManager.canSessionControl(child, parent)).toBe(false);
+        expect(rebooted.sdkManager.getStartedBy(child)).toBe(parent);
+        expect(rebooted.sdkManager.getStartedBy(parent)).toBeNull();
         await rebooted.sdkManager.stopAllSessions();
     });
 
@@ -1333,7 +1361,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         });
     });
 
-    test("moving SDK session updates GET /api/sessions/:id/owner and scoped task-log access", async () => {
+    test("moving SDK session updates GET /api/sessions/:id/owner and task-log access", async () => {
         const taskA = await store.createTask({ projectId, title: "Task A", description: "" });
         const taskB = await store.createTask({ projectId, title: "Task B", description: "" });
 
@@ -1363,7 +1391,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             expect(ownerRes.status).toBe(200);
             expect(await ownerRes.json()).toEqual({ taskId: taskB.id, projectId });
 
-            // Task B log succeeds, old Task A log rejected with 403
+            // The token follows no owner: both task logs stay open to it
             expect(
                 (
                     await fetch(`http://127.0.0.1:${started.port}/api/tasks/${taskB.id}/log`, {
@@ -1378,10 +1406,10 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
                     await fetch(`http://127.0.0.1:${started.port}/api/tasks/${taskA.id}/log`, {
                         method: "POST",
                         headers,
-                        body: JSON.stringify({ type: "info", message: "should fail" }),
+                        body: JSON.stringify({ type: "info", message: "logged to A" }),
                     })
                 ).status,
-            ).toBe(403);
+            ).toBe(201);
 
             // HTTP POST /api/sessions defaults to CLI mode even when SDK driver exists
             const httpCreate = await fetch(`http://127.0.0.1:${started.port}/api/sessions`, {
@@ -1606,16 +1634,6 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         );
         const started = await server.start();
         try {
-            // sdk-agent token is forbidden on /api/system/shutdown
-            const agentShutdown = await fetch(
-                `http://127.0.0.1:${started.port}/api/system/shutdown`,
-                {
-                    method: "POST",
-                    headers: { Authorization: `Bearer ${inst.ctx.env.TASKFLOW_API_TOKEN}` },
-                },
-            );
-            expect(agentShutdown.status).toBe(403);
-
             // Local principal triggers graceful shutdown and receives 202
             const shutdownRes = await fetch(
                 `http://127.0.0.1:${started.port}/api/system/shutdown`,
@@ -2475,9 +2493,8 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         });
         await codexSdkManager.stopAllSessions();
 
-        // 3) SDK system prompt tells agent browser CLI is unavailable instead of directing to `taskflow-cli browser open`
-        expect(codexDriver.last().ctx.systemPrompt).toContain("unavailable in SDK mode");
-        expect(codexDriver.last().ctx.systemPrompt).not.toContain("taskflow-cli browser open");
+        // 3) SDK sessions get the same browser instructions as CLI sessions
+        expect(codexDriver.last().ctx.systemPrompt).toContain("taskflow-cli browser open");
 
         // 4) Failed worktree cleanup verifies checkout branch before force-removing derived path
         const derivedDir = join(projectPath, ".worktrees", "failed-slug");

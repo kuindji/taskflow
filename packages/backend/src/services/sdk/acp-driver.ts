@@ -20,6 +20,7 @@ import type {
     AntigravityLaunchOptions,
     KimiLaunchOptions,
     SdkApprovalDecision,
+    SdkCommand,
     SdkCommandExecutionItem,
     SdkFileChangeItem,
     SdkFileReadItem,
@@ -65,6 +66,7 @@ import {
     resolveDiffOperationsFromRawInput,
     selectAutoApproveOptionId,
     selectConfigSetterRpc,
+    type AcpAvailableCommand,
     type AcpConfigOption,
     type AcpInitializeCapabilities,
     type AcpNormalizedPermissionRequest,
@@ -98,6 +100,7 @@ import {
     type ParsedAcpElicitationForm,
 } from "./acp-elicitation";
 
+import { isRootPathProse, isSendableCommandName, toSdkCommand } from "./sdk-commands";
 import { isPathInsideWorkspace, mergeAcpChangedPaths } from "./workspace-guard";
 
 export type AcpAgentType = AcpProtocolAgentType;
@@ -109,35 +112,6 @@ const SCRUBBED_INHERITED_ENV_KEYS = new Set(["ELECTRON_RUN_AS_NODE"]);
 // In OpenCode 2.0.29 ACP, only `/compact` is hardcoded to `session.compact` without calling
 // `session.command`; all other slash commands (including overridden `init`/`review` or nested
 // `/a/b` commands) can select an ungated custom agent and bypass Taskflow's approval policy.
-// Standard top-level POSIX filesystem roots so path-led prose like `/tmp contains build artifacts`
-// is routed as ordinary user input unless OpenCode explicitly advertises a slash command with that name.
-const OPENCODE_ROOT_PATH_SEGMENTS = new Set([
-    "tmp",
-    "var",
-    "etc",
-    "usr",
-    "opt",
-    "bin",
-    "sbin",
-    "dev",
-    "proc",
-    "sys",
-    "home",
-    "root",
-    "mnt",
-    "srv",
-    "lib",
-    "lib64",
-    "boot",
-    "run",
-    "Users",
-    "Applications",
-    "Library",
-    "System",
-    "Volumes",
-    "private",
-]);
-
 const OPENCODE_SAFE_COMMANDS = new Set(["compact"]);
 // OpenCode 2.0.29 server plugin loaded via `OPENCODE_CONFIG_CONTENT.plugins`.
 // OpenCode evaluates explicit `deny` rules (project config, Plan mode, etc.) BEFORE invoking
@@ -1867,7 +1841,7 @@ export class AcpDriver implements SdkSessionDriver {
         let lastProcessExitCode: number | null = null;
         let processExitedDuringStartup = false;
         const startupExit: { info: JsonRpcExitInfo | null } = { info: null };
-        const availableCommands = new Set<string>();
+        const availableCommands = new Map<string, AcpAvailableCommand>();
         let receivedAvailableCommandsUpdate = false;
         let resolveAvailableCommandsReady!: () => void;
         const availableCommandsReadyPromise = new Promise<void>((resolve) => {
@@ -2653,8 +2627,8 @@ export class AcpDriver implements SdkSessionDriver {
 
             if (update.kind === "available_commands_update") {
                 availableCommands.clear();
-                for (const name of update.commandNames) {
-                    availableCommands.add(name);
+                for (const command of update.commands) {
+                    availableCommands.set(command.name, command);
                 }
                 if (!receivedAvailableCommandsUpdate) {
                     receivedAvailableCommandsUpdate = true;
@@ -5406,13 +5380,12 @@ export class AcpDriver implements SdkSessionDriver {
                 if (trimmed.startsWith("/")) {
                     const firstToken = trimmed.slice(1).split(/\s+/)[0] ?? "";
                     const hasFollowingText = trimmed.slice(1 + firstToken.length).trim().length > 0;
-                    const isKnownRootPathProse =
-                        hasFollowingText && OPENCODE_ROOT_PATH_SEGMENTS.has(firstToken);
                     if (
                         firstToken.length > 0 &&
                         !OPENCODE_SAFE_COMMANDS.has(firstToken) &&
                         (availableCommands.has(firstToken) ||
-                            (!firstToken.includes("/") && !isKnownRootPathProse))
+                            (!firstToken.includes("/") &&
+                                !isRootPathProse(firstToken, hasFollowingText)))
                     ) {
                         throw new SdkDefinitivePreDeliveryError(
                             `OpenCode slash command "/${firstToken}" is not supported in SDK mode because commands can switch to ungated agents and bypass Taskflow's approval policy.`,
@@ -5426,6 +5399,35 @@ export class AcpDriver implements SdkSessionDriver {
             managesProcessTree: true,
             imageInput: capabilities.promptCapabilities.image,
             validatePrompt,
+            listCommands: async () => {
+                const commands: SdkCommand[] = [];
+                for (const command of availableCommands.values()) {
+                    const { name } = command;
+                    if (!isSendableCommandName(name)) continue;
+                    if (this.agentType === "opencode" && !OPENCODE_SAFE_COMMANDS.has(name))
+                        continue;
+                    let kind: SdkCommand["kind"] = "command";
+                    let aliases: string[] | undefined;
+                    if (this.agentType === "kimi") {
+                        // Kimi cuts the name at a space and takes one with a slash as plain text.
+                        if (parseKimiSlashCommand(`/${name}`)?.commandName !== name) continue;
+                        if (!KIMI_LOCAL_BUILTIN_COMMANDS.has(name)) kind = "skill";
+                        // Kimi looks for a skill first, so `/compact` would run `skill:compact`.
+                        else if (availableCommands.has(`skill:${name}`)) continue;
+                        // `/deploy` runs `skill:deploy`, unless a skill is called `deploy`.
+                        const short = /^skill:(.+)$/.exec(name)?.[1];
+                        if (
+                            short !== undefined &&
+                            (!availableCommands.has(short) ||
+                                KIMI_LOCAL_BUILTIN_COMMANDS.has(short))
+                        ) {
+                            aliases = [short];
+                        }
+                    }
+                    commands.push(toSdkCommand({ ...command, aliases, kind }));
+                }
+                return commands;
+            },
 
             sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
                 const entryInterruptGen = interruptGeneration;

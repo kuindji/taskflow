@@ -63,14 +63,13 @@ function FlowInputDialog({
                 <DialogHeader>
                     <DialogTitle>Flow Input: {flowName}</DialogTitle>
                 </DialogHeader>
-                <div className="flex flex-col gap-4 py-2">
+                <div className="flex flex-col gap-3">
                     {inputs.map((input) => (
                         <div key={input.id} className="flex flex-col gap-1.5">
                             <Label htmlFor={`flow-input-${input.id}`}>{input.label}</Label>
                             <div className="flex gap-2">
                                 <Input
                                     id={`flow-input-${input.id}`}
-                                    size="sm"
                                     value={values[input.id] ?? ""}
                                     onChange={(e) => updateValue(input.id, e.target.value)}
                                     placeholder={
@@ -83,7 +82,7 @@ function FlowInputDialog({
                                     <span title={localOnlyHint ?? "Browse..."}>
                                         <Button
                                             variant="outline"
-                                            size="icon-sm"
+                                            size="icon"
                                             onClick={() => void handleFilePick(input.id)}
                                             disabled={localOnlyHint !== null}>
                                             <PenIcon name="folder-open" className="h-4 w-4" />

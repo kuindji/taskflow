@@ -166,6 +166,8 @@ export const MSG = {
     SDK_SESSION_RESPOND_REQUEST: "sdk-session:respond-request",
     SDK_SESSION_SET_CONFIG: "sdk-session:set-config",
     SDK_SESSION_ITEM_DETAIL: "sdk-session:item-detail",
+    /** The commands and skills a live session's agent can run right now. */
+    SDK_SESSION_COMMANDS: "sdk-session:commands",
     SDK_SESSION_EVENT: "sdk-session:event",
     SDK_SESSION_QUEUE_CHANGED: "sdk-session:queue-changed",
     SDK_SESSION_QUEUE_EDIT: "sdk-session:queue-edit",
@@ -302,6 +304,14 @@ export const MSG = {
     // Dev servers
     DEV_SERVER_LIST: "devserver:list",
     DEV_SERVER_STOP: "devserver:stop",
+
+    // Agent CLI updates
+    PROVIDER_UPDATES_LIST: "provider-updates:list",
+    PROVIDER_UPDATE: "provider-updates:update",
+    CLAUDE_SDK_INFO: "claude:sdk-info",
+
+    // Usage limits
+    USAGE_LIMITS_GET: "usage-limits:get",
 
     // Master workspace
     MASTER_SESSIONS_LIST: "master:sessions-list",

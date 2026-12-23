@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
 import { AgentAccountSelect } from "@/components/shared/AgentAccountSelect";
 import { useLocalOnlyHint } from "@/hooks/useIsLocalBackend";
+import { useLastValue } from "@/hooks/useLastValue";
 
 interface AgentAccountsSectionProps {
     backendId?: string | null;
@@ -78,6 +79,7 @@ function AgentAccountsSection({
 }: AgentAccountsSectionProps) {
     const [drafts, setDrafts] = useState<AgentAccount[]>(accounts);
     const [pendingDelete, setPendingDelete] = useState<AgentAccount | null>(null);
+    const shownDelete = useLastValue(pendingDelete);
     const [error, setError] = useState<string | null>(null);
 
     // Every save (including one from another settings section) republishes the
@@ -262,8 +264,7 @@ function AgentAccountsSection({
                     <div key={account.id} className="flex items-center gap-1.5">
                         <Input
                             id={`${agent}-account-name-${account.id}`}
-                            size="sm"
-                            className="w-40 text-[13px]"
+                            className="w-40"
                             value={account.name}
                             placeholder="Account name"
                             aria-label={`Account name for ${account.name}`}
@@ -272,8 +273,7 @@ function AgentAccountsSection({
                         />
                         <Input
                             id={`${agent}-account-home-${account.id}`}
-                            size="sm"
-                            className="flex-1 text-[13px]"
+                            className="flex-1"
                             value={account.homeDir}
                             placeholder={HOME_DIR_PLACEHOLDERS[agent]}
                             aria-label={`Home directory for ${account.name}`}
@@ -297,7 +297,6 @@ function AgentAccountsSection({
                             <span title={localOnlyHint ?? undefined}>
                                 <Button
                                     variant="outline"
-                                    size="sm"
                                     disabled={localOnlyHint !== null}
                                     onClick={() => void handleBrowse(account.id)}>
                                     Browse
@@ -306,7 +305,7 @@ function AgentAccountsSection({
                         )}
                         <Button
                             variant="ghost"
-                            size="icon-sm"
+                            size="icon"
                             disabled={isDefault}
                             title={isDefault ? "Choose another default account first" : undefined}
                             aria-label={`Delete account ${account.name}`}
@@ -329,7 +328,7 @@ function AgentAccountsSection({
                     if (!open) setPendingDelete(null);
                 }}
                 onConfirm={handleConfirmDelete}
-                title={`Delete account "${pendingDelete?.name ?? ""}"?`}
+                title={`Delete account "${shownDelete?.name ?? ""}"?`}
                 description="Projects, actions and schedules that use this account will fail to launch until you pick another one."
             />
         </div>

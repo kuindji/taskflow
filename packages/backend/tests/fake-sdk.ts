@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, realpath } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import type { WsEvent } from "@taskflow/shared";
+import type { SdkCommand, WsEvent } from "@taskflow/shared";
 import { TaskStore } from "../src/services/task-store";
 import { SettingsStore } from "../src/services/settings-store";
 import { TrayStateTracker } from "../src/services/tray-state-tracker";
@@ -80,6 +80,7 @@ export class FakeSdkHandle implements SdkDriverHandle {
     /** The images of each `sendPrompt` call, parallel to `prompts`. */
     promptImages: Array<SdkPromptImage[] | undefined> = [];
     imageInput?: boolean;
+    commands?: SdkCommand[];
     responses: unknown[] = [];
     configs: unknown[] = [];
     closed = false;
@@ -92,6 +93,9 @@ export class FakeSdkHandle implements SdkDriverHandle {
         this.promptImages.push(images);
         if (this.promptGate) await this.promptGate;
         if (this.promptError) throw this.promptError;
+    }
+    async listCommands(): Promise<SdkCommand[]> {
+        return this.commands ?? [];
     }
     async interrupt(): Promise<void> {}
     async respondRequest(payload: unknown): Promise<void> {
@@ -147,6 +151,8 @@ export async function createSdkSessionHarness(
         mediaStore?: MediaStore;
         /** Reuse an earlier harness's temp dir: a backend restart over the same files. */
         tempDir?: string;
+        /** Used for sessions instead of the fake one. */
+        sdkDriver?: SdkSessionDriver;
     } = {},
 ) {
     const tempDir = opts.tempDir ?? (await realpath(await mkdtemp(join(tmpdir(), prefix))));
@@ -204,7 +210,7 @@ export async function createSdkSessionHarness(
         isMobileSessionActive: (id) => activeMobileSessions.has(id),
         isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
         loadTranscript: (id, ctx, build) => lifecycle.loadSdkTranscript(id, ctx, build),
-        drivers: [driver],
+        drivers: [opts.sdkDriver ?? driver],
         coalesceWindowMs: 10,
         claimAttachments: opts.claimAttachments,
     });

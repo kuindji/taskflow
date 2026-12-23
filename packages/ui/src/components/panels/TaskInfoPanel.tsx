@@ -386,7 +386,7 @@ function TaskInfoPanel() {
                                 value={projectTitleDraft}
                                 onChange={(e) => setProjectTitleDraft(e.target.value)}
                                 placeholder="Short project name..."
-                                className="mt-1 text-sm"
+                                className="mt-1"
                             />
                         </div>
 
@@ -404,7 +404,7 @@ function TaskInfoPanel() {
                                 onChange={(e) => setProjectInitCommandDraft(e.target.value)}
                                 placeholder="bun install"
                                 rows={3}
-                                className="mt-1 min-h-20 resize-y text-sm"
+                                className="mt-1 min-h-20 resize-y"
                             />
                             <p className="text-muted-foreground mt-1 text-xs">
                                 Used as the default init command when creating worktree tasks.
@@ -427,7 +427,7 @@ function TaskInfoPanel() {
                                 onChange={(e) => setProjectPromptDraft(e.target.value)}
                                 rows={4}
                                 placeholder="Instructions injected into every agent session..."
-                                className="mt-1 text-sm"
+                                className="mt-1"
                             />
                         </div>
 
@@ -507,7 +507,7 @@ function TaskInfoPanel() {
                             value={titleDraft}
                             onChange={(e) => setTitleDraft(e.target.value)}
                             placeholder="Short task name..."
-                            className="mt-1 text-sm"
+                            className="mt-1"
                         />
                     </div>
 
@@ -526,7 +526,7 @@ function TaskInfoPanel() {
                             value={descriptionDraft}
                             onChange={(e) => setDescriptionDraft(e.target.value)}
                             rows={4}
-                            className="mt-1 text-sm"
+                            className="mt-1"
                         />
                     </div>
 
@@ -602,7 +602,7 @@ function TaskInfoPanel() {
                             onChange={(e) => setNotesDraft(e.target.value)}
                             rows={6}
                             placeholder="Add notes..."
-                            className="mt-1 text-sm"
+                            className="mt-1"
                         />
                     </div>
 

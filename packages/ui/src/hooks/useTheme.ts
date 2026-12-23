@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { isLightColor } from "@taskflow/shared";
 import { useThemeStore } from "../stores/theme-store";
 import { updateMonacoTheme } from "../lib/monaco-theme";
+import { deriveUiColors } from "../lib/theme-colors";
 
 function useTheme(): void {
     // resolved is never null — theme store eagerly resolves the default theme
@@ -10,7 +11,8 @@ function useTheme(): void {
     useEffect(() => {
         // Apply CSS variables to document root
         const root = document.documentElement;
-        for (const [key, value] of Object.entries(resolved.css) as [string, string][]) {
+        const variables = { ...resolved.css, ...deriveUiColors(resolved.css) };
+        for (const [key, value] of Object.entries(variables)) {
             root.style.setProperty(key, value);
         }
 

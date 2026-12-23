@@ -119,61 +119,61 @@ function TrustHostKeyDialog({ machine, failure, onDismiss }: TrustHostKeyDialogP
                 </DialogHeader>
 
                 {changed ? (
-                    <div className="flex flex-col gap-2 text-sm">
+                    <div className="flex flex-col gap-2 text-xs">
                         <p>{failure.message}</p>
                         {offending.length > 0 && (
-                            <pre className="bg-muted overflow-x-auto rounded p-2 text-xs">
+                            <pre className="bg-foreground/8 overflow-x-auto rounded-md p-2">
                                 {offending.join("\n")}
                             </pre>
                         )}
                     </div>
                 ) : (
-                    <div className="flex flex-col gap-2 text-sm">
-                        <p className="text-muted-foreground">
+                    <div className="flex flex-col gap-2 text-xs">
+                        <p className="text-ansi-comment">
                             Taskflow has not connected to this host before. A machine found on the
                             network can be anyone&apos;s: compare the fingerprint with the machine
                             itself before trusting it.
                         </p>
                         {keys === null && error === null && (
-                            <p className="text-muted-foreground text-xs">Reading the host key…</p>
+                            <p className="text-ansi-comment">Reading the host key…</p>
                         )}
                         {keys && (
                             <dl className="flex flex-col gap-1.5">
                                 {keys.map((key) => (
                                     <div key={key.fingerprint}>
-                                        <dt className="text-muted-foreground text-xs">
-                                            {key.type || "Key"}
-                                        </dt>
-                                        <dd className="font-mono text-xs break-all">
-                                            {key.fingerprint}
-                                        </dd>
+                                        <dt className="text-ansi-comment">{key.type || "Key"}</dt>
+                                        <dd className="font-mono break-all">{key.fingerprint}</dd>
                                     </div>
                                 ))}
                             </dl>
                         )}
-                        {error && <p className="text-destructive text-xs">{error}</p>}
+                        {error && <p className="text-destructive-text">{error}</p>}
                     </div>
                 )}
 
                 <DialogFooter>
                     {changed ? (
-                        <Button variant="secondary" onClick={onDismiss}>
+                        <Button variant="secondary" size="sm" onClick={onDismiss}>
                             Close
                         </Button>
                     ) : (
                         <>
-                            <Button variant="secondary" onClick={onDismiss}>
+                            <Button variant="secondary" size="sm" onClick={onDismiss}>
                                 Cancel
                             </Button>
                             {error && (
-                                <Button variant="outline" disabled={busy} onClick={checkAgain}>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={busy}
+                                    onClick={checkAgain}>
                                     Check again
                                 </Button>
                             )}
                             <Button
+                                size="sm"
                                 disabled={busy || keys === null || keys.length === 0}
-                                onClick={() => void handleTrust()}
-                                className="bg-accent text-accent-foreground hover:bg-accent/90">
+                                onClick={() => void handleTrust()}>
                                 Trust and connect
                             </Button>
                         </>

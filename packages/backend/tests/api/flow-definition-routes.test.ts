@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import type { ActionDefinition, FlowDefinition } from "@taskflow/shared";
+import type { ActionDefinition, AgentAvailability, FlowDefinition } from "@taskflow/shared";
 import { ApiRouter } from "../../src/api/router";
 import { registerFlowRoutes } from "../../src/api/routes/flow-routes";
 import { FlowStore } from "../../src/services/flow-store";
@@ -13,6 +13,7 @@ describe("flow and action definition routes", () => {
     let tempDir: string;
     let apiRouter: ApiRouter;
     let flowStore: FlowStore;
+    let agents: AgentAvailability[];
 
     const action: ActionDefinition = {
         id: "a1",
@@ -59,6 +60,7 @@ describe("flow and action definition routes", () => {
         await flowStore.saveAction(action);
         await flowStore.saveFlow(flow);
         apiRouter = new ApiRouter();
+        agents = [{ type: "claude", available: false, path: "", version: "" }];
         registerFlowRoutes({
             apiRouter,
             taskStore: {} as never,
@@ -66,13 +68,20 @@ describe("flow and action definition routes", () => {
             flowRunner: {} as never,
             scheduleStore: {} as never,
             broadcast: () => {},
-            agents: [],
+            agents,
             sessionLifecycle: { createSession: () => Promise.resolve("") },
         });
     });
 
     afterEach(async () => {
         await rm(tempDir, { recursive: true, force: true });
+    });
+
+    it("runs an action whose agent was installed after startup", async () => {
+        const run = () => call("POST", "/api/flow-actions/a1/run", { projectId: "p1" });
+        expect((await run()).status).toBe(400);
+        Object.assign(agents[0], { available: true, path: "agent", version: "1" });
+        expect((await run()).status).toBe(201);
     });
 
     it("returns one flow or action by id, whole, and 404 for an unknown id", async () => {

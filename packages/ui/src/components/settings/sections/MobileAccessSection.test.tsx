@@ -10,6 +10,7 @@ import {
 } from "@taskflow/shared";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { buildQrSvgData } from "@/lib/qr-svg";
+import { finishGhosts, stubGhostAnimation } from "@/lib/test-exit-ghost";
 import { MobileAccessSection, type MobileAccessTransport } from "./MobileAccessSection";
 
 // @ts-expect-error react act env flag
@@ -275,7 +276,9 @@ describe("MobileAccessSection", () => {
         expect(dialogText).not.toMatch(/web app|browser|\/mobile/i);
         expect(dialogText).toContain("Expires in 5:00");
 
-        // Close modal
+        // Close modal. The code and the picture stay while it fades out.
+        const restoreStyles = stubGhostAnimation();
+        cleanups.push(restoreStyles);
         const doneButton = [...document.body.querySelectorAll("button")].find(
             (b) => b.textContent?.trim() === "Done",
         );
@@ -283,6 +286,9 @@ describe("MobileAccessSection", () => {
             doneButton?.click();
             await Promise.resolve();
         });
+        const fading = document.body.querySelector('[data-exit-ghost][role="dialog"]');
+        expect(fading?.textContent).toBe(dialogText);
+        finishGhosts();
 
         // Revoke single device
         const revokeButtons = [...container.querySelectorAll("button")].filter(

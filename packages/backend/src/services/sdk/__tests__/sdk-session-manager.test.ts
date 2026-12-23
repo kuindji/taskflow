@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
     MSG,
+    type SdkCommand,
     type SdkPendingRequest,
     type SdkPendingRequestsChangedEvent,
     type SdkStreamEnvelope,
@@ -26,7 +27,7 @@ import type { SdkDriverHandle, SdkPromptImage } from "../types";
 import { ApiRouter } from "../../../api/router";
 import { registerApiRoutes } from "../../../api/routes";
 import { registerTaskRoutes } from "../../../api/routes/task-routes";
-import { Router } from "../../../ws/router";
+import { Router, type ClientContext } from "../../../ws/router";
 import { createServer } from "../../../ws/server";
 import { parseUiOrigins } from "../../../ws/auth";
 import { SettingsStore } from "../../settings-store";
@@ -34,6 +35,7 @@ import type { BrowserTabService } from "../../browser-tab-service";
 import { DevServerStore } from "../../dev-server-store";
 import { createDevServerService } from "../../dev-server-service";
 import { expectRejects } from "../../../../tests/expect-rejects";
+import { FakeSdkHandle } from "../../../../tests/fake-sdk";
 
 class FakeHandle implements SdkDriverHandle {
     prompts: string[] = [];
@@ -341,7 +343,7 @@ describe("SdkSessionManager", () => {
         expect(reconstructed).toBe(hugeOutput);
     });
 
-    test("scoped sdk-agent token works before publication and after move, blocks unauthorized routes/WS, and revokes on stopSession", async () => {
+    test("sdk-agent token reaches the whole HTTP API before publication and after move, but no WS, and is revoked on stopSession", async () => {
         const project = await store.addProject({ name: "proj", path: projectPath });
         const taskA = await store.createTask({
             projectId: project.id,
@@ -355,9 +357,6 @@ describe("SdkSessionManager", () => {
         });
 
         const apiRouter = new ApiRouter();
-        apiRouter.setTaskProjectResolver(
-            async (taskId) => (await store.getTask(taskId))?.projectId ?? null,
-        );
         registerApiRoutes({
             apiRouter,
             taskStore: store,
@@ -411,7 +410,7 @@ describe("SdkSessionManager", () => {
                 listJson: async () => [],
             },
             cdpKeyFor: () => "cdp-key",
-            scheduleStore: {} as never,
+            scheduleStore: { getAll: async () => [] } as never,
             shells: [],
             systemShellPath: null,
             runtimes: [],
@@ -453,13 +452,6 @@ describe("SdkSessionManager", () => {
                 projectId: project.id,
             });
 
-            // Another session's owner lookup is forbidden
-            const otherOwner = await fetch(
-                `http://127.0.0.1:${started.port}/api/sessions/other-session/owner`,
-                { headers },
-            );
-            expect(otherOwner.status).toBe(403);
-
             // Own task log route succeeds
             const logA = await fetch(`http://127.0.0.1:${started.port}/api/tasks/${taskA.id}/log`, {
                 method: "POST",
@@ -468,23 +460,19 @@ describe("SdkSessionManager", () => {
             });
             expect(logA.status).toBe(201);
 
-            // Another task log route is forbidden
+            // So does another task's
             const logB = await fetch(`http://127.0.0.1:${started.port}/api/tasks/${taskB.id}/log`, {
                 method: "POST",
                 headers: { ...headers, "Content-Type": "application/json" },
-                body: JSON.stringify({ type: "info", message: "wrong task" }),
+                body: JSON.stringify({ type: "info", message: "other task" }),
             });
-            expect(logB.status).toBe(403);
+            expect(logB.status).toBe(201);
 
-            // Disallowed routes: /api/browser/tabs, /api/settings, WS upgrade
-            const browserRes = await fetch(`http://127.0.0.1:${started.port}/api/browser/tabs`, {
-                headers,
-            });
-            expect(browserRes.status).toBe(403);
-            const settingsRes = await fetch(`http://127.0.0.1:${started.port}/api/settings`, {
-                headers,
-            });
-            expect(settingsRes.status).toBe(403);
+            // Same HTTP routes as a CLI session. taskflow-cli needs no WebSocket.
+            for (const path of ["/api/settings", "/api/schedules", "/api/tasks", "/api/projects"]) {
+                const res = await fetch(`http://127.0.0.1:${started.port}${path}`, { headers });
+                expect(res.status).toBe(200);
+            }
             const wsUpgrade = await fetch(`http://127.0.0.1:${started.port}/`, {
                 headers: { ...headers, Upgrade: "websocket" },
             });
@@ -507,16 +495,16 @@ describe("SdkSessionManager", () => {
                 taskId: taskB.id,
                 projectId: project.id,
             });
-            // Old Task A is now rejected; new Task B is accepted
+            // Both tasks stay open to it
             expect(
                 (
                     await fetch(`http://127.0.0.1:${started.port}/api/tasks/${taskA.id}/log`, {
                         method: "POST",
                         headers: { ...headers, "Content-Type": "application/json" },
-                        body: JSON.stringify({ type: "info", message: "stale task" }),
+                        body: JSON.stringify({ type: "info", message: "old task" }),
                     })
                 ).status,
-            ).toBe(403);
+            ).toBe(201);
             expect(
                 (
                     await fetch(`http://127.0.0.1:${started.port}/api/tasks/${taskB.id}/log`, {
@@ -1642,7 +1630,7 @@ describe("SdkSessionManager", () => {
         ).toBeLessThan(5_000);
     });
 
-    test("scoped sdk-agent cannot overwrite or delete another owner's dev-server registration by PID", async () => {
+    test("sdk-agent manages another owner's dev servers, and its own registrations name its session", async () => {
         const project = await store.addProject({ name: "proj", path: projectPath });
         const taskA = await store.createTask({
             projectId: project.id,
@@ -1669,9 +1657,6 @@ describe("SdkSessionManager", () => {
         });
 
         const apiRouter = new ApiRouter();
-        apiRouter.setTaskProjectResolver(
-            async (tid) => (await store.getTask(tid))?.projectId ?? null,
-        );
         registerApiRoutes({
             apiRouter,
             taskStore: store,
@@ -1745,25 +1730,27 @@ describe("SdkSessionManager", () => {
                 "Content-Type": "application/json",
             };
 
-            // Task B cannot overwrite Task A's PID 9999 registration
-            const overwriteRes = await fetch(`http://127.0.0.1:${started.port}/api/dev-servers`, {
+            const url = `http://127.0.0.1:${started.port}/api/dev-servers`;
+            const all = await fetch(`${url}?all=1`, { headers: headersB });
+            expect(((await all.json()) as { devServers: unknown[] }).devServers).toHaveLength(1);
+
+            const removed = await fetch(`${url}?pid=9999`, { method: "DELETE", headers: headersB });
+            expect(removed.status).toBe(200);
+
+            const added = await fetch(url, {
                 method: "POST",
-                headers: headersB,
-                body: JSON.stringify({ pid: 9999, label: "Hijacked" }),
+                headers: {
+                    ...headersB,
+                    "x-taskflow-project-id": project.id,
+                    "x-taskflow-task-id": taskB.id,
+                    "x-taskflow-session-id": "someone-else",
+                },
+                body: JSON.stringify({ pid: 9998, label: "Task B server" }),
             });
-            expect(overwriteRes.status).toBe(403);
-
-            // Task B cannot delete Task A's PID 9999 registration
-            const deleteRes = await fetch(
-                `http://127.0.0.1:${started.port}/api/dev-servers?pid=9999`,
-                { method: "DELETE", headers: headersB },
-            );
-            expect(deleteRes.status).toBe(403);
-
+            expect(added.status).toBe(201);
             const servers = await devServerService.list();
             expect(servers).toHaveLength(1);
-            expect(servers[0].taskId).toBe(taskA.id);
-            expect(servers[0].label).toBe("Task A server");
+            expect(servers[0]).toMatchObject({ taskId: taskB.id, sessionId: "sess-b" });
         } finally {
             started.stop();
         }
@@ -1953,7 +1940,7 @@ describe("SdkSessionManager", () => {
         await customManager.stopAllSessions();
     });
 
-    test("blocks PATCH /api/tasks/:taskId for sdk-agent, surfaces failed force interrupts, and scopes natural exits to generation", async () => {
+    test("lets sdk-agent PATCH /api/tasks/:taskId until its token is revoked, surfaces failed force interrupts, and scopes natural exits to generation", async () => {
         // 1) Generation-scoped handleNaturalExit ignores stale exits from an older generation
         owners.set("s-gen-guard", { taskId: "t1" });
         const staleGen = "gen-old";
@@ -1993,7 +1980,7 @@ describe("SdkSessionManager", () => {
             "still running 77701",
         );
 
-        // 3) Scoped sdk-agent token can GET own task but is forbidden from PATCH /api/tasks/:taskId
+        // 3) sdk-agent token can GET and PATCH a task
         const project = await store.addProject({ name: "proj-patch", path: projectPath });
         const task = await store.createTask({
             projectId: project.id,
@@ -2009,9 +1996,6 @@ describe("SdkSessionManager", () => {
         const taskToken = manager.mintAgentToken("s-task-ro");
 
         const apiRouter = new ApiRouter();
-        apiRouter.setTaskProjectResolver(
-            async (tid) => (await store.getTask(tid))?.projectId ?? null,
-        );
         registerTaskRoutes({
             apiRouter,
             taskStore: store,
@@ -2048,24 +2032,19 @@ describe("SdkSessionManager", () => {
                     Authorization: `Bearer ${taskToken}`,
                     "Content-Type": "application/json",
                 },
-                body: JSON.stringify({ title: "Hijacked" }),
+                body: JSON.stringify({ title: "Renamed" }),
             });
-            expect(patchRes.status).toBe(403);
-            expect((await store.getTask(task.id))?.title).toBe("Original Title");
+            expect(patchRes.status).toBe(200);
+            expect((await store.getTask(task.id))?.title).toBe("Renamed");
 
-            // 4) Moving session mid-request rejects in-flight POST /api/tasks/:taskId/log before write
-            const taskB = await store.createTask({
-                projectId: project.id,
-                title: "Task B",
-                description: "",
-            });
+            // 4) Revoking the token mid-request rejects in-flight POST /api/tasks/:taskId/log before write
             const origGetTask = store.getTask.bind(store);
-            let movedDuringRead = false;
+            let revokedDuringRead = false;
             store.getTask = async (id: string) => {
                 const res = await origGetTask(id);
-                if (id === task.id && !movedDuringRead) {
-                    movedDuringRead = true;
-                    owners.set("s-task-ro", { taskId: taskB.id });
+                if (id === task.id && !revokedDuringRead) {
+                    revokedDuringRead = true;
+                    manager.revokeAgentToken("s-task-ro");
                 }
                 return res;
             };
@@ -2078,7 +2057,7 @@ describe("SdkSessionManager", () => {
                             Authorization: `Bearer ${taskToken}`,
                             "Content-Type": "application/json",
                         },
-                        body: JSON.stringify({ type: "info", message: "stale owner write" }),
+                        body: JSON.stringify({ type: "info", message: "revoked write" }),
                     },
                 );
                 expect(staleLogRes.status).toBe(403);
@@ -2186,7 +2165,7 @@ describe("SdkSessionManager", () => {
         );
         expect(detail5mb.totalBytes).toBe(5 * 1024 * 1024);
 
-        // 7) DevServerStore revalidates scope.assertAuthorized inside the queued mutation
+        // 7) DevServerStore runs assertAuthorized inside the queued mutation
         const dsStore = new DevServerStore(join(tempDir, "dev-servers-reval.json"));
         let authorized = true;
         const firstWrite = dsStore.add({
@@ -2197,12 +2176,8 @@ describe("SdkSessionManager", () => {
         });
         const secondWrite = dsStore.add(
             { pid: 2222, label: "second", projectId: "p1", taskId: "t1" },
-            {
-                projectId: "p1",
-                taskId: "t1",
-                assertAuthorized: () => {
-                    if (!authorized) throw new Error("revoked in queue");
-                },
+            () => {
+                if (!authorized) throw new Error("revoked in queue");
             },
         );
         // Revoke while secondWrite is queued behind firstWrite
@@ -4594,6 +4569,123 @@ describe("SdkSessionManager", () => {
         releaseClose();
         await stopPromise;
     });
+    describe("agent commands", () => {
+        const COMPACT: SdkCommand = {
+            name: "compact",
+            description: "Free up context",
+            kind: "command",
+        };
+        const MOBILE: ClientContext = {
+            clientId: "m1",
+            principal: "mobile",
+            mobileSessionId: "mob-1",
+        };
+
+        function startSession(handle: SdkDriverHandle, owner: SessionOwnerRef = { taskId: "t1" }) {
+            owners.set("s-cmd", owner);
+            return manager.registerLiveSession({
+                sessionId: "s-cmd",
+                agentType: "claude",
+                handle,
+            });
+        }
+
+        /** A handle whose answer waits for `release()`; `asked` resolves once it was called. */
+        function heldBackHandle() {
+            const handle = new FakeSdkHandle();
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => (release = resolve));
+            const asked = new Promise<void>((resolve) => {
+                handle.listCommands = async () => {
+                    resolve();
+                    await gate;
+                    return [COMPACT];
+                };
+            });
+            return { handle, asked, release };
+        }
+
+        test("a live session returns what its agent offers", async () => {
+            const handle = new FakeSdkHandle();
+            handle.commands = [COMPACT];
+            startSession(handle);
+            expect(await manager.listCommands("s-cmd")).toEqual({ commands: [COMPACT] });
+            expect(await manager.listCommands("s-cmd", MOBILE)).toEqual({ commands: [COMPACT] });
+        });
+
+        test("an agent that can't list commands returns none", async () => {
+            startSession(new FakeHandle());
+            expect(await manager.listCommands("s-cmd")).toEqual({ commands: [] });
+        });
+
+        test("a session that is not live is not found", async () => {
+            await expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+        });
+
+        test("an answer that arrives after the session closed is dropped", async () => {
+            const { handle, asked, release } = heldBackHandle();
+            startSession(handle);
+            const rejected = expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+            await asked;
+            await manager.stopSession("s-cmd");
+            release();
+            await rejected;
+        });
+
+        test("a session that is still closing is not found", async () => {
+            const { handle, asked, release } = heldBackHandle();
+            let releaseClose!: () => void;
+            handle.closeGate = new Promise<void>((resolve) => (releaseClose = resolve));
+            startSession(handle);
+            const rejected = expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+            await asked;
+            const stopping = manager.stopSession("s-cmd");
+            release();
+            await rejected;
+            await expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+            releaseClose();
+            await stopping;
+        });
+
+        test("an answer from a replaced generation is dropped", async () => {
+            const { handle, asked, release } = heldBackHandle();
+            startSession(handle);
+            const rejected = expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+            await asked;
+            startSession(new FakeSdkHandle());
+            release();
+            await rejected;
+        });
+
+        test("a phone can't list a master session's commands", async () => {
+            const handle = new FakeSdkHandle();
+            let calls = 0;
+            handle.listCommands = async () => {
+                calls += 1;
+                return [COMPACT];
+            };
+            startSession(handle, { master: true });
+            await expectRejects(
+                manager.listCommands("s-cmd", MOBILE),
+                "Session is not accessible from mobile",
+            );
+            expect(calls).toBe(0);
+        });
+
+        test("a phone gets nothing when the session moves to master meanwhile", async () => {
+            const { handle, asked, release } = heldBackHandle();
+            startSession(handle);
+            const rejected = expectRejects(
+                manager.listCommands("s-cmd", MOBILE),
+                "Session is not accessible from mobile",
+            );
+            await asked;
+            owners.set("s-cmd", { master: true });
+            release();
+            await rejected;
+        });
+    });
+
     describe("prompt images", () => {
         function startImageSession(sessionId: string, imageInput: boolean) {
             owners.set(sessionId, { taskId: "t1" });

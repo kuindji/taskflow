@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
+import { pickerTrigger } from "@/components/settings/picker-styles";
 import { Input } from "@/components/ui/input";
 import { SettingInput } from "@/components/settings/SettingInput";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
+import { popoverRow, popoverRowSelected } from "@/components/ui/overlay-styles";
+import { cn } from "@/lib/utils";
 
 interface FontFamilySelectProps {
     value: string;
@@ -69,30 +72,18 @@ function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
 
     // Fallback: plain text input when queryLocalFonts is not available
     if (!apiAvailable) {
-        return (
-            <SettingInput
-                value={value}
-                onChange={(e) => onChange(e.target.value)}
-                className="h-8 text-sm"
-            />
-        );
+        return <SettingInput value={value} onChange={(e) => onChange(e.target.value)} />;
     }
 
     return (
         <div ref={containerRef} className="min-w-0">
             <Popover open={open} onOpenChange={handleOpenChange}>
                 <PopoverTrigger asChild>
-                    <Button
-                        variant="outline"
-                        className="h-8 w-full min-w-0 justify-between overflow-hidden text-sm font-normal">
+                    <Button variant="outline" className={pickerTrigger}>
                         <span className="min-w-0 flex-1 truncate text-left">
                             {value || "Select font..."}
                         </span>
-                        <PenIcon
-                            name="chevron"
-                            turn="down"
-                            className="ml-2 size-4 shrink-0 opacity-50"
-                        />
+                        <PenIcon name="chevron" turn="down" className="text-ansi-comment" />
                     </Button>
                 </PopoverTrigger>
                 <PopoverContent
@@ -105,16 +96,15 @@ function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
                             placeholder="Search fonts..."
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
-                            className="h-7 text-sm"
                         />
                     </div>
                     <div className="max-h-60 overflow-y-auto p-1">
                         {fonts === null ? (
-                            <div className="text-muted-foreground px-2 py-4 text-center text-sm">
+                            <div className="text-ansi-comment px-2 py-4 text-center text-xs">
                                 Loading fonts...
                             </div>
                         ) : filtered.length === 0 ? (
-                            <div className="text-muted-foreground px-2 py-4 text-center text-sm">
+                            <div className="text-ansi-comment px-2 py-4 text-center text-xs">
                                 No fonts found
                             </div>
                         ) : (
@@ -122,9 +112,10 @@ function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
                                 <button
                                     key={family}
                                     type="button"
-                                    className={`hover:bg-accent hover:text-accent-foreground flex w-full cursor-default items-center rounded-sm px-2 py-1.5 text-left text-sm outline-hidden ${
-                                        family === value ? "bg-accent text-accent-foreground" : ""
-                                    }`}
+                                    className={cn(
+                                        popoverRow,
+                                        family === value && popoverRowSelected,
+                                    )}
                                     onClick={() => handleSelect(family)}>
                                     <span className="truncate">{family}</span>
                                 </button>

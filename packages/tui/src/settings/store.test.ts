@@ -43,6 +43,7 @@ function settings(): AppSettings {
             permissionMode: "default",
             accounts: [],
             defaultAccount: "default",
+            useBuiltInSdk: false,
         },
         codex: {
             defaultModel: "gpt-current",

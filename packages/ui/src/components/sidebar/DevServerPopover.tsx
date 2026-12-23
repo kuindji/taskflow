@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { DevServer, Project, Task } from "@taskflow/shared";
+import { useLiveBackendIds } from "@/hooks/useLiveBackendIds";
 import type { Scoped } from "@/lib/backend-scope";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { useBackendStore } from "@/stores/backend-store";
@@ -60,19 +61,14 @@ function groupDevServers(
     return [...groups.values()];
 }
 
-/**
- * Rows from attached machines only: a dropped socket marks its machine offline and resets nothing.
- * The browser dev renderer creates no machine rows, so primary counts as live while it has none.
- */
+/** Rows from live machines only. */
 function useLiveDevServers(): Scoped<DevServer>[] {
     const devServers = useDevServerStore((s) => s.devServers);
-    const machines = useBackendStore((s) => s.machines);
-    const primaryId = useBackendStore((s) => s.primaryId);
-    return useMemo(() => {
-        const live = new Set(machines.filter((m) => m.state === "attached").map((m) => m.id));
-        if (primaryId && !machines.some((m) => m.id === primaryId)) live.add(primaryId);
-        return devServers.filter((d) => live.has(d.backendId));
-    }, [devServers, machines, primaryId]);
+    const liveIds = useLiveBackendIds();
+    return useMemo(
+        () => devServers.filter((d) => liveIds.includes(d.backendId)),
+        [devServers, liveIds],
+    );
 }
 
 function DevServerList() {
@@ -95,9 +91,7 @@ function DevServerList() {
     );
 
     if (groups.length === 0) {
-        return (
-            <div className="text-muted-foreground px-3 py-4 text-sm">No dev servers running</div>
-        );
+        return <div className="text-ansi-comment px-3 py-4 text-sm">No dev servers running</div>;
     }
 
     return (
@@ -106,7 +100,7 @@ function DevServerList() {
                 <div key={group.key}>
                     <div
                         data-dev-server-group=""
-                        className="text-muted-foreground truncate px-3 pt-2 pb-1 text-xs">
+                        className="text-ansi-comment truncate px-3 pt-2 pb-1 text-xs">
                         {group.title}
                     </div>
                     <ul>
@@ -125,7 +119,7 @@ function DevServerList() {
                                             <p className="text-foreground truncate text-sm">
                                                 {server.label}
                                             </p>
-                                            <p className="text-muted-foreground text-xs">
+                                            <p className="text-ansi-comment text-xs">
                                                 pid {server.pid} ·{" "}
                                                 {formatRelativeTime(server.registeredAt)}
                                             </p>
@@ -135,12 +129,12 @@ function DevServerList() {
                                             size="xs"
                                             disabled={stopping}
                                             onClick={() => void stopDevServer(server)}
-                                            className="text-destructive border-destructive/40 shrink-0 [-webkit-app-region:no-drag]">
+                                            className="text-destructive-text border-destructive/40 shrink-0 [-webkit-app-region:no-drag]">
                                             {stopping ? "Stopping…" : "Stop"}
                                         </Button>
                                     </div>
                                     {error && (
-                                        <p className="text-destructive mt-1 pl-4 text-xs">
+                                        <p className="text-destructive-text mt-1 pl-4 text-xs">
                                             {error}
                                         </p>
                                     )}

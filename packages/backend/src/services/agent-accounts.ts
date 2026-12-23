@@ -37,8 +37,12 @@ const NATIVE_HOME_DIR: Record<AccountAgentType, string> = {
     codex: ".codex",
 };
 
-function inheritedAgentHome(type: AccountAgentType, env: AgentEnv = process.env): string {
-    return env[HOME_ENV_VAR[type]] || join(homedir(), NATIVE_HOME_DIR[type]);
+function inheritedAgentHome(
+    type: AccountAgentType,
+    env: AgentEnv = process.env,
+    homeDir = homedir(),
+): string {
+    return env[HOME_ENV_VAR[type]] || join(homeDir, NATIVE_HOME_DIR[type]);
 }
 
 function optionAccount(

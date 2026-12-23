@@ -68,7 +68,6 @@ import { buildShellPath } from "./shell-path";
 import type { ClientContext } from "../ws/router";
 import type { MediaAudience } from "./media/media-access";
 import { SdkSessionLiveError, type SdkSessionManager } from "./sdk/sdk-session-manager";
-import { assertAccessAllowed } from "./sdk/session-access";
 import type {
     SdkDriverHandle,
     SdkMediaSink,
@@ -727,6 +726,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     // Live published owners & synchronous startup owner reservations.
     const owners = new Map<string, SessionOwner>();
     const startingOwners = new Map<string, SessionOwner>();
+    /**
+     * The agent of every session that started here. A scheduled session is in neither
+     * owner map while it runs, so entries go when `countLiveSessionsByAgent` finds them over.
+     */
+    const startedAgents = new Map<string, AgentType>();
     const sessionQueue = deps.sessionQueue ?? new KeyedQueue();
 
     // Owner removal fence (ref-counted so overlapping drains never drop early) & in-flight launches.
@@ -963,6 +967,20 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return owner ? { ...owner } : null;
     }
 
+    /** Every session that runs or starts here, idle, scheduled and Master ones included. */
+    function countLiveSessionsByAgent(): Partial<Record<AgentType, number>> {
+        const counts: Partial<Record<AgentType, number>> = {};
+        for (const [sessionId, type] of startedAgents) {
+            const isLive =
+                getLiveOrStartingOwner(sessionId) !== null ||
+                ptyManager.has(sessionId) ||
+                sdkSessionManager?.has(sessionId);
+            if (isLive) counts[type] = (counts[type] ?? 0) + 1;
+            else startedAgents.delete(sessionId);
+        }
+        return counts;
+    }
+
     async function broadcastTaskUpdate(taskId: string): Promise<void> {
         const updated = await taskStore.getTask(taskId);
         if (updated) {
@@ -1153,6 +1171,19 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return "sdk";
     }
 
+    /** The phones a launch acts for: the one that asked, or those of the SDK session that did. */
+    function phonesBehind(
+        callerCtx: ClientContext | undefined,
+        startedBySessionId: string | undefined,
+    ): string[] {
+        if (callerCtx?.principal === "mobile" && callerCtx.mobileSessionId) {
+            return [callerCtx.mobileSessionId];
+        }
+        return startedBySessionId
+            ? (sdkSessionManager?.getLinkedPhones(startedBySessionId) ?? [])
+            : [];
+    }
+
     async function createSessionWithMeta(
         opts: CreateSessionOpts,
     ): Promise<{ sessionId: string; mode: SessionMode }> {
@@ -1176,13 +1207,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         const { taskId, projectId, master } = owner;
         // Read before the first await: the starting session may close meanwhile, and its
         // phones go with it.
-        const startingSession = opts.startedBySessionId
-            ? sdkSessionManager?.getStartingSession(opts.startedBySessionId)
-            : undefined;
-        const mobileSessionIds =
-            callerCtx?.principal === "mobile" && callerCtx.mobileSessionId
-                ? [callerCtx.mobileSessionId]
-                : (startingSession?.mobileSessionIds ?? []);
+        const mobileSessionIds = phonesBehind(callerCtx, opts.startedBySessionId);
         const arePhonesPaired = () => mobileSessionIds.every((id) => isMobilePairingActive(id));
 
         assertLaunchesAccepted();
@@ -1231,6 +1256,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 }
                 registerInFlightLaunch(inFlight);
                 startingOwners.set(sessionId, spawnOwner);
+                if (isAgentType(type)) startedAgents.set(sessionId, type);
             });
         }
 
@@ -1287,7 +1313,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 if (mobileSessionIds.length === 0 || !arePhonesPaired()) {
                     throw new Error("Mobile session has been revoked");
                 }
-                if (!(await isOwnerActiveForMobile(spawnOwner))) {
+                if (
+                    callerCtx?.principal === "mobile" &&
+                    !(await isOwnerActiveForMobile(spawnOwner))
+                ) {
                     throw new Error("Owner is not accessible from mobile");
                 }
             }
@@ -1362,14 +1391,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             defaultAgentOptions,
                             explicitAgentOptions,
                         );
-                        if (startingSession) {
-                            assertAccessAllowed(
-                                resolvedAgentOptions,
-                                explicitAgentOptions,
-                                defaultAgentOptions,
-                                startingSession.access,
-                            );
-                        }
                     }
                     if (resolvedAgentOptions?.type === "pi") {
                         resolvedAgentOptions = await normalizePiLaunchOptions(
@@ -1511,7 +1532,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
                 manager.beginSessionLaunch(sessionId, {
                     mobileSessionIds,
-                    startedBySessionId: opts.startedBySessionId,
+                    // Resuming a chat doesn't make it one that the caller started.
+                    startedBySessionId: opts.resumeSession ? undefined : opts.startedBySessionId,
                 });
                 sdkLaunchRegistered = true;
 
@@ -1523,7 +1545,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 }
 
                 const skillPath = await ensureInternalAgentSkillFile(config.agentSkillsDir);
-                const basePrompt = buildSystemPrompt(!task, false, true, { sdkMode: true });
+                const basePrompt = buildSystemPrompt(!task);
                 const fullSystemPrompt = effectiveSystemPrompt
                     ? `${basePrompt}\n\n${effectiveSystemPrompt}`
                     : basePrompt;
@@ -1915,7 +1937,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         if (!arePhonesPaired()) {
                             return "Mobile session was revoked during launch";
                         }
-                        if (!(await isOwnerActiveForMobile(spawnOwner))) {
+                        if (
+                            callerCtx?.principal === "mobile" &&
+                            !(await isOwnerActiveForMobile(spawnOwner))
+                        ) {
                             return "Owner is no longer accessible from mobile";
                         }
                     }
@@ -2245,6 +2270,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             if (inFlight.cancelled || isAnyTargetRemoving() || launchesRefused()) {
                 await releaseNativeLaunchLock?.();
                 throw new Error("Session launch was cancelled");
+            }
+            // A CLI session's token can't be revoked, so this is the last chance to refuse.
+            if (!arePhonesPaired()) {
+                await releaseNativeLaunchLock?.();
+                throw new Error("Mobile session was revoked during launch");
             }
 
             const nativeDiscoveryStartedAt = Date.now();
@@ -2859,8 +2889,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         cols?: number,
         rows?: number,
         callerCtx?: ClientContext,
-        resumeOpts: Pick<CreateSessionOpts, "onSessionExited" | "startTimeoutMs"> = {},
+        resumeOpts: Pick<
+            CreateSessionOpts,
+            "onSessionExited" | "startTimeoutMs" | "startedBySessionId"
+        > = {},
     ): Promise<string> {
+        const mobileSessionIds = phonesBehind(callerCtx, resumeOpts.startedBySessionId);
         const reservation = await sessionQueue.run(sessionId, async () => {
             assertLaunchesAccepted();
             const found = await findSession(sessionId);
@@ -2898,13 +2932,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             );
             registerInFlightLaunch(inFlight);
             startingOwners.set(sessionId, owner);
+            startedAgents.set(sessionId, session.type);
             if (session.mode === "sdk") {
-                sdkSessionManager?.beginSessionLaunch(sessionId, {
-                    mobileSessionIds:
-                        callerCtx?.principal === "mobile" && callerCtx.mobileSessionId
-                            ? [callerCtx.mobileSessionId]
-                            : [],
-                });
+                sdkSessionManager?.beginSessionLaunch(sessionId, { mobileSessionIds });
                 priorInterruptedRefs.set(sessionId, {
                     ref: { ...session },
                     ownerKey: key,
@@ -2939,6 +2969,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 resumeSession: reservation.session,
                 callerCtx,
                 startTimeoutMs: resumeOpts.startTimeoutMs,
+                startedBySessionId: resumeOpts.startedBySessionId,
                 _preRegisteredLaunch: reservation.inFlight,
                 onSessionExited: (id, exitCode) => {
                     recoveredSessionExitHandler?.(reservation.session, reservation.owner, exitCode);
@@ -3273,17 +3304,17 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /**
-     * Non-reentrant three-phase `closeClientSession(sessionId, callerCtx?, controllingSessionId?)`,
-     * where `controllingSessionId` is the SDK session asking for the close.
+     * Non-reentrant three-phase `closeClientSession(sessionId, callerCtx?, closingSessionId?)`,
+     * where `closingSessionId` is the SDK session asking for the close.
      * For SDK sessions:
-     * 1. Inside `sessionQueue`: check mobile eligibility and the asking session's control, mark closing, revoke token, cancel pending requests, exit queue.
+     * 1. Inside `sessionQueue`: check mobile eligibility and the asking session's token, mark closing, revoke token, cancel pending requests, exit queue.
      * 2. Outside `sessionQueue`: await `stopSession` (`handle.close()` + drain `.sdk.jsonl`).
      * 3. Inside `sessionQueue`: remove ref, delete `.sdk.jsonl`, clear closing, broadcast owner update.
      */
     async function closeClientSession(
         sessionId: string,
         callerCtx?: ClientContext,
-        controllingSessionId?: string,
+        closingSessionId?: string,
     ): Promise<void> {
         const phase1 = await sessionQueue.run(sessionId, async () => {
             const liveOwner = currentOwnerOf(sessionId);
@@ -3307,11 +3338,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     throw new Error("Session is not accessible from mobile");
                 }
             }
-            if (
-                controllingSessionId &&
-                !sdkSessionManager?.canSessionControl(controllingSessionId, sessionId)
-            ) {
-                throw new ForbiddenError("This session may no longer close that one");
+            // The asking session may have been closed or revoked while this waited.
+            if (closingSessionId && !sdkSessionManager?.hasAgentToken(closingSessionId)) {
+                throw new ForbiddenError("The session asking for this has ended");
             }
 
             if (isSdk) {
@@ -3601,6 +3630,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         renameSession,
         getSessionOwner,
         getLiveOrStartingOwner,
+        countLiveSessionsByAgent,
         isSdkSession,
         isSessionMobileEligible,
         getMediaSessionContext,

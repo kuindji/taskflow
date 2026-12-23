@@ -9,6 +9,7 @@ import type {
 } from "../../services/flow-store";
 import type { FlowRunner } from "../../services/flow-runner";
 import type { ScheduleStore } from "../../services/schedule-store";
+import { availableAgentTypes } from "../../services/runtime-detector";
 import { getActionInUseError } from "../../services/action-usage";
 import {
     MASTER_OWNER_ID,
@@ -63,8 +64,6 @@ function flowRunOwnerId(body: Record<string, unknown>): string | undefined {
 function registerFlowRoutes(deps: FlowRouteDeps): void {
     const { apiRouter, taskStore, flowStore, flowRunner, scheduleStore, agents, sessionLifecycle } =
         deps;
-
-    const availableAgentTypes = new Set(agents.filter((a) => a.available).map((a) => a.type));
 
     // --- Flow action completion ---
 
@@ -446,7 +445,10 @@ function registerFlowRoutes(deps: FlowRouteDeps): void {
             }
 
             // Validate agent type availability (shell sessions don't need agent checks)
-            if (action.sessionType !== "shell" && !availableAgentTypes.has(action.sessionType)) {
+            if (
+                action.sessionType !== "shell" &&
+                !availableAgentTypes(agents).has(action.sessionType)
+            ) {
                 return errorResponse(
                     `Agent type "${action.sessionType}" required by action is not available`,
                     400,

@@ -60,7 +60,7 @@ function ArchivedTaskView({ task }: { task: Scoped<Task> }) {
                             value={task.description}
                             readOnly
                             rows={4}
-                            className="mt-1 text-sm"
+                            className="mt-1"
                         />
                     </div>
 
@@ -77,7 +77,7 @@ function ArchivedTaskView({ task }: { task: Scoped<Task> }) {
                             value={task.notes}
                             readOnly
                             rows={6}
-                            className="mt-1 text-sm"
+                            className="mt-1"
                         />
                     </div>
 

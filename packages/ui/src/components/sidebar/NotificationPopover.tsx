@@ -15,6 +15,7 @@ import {
 } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
+import { useLastValue } from "@/hooks/useLastValue";
 import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/relative-time";
 
@@ -43,6 +44,7 @@ function NotificationPopover({
         () => notifications.find((n) => n.id === selectedNotificationId) ?? null,
         [notifications, selectedNotificationId],
     );
+    const shownNotification = useLastValue(selectedNotification);
 
     const sorted = [...notifications].sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
@@ -110,13 +112,13 @@ function NotificationPopover({
                             variant="ghost"
                             size="xs"
                             onClick={handleDismissAll}
-                            className="text-muted-foreground text-xs [-webkit-app-region:no-drag]">
+                            className="text-ansi-comment [-webkit-app-region:no-drag]">
                             Dismiss all
                         </Button>
                     </div>
                     <div className="max-h-80 overflow-y-auto">
                         {sorted.length === 0 ? (
-                            <div className="text-muted-foreground px-3 py-4 text-sm">
+                            <div className="text-ansi-comment px-3 py-4 text-sm">
                                 No notifications
                             </div>
                         ) : (
@@ -136,7 +138,7 @@ function NotificationPopover({
                                         <p className="text-foreground truncate text-sm">
                                             {notification.message}
                                         </p>
-                                        <p className="text-muted-foreground mt-0.5 text-xs">
+                                        <p className="text-ansi-comment mt-0.5 text-xs">
                                             {getProjectName(notification)} ·{" "}
                                             {formatRelativeTime(notification.createdAt)}
                                         </p>
@@ -147,7 +149,7 @@ function NotificationPopover({
                                             size="icon-2xs"
                                             onClick={(e) => handleNavigate(e, notification)}
                                             aria-label="Go to session"
-                                            className="text-muted-foreground [-webkit-app-region:no-drag]">
+                                            className="text-ansi-comment [-webkit-app-region:no-drag]">
                                             <PenIcon name="chevron" className="h-3 w-3" />
                                         </Button>
                                         <Button
@@ -155,7 +157,7 @@ function NotificationPopover({
                                             size="icon-2xs"
                                             onClick={(e) => handleDelete(e, notification)}
                                             aria-label="Delete notification"
-                                            className="text-muted-foreground [-webkit-app-region:no-drag]">
+                                            className="text-ansi-comment [-webkit-app-region:no-drag]">
                                             <PenIcon name="close" className="h-3 w-3" />
                                         </Button>
                                     </div>
@@ -168,27 +170,27 @@ function NotificationPopover({
             <Dialog open={selectedNotification !== null} onOpenChange={handleDialogOpenChange}>
                 <DialogContent className="flex max-h-[80vh] flex-col sm:max-w-md">
                     <DialogHeader>
-                        <DialogTitle className="text-sm font-medium">
-                            {selectedNotification ? getProjectName(selectedNotification) : ""}
+                        <DialogTitle>
+                            {shownNotification ? getProjectName(shownNotification) : ""}
                         </DialogTitle>
                         <DialogDescription className="sr-only">
                             Notification details
                         </DialogDescription>
                     </DialogHeader>
-                    <p className="text-foreground min-h-0 flex-1 overflow-y-auto text-sm whitespace-pre-wrap">
-                        {selectedNotification ? selectedNotification.message : ""}
+                    <p className="text-foreground min-h-0 flex-1 overflow-y-auto text-xs whitespace-pre-wrap">
+                        {shownNotification?.message}
                     </p>
                     <DialogFooter className="sm:justify-between">
-                        <span className="text-muted-foreground text-xs">
-                            {selectedNotification
-                                ? formatRelativeTime(selectedNotification.createdAt)
+                        <span className="text-ansi-comment text-xs">
+                            {shownNotification
+                                ? formatRelativeTime(shownNotification.createdAt)
                                 : ""}
                         </span>
                         <div className="flex gap-2">
-                            <Button variant="ghost" size="sm" onClick={handleDialogDismiss}>
+                            <Button variant="secondary" size="sm" onClick={handleDialogDismiss}>
                                 Dismiss
                             </Button>
-                            <Button variant="outline" size="sm" onClick={handleDialogNavigate}>
+                            <Button size="sm" onClick={handleDialogNavigate}>
                                 Go to session
                             </Button>
                         </div>

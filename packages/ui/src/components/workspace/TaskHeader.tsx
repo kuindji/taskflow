@@ -280,7 +280,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                                     tooltip="Copy branch name"
                                     variant="transparent"
                                     size="icon-2xs"
-                                    className="text-muted-foreground hover:text-foreground shrink-0 px-0 [-webkit-app-region:no-drag]"
+                                    className="text-ansi-comment hover:text-foreground shrink-0 px-0 [-webkit-app-region:no-drag]"
                                 />
                             </div>
                         )}
@@ -299,7 +299,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                                     tooltip="Copy branch name"
                                     variant="transparent"
                                     size="icon-2xs"
-                                    className="text-muted-foreground hover:text-foreground shrink-0 px-0 [-webkit-app-region:no-drag]"
+                                    className="text-ansi-comment hover:text-foreground shrink-0 px-0 [-webkit-app-region:no-drag]"
                                 />
                             </div>
                         )}
@@ -323,7 +323,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             aria-label="Pull"
                             className="[-webkit-app-region:no-drag]">
                             <PenIcon name="arrow-down-to-line" className="h-3 w-3" />
-                            <span className="text-xs">Pull</span>
+                            <span>Pull</span>
                         </Button>
                     )}
                     {showCommitButton && (
@@ -338,7 +338,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             aria-label={commitLabel}
                             className="[-webkit-app-region:no-drag]">
                             <PenIcon name={commitIcon} className="h-3 w-3" />
-                            <span className="text-xs">{commitLabel}</span>
+                            <span>{commitLabel}</span>
                         </Button>
                     )}
                     {requestStatus?.status === "unavailable" && (showCreatePr || currentPr) && (
@@ -368,11 +368,11 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             aria-label="Show diff"
                             className="[-webkit-app-region:no-drag]">
                             <PenIcon name="diff" className="h-3 w-3" />
-                            <span className="text-xs">Diff</span>
+                            <span>Diff</span>
                             {(behind > 0 ||
                                 (diffStats &&
                                     (diffStats.additions > 0 || diffStats.deletions > 0))) && (
-                                <span className="flex gap-0.5 text-xs">
+                                <span className="flex gap-0.5">
                                     {behind > 0 && <span className="text-info">↓{behind}</span>}
                                     {diffStats &&
                                         (diffStats.additions > 0 || diffStats.deletions > 0) && (
@@ -397,7 +397,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             aria-label="Show history"
                             className="[-webkit-app-region:no-drag]">
                             <PenIcon name="history" className="h-3 w-3" />
-                            <span className="text-xs">History</span>
+                            <span>History</span>
                         </Button>
                     )}
                     {task ? (

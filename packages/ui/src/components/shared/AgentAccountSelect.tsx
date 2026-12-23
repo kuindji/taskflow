@@ -44,7 +44,7 @@ function AgentAccountSelect({
     return (
         <SettingRow label={label} hint={hint}>
             <Select value={selected} onValueChange={onChange}>
-                <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                <SelectTrigger className="w-[220px]">
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

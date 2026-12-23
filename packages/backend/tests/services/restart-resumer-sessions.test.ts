@@ -92,7 +92,7 @@ it("resumes chats with their queue, gives a slow agent more time and restores th
         /^Taskflow restarted and stopped you .*\n\nTaskflow has restarted\. The chats you started are running now: Child\.$/s,
     );
     expect(t.driver.instances.map((i) => i.ctx.startTimeoutMs)).toEqual([60_000, 60_000]);
-    expect(t.sdkManager.canSessionControl(parent, child)).toBe(true);
+    expect(t.sdkManager.getStartedBy(child)).toBe(parent);
     expect(await t.file.read()).toBeNull();
     expect(await t.notifications.list()).toEqual([]);
 });

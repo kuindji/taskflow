@@ -56,14 +56,8 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
         });
     }
 
-    apiRouter.register("GET", "/api/projects", async (_req, _params, ctx) => {
-        let projects = await taskStore.listProjects();
-        if (ctx?.principal === "sdk-agent") {
-            const allowedProjectId =
-                ctx.owner.projectId ??
-                (ctx.owner.taskId ? (await taskStore.getTask(ctx.owner.taskId))?.projectId : null);
-            projects = allowedProjectId ? projects.filter((p) => p.id === allowedProjectId) : [];
-        }
+    apiRouter.register("GET", "/api/projects", async () => {
+        const projects = await taskStore.listProjects();
         return jsonResponse({
             projects: projects.map((p) => filterProjectSessions(p, config.instanceId)),
         });

@@ -140,13 +140,16 @@ class DataDirGate {
  * Requests the gate lets through while closed: settings live in the base
  * folder, not the data folder (the desktop app saves window state through them
  * on quit), the data folder change runs its own gating, and the restart routes
- * close the gate themselves.
+ * close the gate themselves. A usage limits read touches only those settings and
+ * the agents' own folders, and can take longer than a change waits for running
+ * requests.
  */
 const UNGATED_MESSAGES = new Set<string>([
     MSG.SETTINGS_GET,
     MSG.SETTINGS_UPDATE,
     MSG.SETTINGS_GET_DATA_DIR,
     MSG.SETTINGS_UPDATE_DATA_DIR,
+    MSG.USAGE_LIMITS_GET,
 ]);
 const UNGATED_API_PATHS = new Set<string>([
     "/api/settings",

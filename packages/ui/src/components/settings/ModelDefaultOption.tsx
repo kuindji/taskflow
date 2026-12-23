@@ -1,3 +1,6 @@
+import { popoverRow, popoverRowSelected } from "@/components/ui/overlay-styles";
+import { cn } from "@/lib/utils";
+
 interface ModelDefaultOptionProps {
     /** Agent name shown in the row, e.g. "Codex". */
     agent: string;
@@ -21,12 +24,10 @@ function ModelDefaultOption({
     return (
         <button
             type="button"
-            className={`hover:bg-accent hover:text-accent-foreground flex w-full cursor-default flex-col items-start rounded-sm px-2 py-1.5 text-left text-sm outline-hidden ${
-                selected ? "bg-accent text-accent-foreground" : ""
-            }`}
+            className={cn(popoverRow, "flex-col items-start", selected && popoverRowSelected)}
             onClick={onSelect}>
             <span>{inheritedLabel ?? `${agent} default`}</span>
-            <span className="text-muted-foreground text-[11px]">
+            <span className="text-ansi-comment text-[11px]">
                 {inheritedLabel ? "Follow the Settings model" : "Follow the installed CLI default"}
             </span>
         </button>

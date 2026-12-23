@@ -12,7 +12,7 @@ import {
     MSG,
     PROTOCOL_VERSION,
 } from "@taskflow/shared";
-import type { NetworkSettings, SystemClientsEvent } from "@taskflow/shared";
+import type { ClaudeSdkInfo, NetworkSettings, SystemClientsEvent } from "@taskflow/shared";
 import { createAdvertiser } from "@taskflow/shared/discovery";
 import appPackage from "../../../electron/package.json";
 import { ensureDirectories, config, readOrCreateMediaSigningKey } from "./config";
@@ -40,13 +40,16 @@ import { FileWatcher } from "./services/file-watcher";
 import { detectEditors } from "./services/editor-detector";
 import { detectShells, resolveSystemShellPath } from "./services/shell-detector";
 import {
+    AGENT_CLI_COMMANDS,
     detectRuntimes,
+    detectAgent,
     detectAgents,
     fetchCodexModels,
     fetchOpenCodeModels,
     fetchPiModels,
     fetchKimiModels,
     fetchAntigravityModels,
+    getRuntimeVersion,
 } from "./services/runtime-detector";
 import { registerProjectHandlers } from "./handlers/project";
 import { registerTaskHandlers } from "./handlers/task";
@@ -85,6 +88,7 @@ import { FlowRunner } from "./services/flow-runner";
 import { createSessionLifecycle } from "./services/session-lifecycle";
 import { SdkSessionManager } from "./services/sdk/sdk-session-manager";
 import { ClaudeSdkDriver } from "./services/sdk/claude-driver";
+import { createClaudeSdkStore } from "./services/sdk/claude-sdk-store";
 import { CodexAppServerDriver } from "./services/sdk/codex-driver";
 import { AcpDriver } from "./services/sdk/acp-driver";
 import { KeyedQueue } from "./services/keyed-queue";
@@ -104,6 +108,17 @@ import { RestartResumeFile } from "./services/restart-resume-file";
 import { createRestartResumer } from "./services/restart-resumer";
 import { notify } from "./services/notify";
 import { registerDevServerHandlers } from "./handlers/dev-server";
+import { createProviderChecker } from "./services/provider-updates/provider-checker";
+import { readVersion, resolveProviderPlan } from "./services/provider-updates/provider-definitions";
+import { createProviderUpdateService } from "./services/provider-updates/provider-update-service";
+import { createUpdateLock } from "./services/provider-updates/update-lock";
+import { runUpdateCommand } from "./services/provider-updates/update-runner";
+import { registerProviderUpdateHandlers } from "./handlers/provider-updates";
+import { registerUsageLimitsHandlers } from "./handlers/usage-limits";
+import { createAntigravityReader } from "./services/usage-limits/antigravity-reader";
+import { createClaudeReader } from "./services/usage-limits/claude-reader";
+import { createCodexReader } from "./services/usage-limits/codex-reader";
+import { createUsageLimitsService, type UsageLimitsService } from "./services/usage-limits/service";
 import { BrowserTabStore } from "./services/browser-tab-store";
 import { createBrowserHostClient } from "./services/browser-host-client";
 import { createBrowserTabService } from "./services/browser-tab-service";
@@ -154,6 +169,10 @@ async function main() {
     // Set once the stable port file names this backend, so a startup failure
     // after that point does not leave it pointing at a dead port.
     let advertisedPort: number | undefined;
+    // Exits can come before the service exists. Its child processes lead their own
+    // groups, so they would outlive a backend that doesn't stop them.
+    let usageLimitsService: UsageLimitsService | undefined;
+    const stopUsageReads = async () => usageLimitsService?.dispose();
 
     try {
         const mediaStore = createMediaStore(config.dataDir, config.instanceId);
@@ -253,9 +272,6 @@ async function main() {
 
         const router = new Router();
         const apiRouter = new ApiRouter();
-        apiRouter.setTaskProjectResolver(
-            async (taskId) => (await store.getTask(taskId))?.projectId ?? null,
-        );
         // Closed while the data folder moves, then until the restart.
         const dataDirGate = new DataDirGate();
         router.setGuard((type, run) =>
@@ -272,14 +288,16 @@ async function main() {
         });
         // Replaced by a graceful shutdown once the server is up.
         let requestRestart = (): void => {
-            process.exit(BACKEND_RESTART_EXIT_CODE);
+            void stopUsageReads().finally(() => process.exit(BACKEND_RESTART_EXIT_CODE));
         };
-        // Requests are served a moment before the shutdown below exists; they wait for it.
-        const shutdownReady =
-            Promise.withResolvers<(exitCode?: number, minimumMs?: number) => Promise<void>>();
-        const requestShutdown = (minimumMs = 0): void => {
-            void shutdownReady.promise.then((shutdown) => shutdown(0, minimumMs));
+        let requestShutdown = (_minimumMs?: number): void => {
+            void stopUsageReads().finally(() => process.exit(0));
         };
+        // Installed before the server answers: a default signal exit would skip the cleanup.
+        process.on("SIGINT", () => requestShutdown());
+        if (process.platform !== "win32") {
+            process.on("SIGTERM", () => requestShutdown());
+        }
         // Simulator teardown runs after the SDK drain; while it does, a quitting app keeps waiting.
         let simTeardownActive = false;
         const agentTokenVerifier: {
@@ -382,6 +400,16 @@ async function main() {
                 createToolImageSink(mediaStore, sessionId, htmlRenderService.previewImages),
         });
         mobileRefs.sessionLifecycle = sessionLifecycle;
+        const claudeSdkStore = createClaudeSdkStore({
+            dir: config.claudeSdkDir,
+            instanceId: config.instanceId,
+        });
+        /** Other backends change the settings file too, so it is read before every use. */
+        const useBuiltInClaudeSdk = async (): Promise<boolean> => {
+            const { useBuiltInSdk } = (await settingsStore.get()).claude;
+            claudeSdkStore.setUseBuiltIn(useBuiltInSdk);
+            return useBuiltInSdk;
+        };
         // The attachment store needs the manager (uploadTarget), so it is built after it.
         const attachmentsRef: { current?: AttachmentStore } = {};
         const sdkSessionManager = new SdkSessionManager({
@@ -398,7 +426,12 @@ async function main() {
             loadTranscript: (sessionId, callerCtx, build) =>
                 sessionLifecycle.loadSdkTranscript(sessionId, callerCtx, build),
             drivers: [
-                new ClaudeSdkDriver(),
+                new ClaudeSdkDriver({
+                    sdkStore: claudeSdkStore,
+                    useBuiltInSdk: useBuiltInClaudeSdk,
+                    // Never to the store: a session that outlived an update runs the old CLI.
+                    onCliVersion: (version) => providerUpdates.reportVersion("claude", version),
+                }),
                 new CodexAppServerDriver(),
                 new AcpDriver("opencode"),
                 new AcpDriver("kimi"),
@@ -428,9 +461,6 @@ async function main() {
         mobileRefs.sdkSessionManager = sdkSessionManager;
         sessionLifecycle.setSdkSessionManager(sdkSessionManager);
         agentTokenVerifier.current = (token) => sdkSessionManager.verifyAgentToken(token);
-        apiRouter.setSessionControlCheck((caller, target) =>
-            sdkSessionManager.canSessionControl(caller, target),
-        );
         router.setPrincipalGuard(
             createMobileWsGuard({
                 taskStore: store,
@@ -710,6 +740,11 @@ async function main() {
         });
         // Before the server listens, so that an early Resume already goes by the list.
         await restartResumer.load();
+        await useBuiltInClaudeSdk();
+        await claudeSdkStore.init(
+            readVersion(agents.find(({ type }) => type === "claude")?.version ?? ""),
+        );
+        settingsStore.onUpdated(({ claude }) => claudeSdkStore.setUseBuiltIn(claude.useBuiltInSdk));
         registerSessionHandlers({
             router,
             ptyManager,
@@ -811,6 +846,59 @@ async function main() {
             file: restartResumeFile,
             startShutdown: () => requestShutdown(RESTART_REPLY_MS),
         });
+        const providerUpdates = createProviderUpdateService({
+            agents,
+            createChecker: (hooks) =>
+                createProviderChecker({
+                    agents,
+                    detectAgent,
+                    resolvePlan: (agent) => resolveProviderPlan(agent),
+                    nodeVersion: (path) => getRuntimeVersion(path, buildShellPath()),
+                    ...hooks,
+                }),
+            lock: createUpdateLock(config.providerUpdateLockFile),
+            runCommand: runUpdateCommand,
+            logsDir: config.providerUpdateLogsDir,
+            countLiveSessions: () => sessionLifecycle.countLiveSessionsByAgent(),
+            broadcast: server.broadcast,
+        });
+        const followClaude = async (cliVersion: string | undefined) => {
+            await useBuiltInClaudeSdk();
+            if (cliVersion) await claudeSdkStore.follow(cliVersion);
+        };
+        providerUpdates.onChecked(({ claude }) => {
+            followClaude(claude).catch((error: unknown) => {
+                console.error("[claude-sdk] Could not follow the Claude CLI:", error);
+            });
+        });
+        const claudeSdkInfo = (): ClaudeSdkInfo => {
+            const { version, builtIn } = claudeSdkStore.active();
+            return { version, builtIn };
+        };
+        claudeSdkStore.onActiveChanged(() => {
+            server.broadcast({ type: MSG.CLAUDE_SDK_INFO, payload: claudeSdkInfo() });
+        });
+        registerProviderUpdateHandlers({
+            router,
+            providerUpdates,
+            claudeSdkInfo: async () => {
+                await useBuiltInClaudeSdk();
+                return claudeSdkInfo();
+            },
+        });
+        usageLimitsService = createUsageLimitsService({
+            getSettings: () => settingsStore.get(),
+            readers: {
+                claude: createClaudeReader({
+                    queryFn: (args) => claudeSdkStore.active().query(args),
+                }),
+                codex: createCodexReader(),
+                antigravity: createAntigravityReader(),
+            },
+            isInstalled: (agent) =>
+                Bun.which(AGENT_CLI_COMMANDS[agent], { PATH: buildShellPath() }) !== null,
+        });
+        registerUsageLimitsHandlers({ router, usageLimitsService });
         registerBrowserHandlers({ router, browserTabService });
         registerSimHandlers({ router, simTabService });
         const generateScheduleName = createScheduleNameGenerator({ builtinActionRunner });
@@ -976,6 +1064,12 @@ async function main() {
         );
 
         await browserTabService.init();
+        // Requests are served a moment before the shutdown below exists; they wait for it.
+        const shutdownReady =
+            Promise.withResolvers<(exitCode?: number, minimumMs?: number) => Promise<void>>();
+        requestShutdown = (minimumMs) => {
+            void shutdownReady.promise.then((shutdown) => shutdown(0, minimumMs));
+        };
         const startedServer = await server.start();
         serverPort = startedServer.port;
         stop = startedServer.stop;
@@ -1036,12 +1130,14 @@ async function main() {
             shuttingDown = true;
             restartCoordinator.onShutdownRequest();
             const minimumPassed = Bun.sleep(minimumMs);
+            providerUpdates.dispose();
             // Immediately clear Tailscale authority & disconnect mobile WebSockets synchronously,
             // and run bounded Serve teardown in parallel with session shutdown so a hung tailscaled
             // never blocks Electron's 5s graceful quit deadline.
             const tailscaleShutdown = tailscaleServe.shutdown(1_500).catch((error: unknown) => {
                 console.error("Failed to shut down Tailscale Serve:", error);
             });
+            const usageReadsStopped = stopUsageReads();
             try {
                 await sessionLifecycle.prepareForShutdown();
             } catch (error) {
@@ -1068,6 +1164,7 @@ async function main() {
             await sessionLifecycle.drainSessionOutput();
             await Promise.allSettled([
                 tailscaleShutdown,
+                usageReadsStopped,
                 fileWatcher.stopAll(),
                 wikiIndex.stopAll(),
                 mobileAuth.flush(),
@@ -1082,10 +1179,7 @@ async function main() {
             setTimeout(() => void shutdown(BACKEND_RESTART_EXIT_CODE), 300);
         };
         shutdownReady.resolve(shutdown);
-        process.on("SIGINT", () => void shutdown());
-        if (process.platform !== "win32") {
-            process.on("SIGTERM", () => void shutdown());
-        }
+        providerUpdates.start();
 
         // An early shutdown has paused it already.
         restartResumer.start().catch((error: unknown) => {
@@ -1127,6 +1221,7 @@ async function main() {
                 });
         }
     } catch (error) {
+        await stopUsageReads();
         if (advertisedPort !== undefined) {
             await releaseInstancePort(config.instancePortFile, advertisedPort, stop);
         } else {

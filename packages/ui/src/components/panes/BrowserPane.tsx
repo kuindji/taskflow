@@ -223,7 +223,7 @@ function LegacyBrowserPane({
                     value={inputUrl}
                     onChange={(e) => setInputUrl(e.target.value)}
                     onKeyDown={handleKeyDown}
-                    className="h-7 flex-1 px-2.5 text-sm"
+                    className="flex-1"
                     placeholder="Enter URL..."
                 />
             </Toolbar>

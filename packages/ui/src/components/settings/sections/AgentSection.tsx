@@ -59,7 +59,7 @@ function AgentSection({
                     label="Default Model"
                     hint={`Pre-selected model when running ${agentKey} sessions`}>
                     <Select value={modelValue} onValueChange={onModelChange}>
-                        <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                        <SelectTrigger className="w-[180px]">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -77,8 +77,7 @@ function AgentSection({
                     label="Default Model"
                     hint={`Pre-selected model when running ${agentKey} sessions`}>
                     <SettingInput
-                        size="sm"
-                        className="w-[180px] text-[13px]"
+                        className="w-[180px]"
                         placeholder={modelInputPlaceholder ?? "default"}
                         value={modelValue ?? ""}
                         onChange={onModelInputChange}
@@ -90,7 +89,7 @@ function AgentSection({
                     label="Default Effort"
                     hint={`Pre-selected effort level when running ${agentKey} sessions`}>
                     <Select value={effortValue} onValueChange={onEffortChange}>
-                        <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                        <SelectTrigger className="w-[180px]">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -111,9 +110,7 @@ function AgentSection({
                         onCheckedChange={onFullAccess}
                         disabled={dontAskQuestions}
                     />
-                    <Label
-                        htmlFor={`${agentKey}-full-access`}
-                        className="text-muted-foreground cursor-pointer text-[13px] font-normal normal-case">
+                    <Label htmlFor={`${agentKey}-full-access`} className="cursor-pointer">
                         {fullAccess ? "Enabled" : "Disabled"}
                     </Label>
                 </div>
@@ -127,9 +124,7 @@ function AgentSection({
                         checked={dontAskQuestions}
                         onCheckedChange={onDontAsk}
                     />
-                    <Label
-                        htmlFor={`${agentKey}-dont-ask`}
-                        className="text-muted-foreground cursor-pointer text-[13px] font-normal normal-case">
+                    <Label htmlFor={`${agentKey}-dont-ask`} className="cursor-pointer">
                         {dontAskQuestions ? "Enabled" : "Disabled"}
                     </Label>
                 </div>
