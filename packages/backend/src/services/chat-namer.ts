@@ -120,10 +120,16 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
         const message = cut(text.trim(), MAX_MESSAGE_LENGTH);
         const name =
             (await generate(message, chat.owner)) || cut(firstLine(message), MAX_FALLBACK_LENGTH);
-        for (let looks = 0; looks < LOOKS; looks++) {
-            if (await applyLabel(sessionId, name)) {
-                named.add(sessionId);
-                return;
+        for (let looks = 1; looks <= LOOKS; looks++) {
+            try {
+                if (await applyLabel(sessionId, name)) {
+                    named.add(sessionId);
+                    return;
+                }
+            } catch (error) {
+                // The task's file may be in the middle of a sync, and readable again soon.
+                if (looks === LOOKS) throw error;
+                await Bun.sleep(LOOK_AGAIN_MS);
             }
             if (!(await findUnnamed(sessionId))) return;
         }

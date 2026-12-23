@@ -109,6 +109,23 @@ describe("naming a chat", () => {
         expect(messages).toHaveLength(1);
     });
 
+    it("keeps the name when the task becomes unreadable between finding and naming the chat", async () => {
+        const id = await startSdk();
+        const updateTask = harness.store.updateTask.bind(harness.store);
+        const finish = holdAnswer();
+        say("The login test is flaky");
+        await asked();
+        let failures = 0;
+        harness.store.updateTask = async (...args) => {
+            if (failures++ === 0) throw new Error(`Task not found: ${taskId}`);
+            return updateTask(...args);
+        };
+        finish();
+        await settle();
+        expect(failures).toBeGreaterThan(1);
+        expect(await labelOf(id)).toBe("Generated");
+    });
+
     it("names it from the first message, once", async () => {
         const id = await startSdk();
         expect(await refOf(id)).toMatchObject({ label: "Claude", labelSource: "default" });
