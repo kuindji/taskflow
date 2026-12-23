@@ -1,4 +1,4 @@
-import type { SessionMode, SessionRef } from "@taskflow/shared";
+import type { SdkPendingAttentionKind, SessionMode, SessionRef } from "@taskflow/shared";
 import { isAgentType } from "@taskflow/shared";
 import { useTaskStore } from "./task-store";
 import { useUIStore } from "./ui-store";
@@ -49,6 +49,16 @@ interface Tab {
     history?: string[];
     /** markdown tabs only — index into `history` of the currently shown file. */
     historyIndex?: number;
+}
+
+/** An SDK session's open requests. */
+interface PendingRequests {
+    backendId: string;
+    count: number;
+    /** The kind of the oldest one; null when the backend didn't send it. */
+    kind: SdkPendingAttentionKind | null;
+    /** ISO time the oldest one was opened; null when the backend didn't send it. */
+    since: string | null;
 }
 
 function getDefaultSessionLabel(type: Tab["type"]): string {
@@ -233,7 +243,7 @@ function stepHistory(tab: Tab, delta: -1 | 1): Tab {
     };
 }
 
-export type { Tab };
+export type { PendingRequests, Tab };
 export {
     pushHistory,
     stepHistory,
