@@ -41,3 +41,13 @@ export interface MobileDevicesListResponse {
 export interface MobileDeviceRevokePayload {
     id: string;
 }
+
+/** Which alerts a phone wants, for the banner and for pushes. */
+export interface PhoneAlertSettings {
+    /** "Show notifications": what a chat without its own setting follows. */
+    enabled: boolean;
+    /** Permissions, plans and questions. */
+    requests: boolean;
+    /** Finished turns and agents waiting for a reply. */
+    finished: boolean;
+}

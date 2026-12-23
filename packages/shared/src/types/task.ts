@@ -4,6 +4,8 @@ import type { AgentLaunchOptions, SessionMode } from "./agent";
 
 export type SessionStatus = "working" | "attention" | "initializing";
 
+export type ChatNotifications = "on" | "off";
+
 export interface SessionRef {
     id: string;
     type: "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity" | "shell" | "editor";
@@ -47,6 +49,8 @@ export interface SessionRef {
     closedAt?: string;
     /** Why the last restore could not continue the conversation. Cleared when the chat resumes. */
     restoreError?: string;
+    /** Phone notifications for this chat; absent follows the phone's own switch. */
+    notifications?: ChatNotifications;
 }
 
 export interface TaskWorktreePr {

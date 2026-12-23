@@ -1,8 +1,11 @@
 import type { MobileStoreState } from "@taskflow/mobile-core";
 import {
+    alertTaskTitle,
     MSG,
+    sessionAlertText,
     type SdkPendingAttentionKind,
     type SdkPendingRequestsChangedEvent,
+    type SessionAlertKind,
     type SessionExitedEvent,
     type SessionRef,
     type SessionStatus,
@@ -10,14 +13,11 @@ import {
     type WsEvent,
 } from "@taskflow/shared";
 
-import { taskWorkspaceTitle } from "./session-lookup";
 import { PROJECT_WORKSPACE_PREFIX } from "./sidebar-model";
-
-export type AlertKind = SdkPendingAttentionKind | "waiting";
 
 export interface MobileAlert {
     id: string;
-    kind: AlertKind;
+    kind: SessionAlertKind;
     sessionId: string;
     workspaceId: string;
     text: string;
@@ -85,7 +85,7 @@ function buildOwnerIndex(source: OwnerSource): OwnerIndex {
         }
         // The sidebar lists a task under its project; until that loads, the task isn't shown.
         if (task.status !== "active" || !projectIds.has(task.projectId)) continue;
-        const title = taskWorkspaceTitle(task);
+        const title = alertTaskTitle(task);
         for (const ref of task.sessions) {
             visible.set(ref.id, { type: ref.type, mode: modeOf(ref), workspaceId: task.id, title });
         }
@@ -102,13 +102,6 @@ function buildOwnerIndex(source: OwnerSource): OwnerIndex {
     }
     return { visible, hidden };
 }
-
-const SUFFIX: Record<AlertKind, string> = {
-    approval: "needs approval",
-    question: "has a question",
-    plan: "has a plan ready",
-    waiting: "is waiting for you",
-};
 
 function isAttentionKind(value: unknown): value is SdkPendingAttentionKind {
     return value === "approval" || value === "question" || value === "plan";
@@ -183,7 +176,7 @@ export function createAlertDetector(deps: {
     };
 
     const emit = (
-        kind: AlertKind,
+        kind: SessionAlertKind,
         sessionId: string,
         owner: Owner,
         requestId: string | null,
@@ -193,7 +186,7 @@ export function createAlertDetector(deps: {
             kind,
             sessionId,
             workspaceId: owner.workspaceId,
-            text: `${owner.type} in ${owner.title} ${SUFFIX[kind]}`,
+            text: sessionAlertText(owner.type, owner.title, kind),
             requestId,
         });
     };

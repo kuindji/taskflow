@@ -192,10 +192,16 @@ describe("alert detector", () => {
                 kind: "approval",
                 sessionId: "s1",
                 workspaceId: "t1",
-                text: "claude in Fix login needs approval",
+                text: "Claude needs approval in Fix login",
                 requestId: "r1",
             },
         ]);
+    });
+
+    test("a task without a title doesn't show its description, which can be the prompt", () => {
+        setup({ tasks: [{ ...sdkTask(), title: " ", description: "drop the users table" }] });
+        send(pending({ sessionId: "s1", count: 1, kind: "approval", openedKind: "approval" }));
+        expect(alerts.map((a) => a.text)).toEqual(["Claude needs approval in an untitled task"]);
     });
 
     test("the alert kind is openedKind, not the oldest request's kind", () => {
@@ -211,7 +217,7 @@ describe("alert detector", () => {
         );
         expect(alerts).toHaveLength(1);
         expect(alerts[0]?.kind).toBe("question");
-        expect(alerts[0]?.text).toBe("claude in Fix login has a question");
+        expect(alerts[0]?.text).toBe("Claude has a question in Fix login");
         expect(alerts[0]?.requestId).toBe("r2");
     });
 
@@ -247,7 +253,7 @@ describe("alert detector", () => {
                 openedRequestId: "r1",
             }),
         );
-        expect(alerts[0]?.text).toBe("claude in Fix login has a plan ready");
+        expect(alerts[0]?.text).toBe("Claude has a plan ready in Fix login");
     });
 
     test("a broadcast without openedKind emits nothing", () => {
@@ -267,7 +273,7 @@ describe("alert detector", () => {
         expect(alerts).toHaveLength(1);
         expect(alerts[0]).toMatchObject({
             kind: "waiting",
-            text: "claude in Fix login is waiting for you",
+            text: "Claude is waiting for you in Fix login",
             requestId: null,
         });
     });
@@ -329,7 +335,7 @@ describe("alert detector", () => {
             send(status("c1", "working", { mode: "cli" }));
             send(status("c1", "attention", { mode: "cli" }));
             scheduler.advance(ATTENTION_SETTLE_MS);
-            expect(alerts.map((a) => a.text)).toEqual(["codex in Fix login is waiting for you"]);
+            expect(alerts.map((a) => a.text)).toEqual(["Codex is waiting for you in Fix login"]);
         });
 
         test("an activity-derived attention emits nothing", () => {
@@ -509,7 +515,7 @@ describe("alert detector", () => {
             }),
         );
         expect(alerts[0]).toMatchObject({
-            text: "codex in taskflow needs approval",
+            text: "Codex needs approval in taskflow",
             workspaceId: "project:p1",
         });
     });
