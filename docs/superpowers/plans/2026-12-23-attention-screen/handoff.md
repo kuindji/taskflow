@@ -1,6 +1,6 @@
 # Handoff: Attention screen (TSK-65)
 
-**Status:** plan approved by the owner 2026-12-23. Section 1 done and reviewed (`263befd7..817f8b50`). Section 2 (desktop) done and reviewed by Neon in two rounds (`817f8b50..68361543`): no P1 or P2 in either. The bug found by hand (focus and tooltip, below) was fixed in between. **Next step:** Section 3 (iPhone and iPad). Its review starts from `68361543`.
+**Status:** plan approved by the owner 2026-12-23. Section 1 done and reviewed (`263befd7..817f8b50`). Section 2 (desktop) done and reviewed (`817f8b50..68361543`). Section 3 (iPhone and iPad) done and reviewed by Neon in one round (`68361543..d1ee2bb0`): no P1 or P2. **Next step:** Section 4 (whole suite, final review). The branch's code starts at `263befd7`. The section file names Sol as the reviewer; `chain.md` is newer: it is Neon.
 
 Read the plan index, then only your section's file, then the parts of the spec it covers. Line numbers drift; go by names.
 
@@ -37,6 +37,23 @@ Two rounds: fifteen findings, thirteen taken. The fixes after round two were not
 - Archived projects' chats are listed on desktop, because `openSession` can open them.
 - Checks: all 179 UI test files, one process each (only the known `WebSocketProvider` timeout), typecheck, lint, `build:ui`.
 - Checked in headless Chrome against a sandboxed backend with four real chats: rows, order, times after a reload, a row leaving after a visit, the empty text, one dark and one light theme, every toolbar button at 180 px.
+
+## What Section 3 left
+
+- `lib/attention-list.ts` joins the sidebar's sections into rows; `PillModel.attention` holds the reason and time. `sidebar/useSidebarSections.ts` is shared by `HomeSplit` and `HomeRoute`. Test makers for projects, tasks and sessions moved to `lib/sidebar-test-fixtures.ts`.
+- iOS 27's tab bar ignores a badge colour set on an item, so it is set through the bar's appearance.
+- Checked on simulators with real waiting chats. iPhone: badge, rows, tap, Back, a finished row leaving, and a chat opened from Attention keeping the tab when the window widens (rotation to landscape gives two panes). iPad: the chat beside the list, selection kept on badge changes, a row tap closing the Chats panel over the chat, an alert tap going to Projects, four labels at the narrowest sidebar, empty, unreachable, reconnecting (rows stay) and failed-load states.
+- Not checked: a light theme, large text sizes, a badge above 99, a real device.
+- A clean backend stop clears its open requests first, so the list empties before "Reconnecting…". Only a sudden drop keeps the rows.
+- Not from this work, not fixed: in iPhone landscape the shared header's fade covers the first points of the content, on Limits too.
+- Checks: 78 test files of mobile, mobile-core and scripts, one process each (only the two known failures), typecheck, lint.
+
+## Simulator notes
+
+- `taskflow://` and `exp+taskflow-mobile://` can open the older `com.kuindji.taskflow.mobile` that is also on both simulators. Use `com.bearingkind.taskflow.dev://expo-development-client/?url=…` for Metro, and pair by hand in Settings (decline the camera, then type the address and code).
+- `TF iPad 12.9` opens apps in small windows, where agent-device's taps miss. For the run: `simctl spawn <udid> defaults write com.apple.springboard SBChamoisWindowingEnabled -bool NO` and the same for `SBMedusaMultitaskingEnabled`, then `launchctl stop com.apple.SpringBoard`. Both were deleted again afterwards.
+- agent-device: a timed drag is `gesture pan x y dx dy ms`; `swipe` takes no duration.
+- Start the sandbox backend with `env -i`, so this session's `TASKFLOW_*` variables don't reach it, and stop it by the pid that listens on its port.
 
 ## Working notes
 
