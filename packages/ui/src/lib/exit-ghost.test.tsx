@@ -525,9 +525,9 @@ test("what shows through a lit group around it stays, and so does a visible scro
     }
 });
 
-test("a menu that scrolls itself keeps its scrollbar, and nothing else is fixed on its copy", async () => {
+test("the fade starts from the opacity the overlay had reached, with its own scrollbar", async () => {
     const sheet = document.createElement("style");
-    sheet.textContent = "[role=menu]:focus { scrollbar-color: red blue; opacity: 0.5; }";
+    sheet.textContent = "[role=menu] { scrollbar-color: red blue; opacity: 0.5; }";
     document.head.appendChild(sheet);
     try {
         await render(
@@ -538,11 +538,10 @@ test("a menu that scrolls itself keeps its scrollbar, and nothing else is fixed 
                 </DropdownMenuContent>
             </DropdownMenu>,
         );
-        await act(async () => document.querySelector<HTMLElement>("[role=menu]")?.focus());
         await render(null);
         const [copy] = ghosts();
         expect(copy.style.getPropertyValue("scrollbar-color")).toBe("red blue");
-        expect(copy.style.opacity).toBe("");
+        expect(copy.style.opacity).toBe("0.5");
     } finally {
         sheet.remove();
     }
