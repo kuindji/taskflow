@@ -185,14 +185,14 @@ export function getSelectableProjects(
     );
 }
 
-/** Count of archived (hidden) projects omitted from the default sidebar view. */
-export function countHiddenProjects(projects: readonly Project[], tasks: readonly Task[]): number {
-    const visibleIds = new Set(getSelectableProjects(projects, tasks).map((project) => project.id));
-    let hidden = 0;
-    for (const project of projects) {
-        if (!visibleIds.has(project.id)) hidden += 1;
-    }
-    return hidden;
+/** Ids of the archived (hidden) projects omitted from the default sidebar view. */
+export function archivedProjectIds(
+    projects: readonly Project[],
+    tasks: readonly Task[],
+): ReadonlySet<string> {
+    const archived = new Set(projects.map((project) => project.id));
+    for (const { id } of getSelectableProjects(projects, tasks)) archived.delete(id);
+    return archived;
 }
 
 export function buildSidebar(input: SidebarInput): ProjectSection[] {

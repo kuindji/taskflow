@@ -4,7 +4,7 @@ import type { ChangeStats, Project, SessionRef, Task } from "@taskflow/shared";
 import {
     buildArchivedList,
     buildSidebar,
-    countHiddenProjects,
+    archivedProjectIds,
     getSelectableProjects,
     PROJECT_WORKSPACE_PREFIX,
     cliActivityLabel,
@@ -581,9 +581,9 @@ describe("getSelectableProjects", () => {
             tasks,
         );
         expect(selectable.map((p) => p.id)).toEqual(["p1", "p2", "p3"]);
-        expect(
-            countHiddenProjects([visible, hiddenWithTask, hiddenWithSession, hiddenEmpty], tasks),
-        ).toBe(1);
+        expect([
+            ...archivedProjectIds([visible, hiddenWithTask, hiddenWithSession, hiddenEmpty], tasks),
+        ]).toEqual(["p4"]);
 
         const withArchived = buildSidebar({
             projects: [visible, hiddenWithTask, hiddenWithSession, hiddenEmpty],
