@@ -18,6 +18,7 @@ import {
     type SettingsUpdatedEvent,
     type Task,
     type TaskListResponse,
+    type UnseenOutcome,
     type WsEvent,
 } from "@taskflow/shared";
 import type { SdkTransport } from "@taskflow/session-ui/core";
@@ -30,10 +31,12 @@ export interface MobileStoreState {
     settings: AppSettings | null;
     changeStats: Record<string, ChangeStats | null>;
     sessionStatuses: Record<string, SessionStatus>;
-    /** SDK sessions' unseen outcome ids (see `SessionStatusEvent.outcome`). */
-    sessionOutcomes: Record<string, string>;
+    /** SDK sessions' unseen outcomes (see `SessionStatusEvent.outcome`). */
+    sessionOutcomes: Record<string, UnseenOutcome>;
     pendingCountsBySession: Record<string, number>;
     pendingKindBySession: Record<string, SdkPendingAttentionKind>;
+    /** ISO time each session's oldest open request opened; absent when the backend didn't send it. */
+    pendingSinceBySession: Record<string, string>;
     loading: boolean;
     initialLoaded: boolean;
     loadError: string | null;
@@ -249,9 +252,22 @@ function isPendingAttentionKind(value: unknown): value is SdkPendingAttentionKin
 
 interface SessionSlices {
     sessionStatuses: Record<string, SessionStatus>;
-    sessionOutcomes: Record<string, string>;
+    sessionOutcomes: Record<string, UnseenOutcome>;
     pendingCountsBySession: Record<string, number>;
     pendingKindBySession: Record<string, SdkPendingAttentionKind>;
+    pendingSinceBySession: Record<string, string>;
+}
+
+function seedOutcomes({
+    outcomes = {},
+    outcomeTimes = {},
+}: SdkPendingRequestsListResponse): Record<string, UnseenOutcome> {
+    return Object.fromEntries(
+        Object.entries(outcomes).map(([sessionId, id]) => [
+            sessionId,
+            { id, at: outcomeTimes[sessionId] ?? null },
+        ]),
+    );
 }
 
 function applySessionStatusEvent(slices: SessionSlices, event: WsEvent): SessionSlices {
@@ -264,7 +280,10 @@ function applySessionStatusEvent(slices: SessionSlices, event: WsEvent): Session
         if ("outcome" in payload) {
             sessionOutcomes =
                 typeof payload.outcome === "string"
-                    ? { ...sessionOutcomes, [sessionId]: payload.outcome }
+                    ? {
+                          ...sessionOutcomes,
+                          [sessionId]: { id: payload.outcome, at: payload.outcomeAt ?? null },
+                      }
                     : omitKey(sessionOutcomes, sessionId);
         }
         return {
@@ -284,6 +303,7 @@ function applySessionStatusEvent(slices: SessionSlices, event: WsEvent): Session
             sessionOutcomes: omitKey(slices.sessionOutcomes, payload.sessionId),
             pendingCountsBySession: omitKey(slices.pendingCountsBySession, payload.sessionId),
             pendingKindBySession: omitKey(slices.pendingKindBySession, payload.sessionId),
+            pendingSinceBySession: omitKey(slices.pendingSinceBySession, payload.sessionId),
         };
     }
     if (event.type === MSG.SDK_PENDING_REQUESTS_CHANGED) {
@@ -305,6 +325,10 @@ function applySessionStatusEvent(slices: SessionSlices, event: WsEvent): Session
                 payload.count > 0 && isPendingAttentionKind(payload.kind)
                     ? { ...slices.pendingKindBySession, [payload.sessionId]: payload.kind }
                     : omitKey(slices.pendingKindBySession, payload.sessionId),
+            pendingSinceBySession:
+                payload.count > 0 && typeof payload.since === "string"
+                    ? { ...slices.pendingSinceBySession, [payload.sessionId]: payload.since }
+                    : omitKey(slices.pendingSinceBySession, payload.sessionId),
         };
     }
     return slices;
@@ -318,9 +342,10 @@ const initialState = {
     settings: null as AppSettings | null,
     changeStats: {} as Record<string, ChangeStats | null>,
     sessionStatuses: {} as Record<string, SessionStatus>,
-    sessionOutcomes: {} as Record<string, string>,
+    sessionOutcomes: {} as Record<string, UnseenOutcome>,
     pendingCountsBySession: {} as Record<string, number>,
     pendingKindBySession: {} as Record<string, SdkPendingAttentionKind>,
+    pendingSinceBySession: {} as Record<string, string>,
     loading: false,
     initialLoaded: false,
     loadError: null as string | null,
@@ -409,9 +434,10 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                         buffers.sessionStatus = null;
                         let next: SessionSlices = {
                             sessionStatuses: res.statuses ? { ...res.statuses } : {},
-                            sessionOutcomes: res.outcomes ? { ...res.outcomes } : {},
+                            sessionOutcomes: seedOutcomes(res),
                             pendingCountsBySession: res.counts ? { ...res.counts } : {},
                             pendingKindBySession: res.kinds ? { ...res.kinds } : {},
+                            pendingSinceBySession: res.since ? { ...res.since } : {},
                         };
                         for (const ev of replayed) {
                             next = applySessionStatusEvent(next, ev);
@@ -600,6 +626,7 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                             sessionOutcomes: state.sessionOutcomes,
                             pendingCountsBySession: state.pendingCountsBySession,
                             pendingKindBySession: state.pendingKindBySession,
+                            pendingSinceBySession: state.pendingSinceBySession,
                         },
                         event,
                     ),

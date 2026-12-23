@@ -37,6 +37,9 @@ const task: Task = {
     pinned: false,
 };
 
+const T1 = "2026-12-23T10:00:00.000Z";
+const T2 = "2026-12-23T11:00:00.000Z";
+
 beforeEach(() => {
     useMobileStore.getState().reset();
 });
@@ -51,6 +54,8 @@ describe("useMobileStore", () => {
             sessionStatuses: { s1: "working" },
             pendingCountsBySession: { s1: 2 },
             pendingKindBySession: { s1: "plan" },
+            pendingSinceBySession: { s1: "2026-12-23T10:00:00.000Z" },
+            sessionOutcomes: { s1: { id: "o1", at: null } },
             changeStats: { t1: sampleStats },
             loading: true,
             initialLoaded: true,
@@ -67,6 +72,8 @@ describe("useMobileStore", () => {
         expect(state.sessionStatuses).toEqual({});
         expect(state.pendingCountsBySession).toEqual({});
         expect(state.pendingKindBySession).toEqual({});
+        expect(state.pendingSinceBySession).toEqual({});
+        expect(state.sessionOutcomes).toEqual({});
         expect(state.changeStats).toEqual({});
         expect(state.loading).toBe(false);
         expect(state.initialLoaded).toBe(false);
@@ -198,6 +205,24 @@ describe("useMobileStore", () => {
         expect(useMobileStore.getState().pendingKindBySession).toEqual({});
     });
 
+    test("SDK_PENDING_REQUESTS_CHANGED keeps since when the oldest request waits", () => {
+        const { applyEvent } = useMobileStore.getState();
+        const change = (payload: { count: number; kind?: "plan"; since?: string }) => {
+            applyEvent({
+                type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+                payload: { sessionId: "s1", ...payload },
+            });
+            return useMobileStore.getState().pendingSinceBySession;
+        };
+        expect(change({ count: 2, kind: "plan", since: T1 })).toEqual({ s1: T1 });
+        // The older request was answered: the time moves to the other one.
+        expect(change({ count: 1, kind: "plan", since: T2 })).toEqual({ s1: T2 });
+        // An older backend sends no time.
+        expect(change({ count: 1, kind: "plan" })).toEqual({});
+        expect(change({ count: 1, kind: "plan", since: T1 })).toEqual({ s1: T1 });
+        expect(change({ count: 0 })).toEqual({});
+    });
+
     test("SESSION_STATUS for a session with no SDK record is still stored (CLI pills)", () => {
         useMobileStore.getState().applyEvent({
             type: MSG.SESSION_STATUS,
@@ -206,22 +231,24 @@ describe("useMobileStore", () => {
         expect(useMobileStore.getState().sessionStatuses).toEqual({ "cli-1": "attention" });
     });
 
-    test("SESSION_EXITED drops the status, pending count, and pending kind", () => {
+    test("SESSION_EXITED drops the status, pending count, kind and time", () => {
         const { applyEvent } = useMobileStore.getState();
         applyEvent({ type: MSG.SESSION_STATUS, payload: { sessionId: "s1", status: "working" } });
         applyEvent({ type: MSG.SESSION_STATUS, payload: { sessionId: "s2", status: "working" } });
         applyEvent({
             type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-            payload: { sessionId: "s1", count: 1, kind: "approval" },
+            payload: { sessionId: "s1", count: 1, kind: "approval", since: T1 },
         });
         expect(useMobileStore.getState().pendingCountsBySession).toEqual({ s1: 1 });
         expect(useMobileStore.getState().pendingKindBySession).toEqual({ s1: "approval" });
+        expect(useMobileStore.getState().pendingSinceBySession).toEqual({ s1: T1 });
 
         applyEvent({ type: MSG.SESSION_EXITED, payload: { sessionId: "s1", exitCode: 0 } });
         const state = useMobileStore.getState();
         expect(state.sessionStatuses).toEqual({ s2: "working" });
         expect(state.pendingCountsBySession).toEqual({});
         expect(state.pendingKindBySession).toEqual({});
+        expect(state.pendingSinceBySession).toEqual({});
     });
 });
 
@@ -245,14 +272,26 @@ describe("SDK session outcomes", () => {
         expect(state.sessionOutcomes).toEqual({});
     });
 
-    test("SESSION_STATUS {status: attention, outcome: o1} stores both", () => {
-        useMobileStore.getState().applyEvent({
+    test("SESSION_STATUS {status: attention, outcome: o1} stores both, with the time if sent", () => {
+        const { applyEvent } = useMobileStore.getState();
+        applyEvent({
             type: MSG.SESSION_STATUS,
-            payload: { sessionId: "s1", status: "attention", mode: "sdk", outcome: "o1" },
+            payload: {
+                sessionId: "s1",
+                status: "attention",
+                mode: "sdk",
+                outcome: "o1",
+                outcomeAt: T1,
+            },
         });
-        const state = useMobileStore.getState();
-        expect(state.sessionStatuses).toEqual({ s1: "attention" });
-        expect(state.sessionOutcomes).toEqual({ s1: "o1" });
+        expect(useMobileStore.getState().sessionStatuses).toEqual({ s1: "attention" });
+        expect(useMobileStore.getState().sessionOutcomes).toEqual({ s1: { id: "o1", at: T1 } });
+        // An older backend sends no time.
+        applyEvent({
+            type: MSG.SESSION_STATUS,
+            payload: { sessionId: "s1", status: "attention", mode: "sdk", outcome: "o2" },
+        });
+        expect(useMobileStore.getState().sessionOutcomes).toEqual({ s1: { id: "o2", at: null } });
     });
 
     test("an event without an outcome key leaves the outcome alone", () => {
@@ -264,7 +303,7 @@ describe("SDK session outcomes", () => {
         applyEvent({ type: MSG.SESSION_STATUS, payload: { sessionId: "s1", status: "working" } });
         const state = useMobileStore.getState();
         expect(state.sessionStatuses).toEqual({ s1: "working" });
-        expect(state.sessionOutcomes).toEqual({ s1: "o1" });
+        expect(state.sessionOutcomes).toEqual({ s1: { id: "o1", at: null } });
     });
 
     test("SESSION_EXITED drops the outcome", () => {
@@ -306,20 +345,24 @@ describe("SDK session outcomes", () => {
 
         resolvePendingList({
             counts: {},
-            statuses: { s1: "attention", s2: "attention" },
+            statuses: { s1: "attention", s2: "attention", s3: "attention" },
             kinds: {},
-            outcomes: { s1: "o1", s2: "o2" },
+            outcomes: { s1: "o1", s2: "o2", s3: "o3" },
+            outcomeTimes: { s1: T1, s2: T2 },
         });
         await loading;
 
         const state = useMobileStore.getState();
-        expect(state.sessionStatuses).toEqual({ s2: "attention" });
-        expect(state.sessionOutcomes).toEqual({ s2: "o2" });
+        expect(state.sessionStatuses).toEqual({ s2: "attention", s3: "attention" });
+        expect(state.sessionOutcomes).toEqual({
+            s2: { id: "o2", at: T2 },
+            s3: { id: "o3", at: null },
+        });
     });
 });
 
 describe("loadInitialData", () => {
-    test("seeds pendingKindBySession from SDK_PENDING_REQUESTS_LIST and replays buffered events", async () => {
+    test("seeds the pending kinds and times from SDK_PENDING_REQUESTS_LIST and replays buffered events", async () => {
         let resolvePendingList: (value: unknown) => void = () => {
             throw new Error("SDK_PENDING_REQUESTS_LIST was not requested");
         };
@@ -343,7 +386,7 @@ describe("loadInitialData", () => {
         // Buffer an event while SDK_PENDING_REQUESTS_LIST is in flight: s2 opens a question, s1 clears.
         useMobileStore.getState().applyEvent({
             type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-            payload: { sessionId: "s2", count: 1, kind: "question" },
+            payload: { sessionId: "s2", count: 1, kind: "question", since: T2 },
         });
         useMobileStore.getState().applyEvent({
             type: MSG.SDK_PENDING_REQUESTS_CHANGED,
@@ -354,12 +397,44 @@ describe("loadInitialData", () => {
             counts: { s1: 1, s3: 2 },
             statuses: { s1: "attention", s3: "attention" },
             kinds: { s1: "approval", s3: "plan" },
+            since: { s1: T1, s3: T1 },
         });
         await loading;
 
         const state = useMobileStore.getState();
         expect(state.pendingCountsBySession).toEqual({ s2: 1, s3: 2 });
         expect(state.pendingKindBySession).toEqual({ s2: "question", s3: "plan" });
+        expect(state.pendingSinceBySession).toEqual({ s2: T2, s3: T1 });
+    });
+
+    test("a chat answered or seen while this app was offline is gone after the reload", async () => {
+        let pendingList: unknown = {
+            counts: { asked: 1 },
+            statuses: { asked: "attention", done: "attention" },
+            kinds: { asked: "approval" },
+            since: { asked: T1 },
+            outcomes: { done: "o1" },
+            outcomeTimes: { done: T2 },
+        };
+        const transport = {
+            sendRequest: <T>(type: string) =>
+                Promise.resolve((type === MSG.SDK_PENDING_REQUESTS_LIST ? pendingList : {}) as T),
+            subscribeEvents: () => () => {},
+        };
+        await useMobileStore.getState().loadInitialData(transport);
+        expect(useMobileStore.getState()).toMatchObject({
+            pendingSinceBySession: { asked: T1 },
+            sessionOutcomes: { done: { id: "o1", at: T2 } },
+        });
+
+        pendingList = { counts: {}, statuses: {}, kinds: {} };
+        await useMobileStore.getState().loadInitialData(transport);
+        const state = useMobileStore.getState();
+        expect(state.sessionStatuses).toEqual({});
+        expect(state.pendingCountsBySession).toEqual({});
+        expect(state.pendingKindBySession).toEqual({});
+        expect(state.pendingSinceBySession).toEqual({});
+        expect(state.sessionOutcomes).toEqual({});
     });
 
     test("sets loadError when PROJECT_LIST fails, and a second load clears it and fills projects", async () => {
