@@ -19,6 +19,7 @@ import {
     sendFireAndForget,
     sendRequest,
 } from "@/lib/connection-registry";
+import { evictKeepingDrafts } from "@/lib/draft-eviction";
 import { useTaskStore } from "./task-store";
 import { useProjectStore } from "./project-store";
 import {
@@ -907,7 +908,7 @@ initSessionSubscriptions(useSessionStore);
 
 registerBackendReset("session-store", (backendId) => {
     bumpPendingRequestsEpoch(backendId);
-    useSdkSessionStore.getState().clearBackend(backendId);
+    evictKeepingDrafts(() => useSdkSessionStore.getState().clearBackend(backendId));
     sdkStatusSessionsByBackend.delete(backendId);
     const keys = workspaceKeysByBackend.get(backendId) ?? new Set<string>();
     workspaceKeysByBackend.delete(backendId);

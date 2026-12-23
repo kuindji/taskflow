@@ -19,6 +19,9 @@ import { baseWorkspaceKey } from "@/stores/session-helpers";
 import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useBackendStore } from "@/stores/backend-store";
+import { useRestartStore } from "@/stores/restart-store";
+import { useIsLocalBackend } from "@/hooks/useIsLocalBackend";
+import { composerImages } from "@/lib/draft-images";
 import { desktopSdkTransport } from "@/lib/sdk-transport";
 import { openFileInApp } from "@/lib/open-file";
 import { isAbsolutePath, resolveFrom, type PathFlavour } from "@/lib/path-flavour";
@@ -28,6 +31,7 @@ import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { openSingletonTab } from "./open-singleton-tab";
 
 const COMPOSER_OPTIONS_ICON = <PenIcon name="settings" className="h-4 w-4" />;
+const RESTART_NOTICE = "Taskflow is about to restart. Messages will be sent afterwards.";
 /** How long a browser download's frame stays: the response has started well before then. */
 const DOWNLOAD_FRAME_MS = 60_000;
 
@@ -101,6 +105,9 @@ function SdkSessionPane({
     // The record is replaced only when its origin or support changes, which rebuilds the
     // chat's media URL cache.
     const media = useBackendStore((s) => (backendId ? s.mediaById[backendId] : undefined));
+    // A remote chat goes on; only this machine's backend restarts with the app.
+    const isLocal = useIsLocalBackend(backendId);
+    const restartWaiting = useRestartStore((s) => s.view.phase === "waiting");
     const fontStyle = useMemo(() => chatFontStyle(chatSettings), [chatSettings]);
     const [optionsOpen, setOptionsOpen] = useState(false);
 
@@ -168,7 +175,7 @@ function SdkSessionPane({
         />
     ) : null;
 
-    if (!backendId || !transport) {
+    if (!backendId || !transport || !sessionKey) {
         return (
             banner ?? <div className="text-muted-foreground p-3">This workspace has no machine</div>
         );
@@ -196,6 +203,8 @@ function SdkSessionPane({
                 composerOptionsIcon={COMPOSER_OPTIONS_ICON}
                 readOnly={interrupted}
                 media={media}
+                composerImages={composerImages(sessionKey)}
+                composerNotice={isLocal && restartWaiting ? RESTART_NOTICE : null}
                 hideWorkDetails={chatSettings?.hideWorkDetails ?? false}
                 followUpBehavior={chatSettings?.followUpBehavior ?? DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR}
             />

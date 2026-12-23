@@ -24,6 +24,29 @@ export interface ComposerAttachmentTarget {
     origin: string;
 }
 
+export interface ComposerImage {
+    id: string;
+    file: File;
+}
+
+/** Keeps one session's unsent images, so that they outlive the composer. */
+export interface ComposerImageStore {
+    /** In the order they were added. */
+    list(scope: string): ComposerImage[];
+    add(scope: string, files: File[]): void;
+    remove(ids: string[]): void;
+    move(fromScope: string, toScope: string): void;
+    /** `listener` runs after every change, also one made by another composer. */
+    subscribe(listener: () => void): () => void;
+}
+
+export const DRAFT_IMAGE_SCOPE = "draft";
+
+/** The images added while editing a queued message. */
+export function queuedEditImageScope(promptId: string): string {
+    return `edit:${promptId}`;
+}
+
 /** POSTs the file to the reservation's URL (the route answers the CORS preflight). */
 export const fetchUpload: UploadFn = async (url, body, mimeType, _sizeBytes, signal) => {
     if (!(body instanceof Blob)) throw new Error("Nothing to upload");
@@ -44,6 +67,10 @@ interface HeldDrafts {
     upload: UploadFn;
     /** Object URLs made for previews and not yet revoked. */
     urls: Set<string>;
+    /** The stored images shown here, by stored id: the draft's `localId`, null until prepared. */
+    stored: Map<string, string | null>;
+    /** The stored images of the drafts that were sent, by attachment id. */
+    submitted: Map<string, string>;
     closed: boolean;
 }
 
@@ -54,7 +81,7 @@ const noSubscription = () => () => {};
  * The composer's image drafts for `target`; none when it is null. A new session, transport,
  * origin (a reattach at a new port) or uploader disposes the drafts and starts over. Preview
  * object URLs are revoked when their draft goes (removed, sent, disposed), each batch after
- * `beforeRevoke` is told about it.
+ * `beforeRevoke` is told about it. With `images`, the drafts follow what it holds for `scope`.
  */
 export function useComposerAttachments(
     target: ComposerAttachmentTarget | null,
@@ -62,6 +89,8 @@ export function useComposerAttachments(
     beforeRevoke?: (urls: ReadonlySet<string>) => void,
     reservedBudget?: AttachmentReservedBudget,
     scopeKey?: string,
+    images?: ComposerImageStore,
+    scope: string = DRAFT_IMAGE_SCOPE,
 ) {
     const transport = target?.transport;
     const sessionId = target?.sessionId;
@@ -84,6 +113,53 @@ export function useComposerAttachments(
         reservedBudgetRef.current = { count: reservedCount, bytes: reservedBytes };
     }, [reservedCount, reservedBytes]);
 
+    /**
+     * Downscales and adds each file; validation errors replace the shown ones. Until a file is
+     * prepared, `preparing` holds the send back.
+     */
+    const addTo = useCallback(
+        async (entry: HeldDrafts, added: Array<{ file: File; id?: string }>) => {
+            for (const { id } of added) if (id !== undefined) entry.stored.set(id, null);
+            const messages: string[] = [];
+            const refused: string[] = [];
+            for (const { file, id } of added) {
+                setPreparing((list) => [...list, entry]);
+                let prepared: File;
+                try {
+                    prepared = await prepareAttachmentImage(file);
+                } finally {
+                    setPreparing((list) => {
+                        const index = list.indexOf(entry);
+                        return index === -1 ? list : list.filter((_, i) => i !== index);
+                    });
+                }
+                if (entry.closed) return;
+                // Removed meanwhile.
+                if (id !== undefined && !entry.stored.has(id)) continue;
+                const previewUri = URL.createObjectURL(prepared);
+                entry.urls.add(previewUri);
+                const result = entry.drafts.add({
+                    name: prepared.name,
+                    mimeType: prepared.type,
+                    sizeBytes: prepared.size,
+                    body: prepared,
+                    previewUri,
+                });
+                if ("error" in result) {
+                    entry.urls.delete(previewUri);
+                    URL.revokeObjectURL(previewUri);
+                    messages.push(`${file.name || "Image"}: ${result.error}`);
+                    if (id !== undefined) refused.push(id);
+                } else if (id !== undefined) {
+                    entry.stored.set(id, result.localId);
+                }
+            }
+            if (refused.length > 0) images?.remove(refused);
+            setErrors(messages);
+        },
+        [images],
+    );
+
     useEffect(() => {
         if (transport === undefined || sessionId === undefined || origin === undefined) {
             return undefined;
@@ -100,6 +176,8 @@ export function useComposerAttachments(
             target: { transport, sessionId, origin },
             upload,
             urls: new Set(),
+            stored: new Map(),
+            submitted: new Map(),
             closed: false,
         };
         const revoke = (urls: Set<string>) => {
@@ -114,16 +192,30 @@ export function useComposerAttachments(
             const live = new Set(drafts.list().map((draft) => draft.previewUri));
             revoke(new Set([...entry.urls].filter((url) => !live.has(url))));
         });
+        const followStored = () => {
+            const stored = images?.list(scope) ?? [];
+            const ids = new Set(stored.map(({ id }) => id));
+            for (const [id, localId] of [...entry.stored]) {
+                if (ids.has(id)) continue;
+                entry.stored.delete(id);
+                if (localId !== null) drafts.remove(localId);
+            }
+            const added = stored.filter(({ id }) => !entry.stored.has(id));
+            if (added.length > 0) void addTo(entry, added);
+        };
         setHeld(entry);
         setErrors([]);
+        followStored();
+        const offStored = images?.subscribe(followStored);
         return () => {
             entry.closed = true;
+            offStored?.();
             off();
             drafts.dispose();
             revoke(new Set(entry.urls));
             setHeld((current) => (current === entry ? null : current));
         };
-    }, [transport, sessionId, origin, upload, scopeKey]);
+    }, [transport, sessionId, origin, upload, scopeKey, images, scope, addTo]);
 
     // Until the effect swaps them, drafts for another target are not shown.
     const current =
@@ -143,60 +235,58 @@ export function useComposerAttachments(
         current ? current.drafts.list() : EMPTY_DRAFTS,
     );
 
-    /**
-     * Downscales and adds each file; validation errors replace the shown ones. Until a file is
-     * prepared, `preparing` holds the send back.
-     */
     const addFiles = useCallback(
         async (files: File[]) => {
             if (!current || files.length === 0) return;
-            const messages: string[] = [];
-            for (const file of files) {
-                setPreparing((list) => [...list, current]);
-                let prepared: File;
-                try {
-                    prepared = await prepareAttachmentImage(file);
-                } finally {
-                    setPreparing((list) => {
-                        const index = list.indexOf(current);
-                        return index === -1 ? list : list.filter((_, i) => i !== index);
-                    });
-                }
-                if (current.closed) return;
-                const previewUri = URL.createObjectURL(prepared);
-                current.urls.add(previewUri);
-                const result = current.drafts.add({
-                    name: prepared.name,
-                    mimeType: prepared.type,
-                    sizeBytes: prepared.size,
-                    body: prepared,
-                    previewUri,
-                });
-                if ("error" in result) {
-                    current.urls.delete(previewUri);
-                    URL.revokeObjectURL(previewUri);
-                    messages.push(`${file.name || "Image"}: ${result.error}`);
-                }
-            }
-            setErrors(messages);
+            // Stored before they are prepared: the composer may close meanwhile.
+            if (images) images.add(scope, files);
+            else
+                await addTo(
+                    current,
+                    files.map((file) => ({ file })),
+                );
         },
-        [current],
+        [current, images, scope, addTo],
     );
 
-    const remove = useCallback((localId: string) => current?.drafts.remove(localId), [current]);
+    const remove = useCallback(
+        (localId: string) => {
+            if (!current) return;
+            const stored = [...current.stored].find(([, shown]) => shown === localId);
+            current.drafts.remove(localId);
+            if (stored) images?.remove([stored[0]]);
+        },
+        [current, images],
+    );
     const retry = useCallback((localId: string) => current?.drafts.retry(localId), [current]);
     /**
      * After a successful send: drops the drafts it claimed. Shown errors stay: they belong to the
      * last add, which may have come after the send.
      */
     const clearSent = useCallback(
-        (attachmentIds: string[]) => current?.drafts.clear(attachmentIds),
-        [current],
+        (attachmentIds: string[]) => {
+            if (!current) return;
+            current.drafts.clear(attachmentIds);
+            const sent = attachmentIds.flatMap((id) => current.submitted.get(id) ?? []);
+            for (const id of sent) current.stored.delete(id);
+            if (sent.length > 0) images?.remove(sent);
+        },
+        [current, images],
     );
     /** A send went out with these ids: dispose won't discard them until the release runs. */
     const submit = useCallback(
-        (attachmentIds: string[]): (() => void) =>
-            current ? current.drafts.submit(attachmentIds) : () => {},
+        (attachmentIds: string[]): (() => void) => {
+            if (!current) return () => {};
+            const storedIds = new Map([...current.stored].map(([id, localId]) => [localId, id]));
+            for (const { localId, attachmentId } of current.drafts.list()) {
+                const stored = storedIds.get(localId);
+                if (attachmentId === undefined || stored === undefined) continue;
+                if (attachmentIds.includes(attachmentId)) {
+                    current.submitted.set(attachmentId, stored);
+                }
+            }
+            return current.drafts.submit(attachmentIds);
+        },
         [current],
     );
     /** The drafts' attachment ids; null while any isn't ready. */

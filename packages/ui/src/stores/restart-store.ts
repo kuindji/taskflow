@@ -8,6 +8,8 @@ interface RestartState {
     dialogOpen: boolean;
     /** The page is covered although main hasn't said yet that it restarts. */
     frozen: boolean;
+    /** The page is covered while the data folder changes, which ends in a restart. */
+    changingDataDir: boolean;
     /** The owner is asked whether the unsaved work may be lost. */
     asking: boolean;
     /** The restart that is asked about goes on without the list of chats. */
@@ -41,6 +43,7 @@ export const useRestartStore = create<RestartState>((set, get) => {
         view: IDLE,
         dialogOpen: false,
         frozen: false,
+        changingDataDir: false,
         asking: false,
         withoutList: false,
         setDialogOpen(dialogOpen) {
@@ -73,12 +76,13 @@ function receive(view: RestartView): void {
                 view.phase !== "idle" && (state.dialogOpen || started || failed || asksAgain),
             asking: view.unsaved.items.length > 0 && (state.asking || asksAgain),
             ...(started && { withoutList: false }),
+            ...(before.phase !== "idle" && view.phase === "idle" && { changingDataDir: false }),
         };
     });
 }
 
-export function isCovered({ view, frozen }: RestartState): boolean {
-    return frozen || view.phase === "committing" || view.phase === "restarting";
+export function isCovered({ view, frozen, changingDataDir }: RestartState): boolean {
+    return frozen || changingDataDir || view.phase === "committing" || view.phase === "restarting";
 }
 
 useRestartStore.subscribe((state, before) => {

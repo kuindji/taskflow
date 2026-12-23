@@ -4,6 +4,7 @@ import { useUIStore } from "@/stores/ui-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useBackendStore } from "@/stores/backend-store";
 import { sendRequest } from "@/lib/connection-registry";
+import { changeDataDir } from "@/lib/data-dir-change";
 import { useIsLocalBackend } from "@/hooks/useIsLocalBackend";
 
 const REMOTE_DATA_DIR_HINT =
@@ -22,7 +23,6 @@ import {
     type RuntimeListResponse,
     type ClaudeSettings,
     type CodexSettings,
-    type DataDirInfo,
     type PiThinkingLevel,
     type KimiPermissionMode,
     type AntigravityEffortLevel,
@@ -40,7 +40,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { alert, confirm } from "@/stores/dialog-store";
+import { confirm } from "@/stores/dialog-store";
 import { useAgentAvailability, isAgentAvailable } from "@/hooks/useAgentAvailability";
 import { useRemoteAgentStatus } from "@/hooks/useRemoteAgentStatus";
 import { GeneralSection } from "./sections/GeneralSection";
@@ -74,7 +74,6 @@ function SettingsModal() {
     const updateSettings = useSettingsStore((s) => s.updateSettings);
     const dataDirInfo = useSettingsStore((s) => s.dataDirInfo);
     const fetchDataDir = useSettingsStore((s) => s.fetchDataDir);
-    const updateDataDir = useSettingsStore((s) => s.updateDataDir);
     const [shells, setShells] = useState<ShellInfo[]>([]);
     const [systemShellPath, setSystemShellPath] = useState<string | null>(null);
     const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([]);
@@ -142,18 +141,6 @@ function SettingsModal() {
         migrationErrorTimer.current = setTimeout(() => setMigrationError(null), 5000);
     }, []);
 
-    const showDataDirChangedAlert = useCallback((result: DataDirInfo, mode?: "adopt") => {
-        if (!result.restarting) return;
-
-        void alert({
-            title: "Data Folder Changed",
-            description:
-                mode === "adopt"
-                    ? `Taskflow now uses the data already in "${result.dataDir}" and is restarting to load it.`
-                    : `Taskflow moved its data to "${result.dataDir}" and is restarting to use it.`,
-        });
-    }, []);
-
     const confirmDataDirChange = useCallback(
         async (nextPath: string, action: "change" | "reset") => {
             const currentPath = dataDirInfo?.dataDir;
@@ -171,81 +158,44 @@ function SettingsModal() {
         [dataDirInfo?.dataDir],
     );
 
+    const applyDataDir = useCallback(
+        async (path: string, failure: string, mode?: "overwrite" | "adopt") => {
+            setMigrating(true);
+            setMigrationError(null);
+            try {
+                const result = await changeDataDir(path, mode);
+                if (result?.conflict) setConflictPath(path);
+            } catch (err) {
+                showMigrationError(err instanceof Error ? err.message : failure);
+            } finally {
+                setMigrating(false);
+            }
+        },
+        [showMigrationError],
+    );
+
     const handleChangeDataDir = useCallback(async () => {
         if (!primaryIsLocal) return;
         const selected = await window.taskflow?.selectProjectDirectory();
         if (!selected) return;
         if (selected === dataDirInfo?.dataDir) return;
         const confirmed = await confirmDataDirChange(selected, "change");
-        if (!confirmed) return;
-        setMigrating(true);
-        setMigrationError(null);
-        try {
-            const result = await updateDataDir(selected);
-            if (result.conflict) {
-                setConflictPath(selected);
-            } else {
-                showDataDirChangedAlert(result);
-            }
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Failed to change data folder";
-            showMigrationError(message);
-        } finally {
-            setMigrating(false);
-        }
-    }, [
-        confirmDataDirChange,
-        dataDirInfo?.dataDir,
-        primaryIsLocal,
-        updateDataDir,
-        showMigrationError,
-        showDataDirChangedAlert,
-    ]);
+        if (confirmed) await applyDataDir(selected, "Failed to change data folder");
+    }, [applyDataDir, confirmDataDirChange, dataDirInfo?.dataDir, primaryIsLocal]);
 
     const handleResetDataDir = useCallback(async () => {
         if (!dataDirInfo?.baseDir) return;
         const confirmed = await confirmDataDirChange(dataDirInfo.baseDir, "reset");
-        if (!confirmed) return;
-        setMigrating(true);
-        setMigrationError(null);
-        try {
-            const result = await updateDataDir(dataDirInfo.baseDir);
-            if (result.conflict) {
-                setConflictPath(dataDirInfo.baseDir);
-            } else {
-                showDataDirChangedAlert(result);
-            }
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Failed to reset data folder";
-            showMigrationError(message);
-        } finally {
-            setMigrating(false);
-        }
-    }, [
-        confirmDataDirChange,
-        dataDirInfo,
-        updateDataDir,
-        showMigrationError,
-        showDataDirChangedAlert,
-    ]);
+        if (confirmed) await applyDataDir(dataDirInfo.baseDir, "Failed to reset data folder");
+    }, [applyDataDir, confirmDataDirChange, dataDirInfo]);
 
     const handleConflictChoice = useCallback(
         async (mode: "overwrite" | "adopt") => {
             if (!conflictPath) return;
             setConflictPath(null);
-            setMigrating(true);
-            setMigrationError(null);
-            try {
-                const result = await updateDataDir(conflictPath, mode);
-                showDataDirChangedAlert(result, mode === "adopt" ? "adopt" : undefined);
-            } catch (err) {
-                const message = err instanceof Error ? err.message : "Failed to change data folder";
-                showMigrationError(message);
-            } finally {
-                setMigrating(false);
-            }
+            await applyDataDir(conflictPath, "Failed to change data folder", mode);
         },
-        [conflictPath, updateDataDir, showMigrationError, showDataDirChangedAlert],
+        [applyDataDir, conflictPath],
     );
 
     // --- Defaults section handlers ---

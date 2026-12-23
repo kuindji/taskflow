@@ -27,10 +27,13 @@ import type { SdkComposerConfigOptions } from "../types";
 import { canSendPrompt, type UploadFn } from "../media/attachment-drafts";
 import { ComposerAttachmentStrip } from "../media/ComposerAttachmentStrip";
 import {
+    DRAFT_IMAGE_SCOPE,
     fetchUpload,
+    queuedEditImageScope,
     useChatPaneImagePaste,
     useComposerAttachments,
     type ComposerAttachmentTarget,
+    type ComposerImageStore,
 } from "../media/composer-attachments";
 import { useSessionMedia } from "../media/media-context";
 import { localMediaItem, type MediaItem } from "../media/media-items";
@@ -104,6 +107,10 @@ export interface SdkComposerProps {
     attachmentTarget?: ComposerAttachmentTarget;
     /** Sends an image's bytes; `fetch` by default. */
     uploadAttachment?: UploadFn;
+    /** Keeps the unsent images; without it they go when the composer closes. */
+    imageStore?: ComposerImageStore;
+    /** Something to know before sending, shown above the input. */
+    notice?: string | null;
     className?: string;
 }
 
@@ -155,6 +162,8 @@ export const SdkComposer = memo(function SdkComposer({
     imageInput = false,
     attachmentTarget,
     uploadAttachment = fetchUpload,
+    imageStore,
+    notice = null,
     className,
 }: SdkComposerProps) {
     const [optionsOpen, setOptionsOpen] = useState(false);
@@ -206,6 +215,9 @@ export const SdkComposer = memo(function SdkComposer({
         canAttach ? (attachmentTarget ?? null) : null,
         uploadAttachment,
         beforeRevoke,
+        undefined,
+        undefined,
+        imageStore,
     );
     const editAttachments = useComposerAttachments(
         canAttach && editingQueued ? (attachmentTarget ?? null) : null,
@@ -215,6 +227,8 @@ export const SdkComposer = memo(function SdkComposer({
         editingQueued
             ? `${editingQueued.promptId}:${editingQueued.promptRevision ?? 0}`
             : undefined,
+        imageStore,
+        editingQueued ? queuedEditImageScope(editingQueued.promptId) : DRAFT_IMAGE_SCOPE,
     );
     const attachments = editingQueued ? editAttachments : draftAttachments;
     const { drafts, addFiles } = attachments;
@@ -582,6 +596,14 @@ export const SdkComposer = memo(function SdkComposer({
                 className,
             )}>
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
+                {notice ? (
+                    <div
+                        role="status"
+                        data-composer-notice=""
+                        className="px-3 text-[11.5px] text-[var(--ansi-comment,var(--muted-foreground))]">
+                        {notice}
+                    </div>
+                ) : null}
                 {isRunning || contextLabel ? (
                     <div className="flex items-center gap-3 px-3 text-[11.5px] text-[var(--ansi-comment,var(--muted-foreground))]">
                         {isRunning ? (

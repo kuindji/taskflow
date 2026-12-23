@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
     DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    SDK_TRANSCRIPT_GENERATION,
     type SdkAgentType,
     type SdkApprovalDecision,
     type SdkItemDeltaField,
@@ -16,7 +17,12 @@ import {
     type SdkOptimisticQueuedPrompt,
 } from "../store/sdk-session-store";
 import { SdkMediaProvider } from "../media/MediaContext";
-import type { ComposerAttachmentTarget } from "../media/composer-attachments";
+import {
+    DRAFT_IMAGE_SCOPE,
+    queuedEditImageScope,
+    type ComposerAttachmentTarget,
+    type ComposerImageStore,
+} from "../media/composer-attachments";
 import type {
     SdkComposerConfigOptions,
     SdkSessionHostCallbacks,
@@ -72,6 +78,10 @@ export interface SdkSessionViewProps {
     hideWorkDetails?: boolean;
     /** Default follow-up behavior when sending while an SDK turn is active. */
     followUpBehavior?: SdkPromptFollowUpMode;
+    /** Keeps the session's unsent images. */
+    composerImages?: ComposerImageStore;
+    /** Something to know before sending, shown above the composer's input. */
+    composerNotice?: string | null;
     className?: string;
 }
 
@@ -94,6 +104,8 @@ export const SdkSessionView = memo(function SdkSessionView({
     media,
     hideWorkDetails = false,
     followUpBehavior = DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    composerImages,
+    composerNotice,
     className,
 }: SdkSessionViewProps) {
     const sessionKey = makeSdkSessionKey(backendId, sessionId);
@@ -145,12 +157,32 @@ export const SdkSessionView = memo(function SdkSessionView({
         (state) => state.sessions[sessionKey]?.optimisticQueuedPrompts ?? EMPTY_OPTIMISTIC_QUEUED,
     );
 
+    // Until the chat is live, its queue isn't known: a transcript has none.
+    const queueKnown = useSdkSessionStore((state) => {
+        const session = state.sessions[sessionKey];
+        return (
+            !readOnly &&
+            session?.connectionState === "ready" &&
+            session.syncing !== true &&
+            session.generation !== SDK_TRANSCRIPT_GENERATION
+        );
+    });
+
     // If the queued message being edited starts or is removed externally, exit edit mode
     // without touching the user's normal draft, and offer to copy any unsaved edits.
     useEffect(() => {
-        if (!queuedEdit) return;
+        if (!queuedEdit || !queueKnown) return;
         const stillQueued = queuedPrompts.some((p) => p.id === queuedEdit.promptId);
-        if (stillQueued) return;
+        if (stillQueued) {
+            useSdkSessionStore.getState().confirmRestoredEdit(sessionKey);
+            return;
+        }
+        // It went out while the app was closed; nobody saw it go.
+        if (queuedEdit.restored) {
+            composerImages?.move(queuedEditImageScope(queuedEdit.promptId), DRAFT_IMAGE_SCOPE);
+            useSdkSessionStore.getState().moveQueuedEditToDraft(sessionKey);
+            return;
+        }
         // Suppress the lost-edit warning when our own Save / Save-and-Send removed the row.
         if (
             savingEditRef.current?.sessionKey === sessionKey &&
@@ -162,7 +194,7 @@ export const SdkSessionView = memo(function SdkSessionView({
         if (queuedEdit.text !== queuedEdit.originalText && queuedEdit.text.trim().length > 0) {
             setLostEditNotice(queuedEdit.text);
         }
-    }, [queuedEdit, queuedPrompts, sessionKey]);
+    }, [queuedEdit, queuedPrompts, queueKnown, composerImages, sessionKey]);
     const hasPlanApproval =
         !readOnly &&
         pendingRequests.some((req) => req.kind === "approval" && req.requestKind === "plan");
@@ -751,6 +783,8 @@ export const SdkSessionView = memo(function SdkSessionView({
                         optionsIcon={composerOptionsIcon}
                         imageInput={snapshotMeta?.imageInput === true}
                         attachmentTarget={attachmentTarget}
+                        imageStore={composerImages}
+                        notice={composerNotice}
                         placeholder={
                             isClosed
                                 ? "Session closed"

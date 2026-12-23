@@ -20,7 +20,7 @@ const flushers = new Set<() => void>();
 
 const DRAFT_LIMIT_MS = 4_000;
 
-function draftOwner(sessionKey: string): { backendId: string; sessionId: string } {
+export function draftOwner(sessionKey: string): { backendId: string; sessionId: string } {
     const colon = sessionKey.lastIndexOf(":");
     return { backendId: sessionKey.slice(0, colon), sessionId: sessionKey.slice(colon + 1) };
 }
@@ -112,7 +112,10 @@ export async function settleDrafts(limitMs = DRAFT_LIMIT_MS): Promise<{ allSaved
     await Promise.race([flushDrafts(), limit]);
     clearTimeout(timer);
     for (const [sessionKey, parts] of pending) {
-        for (const part of parts.keys()) markDraftPart(sessionKey, part, false);
+        for (const part of parts.keys()) {
+            // Marked before, it is no new loss: an agreement to lose it still counts.
+            if (!unsaved.get(sessionKey)?.has(part)) markDraftPart(sessionKey, part, false);
+        }
     }
     return { allSaved: unsaved.size === 0 };
 }

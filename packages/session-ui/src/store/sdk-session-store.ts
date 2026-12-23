@@ -68,7 +68,11 @@ export interface SdkQueuedEditDraft {
     existingAttachments: SdkImageAttachment[];
     originalText: string;
     originalAttachmentIds: string[];
+    /** Loaded from storage and not yet compared with the chat's queue. */
+    restored?: boolean;
 }
+
+export type SdkStoredQueuedEdit = Omit<SdkQueuedEditDraft, "editRevision" | "restored">;
 
 export interface SdkSendPromptOptions {
     mode?: SdkPromptFollowUpMode;
@@ -127,6 +131,15 @@ export interface SdkSessionStoreState {
     updateQueuedEditText: (key: string, text: string) => void;
     removeQueuedEditAttachment: (key: string, attachmentId: string) => void;
     cancelQueuedEdit: (key: string) => void;
+    /** Adds stored drafts; what is already in the store is newer and stays. */
+    restoreDrafts: (
+        drafts: Record<string, string>,
+        queuedEdits: Record<string, SdkStoredQueuedEdit>,
+    ) => void;
+    /** The restored edit's message is still in the queue. */
+    confirmRestoredEdit: (key: string) => void;
+    /** Ends the edit; a changed text is added to the chat's draft. */
+    moveQueuedEditToDraft: (key: string) => void;
     clearQueuedEditIfMatch: (key: string, promptId: string, editRevision: number) => void;
     subscribe: (
         backendId: string,
@@ -1399,6 +1412,44 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                     queuedEditsBySession: omitRecordKey(state.queuedEditsBySession, key),
                 };
             });
+        },
+
+        restoreDrafts(drafts, queuedEdits) {
+            set((state) => ({
+                draftsBySession: { ...drafts, ...state.draftsBySession },
+                queuedEditsBySession: {
+                    ...Object.fromEntries(
+                        Object.entries(queuedEdits).map(([key, edit]) => [
+                            key,
+                            { ...edit, editRevision: ++nextQueuedEditRevision, restored: true },
+                        ]),
+                    ),
+                    ...state.queuedEditsBySession,
+                },
+            }));
+        },
+
+        confirmRestoredEdit(key) {
+            set((state) => {
+                const edit = state.queuedEditsBySession[key];
+                if (!edit?.restored) return state;
+                return {
+                    queuedEditsBySession: {
+                        ...state.queuedEditsBySession,
+                        [key]: { ...edit, restored: false },
+                    },
+                };
+            });
+        },
+
+        moveQueuedEditToDraft(key) {
+            const edit = get().queuedEditsBySession[key];
+            if (!edit) return;
+            if (edit.text !== edit.originalText && edit.text.trim().length > 0) {
+                const draft = get().draftsBySession[key];
+                get().setDraft(key, draft ? `${draft}\n\n${edit.text}` : edit.text);
+            }
+            get().cancelQueuedEdit(key);
         },
 
         clearQueuedEditIfMatch(key, promptId, editRevision) {

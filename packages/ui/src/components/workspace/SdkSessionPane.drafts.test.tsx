@@ -1,0 +1,427 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import {
+    MEDIA_LIMITS,
+    MSG,
+    PROTOCOL_VERSION,
+    type RestartView,
+    type SdkQueuedPrompt,
+    type SdkSessionPromptPayload,
+    type SdkSessionSnapshot,
+} from "@taskflow/shared";
+import { queuedEditImageScope, useSdkSessionStore } from "@taskflow/session-ui";
+import { closeConnection } from "@/lib/connection-registry";
+import { composerImages } from "@/lib/draft-images";
+import { startDraftPersistence } from "@/lib/draft-persistence";
+import { flushDrafts } from "@/lib/draft-writes";
+import { createFakeImageDb } from "@/lib/fake-image-db";
+import { startTestServer, type TestServer } from "@/lib/test-ws-server";
+import type { useBackendStore as UseBackendStore } from "@/stores/backend-store";
+import {
+    installFakeBridge,
+    main,
+    resetFakeMain,
+    uninstallFakeBridge,
+} from "@/stores/fake-desktop-bridge";
+import { useProjectStore } from "@/stores/project-store";
+import { useRestartStore } from "@/stores/restart-store";
+import type { Tab } from "@/stores/session-store";
+import { useTaskStore } from "@/stores/task-store";
+import { useUIStore } from "@/stores/ui-store";
+import { SdkSessionPane } from "./SdkSessionPane";
+
+const HINT = "Taskflow is about to restart. Messages will be sent afterwards.";
+
+let backends: typeof UseBackendStore;
+let root: Root | null = null;
+let disk = createFakeImageDb();
+let stopDrafts: () => void = () => {};
+const servers = new Map<string, TestServer>();
+/** What each subscribe is answered with. */
+let snapshotOf: () => SdkSessionSnapshot | Promise<SdkSessionSnapshot> = () => snapshot();
+let sendAnswer: () => unknown = () => ({ success: true });
+
+const idleView = useRestartStore.getState().view;
+const waitingView: RestartView = { ...idleView, phase: "waiting", reason: "update" };
+
+function snapshot(queuedPrompts: SdkQueuedPrompt[] = []): SdkSessionSnapshot {
+    return {
+        sessionId: "s1",
+        generation: "gen-1",
+        lastSequence: 1,
+        status: "idle",
+        activeTurnId: null,
+        turns: [],
+        items: [],
+        pendingRequests: [],
+        hasMoreHistory: false,
+        imageInput: true,
+        queuedPrompts,
+    };
+}
+
+function queued(): SdkQueuedPrompt {
+    return { id: "p1", revision: 1, text: "queued", createdAt: "2026-12-22T00:00:00.000Z" };
+}
+
+function startMachine(id: string): void {
+    let uploads = 0;
+    const server = startTestServer(id, async (type) => {
+        if (type === MSG.SYSTEM_INFO) {
+            return {
+                protocolVersion: PROTOCOL_VERSION,
+                backendUid: id,
+                editors: [],
+                media: { attachments: true },
+            };
+        }
+        if (type === MSG.PROJECT_LIST) return { projects: [project(id)] };
+        if (type === MSG.TASK_LIST) return { tasks: [] };
+        if (type === MSG.MASTER_SESSIONS_LIST) return { sessions: [] };
+        if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+            return { kind: "snapshot", snapshot: await snapshotOf() };
+        }
+        if (type === MSG.SDK_SESSION_PROMPT) return sendAnswer();
+        if (type === MSG.ATTACHMENT_UPLOAD_CREATE) {
+            return {
+                attachmentId: `att-${++uploads}`,
+                url: "/api/media/upload/tok",
+                expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            };
+        }
+        return {};
+    });
+    servers.set(id, server);
+}
+
+function project(backendId: string) {
+    return {
+        id: `p-${backendId}`,
+        name: "p",
+        path: "/repo",
+        sessions: [{ id: "s1", type: "claude" as const, label: "Chat", createdAt: "" }],
+        attributes: [],
+        createdAt: "",
+    };
+}
+
+const tab: Tab = {
+    id: "s1",
+    type: "claude",
+    label: "Chat",
+    sessionId: "s1",
+    sessionMode: "sdk",
+    sessionState: "live",
+};
+
+async function attach(id: string): Promise<void> {
+    await act(async () => {
+        expect(await backends.getState().attach(id)).toBe(id);
+    });
+}
+
+async function open(id: string): Promise<void> {
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    useTaskStore.setState({ activeTaskId: null });
+    useUIStore.setState({ masterWorkspaceActive: false, activeProjectId: `p-${id}` });
+    root = createRoot(container);
+    await act(async () => {
+        root?.render(
+            <SdkSessionPane
+                tab={tab}
+                sessionId="s1"
+                workspaceKey={`project:p-${id}`}
+                workingDir="/repo"
+                onClose={() => {}}
+            />,
+        );
+    });
+    await wait();
+}
+
+async function close(): Promise<void> {
+    await act(async () => root?.unmount());
+    root = null;
+}
+
+async function wait(ms = 40): Promise<void> {
+    await act(async () => {
+        await Bun.sleep(ms);
+    });
+}
+
+/** The page is gone; only what is stored is left. */
+async function relaunch(): Promise<void> {
+    await act(async () => {
+        await flushDrafts();
+    });
+    await close();
+    stopDrafts();
+    useSdkSessionStore.setState({
+        sessions: {},
+        draftsBySession: {},
+        draftRevisionsBySession: {},
+        queuedEditsBySession: {},
+    });
+    stopDrafts = startDraftPersistence({ imageDb: disk.db });
+    await wait(5);
+}
+
+function input(): HTMLTextAreaElement {
+    const element = document.querySelector("textarea");
+    if (!element) throw new Error("no composer");
+    return element;
+}
+
+const thumbnails = () => document.querySelectorAll("[data-sdk-composer] img").length;
+const chats = () => useSdkSessionStore.getState();
+const png = (name: string, size = 4) =>
+    new File([new Uint8Array(size)], name, { type: "image/png" });
+
+async function paste(file: File): Promise<void> {
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { files: [file], types: [] } });
+    await act(async () => {
+        input().dispatchEvent(event);
+    });
+    await wait();
+}
+
+async function pressEnter(): Promise<void> {
+    await act(async () => {
+        input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await wait();
+}
+
+function prompts(id: string): SdkSessionPromptPayload[] {
+    return (servers.get(id)?.received ?? [])
+        .filter(({ type }) => type === MSG.SDK_SESSION_PROMPT)
+        .map(({ payload }) => payload as SdkSessionPromptPayload);
+}
+
+beforeAll(async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    ({ useBackendStore: backends } = await installFakeBridge());
+});
+
+afterAll(uninstallFakeBridge);
+
+beforeEach(async () => {
+    localStorage.clear();
+    disk = createFakeImageDb();
+    snapshotOf = () => snapshot();
+    sendAnswer = () => ({ success: true });
+    main.attachBackend = (id) => {
+        const server = servers.get(id);
+        if (!server) throw new Error(`no machine ${id}`);
+        return Promise.resolve({ ok: true, origin: server.origin });
+    };
+    main.confirmBackend = (id) => Promise.resolve({ id, merged: false });
+    const row = { host: "", instanceId: "main", state: "offline" as const, keepAttached: false };
+    backends.setState({
+        machines: [
+            { ...row, id: "local", displayName: "This machine", isLocal: true },
+            { ...row, id: "remote", displayName: "Remote", isLocal: false },
+        ],
+    });
+    startMachine("local");
+    startMachine("remote");
+    stopDrafts = startDraftPersistence({ imageDb: disk.db });
+    await attach("local");
+});
+
+afterEach(async () => {
+    await close();
+    act(() => useRestartStore.setState({ view: idleView }));
+    for (const id of servers.keys()) closeConnection(id, "detach");
+    await resetFakeMain();
+    stopDrafts();
+    for (const server of servers.values()) server.stop();
+    servers.clear();
+    useProjectStore.setState({ projects: [] });
+    useUIStore.setState({ activeProjectId: null });
+    localStorage.clear();
+});
+
+describe("unsent messages in the chat", () => {
+    test("text and an image are back after a relaunch, and only once they are sent they are gone", async () => {
+        await open("local");
+        act(() => chats().setDraft("local:s1", "look at this"));
+        await paste(png("a.png"));
+        expect(thumbnails()).toBe(1);
+        await relaunch();
+        await open("local");
+        expect(input().value).toBe("look at this");
+        expect(thumbnails()).toBe(1);
+
+        await pressEnter();
+        // Uploaded anew: the first upload belonged to the old page.
+        expect(prompts("local")).toMatchObject([{ text: "look at this", attachments: ["att-2"] }]);
+        await relaunch();
+        await open("local");
+        expect(input().value).toBe("");
+        expect(thumbnails()).toBe(0);
+        expect(disk.names()).toEqual([]);
+    });
+
+    test("an image removed in the composer doesn't come back", async () => {
+        await open("local");
+        await paste(png("a.png"));
+        await paste(png("b.png"));
+        const remove = document.querySelector<HTMLElement>(
+            "[data-sdk-composer] button[aria-label^='Remove']",
+        );
+        await act(async () => remove?.click());
+        await wait();
+        expect(disk.names()).toEqual(["b.png"]);
+        await relaunch();
+        await open("local");
+        expect(thumbnails()).toBe(1);
+    });
+
+    test("an image that is still being prepared when the chat closes comes back", async () => {
+        const original = globalThis.createImageBitmap;
+        globalThis.createImageBitmap = () => new Promise(() => {});
+        try {
+            await open("local");
+            await paste(png("big.png", MEDIA_LIMITS.maxAttachmentBytes + 1));
+            expect(thumbnails()).toBe(0);
+            await relaunch();
+        } finally {
+            globalThis.createImageBitmap = original;
+        }
+        expect(
+            composerImages("local:s1")
+                .list("draft")
+                .map(({ file }) => file.name),
+        ).toEqual(["big.png"]);
+    });
+
+    test("a chat reopened while its message goes out loses the image once it is sent", async () => {
+        const { promise, resolve } = Promise.withResolvers<unknown>();
+        sendAnswer = () => promise;
+        await open("local");
+        await paste(png("a.png"));
+        await pressEnter();
+        expect(prompts("local")).toHaveLength(1);
+        await open("local");
+        expect(thumbnails()).toBe(1);
+        resolve({ success: true });
+        await wait();
+        expect(thumbnails()).toBe(0);
+        expect(disk.names()).toEqual([]);
+    });
+
+    test("an image the message can't take is refused and not kept", async () => {
+        await open("local");
+        await paste(new File(["x"], "a.bmp", { type: "image/bmp" }));
+        expect(document.body.textContent).toContain("PNG, JPEG, GIF or WebP only");
+        expect(disk.names()).toEqual([]);
+    });
+});
+
+describe("a restored queued edit", () => {
+    async function editAndRelaunch(text: string): Promise<void> {
+        snapshotOf = () => snapshot([queued()]);
+        await open("local");
+        await act(async () => {
+            chats().beginQueuedEdit("local:s1", queued());
+            chats().updateQueuedEditText("local:s1", text);
+        });
+        await wait();
+        await paste(png("edit.png"));
+        await relaunch();
+    }
+
+    test("waits for the first snapshot and stays open when its row is there", async () => {
+        await editAndRelaunch("queued, changed");
+        const { promise, resolve } = Promise.withResolvers<SdkSessionSnapshot>();
+        snapshotOf = () => promise;
+        await open("local");
+        expect(chats().queuedEditsBySession["local:s1"]?.text).toBe("queued, changed");
+        resolve(snapshot([queued()]));
+        await wait();
+        expect(input().value).toBe("queued, changed");
+        expect(input().placeholder).toBe("Edit queued message…");
+        expect(thumbnails()).toBe(1);
+        expect(chats().queuedEditsBySession["local:s1"]?.restored).toBe(false);
+    });
+
+    test("becomes the draft, with its images, when the row is gone", async () => {
+        chats().setDraft("local:s1", "my draft");
+        await editAndRelaunch("queued, changed");
+        const { promise, resolve } = Promise.withResolvers<SdkSessionSnapshot>();
+        snapshotOf = () => promise;
+        await open("local");
+        resolve(snapshot());
+        await wait();
+        expect(chats().queuedEditsBySession).toEqual({});
+        expect(input().value).toBe("my draft\n\nqueued, changed");
+        expect(thumbnails()).toBe(1);
+        expect(composerImages("local:s1").list(queuedEditImageScope("p1"))).toEqual([]);
+        await relaunch();
+        expect(chats().draftsBySession["local:s1"]).toBe("my draft\n\nqueued, changed");
+    });
+
+    test("isn't judged by the transcript of a chat that isn't resumed yet", async () => {
+        await editAndRelaunch("queued, changed");
+        await act(async () => {
+            await chats().loadTranscript("local", "s1", {
+                sendRequest: (() =>
+                    Promise.resolve({
+                        snapshot: { ...snapshot(), generation: "transcript" },
+                    })) as never,
+                subscribeEvents: () => () => {},
+            });
+        });
+        snapshotOf = () => snapshot([queued()]);
+        await open("local");
+        expect(input().value).toBe("queued, changed");
+        expect(input().placeholder).toBe("Edit queued message…");
+    });
+});
+
+test("a remote chat's draft is back after detaching, a relaunch and attaching again", async () => {
+    await attach("remote");
+    await open("remote");
+    act(() => chats().setDraft("remote:s1", "for the other machine"));
+    await paste(png("a.png"));
+    await close();
+    await act(async () => {
+        await backends.getState().detach("remote");
+    });
+    await relaunch();
+    await attach("remote");
+    await open("remote");
+    expect(input().value).toBe("for the other machine");
+    expect(thumbnails()).toBe(1);
+
+    // Also without a relaunch.
+    await close();
+    await act(async () => {
+        await backends.getState().detach("remote");
+    });
+    await attach("remote");
+    await open("remote");
+    expect(input().value).toBe("for the other machine");
+    expect(thumbnails()).toBe(1);
+});
+
+test("only a local chat says that a restart is near", async () => {
+    await attach("remote");
+    await open("local");
+    expect(document.body.textContent).not.toContain(HINT);
+    act(() => useRestartStore.setState({ view: waitingView }));
+    expect(document.querySelector("[data-composer-notice]")?.textContent).toBe(HINT);
+    await open("remote");
+    expect(document.querySelector("textarea")).not.toBeNull();
+    expect(document.body.textContent).not.toContain(HINT);
+    await open("local");
+    act(() => useRestartStore.setState({ view: { ...waitingView, phase: "idle" } }));
+    expect(document.body.textContent).not.toContain(HINT);
+});
