@@ -74,7 +74,7 @@ Eligible: a CLI session whose owner is an active task or an existing project tha
 
 ```ts
 // SessionHistoryPayload gains `fit?: TerminalGrid`: replay the log and return the screen at this size.
-interface TerminalHistoryEntry { data: string; sequence: number; grid?: TerminalGrid }
+interface TerminalHistoryEntry { data: string; sequence: number; grid?: TerminalGrid; restart?: true }
 /** For reading only: full-screen apps come out as plain lines, so live output can't continue on it. */
 export function renderTerminalHistory(
     entries: readonly TerminalHistoryEntry[],
@@ -83,9 +83,9 @@ export function renderTerminalHistory(
 ): Promise<SessionHistoryResponse>;
 ```
 
-Each log line gains `cols` and `rows`, the grid from `onData` (2.3). Old readers ignore them.
+Each log line gains `cols` and `rows`, the grid from `onData` (2.3). Old readers ignore them. A resume first appends a line `{ sequence, data: "", restart: true, cols, rows }` with the last sequence: there the rendering starts over from its own plain result, as the new process's terminal does.
 
-The log keeps only its tail, so its start is best effort: when the first entry isn't sequence 1, drop its text up to the first line break, BEL or escape character. Modes set before the tail, such as scroll margins, are lost: an old full-screen picture can come out with lines in the wrong place. That is accepted for saved output, which is only for reading, and the log keeps its format. An app that switched to the alternate screen before the tail begins is replayed on the normal one, which draws the same picture.
+The log keeps only its tail, so its start is best effort: when the first entry isn't sequence 1, drop text up to the first line break, BEL or escape character, across entries if the first has none. Modes set before the tail, such as scroll margins, are lost: an old full-screen picture can come out with lines in the wrong place. That is accepted for saved output, which is only for reading, and the log keeps its format. An app that switched to the alternate screen before the tail begins is replayed on the normal one, which draws the same picture.
 
 - [ ] **Step 1: Failing tests:**
   - `output printed at 180 columns is readable at 54`: a 100-character line written at 180×50 comes back whole, wrapped, with no character lost, with the cursor after it, on it, and in a scroll region with origin mode on; a line redrawn with `\r` and `\x1b[2K` appears once.
@@ -93,9 +93,10 @@ The log keeps only its tail, so its start is best effort: when the first entry i
   - `lines without a size are replayed at 120×40`.
   - `a full-screen app's last screen` (alternate buffer) comes back wrapped at 54, with its colours and without switching the reader to the alternate buffer.
   - `lastSequence` is the last entry's. An empty log gives `{ data: "", lastSequence: 0 }`.
-  - `a log that starts in the middle`: the first entry begins with the rest of a cut colour code; none of it shows as text. Run it once through a real compaction in the task store.
+  - `a log that starts in the middle`: the first entry begins with the rest of a cut colour code; none of it shows as text. The same for a cut window title that ends in the second entry. Run it once through a real compaction in the task store.
   - `a resumed terminal keeps its older output readable`: lines printed at 180, resumed at 54, then new output. The snapshot has the old lines whole, and the new process's output below them.
+  - `interrupted, resumed, interrupted again`: the first process ended on the alternate screen, the second printed plain lines. Both are readable, in order.
   - Without `fit`, `SESSION_HISTORY` returns exactly what it does today, also for a log with sizes.
 - [ ] **Step 2:** Implement: replay in a `@xterm/headless` terminal, resizing when an entry's grid differs. Then write `CSI r`, `CSI ?6l`, `CSI 999;1H` and a line break, resize to `fit`, and serialize with 2,000 lines of scrollback. Without that fresh line, xterm cuts the line the cursor is on instead of wrapping it (checked). xterm doesn't reflow the alternate buffer: if it is active at the end, take the serialized text after `CSI ?1049h`, feed it to a second terminal's normal buffer at the original size, and do the same there (checked on 2026-12-23: text, colours and wrapping survive). Dispose the terminals. Reuse the 256 KB tail read.
-- [ ] **Step 3:** Resume seeds the new process's terminal (`initialOutput`) with the same rendering at the size from `starting`, instead of the raw text. If the shared size changes while it renders, the process still starts at the rendered size and `started` applies the new one. `PtyManager` parses the seed whole; its 50,000-character limit applies only to the text it keeps. Test a rendering of 200,000 characters.
+- [ ] **Step 3:** Resume seeds the new process's terminal (`initialOutput`) with the same rendering at the size from `startGrid`, instead of the raw text. It renders before the launch's last checks; test that unpairing while it renders starts nothing. If the shared size changes while it renders, the process still starts at the rendered size and `started` applies the new one. `PtyManager` parses the seed whole; its 50,000-character limit applies only to the text it keeps. Test a rendering of 200,000 characters.
 - [ ] **Step 4:** Backend suite passes. Commit `feat(backend): replay saved terminal output at a phone's width`.

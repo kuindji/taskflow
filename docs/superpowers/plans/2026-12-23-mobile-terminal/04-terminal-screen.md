@@ -111,5 +111,5 @@ Rules:
 - [ ] **Step 1: Failing tests:**
   - A CLI session's menu has Chats (where no panel has them), Smaller text, Larger text, Rename and Close. The size entries are disabled at 8 and 20. The iPad pane shows the menu for it too.
   - Rename opens a prompt with the current name, and sends the trimmed name; an empty one sends nothing.
-  - Close copy. Agent: "This stops Claude. You can restore the chat from Chats for 30 days." Shell: "This stops the shell and anything running in it." Interrupted agent: as SDK chats today. The agent's name is `AGENT_DISPLAY_NAMES[type]`.
+  - Close copy. Agent: "This stops Claude. You can restore the chat from Chats for 30 days." Shell: "This stops the shell and anything running in it." An agent terminal nothing was sent in (`ref.messaged === false`) isn't kept, so it says only "This stops Claude." Interrupted agent: as SDK chats today. The agent's name is `AGENT_DISPLAY_NAMES[type]`.
 - [ ] **Step 2:** Implement, commit `feat(mobile): terminal session menu`.
