@@ -121,6 +121,35 @@ it("names a Master chat that doesn't start, and leaves it to be resumed by hand"
     expect(t.driver.last().ctx.startTimeoutMs).toBeUndefined();
 });
 
+it("reports a chat whose agent ends before the hand-off, but not one that is closed", async () => {
+    const before = await boot();
+    const task = await addTask(before);
+    const dies = await before.create({ taskId: task.id }, "Dies");
+    const closed = await before.create({ taskId: task.id }, "Closed");
+    await before.lifecycle.prepareForShutdown();
+    await before.saveList([{ sessionId: dies }, { sessionId: closed }]);
+
+    const t = await boot(before.tempDir);
+    t.sdkManager.setSendingHeld(true);
+    const done = t.resumer.start();
+    const deadline = Date.now() + 2_000;
+    while (t.driver.instances.length < 2 && Date.now() < deadline) await Bun.sleep(5);
+    await Bun.sleep(30);
+    await t.lifecycle.closeClientSession(closed);
+    t.driver.instances.find((i) => i.ctx.sessionId === dies)?.callbacks.onExit(1);
+    await Bun.sleep(30);
+    t.sdkManager.setSendingHeld(false);
+    t.resumer.unpause();
+    await done;
+    expect(await t.notifications.list()).toMatchObject([
+        {
+            projectId: task.projectId,
+            taskId: task.id,
+            message: "Couldn't resume 1 chat after the restart: Dies.",
+        },
+    ]);
+});
+
 it("a phone that lost its pairing can't resume a listed chat", async () => {
     const before = await boot();
     const task = await addTask(before);

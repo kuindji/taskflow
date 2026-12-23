@@ -2859,7 +2859,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         cols?: number,
         rows?: number,
         callerCtx?: ClientContext,
-        resumeOpts: Pick<CreateSessionOpts, "startTimeoutMs"> = {},
+        resumeOpts: Pick<CreateSessionOpts, "onSessionExited" | "startTimeoutMs"> = {},
     ): Promise<string> {
         const reservation = await sessionQueue.run(sessionId, async () => {
             assertLaunchesAccepted();
@@ -2938,10 +2938,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 rows,
                 resumeSession: reservation.session,
                 callerCtx,
-                ...resumeOpts,
+                startTimeoutMs: resumeOpts.startTimeoutMs,
                 _preRegisteredLaunch: reservation.inFlight,
-                onSessionExited: (_id, exitCode) => {
+                onSessionExited: (id, exitCode) => {
                     recoveredSessionExitHandler?.(reservation.session, reservation.owner, exitCode);
+                    resumeOpts.onSessionExited?.(id, exitCode);
                 },
             });
         } catch (error) {

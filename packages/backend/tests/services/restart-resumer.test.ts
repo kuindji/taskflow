@@ -46,6 +46,11 @@ let onSend: Map<string, () => Promise<void> | void>;
 let resumeArgs: unknown[][];
 let mobileRefused: boolean;
 let notifyFails: boolean;
+/** Holds up the look-ups of a chat. */
+let onLookUp: Map<string, () => Promise<void>>;
+/** Ends an agent by itself, which takes its session along. */
+let endAgent: (id: string) => void;
+let lastBoot: RestartResumer | undefined;
 let errorLog: ReturnType<typeof spyOn<Console, "error">>;
 
 function addChat(
@@ -100,14 +105,18 @@ async function saveList(
     file.activatePending();
 }
 
-/** A backend that has just started: every chat it finds was interrupted. */
+/** A backend that has just started: the one before is gone, and its chats were interrupted. */
 async function boot(): Promise<RestartResumer> {
+    void lastBoot?.pause();
     for (const id of found.keys()) setState(id, "interrupted");
     queueHeld = new Set();
     const resumer = createRestartResumer({
         file,
         sessions: {
-            findSession: async (id) => found.get(id) ?? null,
+            findSession: async (id) => {
+                await onLookUp.get(id)?.();
+                return found.get(id) ?? null;
+            },
             assertResumableFromMobile: async () => {
                 if (mobileRefused) throw new Error("Session is not accessible from mobile");
             },
@@ -118,6 +127,11 @@ async function boot(): Promise<RestartResumer> {
                 await onResume.get(id)?.();
                 setState(id, "live");
                 queueHeld.add(id);
+                const exited = args[4]?.onSessionExited;
+                endAgent = (ended) => {
+                    found.delete(ended);
+                    exited?.(ended, 1);
+                };
                 log.push(`live ${id}`);
                 return id;
             },
@@ -153,11 +167,13 @@ async function boot(): Promise<RestartResumer> {
             },
         },
         projectIdOfTask: async () => "p1",
+        handOffTimeoutMs: 50,
         notify: async (notification) => {
             if (notifyFails) throw new Error("EACCES");
             await notify(store, (event) => events.push(event), notification);
         },
     });
+    lastBoot = resumer;
     await resumer.load();
     return resumer;
 }
@@ -199,10 +215,13 @@ beforeEach(async () => {
     resumeArgs = [];
     mobileRefused = false;
     notifyFails = false;
+    onLookUp = new Map();
     errorLog = spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(async () => {
+    void lastBoot?.pause();
+    lastBoot = undefined;
     errorLog.mockRestore();
     await rm(dir, { recursive: true, force: true });
 });
@@ -266,7 +285,7 @@ describe("a normal start", () => {
             { id: "plain", message: null, releaseQueue: true, unread: false },
         ]);
         expect([...startedBy]).toEqual([["held", "cut"]]);
-        expect(resumeArgs[0]?.at(-1)).toEqual({ startTimeoutMs: 60_000 });
+        expect(resumeArgs[0]?.at(-1)).toMatchObject({ startTimeoutMs: 60_000 });
     });
 
     it("marks a chat as tried in the file before its resume, and takes it off after all steps", async () => {
@@ -318,6 +337,26 @@ describe("chats that started others", () => {
             message:
                 "Taskflow has restarted. The chats you started are running now: Chat runs. These didn't start: Chat fails. Waiting for the owner: Chat waits.",
         });
+    });
+
+    it("doesn't say a chat waits when the owner has released it by then", async () => {
+        for (const id of ["parent", "first", "second"]) addChat(id);
+        const slow = deferred();
+        onResume.set("second", () => slow.promise);
+        await saveList([
+            entry("parent", { heldChats: ["first", "second"] }),
+            entry("first", { queueHeld: true }),
+            entry("second"),
+        ]);
+        const done = (await boot()).start();
+        await until(() => handedOff().includes("first"));
+        await Bun.sleep(5);
+        queueHeld.delete("first");
+        slow.resolve();
+        await done;
+        expect(handOffs.at(-1)?.message).toBe(
+            "Taskflow has restarted. The chats you started are running now: Chat first, Chat second.",
+        );
     });
 
     it("adds it to the continue message, and leaves it out when they were all closed", async () => {
@@ -405,6 +444,67 @@ describe("chats that don't come back", () => {
         await saveList([entry("a", { cutOff: true })]);
         await (await boot()).start();
         expect(await messages()).toEqual(["Couldn't resume 1 chat after the restart: Chat a."]);
+    });
+
+    it("reports an agent that ends by itself before the hand-off, also to the next restart", async () => {
+        addChat("a", { projectId: "p2" });
+        await saveList([entry("a", { cutOff: true })]);
+        sendingHeld = true;
+        const resumer = await boot();
+        const done = resumer.start();
+        await until(() => log.includes("live a"));
+        await Bun.sleep(5);
+        endAgent("a");
+        expect(resumer.unfinishedEntries()).toEqual([]);
+        expect(resumer.openReports()).toEqual([
+            { sessionId: "a", label: "Chat a", owner: { projectId: "p2" }, kind: "not-resumed" },
+        ]);
+        resumer.unpause();
+        await done;
+        expect(await store.list()).toMatchObject([
+            {
+                projectId: "p2",
+                message: "Couldn't resume 1 chat after the restart: Chat a.",
+            },
+        ]);
+    });
+
+    it("doesn't wait forever for an agent that never answers its message", async () => {
+        for (const id of ["stuck", "fails", "parent"]) addChat(id);
+        onSend.set("stuck", () => new Promise(() => {}));
+        onResume.set("fails", () => Promise.reject(new Error("no")));
+        await saveList([
+            entry("stuck", { cutOff: true }),
+            entry("fails"),
+            entry("parent", { heldChats: ["stuck"] }),
+        ]);
+        const resumer = await boot();
+        expect(resumer.isRunning()).toBe(true);
+        await resumer.start();
+        expect(resumer.isRunning()).toBe(false);
+        expect(handedOff()).toEqual(["stuck", "parent"]);
+        expect(await messages()).toEqual(["Couldn't resume 1 chat after the restart: Chat fails."]);
+        await resumer.pause();
+    });
+
+    it("is running until the report is saved", async () => {
+        addChat("a");
+        onResume.set("a", () => Promise.reject(new Error("no")));
+        await saveList([entry("a")]);
+        const resumer = await boot();
+        const saving = deferred();
+        const create = store.create.bind(store);
+        store.create = async (...args) => {
+            await saving.promise;
+            return create(...args);
+        };
+        const done = resumer.start();
+        await until(() => resumer.unfinishedEntries().length === 0);
+        await Bun.sleep(10);
+        expect(resumer.isRunning()).toBe(true);
+        saving.resolve();
+        await done;
+        expect(resumer.isRunning()).toBe(false);
     });
 
     it("tries nothing more once the file can't be saved", async () => {
@@ -595,6 +695,28 @@ describe("a second planned restart", () => {
         await (await boot()).start();
         expect(handedOff()).toEqual(["a"]);
         expect(await messages()).toEqual(["Check whether the last message arrived in: Chat a."]);
+    });
+
+    it("starts no agent once it is paused, also when the chat was being looked up", async () => {
+        addChat("a");
+        await saveList([entry("a")]);
+        const resumer = await boot();
+        const reading = deferred();
+        let looking = false;
+        onLookUp.set("a", () => {
+            looking = true;
+            return reading.promise;
+        });
+        const done = resumer.start();
+        await until(() => looking);
+        const paused = resumer.pause();
+        reading.resolve();
+        await paused;
+        await Bun.sleep(5);
+        expect(log).toEqual([]);
+        resumer.unpause();
+        await done;
+        expect(handedOff()).toEqual(["a"]);
     });
 
     it("waits while sending is held, without a pause", async () => {

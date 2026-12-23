@@ -765,7 +765,7 @@ async function main() {
                             ? "a session is running"
                             : `${sessions} sessions are running`;
                     }
-                    if (restartResumer.unfinishedEntries().length > 0) {
+                    if (restartResumer.isRunning()) {
                         return "chats are being resumed";
                     }
                     if (unresolvedTeardowns > 0) {

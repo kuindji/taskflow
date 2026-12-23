@@ -9,21 +9,29 @@ import type { SdkSessionManager } from "./sdk/sdk-session-manager";
 const RESTART_RESUME_CONCURRENCY = 5;
 /** Longer than for other starts: each chat gets one try, on a machine that is just as busy. */
 const START_TIMEOUT_MS = 60_000;
+/** An agent that takes longer to answer its message is left to itself. */
+const HAND_OFF_TIMEOUT_MS = 30_000;
 const CONTINUE_MESSAGE =
     "Taskflow restarted and stopped you partway through. Background commands you had started were stopped too. Check whether your last step finished before repeating it, then continue. If you were waiting for an answer or approval, ask again.";
+
+interface FoundSession {
+    session: SessionRef;
+    owner: SessionOwnerRef;
+}
 
 interface RestartResumerDeps {
     file: Pick<RestartResumeFile, "read" | "removeList" | "update">;
     sessions: {
-        findSession(
-            sessionId: string,
-        ): Promise<{ session: SessionRef; owner: SessionOwnerRef } | null>;
+        findSession(sessionId: string): Promise<FoundSession | null>;
         resumeSession(
             sessionId: string,
             cols?: number,
             rows?: number,
             ctx?: ClientContext,
-            opts?: { startTimeoutMs?: number },
+            opts?: {
+                startTimeoutMs?: number;
+                onSessionExited?: (sessionId: string, exitCode: number) => void;
+            },
         ): Promise<string>;
         /** Rejects unless this phone may resume the chat. */
         assertResumableFromMobile(sessionId: string, ctx: ClientContext): Promise<void>;
@@ -35,13 +43,17 @@ interface RestartResumerDeps {
     projectIdOfTask(taskId: string): Promise<string | null>;
     /** Saves the notification and tells the clients; the one with the same id only once. */
     notify(notification: NotificationInput): Promise<unknown>;
+    /** Shorter in tests. */
+    handOffTimeoutMs?: number;
 }
 
 interface RestartResumer extends RestartResumerControl {
     /** To be awaited before the server listens. */
     load(): Promise<void>;
-    /** Settles when every listed chat was tried. */
+    /** Settles when every listed chat was tried and the owner was told about failures. */
     start(): Promise<void>;
+    /** From `load` on, if there is a list, until `start` has settled. */
+    isRunning(): boolean;
     /** Resumes a listed chat right away, or joins its resume; null when it isn't waiting. */
     resumeNow(
         sessionId: string,
@@ -59,6 +71,8 @@ interface ResumeRequest {
 
 interface ListedChat {
     entry: RestartResumeEntry;
+    /** Empty until it is being resumed. */
+    owner: SessionOwnerRef;
     tried: boolean;
     /** Its one try. Settles when it is live, before the hand-off. */
     resume: Promise<string> | null;
@@ -101,6 +115,7 @@ function reportMessage(reports: readonly RestartReport[]): string {
 function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
     const { file, sessions, chats } = deps;
     let listId: string | null = null;
+    let running = false;
     const listed = new Map<string, ListedChat>();
     let reports: RestartReport[] = [];
     /** The file can't be saved, so nothing more is tried. */
@@ -159,31 +174,42 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
     }
 
     function finish(chat: ListedChat, report?: RestartReport): void {
+        if (chat.finished) return;
         chat.finished = true;
         if (report) reports.push(report);
         chat.settled.resolve(undefined);
     }
 
+    /** Kept for the report, by when its session may be gone. */
+    function noteSession(chat: ListedChat, found: FoundSession): void {
+        chat.owner = found.owner;
+        chat.entry = { ...chat.entry, label: found.session.label };
+    }
+
+    function notResumed({ entry, owner }: ListedChat): RestartReport {
+        const { sessionId, label } = entry;
+        return { sessionId, label, owner, kind: "not-resumed" };
+    }
+
+    /** Its session goes with it, so there is nothing to carry over or to look up later. */
+    function onAgentExited(chat: ListedChat): void {
+        // After the hand-off its message fails; when the owner closes it, nobody is told.
+        if (chat.finished || chat.handedOff || chats.isClosing(chat.entry.sessionId)) return;
+        finish(chat, notResumed(chat));
+        void saveOrLog();
+    }
+
     /** Only final once nothing is paused: until then the next restart gives it another try. */
     async function fail(chat: ListedChat): Promise<void> {
-        const { sessionId, label } = chat.entry;
+        const { sessionId } = chat.entry;
         chat.onHold = true;
         const closing = chats.isClosing(sessionId);
         const found = await lookUp(sessionId);
+        if (found) noteSession(chat, found);
         // An agent that ends by itself after the hand-off takes its session along, too.
         const closed = closing || (found === null && !chat.handedOff);
         if (!closed && !chat.handedOff) await whenUnpaused();
-        finish(
-            chat,
-            closed
-                ? undefined
-                : {
-                      sessionId,
-                      label: found?.session.label ?? label,
-                      owner: found?.owner ?? {},
-                      kind: "not-resumed",
-                  },
-        );
+        finish(chat, closed ? undefined : notResumed(chat));
         await saveOrLog();
     }
 
@@ -202,7 +228,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                     throw error;
                 }
             });
-            const resumedId = await runStep(async () => {
+            await runStep(async () => {
                 const found = await sessions.findSession(sessionId);
                 if (found?.session.state !== "interrupted") {
                     finish(chat);
@@ -211,8 +237,12 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                         found ? "Session is not interrupted" : `Session not found: ${sessionId}`,
                     );
                 }
+                noteSession(chat, found);
+            });
+            const resumedId = await runStep(async () => {
                 const id = await sessions.resumeSession(sessionId, cols, rows, ctx, {
                     startTimeoutMs: START_TIMEOUT_MS,
+                    onSessionExited: () => onAgentExited(chat),
                 });
                 if (startedBySessionId !== null) {
                     chats.restoreStartedBy(sessionId, startedBySessionId);
@@ -250,7 +280,8 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
             const found = await sessions.findSession(sessionId);
             if (!found) continue;
             const isOnHold =
-                listed.get(sessionId)?.onHold ??
+                // The owner may have released it since, or stopped one that had begun.
+                (listed.get(sessionId)?.onHold ?? true) &&
                 chats.listActivity().find((chat) => chat.sessionId === sessionId)?.queueHeld;
             const group = found.session.state !== "live" ? failed : isOnHold ? onHold : running;
             group.push(found.session.label);
@@ -275,16 +306,31 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                         cutOff ? CONTINUE_MESSAGE : null,
                         await describeHeldChats(heldChats),
                     ].filter((part) => part !== null);
-                    const result = await chats.continueAfterRestart(sessionId, {
+                    const slow = Promise.withResolvers<"slow">();
+                    let timer: ReturnType<typeof setTimeout> | undefined;
+                    const sending = chats.continueAfterRestart(sessionId, {
                         message: parts.length > 0 ? parts.join("\n\n") : null,
                         releaseQueue: !queueHeld,
                         unread,
                         mayHandOff: () => {
                             if (paused) return false;
                             chat.handedOff = true;
+                            timer = setTimeout(
+                                () => slow.resolve("slow"),
+                                deps.handOffTimeoutMs ?? HAND_OFF_TIMEOUT_MS,
+                            );
                             return true;
                         },
                     });
+                    const result = await Promise.race([sending, slow.promise]).finally(() =>
+                        clearTimeout(timer),
+                    );
+                    if (result === "slow") {
+                        // It shows as working; the other chats and the report don't wait for it.
+                        sending.catch((error: unknown) => {
+                            console.error(`[restart] Couldn't continue ${sessionId}:`, error);
+                        });
+                    }
                     if (result === "paused") return;
                     const activity = chats.listActivity().find((c) => c.sessionId === sessionId);
                     chat.onHold = activity?.queueHeld ?? false;
@@ -332,11 +378,13 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
             const list = await file.read();
             if (!list) return;
             listId = list.id;
+            running = true;
             reports = [...list.reports];
             for (const { tried, ...entry } of list.entries) {
                 if (!tried) {
                     listed.set(entry.sessionId, {
                         entry,
+                        owner: {},
                         tried,
                         resume: null,
                         resumeEnded: false,
@@ -373,6 +421,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
             await Promise.all(Array.from({ length: RESTART_RESUME_CONCURRENCY }, work));
             await Promise.all(all.map((chat) => chat.settled.promise));
             await runStep(() => reportToOwner(id));
+            running = false;
         },
 
         resumeNow(sessionId, cols, rows, ctx) {
@@ -405,8 +454,10 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                 .map((chat) => chat.entry),
 
         openReports: () => [...reports],
+
+        isRunning: () => running,
     };
 }
 
-export { createRestartResumer, RESTART_RESUME_CONCURRENCY };
+export { createRestartResumer };
 export type { RestartResumer };
