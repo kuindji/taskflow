@@ -1062,6 +1062,33 @@ describe("taskflow-cli", () => {
             expect(String(result.stdout)).toContain(reply);
         });
 
+        it("names the session it runs in, also for an action", async () => {
+            const { captureFile } = await runAgent(["claude"], { TASKFLOW_SESSION_ID: "s1" });
+            expect(await readCapturedHeaders(captureFile)).toContain("X-Taskflow-Session-Id: s1");
+
+            const harness = await setupCliHarness();
+            const args = ["action", "run", "a1", "--prompt", "go", "--label", "Review"];
+            const result = runCli(harness.cliPath, args, {
+                ...harness.env,
+                ...owner,
+                TASKFLOW_SESSION_ID: "s1",
+                CURL_RESPONSE: '{"sessionId":"s2"}',
+            });
+            expect(result.status).toBe(0);
+            expect(String(result.stdout)).toContain('{"sessionId":"s2"}');
+            const request = await readCapturedRequest(harness.captureFile);
+            expect(request.method).toBe("POST");
+            expect(request.url).toBe("http://localhost:1234/api/flow-actions/a1/run");
+            expect(JSON.parse(request.data)).toEqual({
+                taskId: "t1",
+                prompt: "go",
+                label: "Review",
+            });
+            expect(await readCapturedHeaders(harness.captureFile)).toContain(
+                "X-Taskflow-Session-Id: s1",
+            );
+        });
+
         it("starts on the caller's own task by default", async () => {
             const { result, captureFile } = await runAgent(["claude", "--prompt", "go"]);
 

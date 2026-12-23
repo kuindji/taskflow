@@ -950,4 +950,80 @@ describe("the notification setting of a chat", () => {
             expect(await refOf("s1")).toMatchObject({ state: "interrupted", notifications: "on" });
         });
     });
+
+    describe("copied from the chat that starts another", () => {
+        const startFrom = (notificationsFrom: string) =>
+            harness.lifecycle.createSession({
+                owner: { taskId },
+                type: "claude",
+                mode: "sdk",
+                notificationsFrom,
+            });
+
+        it("finds a terminal chat that closed", async () => {
+            const { lifecycle, closedChats } = harness;
+            await addInterrupted("cli", { notifications: "on" });
+            await lifecycle.resumeSession("s1");
+            await lifecycle.closeClientSession("s1");
+            await lifecycle.drainSessionOutput();
+            expect(closedChats.get("s1")).toBeDefined();
+            expect((await refOf(await startFrom("s1")))?.notifications).toBe("on");
+        });
+
+        it("has the value set while that chat resumes, not the one from before", async () => {
+            const { lifecycle, driver } = harness;
+            await addInterrupted("sdk", { notifications: "off" });
+            let started: string | undefined;
+            driver.beforeStart = async () => {
+                driver.beforeStart = null;
+                await lifecycle.setSessionNotifications("s1", "on");
+                started = await startFrom("s1");
+            };
+            await lifecycle.resumeSession("s1");
+            expect((await refOf(started ?? ""))?.notifications).toBe("on");
+        });
+
+        it("waits for a move that hides that chat", async () => {
+            const { lifecycle, store } = harness;
+            await addInterrupted("sdk", { notifications: "on" });
+            await lifecycle.resumeSession("s1");
+            const other = await store.createTask({ projectId, title: "Other", description: "" });
+            const listTasks = store.listTasks.bind(store);
+            const moveHistory = store.moveSessionHistory.bind(store);
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => (release = resolve));
+            const moving = new Promise<void>((entered) => {
+                store.moveSessionHistory = async (...args) => {
+                    // The new task was read before the chat arrived, the old one after it left.
+                    store.listTasks = async () =>
+                        (await listTasks()).map((task) => ({ ...task, sessions: [] }));
+                    entered();
+                    await gate;
+                    await moveHistory(...args);
+                    store.listTasks = listTasks;
+                };
+            });
+            const moved = lifecycle.moveSession("s1", { taskId: other.id });
+            await moving;
+            const started = startFrom("s1");
+            await Bun.sleep(20);
+            release();
+            await moved;
+            expect((await refOf(await started))?.notifications).toBe("on");
+        });
+
+        it("is the default when that chat never started", async () => {
+            const { driver } = harness;
+            await addInterrupted("sdk", { notifications: "on" });
+            let failedId = "";
+            driver.beforeStart = async (ctx) => {
+                driver.beforeStart = null;
+                failedId = ctx.sessionId;
+                throw new Error("offline");
+            };
+            await expectRejects(startFrom("s1"), "offline");
+            expect(failedId).not.toBe("");
+            expect((await refOf(await startFrom(failedId)))?.notifications).toBeUndefined();
+        });
+    });
 });

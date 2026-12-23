@@ -16,6 +16,7 @@ import { SettingsStore } from "../../src/services/settings-store";
 import { mkdtemp, mkdir, realpath, rm } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
+import type { CreateSessionOpts } from "../../src/services/session-lifecycle";
 import { TaskStore } from "../../src/services/task-store";
 
 class FakePtyManager {
@@ -731,6 +732,7 @@ describe("session creation route", () => {
     let projectB: string;
     let taskInB: string;
     let createdOwners: SessionOwnerRef[];
+    let createdFrom: Array<Pick<CreateSessionOpts, "startedBySessionId" | "notificationsFrom">>;
     let createdOptions: (AgentLaunchOptions | undefined)[];
     let agents: AgentAvailability[];
     let settingsStore: SettingsStore;
@@ -756,6 +758,7 @@ describe("session creation route", () => {
 
         createdOwners = [];
         createdOptions = [];
+        createdFrom = [];
         settingsStore = new SettingsStore(join(tempDir, "settings.json"));
         agents = [
             { type: "claude", available: true, path: "claude", version: "1" },
@@ -774,7 +777,13 @@ describe("session creation route", () => {
             ...sharedTestDeps,
             sessionLifecycle: {
                 ...sharedTestDeps.sessionLifecycle,
-                createSession: async ({ owner, agentOptions }) => {
+                createSession: async ({
+                    owner,
+                    agentOptions,
+                    startedBySessionId,
+                    notificationsFrom,
+                }) => {
+                    createdFrom.push({ startedBySessionId, notificationsFrom });
                     createdOwners.push(owner);
                     createdOptions.push(agentOptions);
                     return "new-session";
@@ -798,6 +807,28 @@ describe("session creation route", () => {
             }),
         );
     }
+
+    it("uses the session header for the notification setting only", async () => {
+        const request = (headers: Record<string, string>) =>
+            new Request("http://localhost/api/sessions", {
+                method: "POST",
+                body: JSON.stringify({ type: "claude", projectId: projectA }),
+                headers: { "Content-Type": "application/json", ...headers },
+            });
+        const header = { "X-Taskflow-Session-Id": "terminal-1" };
+        await apiRouter.handle(request(header));
+        await apiRouter.handle(request({}));
+        await apiRouter.handle(request(header), {
+            principal: "sdk-agent",
+            sessionId: "agent-1",
+            owner: { projectId: projectA },
+        });
+        expect(createdFrom).toEqual([
+            { startedBySessionId: undefined, notificationsFrom: "terminal-1" },
+            { startedBySessionId: undefined, notificationsFrom: undefined },
+            { startedBySessionId: "agent-1", notificationsFrom: "agent-1" },
+        ]);
+    });
 
     it("resolves the project from a task in another project", async () => {
         const response = await post({ taskId: taskInB });

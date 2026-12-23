@@ -818,7 +818,11 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             ptyManager: ptyManager as unknown as PtyManager,
             broadcast: () => {},
             settingsStore,
-            flowStore: {} as never,
+            flowStore: {
+                getActions: async () => [
+                    { id: "review", name: "Review", sessionType: "claude", prompt: "Review it" },
+                ],
+            } as never,
             flowRunner: {} as never,
             gitService: {} as never,
             agents: [
@@ -869,12 +873,19 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             { instanceId: config.instanceId, backendUid: "uid-move" },
         );
         const started = await server.start();
-        const call = (token: string, method: string, path: string, body?: unknown) =>
+        const call = (
+            token: string,
+            method: string,
+            path: string,
+            body?: unknown,
+            headers: Record<string, string> = {},
+        ) =>
             fetch(`http://127.0.0.1:${started.port}${path}`, {
                 method,
                 headers: {
                     Authorization: `Bearer ${token}`,
                     "Content-Type": "application/json",
+                    ...headers,
                 },
                 ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
             });
@@ -1247,6 +1258,110 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             expect((await closing).status).toBe(403);
             expect(sdkManager.has(child.sessionId)).toBe(true);
             expect(sdkManager.isClosing(child.sessionId)).toBe(false);
+        });
+
+        describe("copy the notification setting", () => {
+            const settingOf = async (id: string) =>
+                (await lifecycle.findChat(id))?.ref.notifications;
+            const START = "/api/sessions";
+            const RUN = "/api/flow-actions/review/run";
+
+            /** `from`: the session named in the header, as the CLI sends it. */
+            async function start(
+                token: string,
+                { path = START, mode = "sdk", from }: Record<string, string | undefined> = {},
+            ) {
+                const body = { projectId, type: "claude", mode };
+                const headers: Record<string, string> = from
+                    ? { "X-Taskflow-Session-Id": from }
+                    : {};
+                const res = await api.call(token, "POST", path, body, headers);
+                expect(res.status).toBe(201);
+                return ((await res.json()) as { sessionId: string }).sessionId;
+            }
+
+            for (const path of [START, RUN]) {
+                test(`of the SDK chat that starts them (${path})`, async () => {
+                    const parent = await startParent();
+                    expect(await settingOf(await start(parent.token, { path }))).toBeUndefined();
+                    for (const value of ["on", "off"] as const) {
+                        await lifecycle.setSessionNotifications(parent.sessionId, value);
+                        expect(await settingOf(await start(parent.token, { path }))).toBe(value);
+                    }
+                });
+
+                test(`of the terminal session in the header (${path})`, async () => {
+                    const terminal = await start(MASTER, { mode: "cli" });
+                    await lifecycle.setSessionNotifications(terminal, "on");
+                    expect(await settingOf(await start(MASTER, { path, from: terminal }))).toBe(
+                        "on",
+                    );
+                    for (const from of [undefined, "unknown"]) {
+                        expect(
+                            await settingOf(await start(MASTER, { path, from })),
+                        ).toBeUndefined();
+                    }
+                });
+
+                test(`of the caller, whatever session an SDK agent names (${path})`, async () => {
+                    const parent = await startParent();
+                    const stranger = await startParent();
+                    await lifecycle.setSessionNotifications(parent.sessionId, "on");
+                    await lifecycle.setSessionNotifications(stranger.sessionId, "off");
+                    const from = stranger.sessionId;
+                    expect(await settingOf(await start(parent.token, { path, from }))).toBe("on");
+                });
+            }
+
+            test("along a chain of SDK, terminal and SDK", async () => {
+                const parent = await startParent();
+                await lifecycle.setSessionNotifications(parent.sessionId, "on");
+                const terminal = await start(parent.token, { mode: "cli" });
+                const last = await start(MASTER, { from: terminal });
+                expect(await settingOf(terminal)).toBe("on");
+                expect(await settingOf(last)).toBe("on");
+            });
+
+            test("only once: a later change stays with the chat that starts them", async () => {
+                const parent = await startParent();
+                await lifecycle.setSessionNotifications(parent.sessionId, "on");
+                const child = await start(parent.token);
+                await lifecycle.setSessionNotifications(parent.sessionId, "off");
+                expect(await settingOf(child)).toBe("on");
+            });
+
+            test("of a chat that is itself still starting", async () => {
+                const parent = await startParent();
+                await lifecycle.setSessionNotifications(parent.sessionId, "on");
+                const children: string[] = [];
+                driver.beforeStart = async (ctx) => {
+                    driver.beforeStart = null;
+                    children.push(await start(ctx.env.TASKFLOW_API_TOKEN));
+                };
+                await start(parent.token);
+                expect(children).toHaveLength(1);
+                expect(await settingOf(children[0])).toBe("on");
+            });
+
+            test("but not when the owner, a flow or a schedule starts them", async () => {
+                const parent = await startParent();
+                await lifecycle.setSessionNotifications(parent.sessionId, "on");
+                const { sessionId } = (await router.handle(MSG.SESSION_CREATE, {
+                    projectId,
+                    type: "claude",
+                    mode: "sdk",
+                })) as SessionCreateResponse;
+                const scheduled = { owner: { projectId }, type: "claude" } as const;
+                const ids = [
+                    sessionId,
+                    await lifecycle.createSession(scheduled),
+                    await lifecycle.createSession({
+                        ...scheduled,
+                        flow: { flowId: "f1", actionEntryId: "a1" },
+                    }),
+                ];
+                for (const id of ids) expect(await settingOf(id)).toBeUndefined();
+            });
         });
 
         test("the app's own token still defaults to CLI and can close an SDK session", async () => {

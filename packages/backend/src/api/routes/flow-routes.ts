@@ -20,6 +20,7 @@ import {
     type WsEvent,
 } from "@taskflow/shared";
 import type { CreateSessionOpts } from "../../services/session-lifecycle";
+import { starterSessionId } from "../starter-session";
 import { jsonResponse, errorResponse } from "./response-helpers";
 
 /** Artifact route params, decoded: the router matches them raw. Null when malformed. */
@@ -408,7 +409,7 @@ function registerFlowRoutes(deps: FlowRouteDeps): void {
 
     // ── Run standalone action ───────────────────────────────────────
 
-    apiRouter.register("POST", "/api/flow-actions/:id/run", async (req, params) => {
+    apiRouter.register("POST", "/api/flow-actions/:id/run", async (req, params, ctx) => {
         let body: Record<string, unknown>;
         try {
             body = (await req.json()) as Record<string, unknown>;
@@ -459,6 +460,7 @@ function registerFlowRoutes(deps: FlowRouteDeps): void {
                 typeof taskId === "string" ? { taskId } : { projectId: projectId as string };
             const sessionId = await sessionLifecycle.createSession({
                 owner,
+                notificationsFrom: starterSessionId(req, ctx),
                 type: action.sessionType,
                 prompt: typeof prompt === "string" ? prompt : action.prompt,
                 label: typeof label === "string" ? label : action.name,

@@ -311,6 +311,20 @@ describe("taskflow-cli binary: agent run", () => {
         return { result, body: JSON.parse(requests.at(-1)?.body ?? "{}") as unknown };
     }
 
+    for (const args of [
+        ["agent", "run", "claude"],
+        ["action", "run", "a1"],
+    ]) {
+        it(`names the session it runs in (${args[0]} run)`, async () => {
+            const requests = startDevServerApi(201, { sessionId: "s2" });
+            const result = await runBin(args, { ...owner, TASKFLOW_SESSION_ID: "s1" });
+            expect(result.status).toBe(0);
+            expect(requests.map(({ method, session }) => ({ method, session }))).toEqual([
+                { method: "POST", session: "s1" },
+            ]);
+        });
+    }
+
     it("starts on the caller's own task by default", async () => {
         const { result, body } = await runAgent(["--prompt", "go"]);
 

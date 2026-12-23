@@ -219,6 +219,8 @@ interface CreateSessionOpts {
     callerCtx?: ClientContext;
     /** The SDK session that asked for this one; the new session inherits its phones. */
     startedBySessionId?: string;
+    /** The session whose notification setting the new one copies. Grants nothing. */
+    notificationsFrom?: string;
     /** How long the agent may take to start, instead of the driver's own limit. */
     startTimeoutMs?: number;
     /** Internal pre-registered launch handle from Phase 1 of `resumeSession`. */
@@ -1584,6 +1586,20 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             : [];
     }
 
+    /** The notification setting of new chats that no owner lists yet. */
+    const settingsBeforeListed = new Map<string, ChatNotifications | undefined>();
+
+    /** The setting of the session that starts another. It may be starting itself, or closed. */
+    async function notificationsOf(
+        starterId: string | undefined,
+    ): Promise<ChatNotifications | undefined> {
+        if (!starterId) return undefined;
+        if (settingsBeforeListed.has(starterId)) return settingsBeforeListed.get(starterId);
+        // In its queue, so that a move never hides it.
+        const starter = await sessionQueue.run(starterId, () => findChat(starterId));
+        return starter?.ref.notifications;
+    }
+
     async function createSessionWithMeta(
         opts: CreateSessionOpts,
     ): Promise<{ sessionId: string; mode: SessionMode }> {
@@ -1620,6 +1636,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             master ? { master: true } : taskId ? { taskId } : { projectId },
         );
         const targetOwnerKey = ownerKey(spawnOwner);
+        const notifications = opts.resumeSession
+            ? opts.resumeSession.notifications
+            : await notificationsOf(opts.notificationsFrom);
         // For task-owned launches, also fence on the parent task (for subtasks) and
         // containing project so a task or subtask created while removal is draining
         // cannot start an orphaned session.
@@ -1664,6 +1683,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         let sdkLaunchRegistered = false;
 
         try {
+            if (!opts.resumeSession) settingsBeforeListed.set(sessionId, notifications);
             let task: Awaited<ReturnType<typeof taskStore.getTask>> | null = null;
             let project: Awaited<ReturnType<typeof taskStore.getProject>> | null = null;
             let cwd: string;
@@ -2330,6 +2350,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     ...(accountHomeDir && { agentHomeDir: accountHomeDir }),
                     ...(capturedNativeSessionId && { nativeSessionId: capturedNativeSessionId }),
                     ...(opts.trayExclude && { trayExclude: true }),
+                    ...(notifications && { notifications }),
                 };
 
                 const checkPreOrPostPublishInvalidReason = async (): Promise<string | null> => {
@@ -2447,6 +2468,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             });
                             owners.set(sessionId, spawnOwner);
                             startingOwners.delete(sessionId);
+                            settingsBeforeListed.delete(sessionId);
                             priorInterruptedRefs.delete(sessionId);
                             inFlight.settledSessionId = sessionId;
 
@@ -2871,6 +2893,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 ...(opts.trayExclude && { trayExclude: true }),
                                 ...(opts.remoteControl &&
                                     type === "claude" && { remoteControl: true }),
+                                ...(notifications && { notifications }),
                             };
                             if (opts.resumeSession) {
                                 // Hide the tentative live CLI ref from concurrent readers until
@@ -2900,6 +2923,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
                                 if (ptyManager.has(sessionId)) {
                                     cliPublished = true;
+                                    settingsBeforeListed.delete(sessionId);
                                     owners.set(sessionId, spawnOwner);
                                     inFlight.settledSessionId = sessionId;
                                 }
@@ -3016,6 +3040,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
             throw error;
         } finally {
+            settingsBeforeListed.delete(sessionId);
             if (ownsInFlightRegistration) {
                 unregisterInFlightLaunch(inFlight);
             }

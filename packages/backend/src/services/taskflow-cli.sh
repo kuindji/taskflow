@@ -695,9 +695,7 @@ case "$cmd" in
         if [ -n "$run_label" ]; then
           payload=$(printf '%s,"label":%s' "$payload" "$(json_string "$run_label")")
         fi
-        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flow-actions/$action_id/run" \
-          -H "Content-Type: application/json" \
-          -d "{$payload}"
+        api_request POST "$TASKFLOW_API_URL/api/flow-actions/$action_id/run" "{$payload}"
         ;;
       *)
         echo "Usage: taskflow-cli action <complete|list|get|create|update|delete|run>" >&2

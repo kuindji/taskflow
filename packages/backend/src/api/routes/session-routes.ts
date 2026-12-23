@@ -15,6 +15,7 @@ import { MSG, supportsSdkMode } from "@taskflow/shared";
 import type { ConversationReport, CreateSessionOpts } from "../../services/session-lifecycle";
 import { availableAgentTypes } from "../../services/runtime-detector";
 import { ForbiddenError } from "../../services/errors";
+import { starterSessionId } from "../starter-session";
 import { jsonResponse, errorResponse } from "./response-helpers";
 import { isUuid } from "../../utils/uuid";
 
@@ -256,6 +257,7 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
             const sessionId = await sessionLifecycle.createSession({
                 owner,
                 startedBySessionId,
+                notificationsFrom: starterSessionId(req, ctx),
                 type: resolvedType,
                 mode: resolvedMode,
                 prompt: resolvedPrompt,

@@ -728,7 +728,9 @@ async function handleAction(args: string[]): Promise<void> {
             const body: Record<string, unknown> = ownerField();
             if (flags.prompt) body.prompt = flags.prompt;
             if (flags.label) body.label = flags.label;
-            process.stdout.write(await api("POST", `/api/flow-actions/${actionId}/run`, body));
+            process.stdout.write(
+                await api("POST", `/api/flow-actions/${actionId}/run`, body, contextHeaders()),
+            );
             break;
         }
         default:
@@ -1524,7 +1526,7 @@ async function handleAgent(args: string[]): Promise<void> {
                 body.agentOptions = agentOptions;
             }
 
-            process.stdout.write(await api("POST", "/api/sessions", body));
+            process.stdout.write(await api("POST", "/api/sessions", body, contextHeaders()));
             break;
         }
         default:
