@@ -50,7 +50,7 @@ Two rounds: fifteen findings, thirteen taken. The fixes after round two were not
 
 ## What Section 4 found
 
-- Whole suite: 359 test files outside the backend and TUI, one process each, plus the backend suite, typecheck, lint and `build:ui`. Only known failures are left: `startFlow` "pauses and marks…", and one test each in mobile's `HtmlRender.test.tsx` and `ChatFeed.test.tsx`. Under a load of several hundred, `GitService`, `process stopper`, one `ClaudeSdkDriver` and one `Claude reader` test also failed; each file passes alone.
+- Whole suite: 359 test files outside the backend and TUI, one process each, plus the backend suite, typecheck, lint and `build:ui`. Only known failures are left: `startFlow` "pauses and marks…", and one test each in mobile's `HtmlRender.test.tsx` and `ChatFeed.test.tsx`. The 62 TUI files: one failure, `SessionController` "returns to interrupted after a failed resume…", which fails the same on `main`. Under a load of several hundred, `GitService`, `process stopper`, one `ClaudeSdkDriver` and one `Claude reader` test also failed; each file passes alone.
 - Neon reviewed the whole branch: no P1 or P2.
 - One sandboxed backend with desktop (headless Chrome) and iPhone simulator together: same rows, order, times and dots. An approval answered on the phone left both lists; a finished chat viewed on desktop left the phone's list. A CLI session in `attention` had its dot and was on neither list.
 - Restart through `/api/system/restart`: the finished chat was still listed with its old time on both apps.
