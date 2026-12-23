@@ -604,7 +604,8 @@ function TimelineTailScroller({
         }
     }, [lastSequence, itemCount, queueRevision, optimisticCount, scrollerRef, pinnedRef]);
 
-    // Keep a pinned timeline anchored to the bottom when composer autogrow shrinks the viewport.
+    // Keep a pinned timeline anchored to the bottom when the viewport shrinks or the space kept
+    // for the floating composer grows: both change the content box.
     useLayoutEffect(() => {
         const scroller = scrollerRef.current;
         if (!scroller || typeof ResizeObserver === "undefined") return undefined;
@@ -620,6 +621,7 @@ function TimelineTailScroller({
     return null;
 }
 
+/** Leaves `--sdk-floating-height` free at the bottom for what the host floats over it. */
 export interface SdkTimelineProps {
     sessionKey: string;
     workspaceRoot?: string;
@@ -775,7 +777,7 @@ export const SdkTimeline = memo(function SdkTimeline({
                 ref={scrollerRef}
                 onScroll={handleScroll}
                 data-testid="sdk-timeline-scroller"
-                className="flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4">
+                className="flex-1 scroll-pb-[var(--sdk-floating-height,0px)] overflow-y-auto overscroll-contain px-3 pt-3 pb-[calc(var(--sdk-floating-height,0px)+12px)] sm:px-4">
                 {hasMoreHistory && onLoadOlderHistory ? (
                     <div className="mb-3 flex justify-center">
                         <button
@@ -858,7 +860,7 @@ export const SdkTimeline = memo(function SdkTimeline({
             </div>
 
             {showJumpToLatest ? (
-                <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                <div className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--sdk-floating-height,0px)+12px)] flex justify-center">
                     <button
                         type="button"
                         onClick={handleJumpToLatest}
