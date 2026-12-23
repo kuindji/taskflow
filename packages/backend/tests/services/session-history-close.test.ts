@@ -255,6 +255,33 @@ describe("closing a chat into history", () => {
             expect(await sessionsOf()).toEqual([]);
         });
 
+        it("stays open as interrupted when its transcript can't be read", async () => {
+            const { lifecycle, closedChats, store } = harness;
+            const id = await startSdkChat();
+            const read = store.readSdkSessionEvents.bind(store);
+            store.readSdkSessionEvents = () => Promise.reject(new Error("EIO"));
+            await expectRejects(lifecycle.closeClientSession(id), "EIO");
+            expect((await refOf(id))?.state).toBe("interrupted");
+
+            store.readSdkSessionEvents = read;
+            await lifecycle.closeClientSession(id);
+            expect(closedChats.get(id)).toBeDefined();
+            expect(await sessionsOf()).toEqual([]);
+        });
+
+        it("goes into history when another instance archives the task while it is stored", async () => {
+            const { lifecycle, closedChats, store } = harness;
+            const id = await startSdkChat();
+            const put = closedChats.put.bind(closedChats);
+            closedChats.put = async (...args) => {
+                await put(...args);
+                await store.archiveTask(taskId);
+            };
+            await lifecycle.closeClientSession(id);
+            expect(closedChats.get(id)?.owner).toEqual({ taskId });
+            expect((await store.getArchived(taskId))?.sessions).toEqual([]);
+        });
+
         it("loses nothing while another instance is writing the task", async () => {
             const { lifecycle, closedChats, tempDir } = harness;
             const id = await startSdkChat();

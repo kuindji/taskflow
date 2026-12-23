@@ -1269,10 +1269,15 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             ...(launch?.sent && { messaged: true }),
         };
         const removeRef = () => removeLocatedRef(located);
+        const keepOpen = async (error: unknown): Promise<never> => {
+            console.error(`[session] Failed to move chat ${sessionId} into history:`, error);
+            if (!archived) await markInterrupted(owner, sessionId);
+            throw error;
+        };
 
         if (
             !closedChats ||
-            !(await belongsInHistory(ref, owner, { store: closedChats, taskStore }))
+            !(await belongsInHistory(ref, owner, { store: closedChats, taskStore }).catch(keepOpen))
         ) {
             await removeRef();
             await taskStore.deleteSessionHistory(ownerIdOf(owner), sessionId);
@@ -1295,6 +1300,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     }
                     return undefined;
                 }
+                // Another instance archived the task meanwhile. The chat closes all the same.
+                if (again.archived && !archived && again.owner.taskId === owner.taskId) {
+                    return removeLocatedRef(again);
+                }
                 await settleOpenChat({ store: closedChats, taskStore }, entry, again.owner);
                 throw error;
             });
@@ -1306,9 +1315,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 }));
             }
         } catch (error) {
-            console.error(`[session] Failed to move chat ${sessionId} into history:`, error);
-            if (!archived) await markInterrupted(owner, sessionId);
-            throw error;
+            await keepOpen(error);
         }
         await discardOutputLog(owner, sessionId);
         await broadcastOwner(owner);

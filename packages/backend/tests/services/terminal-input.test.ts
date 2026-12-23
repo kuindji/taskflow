@@ -18,6 +18,14 @@ describe("createInputReader", () => {
         expect(read("hi", "\x1b[13u").isSent).toBe(true);
     });
 
+    it("takes Shift+Enter and Alt+Enter for a new line", () => {
+        expect(read("h", "i", "\x1b\r").isSent).toBe(false);
+        expect(read("h", "\x1b\r", "i", "\r").isSent).toBe(true);
+        expect(read("/new", "\x1b\r", "\r").mayLeaveConversation).toBe(true);
+        // Escape and then Enter are two keys.
+        expect(read("\x1b", "\r").isSent).toBe(true);
+    });
+
     it("notices commands that open another conversation", () => {
         for (const pieces of [
             ["/new\r"],

@@ -25,7 +25,9 @@ const LEAVING_COMMANDS = [
 
 const ESC = "\x1b";
 /** An escape sequence, or a single character. */
-const KEYS = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|O.)|[^]`, "gu");
+const KEYS = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|O.|\\r)|[^]`, "gu");
+/** Shift+Enter in Taskflow's terminal and Alt+Enter: a new line, nothing is sent. */
+const NEW_LINE = "\x1b\r";
 /** Enter in the kitty keyboard protocol. */
 const KITTY_ENTER = "\x1b[13u";
 const PASTE_START = "\x1b[200~";
@@ -91,6 +93,7 @@ export function createInputReader(): (data: string) => TerminalInput {
             if (key === PASTE_START) isPasting = true;
             else if (key === PASTE_END) isPasting = false;
             else if (isPasting) line += key;
+            else if (key === NEW_LINE) line += "\n";
             else if (key === "\r" || key === KITTY_ENTER) {
                 input.isSent = true;
                 if (isLeavingCommand(line, { pickedFromMenu, isEdited, mayHoldSlash }))
