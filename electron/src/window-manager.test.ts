@@ -76,7 +76,13 @@ beforeEach(() => {
     initWindowManager({
         backendFetch: async (_origin, path, init) => {
             requests.push({ path, init });
-            if (!init?.method) await settingsGate;
+            if (!init?.method) {
+                const aborted = new Promise<never>((_resolve, reject) => {
+                    const { signal } = init ?? {};
+                    signal?.addEventListener("abort", () => reject(new Error("aborted")));
+                });
+                await Promise.race([settingsGate, aborted]);
+            }
             return new Response(init?.method ? "{}" : settingsBody);
         },
         getBackendPort: () => backendPort,
@@ -159,4 +165,10 @@ test("a window reopened maximized keeps its normal bounds", async () => {
     });
 
     created[0]?.emit("closed");
+});
+
+test("the window opens although the backend doesn't answer", async () => {
+    await createWindow();
+    expect(created).toHaveLength(1);
+    created[0].emit("closed");
 });

@@ -35,7 +35,10 @@ async function fetchSavedLayout(): Promise<SavedWindowBounds | null> {
     const port = deps.getBackendPort();
     if (!port) return null;
     try {
-        const res = await deps.backendFetch(backendOrigin(port), "/api/settings");
+        // A hung backend must not keep the window, and with it a waiting restart, out of reach.
+        const res = await deps.backendFetch(backendOrigin(port), "/api/settings", {
+            signal: AbortSignal.timeout(3000),
+        });
         if (!res.ok) return null;
         const settings = (await res.json()) as { layout?: { window?: SavedWindowBounds } };
         return settings.layout?.window ?? null;
