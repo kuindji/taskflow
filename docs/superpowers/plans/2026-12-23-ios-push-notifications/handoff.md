@@ -11,7 +11,9 @@
 - **Section 3 done** (2026-12-23): `0c8058fb` phones register, `b14b17db` the chat manager reports, `1e0d5cff` when to send, `1a130c74` desktop requests. Neon round 1: no P1 or P2. Checked for real in a sandboxed backend: a phone registered, `push-key:test` with a made-up key got Apple's refusal, the phone was told, and the key left no trace after removal.
 - **Section 4 done** (2026-12-23): `5568f27d` push key in Settings, `eca3c7d5` the setting in session options, `8016279c` review fix. Neon round 1: one P2, fixed; round 2: no P1 or P2. Checked in headless Chrome against a sandboxed backend, light and dark: a refused ID, saving, testing (no phone registered) and removing a made-up key, and a chat switched to On and back.
 
-**Next step:** Section 5.
+- **Section 5 done** (2026-12-23): `87a96e95` the three switches, `e3445b7d` the banner follows them, `02319839` the setting in the phone's session options. Neon round 1: no P1 or P2. Not looked at in a simulator yet: the new rows in Settings and the sheet's Notifications section.
+
+**Next step:** Section 6. Look at Section 5's Settings rows and options sheet in the simulator while you have it open.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -51,6 +53,16 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - Effort, Permissions and Notifications in the composer share `SegmentedChoices`.
 - `PushKeyRow` reads the file only while saving and also has a state for a Keychain that refuses (`Try again`, `Replace`, `Remove`). It has its own layout instead of `SettingRow`, whose label is a single line.
 - An older remote machine with Mobile Access on shows the option, and choosing gives its `No handler for message type` error.
+
+## From Section 5
+
+- `alertSettings` (`alerts/alert-settings-store.ts`) has `get`, `isLoaded`, `subscribe`, `load`, `set(patch)`. `get()` is the same object until something changes. A failed read gives the defaults. Its type isn't exported.
+- `hasChatSetToNotify(projects, tasks)` in `lib/session-lookup.ts` says whether any loaded chat is set to On, subtask chats included.
+- The detector has a new `wants(alert)`: whether the settings still want an alert that is showing. The provider asks it when a switch changes.
+- Switching notifications off and on again within the settle time (750 ms) no longer swallows a banner: the settings count only when it is due.
+- `isUnsupportedRequest(error)` in `lib/unsupported-request.ts` recognises an older Mac; use it for `MOBILE_PUSH_REGISTER` too.
+- Desktop and phone share the options through `CHAT_NOTIFICATION_OPTIONS` and its two converters in `session-ui`.
+- `SessionMenuButton.test.tsx` uses the real sheet now.
 
 ## Facts
 
