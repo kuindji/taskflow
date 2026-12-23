@@ -34,6 +34,7 @@ import { partitionNewSessionAgents } from "../lib/new-session-agents";
 import {
     buildSidebar,
     archivedProjectIds,
+    buildMasterWorkspace,
     findWorkspace,
     getSelectableProjects,
     workspaceOwner,
@@ -179,6 +180,7 @@ export function HomeSplit(props: {
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
     const archivedTasks = useMobileStore((s) => s.archivedTasks);
+    const masterSessions = useMobileStore((s) => s.masterSessions);
     const agents = useMobileStore((s) => s.agents);
     const settings = useMobileStore((s) => s.settings);
     const changeStats = useMobileStore((s) => s.changeStats);
@@ -218,6 +220,17 @@ export function HomeSplit(props: {
         ],
     );
 
+    const master = useMemo(
+        () =>
+            buildMasterWorkspace({
+                masterSessions,
+                sessionStatuses,
+                pendingCountsBySession,
+                pendingKindBySession,
+            }),
+        [masterSessions, sessionStatuses, pendingCountsBySession, pendingKindBySession],
+    );
+
     /** The sidebar lists either kind; everything else finds its workspace in `sections`. */
     const listedSections = useMemo(
         () =>
@@ -251,6 +264,7 @@ export function HomeSplit(props: {
     const prevRegularRef = useRef(regular);
     const regularRef = useRef(regular);
     const sectionsRef = useRef(sections);
+    const masterRef = useRef(master);
     const archivedIdsRef = useRef(archivedIds);
     const selectedIdRef = useRef(selection.selectedId);
     const onOpenSessionRef = useRef(props.onOpenSession);
@@ -300,14 +314,15 @@ export function HomeSplit(props: {
 
     useEffect(() => {
         sectionsRef.current = sections;
+        masterRef.current = master;
         // A chat or a task took a project out of the archive: it is in the other list now.
         const isOut = sections.some(
             ({ projectId }) => archivedIdsRef.current.has(projectId) && !archivedIds.has(projectId),
         );
         if (isOut) setShowArchivedProjects(false);
         archivedIdsRef.current = archivedIds;
-        dispatch({ type: "prune", sections });
-    }, [sections, archivedIds]);
+        dispatch({ type: "prune", sections, master });
+    }, [sections, master, archivedIds]);
 
     /** Unfolds a project, out of the archived list when it isn't in it. */
     const unfoldProject = useCallback((projectId: string) => {
@@ -329,8 +344,8 @@ export function HomeSplit(props: {
     }, [regular, requestReveal]);
 
     const selectedEntry = useMemo(
-        () => (regular ? findWorkspace(sections, selection.selectedId) : null),
-        [regular, sections, selection.selectedId],
+        () => (regular ? findWorkspace(sections, master, selection.selectedId) : null),
+        [regular, sections, master, selection.selectedId],
     );
 
     const defaultProjectId = useMemo(
@@ -340,11 +355,14 @@ export function HomeSplit(props: {
 
     const visibleTaskId = useMemo(() => {
         const activeId = regular ? selection.selectedId : selection.expandedId;
-        const entry = findWorkspace(sections, activeId);
+        const entry = findWorkspace(sections, master, activeId);
         if (!entry || entry.workspace.kind !== "task") return null;
-        if (!regular && selection.foldedProjects.includes(entry.workspace.projectId)) return null;
-        return entry.workspace.id;
-    }, [sections, selection, regular]);
+        const { id, projectId } = entry.workspace;
+        if (!regular && projectId !== null && selection.foldedProjects.includes(projectId)) {
+            return null;
+        }
+        return id;
+    }, [sections, master, selection, regular]);
 
     useEffect(() => {
         const open = visibleTaskId !== null;
@@ -396,10 +414,12 @@ export function HomeSplit(props: {
         setNewSessionWorkspace(null);
         setNewSessionInitialFailure(null);
         if (!target.reveal) return;
-        const entry = findWorkspace(sectionsRef.current, target.workspaceId);
+        const entry = findWorkspace(sectionsRef.current, masterRef.current, target.workspaceId);
         if (!entry) return;
         const { workspace } = entry;
-        unfoldProject(workspace.projectId);
+        // Master is listed with the active projects.
+        if (workspace.projectId === null) setShowArchivedProjects(false);
+        else unfoldProject(workspace.projectId);
         requestReveal(workspace.id);
         if (!regular) {
             dispatch({ type: "expand", workspaceId: workspace.id });
@@ -560,6 +580,7 @@ export function HomeSplit(props: {
         <SidebarScreen
             machine={props.machine}
             sections={listedSections}
+            master={showArchivedProjects ? null : master}
             selection={selection}
             mode={regular ? "split" : "compact"}
             revealRequest={revealRequest}

@@ -4,6 +4,7 @@ import {
     type ActionDefinition,
     type ChangeStats,
     type Project,
+    type SessionRef,
     type Task,
 } from "@taskflow/shared";
 import { useMobileStore } from "./mobile-store";
@@ -498,5 +499,145 @@ describe("actions", () => {
         answer({ actions: [action] });
         await late;
         expect(useMobileStore.getState().actions).toEqual([]);
+    });
+});
+
+describe("master sessions", () => {
+    const ref = (id: string): SessionRef => ({
+        id,
+        type: "claude",
+        label: id,
+        createdAt: "2026-12-23T00:00:00Z",
+        mode: "sdk",
+    });
+    const shown = () => useMobileStore.getState().masterSessions?.map((session) => session.id);
+    const broadcast = (...ids: string[]) =>
+        useMobileStore.getState().applyEvent({
+            type: MSG.MASTER_SESSIONS_LIST,
+            payload: { sessions: ids.map(ref) },
+        });
+
+    /** Answers every other list at once, and each master request when told to. */
+    function heldTransport() {
+        const held: { answer: (...ids: string[]) => void; fail: (message: string) => void }[] = [];
+        const transport = {
+            sendRequest: <T>(type: string) => {
+                if (type !== MSG.MASTER_SESSIONS_LIST) return Promise.resolve({} as T);
+                const { promise, resolve, reject } = Promise.withResolvers<T>();
+                held.push({
+                    answer: (...ids) => resolve({ sessions: ids.map(ref) } as T),
+                    fail: (message) => reject(new Error(message)),
+                });
+                return promise;
+            },
+            subscribeEvents: () => () => {},
+        };
+        return { transport, held };
+    }
+
+    test("load with the rest, and again on a refresh", async () => {
+        const { transport, held } = heldTransport();
+        const { loadInitialData, refreshTasks } = useMobileStore.getState();
+        const load = loadInitialData(transport);
+        expect(shown()).toBeUndefined();
+        held[0]?.answer("a");
+        await load;
+        expect(shown()).toEqual(["a"]);
+        const refresh = refreshTasks(transport);
+        held[1]?.answer("a", "b");
+        await refresh;
+        expect(shown()).toEqual(["a", "b"]);
+    });
+
+    test("stay null on an older machine, which loads all the same", async () => {
+        const { transport, held } = heldTransport();
+        const load = useMobileStore.getState().loadInitialData(transport);
+        held[0]?.fail(`Message type "${MSG.MASTER_SESSIONS_LIST}" is not permitted for mobile`);
+        await load;
+        expect(useMobileStore.getState()).toMatchObject({
+            masterSessions: null,
+            initialLoaded: true,
+            loadError: null,
+        });
+    });
+
+    test("another failure fails the load, but a failed refresh keeps the list", async () => {
+        const { transport, held } = heldTransport();
+        const { loadInitialData, refreshTasks } = useMobileStore.getState();
+        const load = loadInitialData(transport);
+        held[0]?.fail("timed out");
+        await load;
+        expect(useMobileStore.getState().loadError).toBe("timed out");
+        broadcast("a");
+        const refresh = refreshTasks(transport);
+        held[1]?.fail("timed out");
+        await refresh;
+        expect(shown()).toEqual(["a"]);
+    });
+
+    test("a broadcast beats the answer to a request sent before it", async () => {
+        const { transport, held } = heldTransport();
+        const load = useMobileStore.getState().loadInitialData(transport);
+        broadcast("new");
+        held[0]?.answer("old");
+        await load;
+        expect(shown()).toEqual(["new"]);
+    });
+
+    for (const order of [
+        [0, 1],
+        [1, 0],
+    ]) {
+        test(`of two overlapping requests the later one counts, answered ${order.join(", ")}`, async () => {
+            const { transport, held } = heldTransport();
+            const { loadInitialData, refreshTasks } = useMobileStore.getState();
+            const both = [loadInitialData(transport), refreshTasks(transport)];
+            for (const index of order) {
+                held[index]?.answer(index === 0 ? "first" : "second");
+                await both[index];
+            }
+            expect(shown()).toEqual(["second"]);
+        });
+    }
+
+    // An answer that has arrived but isn't in the store yet still gives way.
+    for (const depth of [1, 2, 3, 4]) {
+        test(`a change ${depth} steps behind an answer isn't undone by it`, async () => {
+            const later = (run: () => void, steps: number): void => {
+                if (steps === 0) run();
+                else queueMicrotask(() => later(run, steps - 1));
+            };
+            const { loadInitialData, refreshTasks, reset } = useMobileStore.getState();
+            for (const load of [loadInitialData, refreshTasks]) {
+                const first = heldTransport();
+                const loading = load(first.transport);
+                first.held[0]?.answer("old");
+                later(() => broadcast("new"), depth);
+                await loading;
+                expect(shown()).toEqual(["new"]);
+
+                const second = heldTransport();
+                const switched = load(second.transport);
+                second.held[0]?.answer("other machine");
+                later(reset, depth);
+                await switched;
+                expect(shown()).toBeUndefined();
+            }
+        });
+    }
+
+    test("a machine switch drops an answer still on its way", async () => {
+        const { transport, held } = heldTransport();
+        const load = useMobileStore.getState().loadInitialData(transport);
+        useMobileStore.getState().reset();
+        expect(shown()).toBeUndefined();
+        const next = heldTransport();
+        const nextLoad = useMobileStore.getState().loadInitialData(next.transport);
+        held[0]?.answer("other machine");
+        await load;
+        expect(shown()).toBeUndefined();
+        next.held[0]?.answer("this machine");
+        await nextLoad;
+        expect(shown()).toEqual(["this machine"]);
     });
 });

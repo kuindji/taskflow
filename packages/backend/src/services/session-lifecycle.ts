@@ -86,7 +86,6 @@ import { normalizeOwner, ownerFromKey, ownerIdOf, ownerKey, sameOwner } from "./
 import { buildShellPath } from "./shell-path";
 import { createInputReader } from "./terminal-input";
 import type { ClientContext } from "../ws/router";
-import type { MediaAudience } from "./media/media-access";
 import { SdkSessionLiveError, type SdkSessionManager } from "./sdk/sdk-session-manager";
 import type {
     SdkDriverHandle,
@@ -1083,7 +1082,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     async function isOwnerActiveForMobile(owner: SessionOwner): Promise<boolean> {
-        if (owner.master) return false;
+        if (owner.master) return true;
         if (owner.taskId) {
             const task = await taskStore.getTask(owner.taskId);
             return Boolean(task && task.status === "active");
@@ -3131,7 +3130,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     async function isSessionMobileEligible(sessionId: string): Promise<boolean> {
         if (ptyManager.has(sessionId) || sdkSessionManager?.isInternal(sessionId)) return false;
         const liveOwner = getLiveOrStartingOwner(sessionId);
-        if (liveOwner?.master) return false;
         if (liveOwner && sdkSessionManager?.has(sessionId)) {
             return isOwnerActiveForMobile(liveOwner);
         }
@@ -3153,25 +3151,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /**
-     * Whether `audience` may read media of a session with this owner: a local
-     * principal any owner not being removed (master included), mobile only a
-     * task or project owner (`isOwnerVisibleToMobileBroadcast`).
-     */
-    function isOwnerReadableForMedia(owner: SessionOwner, audience: MediaAudience): boolean {
-        if (audience === "mobile") return isOwnerVisibleToMobileBroadcast(owner);
-        return !isOwnerRemoving(ownerKey(owner));
-    }
-
-    /**
      * Media mint and redemption (`MediaAccessDeps.sessionContext`): live sessions,
-     * published or not, and saved transcripts alike, whose owner `audience` may
-     * read (`isOwnerReadableForMedia`). Null when the session is gone, closing or
-     * not readable. Master sessions have no workspace fallback: their cwd is the
+     * published or not, and saved transcripts alike. Null when the session is gone
+     * or closing, or its owner is being removed. Master sessions have no workspace fallback: their cwd is the
      * SessionRef's, else null. Not `loadSdkTranscript`, which refuses live sessions.
      */
     async function getMediaSessionContext(
         sessionId: string,
-        audience: MediaAudience,
     ): Promise<{ cwd: string | null } | null> {
         if (!getLiveOrStartingOwner(sessionId)) {
             // Saved transcript: resolve and validate the persisted owner under
@@ -3179,34 +3165,32 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const saved = await sessionQueue.run(sessionId, async () => {
                 if (getLiveOrStartingOwner(sessionId)) return "live" as const;
                 const found = await findSession(sessionId);
-                if (!found || !isOwnerReadableForMedia(found.owner, audience)) return null;
+                if (!found || isOwnerRemoving(ownerKey(found.owner))) return null;
                 const cwd = found.session.cwd ?? (await ownerWorkspaceDir(found.owner));
                 if (getLiveOrStartingOwner(sessionId)) return "live" as const;
                 // A close marks the session closing, then leaves the queue for teardown.
                 if (sdkSessionManager?.isClosing(sessionId)) return null;
-                return isOwnerReadableForMedia(found.owner, audience)
-                    ? { cwd, owner: found.owner }
-                    : null;
+                return isOwnerRemoving(ownerKey(found.owner)) ? null : { cwd, owner: found.owner };
             });
             if (saved === null) return null;
             if (saved !== "live") {
-                // Synchronously after leaving the queue: still not closing, owner still readable.
+                // Synchronously after leaving the queue: still not closing, owner still not being removed.
                 if (sdkSessionManager?.isClosing(sessionId)) return null;
-                return isOwnerReadableForMedia(saved.owner, audience) ? { cwd: saved.cwd } : null;
+                return isOwnerRemoving(ownerKey(saved.owner)) ? null : { cwd: saved.cwd };
             }
         }
 
         const owner = getLiveOrStartingOwner(sessionId);
-        if (!owner || !isOwnerReadableForMedia(owner, audience)) return null;
+        if (!owner || isOwnerRemoving(ownerKey(owner))) return null;
         const found = await findSession(sessionId);
         const refCwd =
             found && ownerKey(found.owner) === ownerKey(owner) ? found.session.cwd : undefined;
         const cwd = refCwd ?? (await ownerWorkspaceDir(owner));
         // Synchronously after the last await (the SDK read path's pattern): the
-        // session's current owner, readable by `audience`, not being removed, not closing.
+        // session's current owner, not being removed, not closing.
         const current = getLiveOrStartingOwner(sessionId);
         if (!current || ownerKey(current) !== ownerKey(owner)) return null;
-        if (!isOwnerReadableForMedia(current, audience)) return null;
+        if (isOwnerRemoving(ownerKey(current))) return null;
         if (sdkSessionManager?.isClosing(sessionId)) return null;
         return { cwd };
     }
@@ -3251,11 +3235,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         });
     }
 
-    /** A task or project owner that is not being removed; master sessions never qualify. */
+    /** Any owner that is not being removed. */
     function isOwnerVisibleToMobileBroadcast(owner: SessionOwner | undefined): boolean {
-        if (!owner || owner.master) return false;
-        if (!owner.taskId && !owner.projectId) return false;
-        return !isOwnerRemoving(ownerKey(owner));
+        return owner !== undefined && !isOwnerRemoving(ownerKey(owner));
     }
 
     function isSessionVisibleToMobileBroadcast(sessionId: string): boolean {
@@ -4299,11 +4281,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
     /** Tells the clients that a chat was stopped; phones only if they could see its `owner`. */
     function announceStopped(sessionId: string, owner: SessionOwner | undefined): void {
-        const mobileVisible =
-            owner !== undefined &&
-            !owner.master &&
-            Boolean(owner.taskId || owner.projectId) &&
-            !isOwnerRemoving(ownerKey(owner));
+        const mobileVisible = isOwnerVisibleToMobileBroadcast(owner);
         if (mobileVisible) {
             exitingMobileEligibleSessionIds.add(sessionId);
         }
@@ -4463,7 +4441,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     ownerKey: destKey,
                 });
             }
-            sdkSessionManager?.onSessionOwnerChanged(sessionId, destination);
             if (rename) {
                 // Unless it was renamed again, at its new place.
                 await patchOwnedSessionRef(destination, sessionId, (current) =>
@@ -4489,10 +4466,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const source = await move;
             await broadcastOwner(source);
             await broadcastOwner(destination);
-            // A move out of master makes a session visible to mobile, which missed its
-            // earlier transitions.
-            broadcastCurrentCliStatus(sessionId);
-            sdkSessionManager?.publishCurrentStatus(sessionId, "all");
         } finally {
             movesInFlight.delete(move);
         }

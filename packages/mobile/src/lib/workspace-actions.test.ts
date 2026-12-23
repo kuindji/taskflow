@@ -27,6 +27,8 @@ describe("workspaceActions", () => {
             action("unmarked", { standalone: undefined }),
         ];
         expect(ids(workspaceActions(actions, "p1", ["claude"]))).toEqual(["build", "test"]);
+        // Master is in no project.
+        expect(ids(workspaceActions(actions, null, ["claude"]))).toEqual(["test"]);
     });
 
     test("leaves out what can't run as a chat on this machine", () => {

@@ -1,6 +1,6 @@
 // Writes src/generated/licenses.json: every package in the app's production dependency closure,
-// with its license and the text of its first LICENSE file, plus the adapted code and the font
-// listed in THIRD_PARTY_LICENSES.md. The output is sorted, so a second run makes no diff.
+// with its license and the text of its first LICENSE file, plus Lucide, the adapted code and the
+// font listed in THIRD_PARTY_LICENSES.md. The output is sorted, so a second run makes no diff.
 //
 // Usage: bun packages/mobile/scripts/gen-licenses.ts
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -165,9 +165,23 @@ function vendoredMarkdownEntries(): RawEntry[] {
     ];
 }
 
+/** Lucide, whose icons the app draws in the Pen hand (MOBILE_PLUGIN_ICONS): a devDependency of the UI package. */
+function lucideEntry(): RawEntry {
+    const dir = resolvePackage(join(REPO_DIR, "packages/ui"), "lucide-static");
+    if (!dir) throw new Error("lucide-static is not installed");
+    const pkg = readPackageJson(dir);
+    return {
+        name: "Lucide",
+        version: pkg.version ?? "unknown",
+        license: licenseOf(pkg),
+        text: licenseText(dir),
+    };
+}
+
 function adaptedEntries(): RawEntry[] {
     return [
         ...vendoredMarkdownEntries(),
+        lucideEntry(),
         ...NATIVE_LIBRARIES.map((lib) => ({ ...lib, text: noticeText(`### ${lib.name}`) })),
         {
             name: "t3code",

@@ -2540,12 +2540,8 @@ export class SdkSessionManager {
     // --- Mobile eligibility helpers ---
 
     private isMobileOwnerEligibleSync(sessionId: string): boolean {
-        const owner = this.deps.getLiveOrStartingOwner(sessionId);
-        if (!owner || owner.master) return false;
-        if (this.deps.isSessionMobileEligibleSync) {
-            return this.deps.isSessionMobileEligibleSync(sessionId);
-        }
-        return Boolean(owner.taskId || owner.projectId);
+        if (!this.deps.getLiveOrStartingOwner(sessionId)) return false;
+        return this.deps.isSessionMobileEligibleSync?.(sessionId) ?? true;
     }
 
     private async assertMobileReadEligible(
@@ -2565,7 +2561,7 @@ export class SdkSessionManager {
                 throw new Error("Session is not accessible from mobile");
             }
             // Revalidate pairing and current owner synchronously after the async lookup
-            // so a revocation or move to master while awaiting cannot leak transcript data.
+            // so a revocation while awaiting cannot leak transcript data.
             if (
                 callerCtx.mobileSessionId &&
                 !this.isMobilePairingActive(callerCtx.mobileSessionId)
@@ -2592,23 +2588,6 @@ export class SdkSessionManager {
         this.assertMobileMutationSync(sessionId, callerCtx);
         if (callerCtx?.principal === "mobile" && callerCtx.mobileSessionId) {
             this.recordAssociatedMobileSession(sessionId, callerCtx.mobileSessionId);
-        }
-    }
-
-    /**
-     * Called by `moveSession` once the new owner is committed. Immediately
-     * unsubscribes every mobile client if the new owner is `master` or otherwise
-     * ineligible for mobile.
-     */
-    onSessionOwnerChanged(sessionId: string, newOwner: SessionOwnerRef): void {
-        const session = this.liveSessions.get(sessionId);
-        if (!session) return;
-        if (newOwner.master || !this.isMobileOwnerEligibleSync(sessionId)) {
-            for (const [clientId, subscriber] of [...session.subscribers.entries()]) {
-                if (subscriber.principal === "mobile") {
-                    session.subscribers.delete(clientId);
-                }
-            }
         }
     }
 

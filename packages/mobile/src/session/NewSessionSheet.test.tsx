@@ -181,6 +181,17 @@ test("a tap starts the action as a chat and holds everything else", async () => 
     expect(created).toEqual(["s1"]);
 });
 
+test("the master workspace offers the global actions and starts them there", async () => {
+    actions = [action("review"), action("build", { projectId: "p1" })];
+    await render({
+        workspace: { ...workspace, kind: "master", id: "master", taskId: null, projectId: null },
+    });
+    expect(container.textContent).not.toContain("Action build");
+    await press("Action review");
+    expect(launches[0].payload).toMatchObject({ master: true, prompt: "Do review" });
+    expect(launches[0].payload).not.toHaveProperty("taskId");
+});
+
 test("an action from an earlier list can't start until the machine confirmed it", async () => {
     const answer = Promise.withResolvers<undefined>();
     listing = answer.promise;

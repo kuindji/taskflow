@@ -1,4 +1,4 @@
-import { useMobileStore } from "@taskflow/mobile-core";
+import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
 import { useEffect, useState, type ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -30,7 +30,8 @@ export function WorkspacePane(props: {
     focusRequestId: string | null;
     onSelectTab: (sessionId: string) => void;
     onNewSession: () => void;
-    /** The panel with the workspace's closed chats; null where they open from somewhere else. */
+    /** The panel with the workspace's closed chats; null where they open from somewhere else.
+     * Master has none, whatever this is. */
     chats: {
         open: boolean;
         mode: "beside" | "over";
@@ -43,7 +44,7 @@ export function WorkspacePane(props: {
     const theme = useTheme();
     const { transport } = useConnection();
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
-    const { workspace, chats } = props;
+    const { workspace } = props;
     const [paneHeaderHeight, setPaneHeaderHeight] = useState(0);
 
     useEffect(() => {
@@ -60,6 +61,8 @@ export function WorkspacePane(props: {
         );
     }
 
+    const chatsOwner = closedChatOwner(workspaceOwner(workspace));
+    const chats = chatsOwner && props.chats;
     const activePill = workspace.pills.find((pill) => pill.sessionId === props.activeSessionId);
 
     return (
@@ -121,6 +124,7 @@ export function WorkspacePane(props: {
                                           sessionId: pill.sessionId,
                                           label: pill.label || pill.type,
                                           interrupted: pill.state === "interrupted",
+                                          restorable: chatsOwner !== null,
                                           refreshTasks,
                                       })
                                 : undefined
@@ -129,10 +133,10 @@ export function WorkspacePane(props: {
                     />
                 </GradientEdgeHeader>
             </EnsureDropdownHost>
-            {chats?.open ? (
+            {chatsOwner && chats?.open ? (
                 <ChatsPanel
                     workspaceId={workspace.id}
-                    owner={workspaceOwner(workspace)}
+                    owner={chatsOwner}
                     mode={chats.mode}
                     onRestored={(sessionId) => chats.onRestored(workspace.id, sessionId)}
                     onClose={() => chats.onOpenChange(false)}

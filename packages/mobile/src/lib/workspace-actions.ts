@@ -13,12 +13,13 @@ const ACTIONS_WAIT_MS = 1000;
 export type RunnableAction = ActionDefinition & { sessionType: SdkAgentType };
 
 /**
- * The standalone actions a phone can start in a project's workspaces, by name. A phone shows only
- * chats, so an action runs as one here whatever its saved mode, and one that can't is left out.
+ * The standalone actions a phone can start in a project's workspaces, or in master (null), by
+ * name. A phone shows only chats, so an action runs as one here whatever its saved mode, and one
+ * that can't is left out.
  */
 export function workspaceActions(
     actions: readonly ActionDefinition[],
-    projectId: string,
+    projectId: string | null,
     installed: readonly SdkAgentType[],
 ): RunnableAction[] {
     return actions

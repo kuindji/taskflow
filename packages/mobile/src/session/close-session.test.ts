@@ -31,14 +31,25 @@ afterEach(() => {
 
 describe("close-session", () => {
     test("formats alert copy for live and interrupted sessions", () => {
-        expect(closeSessionAlertCopy("Claude", false)).toEqual({
+        expect(closeSessionAlertCopy("Claude", false, true)).toEqual({
             title: "Close Claude?",
             message: "This stops the agent. You can restore the chat from Chats for 30 days.",
         });
-        expect(closeSessionAlertCopy("  ", true)).toEqual({
+        expect(closeSessionAlertCopy("  ", true, true)).toEqual({
             title: "Close this session?",
             message: "You can restore it from Chats for 30 days.",
         });
+    });
+
+    test("says a master chat can't be restored", () => {
+        expect(closeSessionAlertCopy("Claude", false, false)).toEqual({
+            title: "Close Claude?",
+            message:
+                "This stops the agent. The master workspace keeps no closed chats, so you can't restore it.",
+        });
+        expect(closeSessionAlertCopy("Claude", true, false).message).toBe(
+            "The master workspace keeps no closed chats, so you can't restore it.",
+        );
     });
 
     test("closes a chat again that was restored before the first close's refresh ended", async () => {
@@ -50,7 +61,13 @@ describe("close-session", () => {
             },
             subscribeEvents: () => () => {},
         };
-        const chat = { transport, sessionId: "s1", label: "Claude", interrupted: false };
+        const chat = {
+            transport,
+            sessionId: "s1",
+            label: "Claude",
+            interrupted: false,
+            restorable: true,
+        };
         let endRefresh: () => void = () => {};
         const refreshing = new Promise<void>((resolve) => {
             const first = executeCloseSession({
@@ -91,6 +108,7 @@ describe("close-session", () => {
             sessionId: "s1",
             label: "Claude",
             interrupted: false,
+            restorable: true,
             refreshTasks: async () => {
                 refreshes += 1;
             },
@@ -103,6 +121,7 @@ describe("close-session", () => {
             sessionId: "s1",
             label: "Claude",
             interrupted: false,
+            restorable: true,
             refreshTasks: async () => {
                 refreshes += 1;
             },
@@ -132,6 +151,7 @@ describe("close-session", () => {
                 sessionId: "s2",
                 label: "Codex",
                 interrupted: false,
+                restorable: true,
                 refreshTasks: async () => {},
                 onError: (msg) => errors.push(msg),
             }),
@@ -145,6 +165,7 @@ describe("close-session", () => {
                 sessionId: "s2",
                 label: "Codex",
                 interrupted: false,
+                restorable: true,
                 refreshTasks: async () => {},
             }),
         ).toBe(false);
@@ -170,6 +191,7 @@ describe("close-session", () => {
             sessionId: "s3",
             label: "Codex",
             interrupted: false,
+            restorable: true,
             refreshTasks: async () => {},
             onConfirm: () => {
                 confirmed += 1;
