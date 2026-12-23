@@ -46,6 +46,8 @@ export type SdkConfigPatch = Omit<SdkSessionSetConfigPayload, "sessionId">;
 export interface SdkComposerSendOptions {
     mode?: SdkPromptFollowUpMode;
     promote?: boolean;
+    /** The stored images behind the attachments. */
+    imageIds?: string[];
     previewImages?: SdkOptimisticQueuedPreview[];
 }
 
@@ -59,6 +61,8 @@ export interface SdkComposerProps {
     isRunning: boolean;
     activeTurnId?: string | null;
     disabled?: boolean;
+    /** An earlier message of this chat is still going out, maybe from a composer since closed. */
+    submitting?: boolean;
     config?: SdkSessionConfig;
     /** The session's context size, shown small above the input; null hides it. */
     contextLabel?: string | null;
@@ -133,6 +137,7 @@ export const SdkComposer = memo(function SdkComposer({
     isRunning,
     activeTurnId = null,
     disabled = false,
+    submitting = false,
     config,
     contextLabel = null,
     configOptions,
@@ -259,6 +264,7 @@ export const SdkComposer = memo(function SdkComposer({
     const canSend =
         !disabled &&
         !sending &&
+        !submitting &&
         !attachments.preparing &&
         (hasExistingAttachments
             ? drafts.every((d) => d.state === "ready")
@@ -361,7 +367,7 @@ export const SdkComposer = memo(function SdkComposer({
         return () => observer.disconnect();
     }, [measureTextarea]);
 
-    const { readyIds, clearSent, submit, snapshotPreviews } = attachments;
+    const { readyIds, clearSent, submit, storedIds, snapshotPreviews } = attachments;
     const isMac = isMacPlatform();
     const isSlashPrompt = isSdkSlashCommandPrompt(text);
     const canPromoteEdit = (!isRunning && queueHeld) || (canSteer && !isSlashPrompt);
@@ -405,6 +411,8 @@ export const SdkComposer = memo(function SdkComposer({
             setSending(true);
             // An unmount meanwhile disposes the drafts: it must not discard what this send claims.
             const release = submit(attachmentIds);
+            const imageIds = storedIds(attachmentIds);
+            if (imageIds.length > 0) sendOptions.imageIds = imageIds;
             try {
                 await onSendPrompt(trimmed, attachmentIds, sendOptions);
                 clearSent(attachmentIds);
@@ -437,6 +445,7 @@ export const SdkComposer = memo(function SdkComposer({
             hasQueuedPrompts,
             snapshotPreviews,
             submit,
+            storedIds,
             onSendPrompt,
             clearSent,
             clearDraftOnSend,

@@ -72,6 +72,23 @@ export interface SdkQueuedEditDraft {
     restored?: boolean;
 }
 
+/** The last message sent from the chat's draft, until the backend took it. */
+export interface SdkSubmittedDraft {
+    clientMessageId: string;
+    text: string;
+    /** The stored images sent with it. */
+    imageIds: string[];
+    /** Its answer is still open. */
+    pending: boolean;
+}
+
+/** What a chat's composer holds, as it is kept while the chat itself isn't in memory. */
+export interface SdkStoredDrafts {
+    drafts: Record<string, string>;
+    queuedEdits: Record<string, SdkStoredQueuedEdit>;
+    submitted: Record<string, Omit<SdkSubmittedDraft, "pending">>;
+}
+
 export type SdkStoredQueuedEdit = Omit<SdkQueuedEditDraft, "editRevision" | "restored">;
 
 export interface SdkSendPromptOptions {
@@ -124,7 +141,12 @@ export interface SdkSessionStoreState {
     draftsBySession: Record<string, string>;
     draftRevisionsBySession: Record<string, number>;
     queuedEditsBySession: Record<string, SdkQueuedEditDraft>;
+    submittedBySession: Record<string, SdkSubmittedDraft>;
     setDraft: (key: string, text: string) => void;
+    /** Answers with the id to send the message with. */
+    beginSubmit: (key: string, text: string, imageIds: string[]) => string;
+    /** The backend took the message, or refused it, or the connection broke meanwhile. */
+    endSubmit: (key: string, clientMessageId: string, taken: boolean) => void;
     clearDraftIfRevision: (key: string, expectedRevision: number) => void;
     beginQueuedEdit: (key: string, prompt: SdkQueuedPrompt) => void;
     reconcileQueuedEdit: (key: string, prompt: SdkQueuedPrompt) => void;
@@ -132,10 +154,7 @@ export interface SdkSessionStoreState {
     removeQueuedEditAttachment: (key: string, attachmentId: string) => void;
     cancelQueuedEdit: (key: string) => void;
     /** Adds stored drafts; what is already in the store is newer and stays. */
-    restoreDrafts: (
-        drafts: Record<string, string>,
-        queuedEdits: Record<string, SdkStoredQueuedEdit>,
-    ) => void;
+    restoreDrafts: (stored: SdkStoredDrafts) => void;
     /** The restored edit's message is still in the queue. */
     confirmRestoredEdit: (key: string) => void;
     /** Ends the edit; a changed text is added to the chat's draft. */
@@ -932,6 +951,15 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 }
                 nextRevisions[key] = rev;
             }
+            const nextSubmitted: Record<string, SdkSubmittedDraft> = {};
+            let submittedChanged = false;
+            for (const [key, submitted] of Object.entries(state.submittedBySession)) {
+                if (evictedKeys.has(key) || shouldEvict(key, backendOfKey(key))) {
+                    submittedChanged = true;
+                    continue;
+                }
+                nextSubmitted[key] = submitted;
+            }
             const nextQueuedEdits: Record<string, SdkQueuedEditDraft> = {};
             let queuedEditsChanged = false;
             for (const [key, edit] of Object.entries(state.queuedEditsBySession)) {
@@ -941,13 +969,20 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 }
                 nextQueuedEdits[key] = edit;
             }
-            if (!sessionsChanged && !draftsChanged && !revisionsChanged && !queuedEditsChanged) {
+            if (
+                !sessionsChanged &&
+                !draftsChanged &&
+                !revisionsChanged &&
+                !submittedChanged &&
+                !queuedEditsChanged
+            ) {
                 return state;
             }
             return {
                 ...(sessionsChanged ? { sessions: nextSessions } : {}),
                 ...(draftsChanged ? { draftsBySession: nextDrafts } : {}),
                 ...(revisionsChanged ? { draftRevisionsBySession: nextRevisions } : {}),
+                ...(submittedChanged ? { submittedBySession: nextSubmitted } : {}),
                 ...(queuedEditsChanged ? { queuedEditsBySession: nextQueuedEdits } : {}),
             };
         });
@@ -1317,6 +1352,33 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         draftsBySession: {},
         draftRevisionsBySession: {},
         queuedEditsBySession: {},
+        submittedBySession: {},
+
+        beginSubmit(key, text, imageIds) {
+            const clientMessageId = makeClientMessageId();
+            set((state) => ({
+                submittedBySession: {
+                    ...state.submittedBySession,
+                    [key]: { clientMessageId, text, imageIds, pending: true },
+                },
+            }));
+            return clientMessageId;
+        },
+
+        endSubmit(key, clientMessageId, taken) {
+            set((state) => {
+                const submitted = state.submittedBySession[key];
+                if (submitted?.clientMessageId !== clientMessageId) return state;
+                return {
+                    submittedBySession: taken
+                        ? omitRecordKey(state.submittedBySession, key)
+                        : {
+                              ...state.submittedBySession,
+                              [key]: { ...submitted, pending: false },
+                          },
+                };
+            });
+        },
 
         beginQueuedEdit(key, prompt) {
             set((state) => {
@@ -1414,7 +1476,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             });
         },
 
-        restoreDrafts(drafts, queuedEdits) {
+        restoreDrafts({ drafts, queuedEdits, submitted }) {
             set((state) => ({
                 draftsBySession: { ...drafts, ...state.draftsBySession },
                 queuedEditsBySession: {
@@ -1425,6 +1487,15 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                         ]),
                     ),
                     ...state.queuedEditsBySession,
+                },
+                submittedBySession: {
+                    ...Object.fromEntries(
+                        Object.entries(submitted).map(([key, sent]) => [
+                            key,
+                            { ...sent, pending: false },
+                        ]),
+                    ),
+                    ...state.submittedBySession,
                 },
             }));
         },

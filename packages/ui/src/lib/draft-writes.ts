@@ -1,5 +1,4 @@
 import { findSessionTab } from "@/stores/session-store";
-import { registerBackendReset } from "@/stores/store-reset";
 import { setUnsavedWork, unsavedId } from "./unsaved-work";
 
 /**
@@ -9,8 +8,6 @@ import { setUnsavedWork, unsavedId } from "./unsaved-work";
 
 interface PendingWrite {
     settled: Promise<void>;
-    /** Nobody can do anything about a failure once the chat is gone. */
-    abandoned: boolean;
 }
 
 /** By chat, then by part. */
@@ -26,7 +23,7 @@ export function draftOwner(sessionKey: string): { backendId: string; sessionId: 
 }
 
 /** Not saved: call it on every edit, so that an agreement to lose the message no longer counts. */
-export function markDraftPart(sessionKey: string, part: string, saved: boolean): void {
+function markDraftPart(sessionKey: string, part: string, saved: boolean): void {
     const parts = unsaved.get(sessionKey) ?? new Set<string>();
     if (saved && !parts.delete(part)) return;
     if (!saved) parts.add(part);
@@ -54,9 +51,9 @@ export function saveDraftPart(
         if (parts.get(part) !== entry) return;
         parts.delete(part);
         if (parts.size === 0 && pending.get(sessionKey) === parts) pending.delete(sessionKey);
-        markDraftPart(sessionKey, part, saved || entry.abandoned);
+        markDraftPart(sessionKey, part, saved);
     };
-    const entry: PendingWrite = { settled: Promise.resolve(), abandoned: false };
+    const entry: PendingWrite = { settled: Promise.resolve() };
     parts.set(part, entry);
     entry.settled = write().then(
         () => settle(true),
@@ -73,22 +70,6 @@ export function forgetDraftPart(sessionKey: string, part: string): void {
     pending.get(sessionKey)?.delete(part);
     markDraftPart(sessionKey, part, true);
 }
-
-/** For a chat that is closed or whose machine is detached. Its writes still finish. */
-export function forgetDraftParts(matches: (sessionKey: string) => boolean): void {
-    for (const [sessionKey, parts] of pending) {
-        if (!matches(sessionKey)) continue;
-        for (const entry of parts.values()) entry.abandoned = true;
-    }
-    for (const [sessionKey, parts] of [...unsaved]) {
-        if (!matches(sessionKey)) continue;
-        for (const part of [...parts]) markDraftPart(sessionKey, part, true);
-    }
-}
-
-registerBackendReset("draft-writes", (backendId) => {
-    forgetDraftParts((sessionKey) => draftOwner(sessionKey).backendId === backendId);
-});
 
 /** `flush` starts the writes that wait for a pause in the typing. */
 export function onFlushDrafts(flush: () => void): () => void {

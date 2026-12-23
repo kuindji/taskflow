@@ -38,6 +38,8 @@ export interface ComposerImageStore {
     move(fromScope: string, toScope: string): void;
     /** `listener` runs after every change, also one made by another composer. */
     subscribe(listener: () => void): () => void;
+    /** False while the images of an earlier run are still being loaded. */
+    isLoaded(): boolean;
 }
 
 export const DRAFT_IMAGE_SCOPE = "draft";
@@ -76,6 +78,7 @@ interface HeldDrafts {
 
 const EMPTY_DRAFTS: AttachmentDraft[] = [];
 const noSubscription = () => () => {};
+const alwaysLoaded = () => true;
 
 /**
  * The composer's image drafts for `target`; none when it is null. A new session, transport,
@@ -289,6 +292,12 @@ export function useComposerAttachments(
         },
         [current],
     );
+    /** The stored images behind these attachment ids of a submitted message. */
+    const storedIds = useCallback(
+        (attachmentIds: string[]): string[] =>
+            attachmentIds.flatMap((id) => current?.submitted.get(id) ?? []),
+        [current],
+    );
     /** The drafts' attachment ids; null while any isn't ready. */
     const readyIds = useCallback(
         (): string[] | null => (current ? current.drafts.readyIds() : []),
@@ -300,16 +309,23 @@ export function useComposerAttachments(
         [current],
     );
 
+    // Sent before they are there, the message would go out without its images.
+    const loaded = useSyncExternalStore(
+        images?.subscribe ?? noSubscription,
+        images?.isLoaded ?? alwaysLoaded,
+    );
+
     return {
         enabled: current !== null,
         drafts,
-        preparing: current !== null && preparing.includes(current),
+        preparing: !loaded || (current !== null && preparing.includes(current)),
         errors,
         addFiles,
         remove,
         retry,
         clearSent,
         submit,
+        storedIds,
         readyIds,
         snapshotPreviews,
     };

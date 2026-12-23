@@ -9,11 +9,35 @@ const images = new Map<string, DraftImage>();
 const writes = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 const composers = new Map<string, ComposerImageStore>();
-/** What was forgotten before the stored images were loaded. */
-let forgotten: Array<(image: DraftImage) => boolean> = [];
+/** What happened to images before they were loaded, in order. Null drops the image. */
+let missedChanges: Array<(image: DraftImage) => DraftImage | null> = [];
 let db: DraftImageDb | null = null;
-let loaded = false;
+let loading = false;
+/** The composers wait for the stored images, but not forever. */
+let awaited = false;
 let lastAddedAt = 0;
+
+const LOAD_LIMIT_MS = 5_000;
+/** Images that are gone but may still be in the database: the app can end before the deletion. */
+const REMOVED_KEY = "taskflow.removed-draft-images";
+
+function removedIds(): string[] {
+    try {
+        const ids: unknown = JSON.parse(localStorage.getItem(REMOVED_KEY) ?? "[]");
+        return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
+    } catch {
+        return [];
+    }
+}
+
+function saveRemovedIds(ids: string[]): void {
+    try {
+        if (ids.length === 0) localStorage.removeItem(REMOVED_KEY);
+        else localStorage.setItem(REMOVED_KEY, JSON.stringify(ids));
+    } catch (error) {
+        console.error("[drafts] Couldn't note the removed images:", error);
+    }
+}
 
 function changed(): void {
     for (const listener of [...listeners]) listener();
@@ -35,15 +59,20 @@ function store(image: DraftImage): void {
 }
 
 async function deleteStored(id: string): Promise<void> {
+    const target = db;
+    if (!target) return;
+    saveRemovedIds([...new Set([...removedIds(), id])]);
     await writes.get(id);
     try {
-        await db?.delete(id);
+        await target.delete(id);
+        saveRemovedIds(removedIds().filter((removed) => removed !== id));
     } catch (error) {
         console.error("[drafts] Couldn't delete a stored image:", error);
     }
 }
 
 function drop(matches: (image: DraftImage) => boolean): void {
+    if (loading) missedChanges.push((image) => (matches(image) ? null : image));
     const dropped = [...images.values()].filter(matches);
     for (const { id, sessionKey } of dropped) {
         images.delete(id);
@@ -55,10 +84,14 @@ function drop(matches: (image: DraftImage) => boolean): void {
 
 /** Without a scope, all of the chat's images. */
 export function forgetDraftImages(sessionKey: string, scope?: string): void {
-    const matches = (image: DraftImage) =>
-        image.sessionKey === sessionKey && (scope === undefined || image.scope === scope);
-    if (!loaded) forgotten.push(matches);
-    drop(matches);
+    drop(
+        (image) =>
+            image.sessionKey === sessionKey && (scope === undefined || image.scope === scope),
+    );
+}
+
+export function chatsWithImages(): string[] {
+    return [...new Set([...images.values()].map(({ sessionKey }) => sessionKey))];
 }
 
 /** The same object for the same chat, so that a composer can depend on it. */
@@ -82,6 +115,13 @@ export function composerImages(sessionKey: string): ComposerImageStore {
             drop((image) => ids.includes(image.id));
         },
         move(fromScope, toScope) {
+            if (loading) {
+                missedChanges.push((image) =>
+                    image.sessionKey === sessionKey && image.scope === fromScope
+                        ? { ...image, scope: toScope }
+                        : image,
+                );
+            }
             const moved = inScope(fromScope);
             for (const image of moved) store({ ...image, scope: toScope });
             if (moved.length > 0) changed();
@@ -90,14 +130,23 @@ export function composerImages(sessionKey: string): ComposerImageStore {
             listeners.add(listener);
             return () => listeners.delete(listener);
         },
+        isLoaded: () => !awaited,
     };
     composers.set(sessionKey, created);
     return created;
 }
 
-/** Answers with the chats that have stored images. Images added meanwhile stay. */
-export async function loadDraftImages(from: DraftImageDb): Promise<string[]> {
+/** Images added meanwhile stay. */
+export async function loadDraftImages(from: DraftImageDb): Promise<void> {
     db = from;
+    loading = true;
+    awaited = true;
+    const stopWaiting = () => {
+        if (db !== from || !awaited) return;
+        awaited = false;
+        changed();
+    };
+    const limit = setTimeout(stopWaiting, LOAD_LIMIT_MS);
     // Added before there was a place to store them.
     for (const image of images.values()) store(image);
     let stored: DraftImage[] = [];
@@ -106,28 +155,36 @@ export async function loadDraftImages(from: DraftImageDb): Promise<string[]> {
     } catch (error) {
         console.error("[drafts] Couldn't load the stored images:", error);
     }
-    if (db !== from) return [];
+    clearTimeout(limit);
+    if (db !== from) return;
+    loading = false;
+    const removed = new Set(removedIds());
     for (const image of stored) {
         if (images.has(image.id)) continue;
-        if (forgotten.some((matches) => matches(image))) {
+        const now = missedChanges.reduce<DraftImage | null>(
+            (current, change) => current && change(current),
+            removed.has(image.id) ? null : image,
+        );
+        if (!now) {
             void deleteStored(image.id);
             continue;
         }
-        images.set(image.id, image);
+        if (now === image) images.set(image.id, image);
+        else store(now);
         lastAddedAt = Math.max(lastAddedAt, image.addedAt);
     }
-    loaded = true;
-    forgotten = [];
+    missedChanges = [];
+    awaited = false;
     changed();
-    return [...new Set(stored.map(({ sessionKey }) => sessionKey))];
 }
 
 /** As if the app had just started. */
 export function unloadDraftImages(): void {
     images.clear();
     writes.clear();
-    forgotten = [];
-    loaded = false;
+    missedChanges = [];
+    loading = false;
+    awaited = false;
     db = null;
     changed();
 }

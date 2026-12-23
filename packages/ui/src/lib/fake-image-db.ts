@@ -4,17 +4,22 @@ import type { DraftImage, DraftImageDb } from "./draft-image-db";
 export function createFakeImageDb() {
     const stored = new Map<string, DraftImage>();
     let gate: Promise<void> = Promise.resolve();
+    let reading: Promise<void> = Promise.resolve();
     let failure: Error | null = null;
     const db: DraftImageDb = {
-        all: () => Promise.resolve([...stored.values()]),
+        async all() {
+            await reading;
+            return [...stored.values()];
+        },
         async put(image) {
             await gate;
             if (failure) throw failure;
             stored.set(image.id, image);
         },
-        delete(id) {
+        async delete(id) {
+            await gate;
+            if (failure) throw failure;
             stored.delete(id);
-            return Promise.resolve();
         },
     };
     return {
@@ -22,6 +27,12 @@ export function createFakeImageDb() {
         names: () => [...stored.values()].map(({ file }) => file.name),
         fail(error: Error | null) {
             failure = error;
+        },
+        /** Holds the loading until the returned function runs. */
+        pauseReading(): () => void {
+            let resume: () => void = () => {};
+            reading = new Promise((resolve) => (resume = resolve));
+            return resume;
         },
         /** Holds every write until the returned function runs. */
         pause(): () => void {

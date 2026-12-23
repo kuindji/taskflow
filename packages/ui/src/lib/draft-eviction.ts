@@ -1,26 +1,28 @@
-/**
- * Detaching a machine drops its chats from memory. That looks like emptying their drafts, but
- * the stored ones must stay.
- */
+import { useSdkSessionStore } from "@taskflow/session-ui";
 
 let evicting = false;
-const beforeEviction = new Set<() => void>();
 
+/**
+ * Detaching a machine drops its chats from memory. What was typed in them stays, also what
+ * couldn't be stored.
+ */
 export function evictKeepingDrafts(evict: () => void): void {
-    for (const handler of beforeEviction) handler();
+    const { draftsBySession, queuedEditsBySession, submittedBySession, restoreDrafts } =
+        useSdkSessionStore.getState();
     evicting = true;
     try {
         evict();
+        restoreDrafts({
+            drafts: draftsBySession,
+            queuedEdits: queuedEditsBySession,
+            submitted: submittedBySession,
+        });
     } finally {
         evicting = false;
     }
 }
 
+/** The drafts missing right now aren't gone. */
 export function isEvictingDrafts(): boolean {
     return evicting;
-}
-
-export function onBeforeDraftEviction(handler: () => void): () => void {
-    beforeEviction.add(handler);
-    return () => beforeEviction.delete(handler);
 }

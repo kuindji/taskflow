@@ -166,6 +166,7 @@ async function relaunch(): Promise<void> {
         draftsBySession: {},
         draftRevisionsBySession: {},
         queuedEditsBySession: {},
+        submittedBySession: {},
     });
     stopDrafts = startDraftPersistence({ imageDb: disk.db });
     await wait(5);
@@ -311,10 +312,57 @@ describe("unsent messages in the chat", () => {
         expect(prompts("local")).toHaveLength(1);
         await open("local");
         expect(thumbnails()).toBe(1);
+        // It is on its way already: it must not go out twice.
+        await pressEnter();
+        expect(prompts("local")).toHaveLength(1);
         resolve({ success: true });
         await wait();
         expect(thumbnails()).toBe(0);
         expect(disk.names()).toEqual([]);
+    });
+
+    test("a restored draft isn't sent before its images are loaded", async () => {
+        await open("local");
+        act(() => chats().setDraft("local:s1", "look"));
+        await paste(png("a.png"));
+        const resume = disk.pauseReading();
+        await relaunch();
+        await open("local");
+        await pressEnter();
+        expect(prompts("local")).toEqual([]);
+        resume();
+        await wait();
+        await pressEnter();
+        expect(prompts("local")).toMatchObject([{ text: "look", attachments: ["att-2"] }]);
+    });
+
+    test("a message cut off by the restart is in the queue, not also in the draft", async () => {
+        sendAnswer = () => new Promise(() => {});
+        await open("local");
+        act(() => chats().setDraft("local:s1", "do it "));
+        await paste(png("a.png"));
+        await pressEnter();
+        const clientMessageId = prompts("local")[0]?.clientMessageId;
+        expect(clientMessageId).toBeString();
+        await relaunch();
+        snapshotOf = () =>
+            snapshot([{ ...queued(), text: "do it", clientMessageId, deliveryState: "uncertain" }]);
+        await open("local");
+        expect(input().value).toBe("");
+        expect(thumbnails()).toBe(0);
+        expect(disk.names()).toEqual([]);
+        expect(chats().submittedBySession).toEqual({});
+    });
+
+    test("a message the backend never got stays the draft", async () => {
+        sendAnswer = () => new Promise(() => {});
+        await open("local");
+        act(() => chats().setDraft("local:s1", "do it"));
+        await pressEnter();
+        await relaunch();
+        snapshotOf = () => snapshot([queued()]);
+        await open("local");
+        expect(input().value).toBe("do it");
     });
 
     test("an image the message can't take is refused and not kept", async () => {
@@ -366,6 +414,21 @@ describe("a restored queued edit", () => {
         expect(composerImages("local:s1").list(queuedEditImageScope("p1"))).toEqual([]);
         await relaunch();
         expect(chats().draftsBySession["local:s1"]).toBe("my draft\n\nqueued, changed");
+    });
+
+    test("can still be saved when the message was changed elsewhere", async () => {
+        await editAndRelaunch("mine");
+        snapshotOf = () => snapshot([{ ...queued(), revision: 2, text: "theirs" }]);
+        await open("local");
+        expect(input().value).toBe("mine");
+        expect(document.body.textContent).toContain("This queued message was changed elsewhere.");
+        await pressEnter();
+        expect(
+            servers
+                .get("local")
+                ?.received.filter(({ type }) => type === MSG.SDK_SESSION_QUEUE_EDIT)
+                .map(({ payload }) => payload),
+        ).toMatchObject([{ text: "mine", expectedRevision: 2 }]);
     });
 
     test("isn't judged by the transcript of a chat that isn't resumed yet", async () => {

@@ -6,7 +6,7 @@ import { resetBackend } from "@/stores/store-reset";
 import { useTaskStore } from "@/stores/task-store";
 import { notifyBackendReady } from "./backend-ready";
 import { closeConnection, openConnection } from "./connection-registry";
-import { composerImages } from "./draft-images";
+import { composerImages, forgetDraftImages } from "./draft-images";
 import { startDraftPersistence } from "./draft-persistence";
 import { flushDrafts, settleDrafts } from "./draft-writes";
 import { createFakeImageDb } from "./fake-image-db";
@@ -36,6 +36,14 @@ async function settle(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 5));
 }
 
+function removeAll(key = KEY): void {
+    composerImages(key).remove(
+        composerImages(key)
+            .list("draft")
+            .map(({ id }) => id),
+    );
+}
+
 /** What a new page finds: nothing in memory, only what is stored. */
 async function relaunch(): Promise<void> {
     stop();
@@ -44,6 +52,7 @@ async function relaunch(): Promise<void> {
         draftsBySession: {},
         draftRevisionsBySession: {},
         queuedEditsBySession: {},
+        submittedBySession: {},
     });
     stop = startDraftPersistence({ imageDb: disk.db });
     await settle();
@@ -126,11 +135,7 @@ test("images come back in order, a removed one doesn't", async () => {
 test("an image removed while it is being stored is deleted afterwards", async () => {
     const resume = disk.pause();
     composerImages(KEY).add("draft", [png("a.png")]);
-    composerImages(KEY).remove(
-        composerImages(KEY)
-            .list("draft")
-            .map(({ id }) => id),
-    );
+    removeAll();
     expect(await settleDrafts(5)).toEqual({ allSaved: true });
     resume();
     await settle();
@@ -185,11 +190,8 @@ test("a full storage doesn't stop the typing and counts as unsaved work", async 
     chats().setDraft(KEY, "short");
     await flushDrafts();
     expect(labels()).toHaveLength(1);
-    composerImages("local:s2").remove(
-        composerImages("local:s2")
-            .list("draft")
-            .map(({ id }) => id),
-    );
+    disk.fail(null);
+    removeAll("local:s2");
     expect(labels()).toEqual([]);
 });
 
@@ -209,10 +211,84 @@ test("detaching a machine keeps what is stored, also what was typed just before"
     chats().setDraft("remote:s1", "for later");
     composerImages("remote:s1").add("draft", [png("a.png")]);
     resetBackend("remote");
-    await settle();
+    await flushDrafts();
     await relaunch();
     expect(chats().draftsBySession).toEqual({ "remote:s1": "for later" });
     expect(shown("draft", "remote:s1")).toEqual(["a.png"]);
+});
+
+test("a removed image doesn't come back when the app ends before it is deleted", async () => {
+    composerImages(KEY).add("draft", [png("a.png")]);
+    await flushDrafts();
+    disk.pause();
+    removeAll();
+    expect(disk.names()).toEqual(["a.png"]);
+    const next = createFakeImageDb();
+    for (const image of await disk.db.all()) await next.db.put(image);
+    disk = next;
+    await relaunch();
+    expect(shown()).toEqual([]);
+    expect(disk.names()).toEqual([]);
+    expect(localStorage.length).toBe(0);
+});
+
+test("what happens to an image before it is loaded counts", async () => {
+    const scope = queuedEditImageScope("p1");
+    chats().beginQueuedEdit(KEY, prompt());
+    composerImages(KEY).add(scope, [png("moved.png")]);
+    composerImages("local:s2").add("draft", [png("forgotten.png")]);
+    await flushDrafts();
+    const resume = disk.pauseReading();
+    await relaunch();
+    expect(composerImages(KEY).isLoaded()).toBe(false);
+    composerImages(KEY).move(scope, "draft");
+    chats().moveQueuedEditToDraft(KEY);
+    forgetDraftImages("local:s2");
+    resume();
+    await settle();
+    expect(composerImages(KEY).isLoaded()).toBe(true);
+    expect(shown()).toEqual(["moved.png"]);
+    expect(shown("draft", "local:s2")).toEqual([]);
+    await relaunch();
+    expect(shown()).toEqual(["moved.png"]);
+});
+
+test("detaching keeps the newer text that couldn't be stored, and that it isn't", async () => {
+    chats().setDraft("remote:s1", "older");
+    await flushDrafts();
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    const storage = localStorage;
+    const full = {
+        setItem() {
+            throw new DOMException("full", "QuotaExceededError");
+        },
+    };
+    Object.defineProperty(globalThis, "localStorage", { value: full, configurable: true });
+    try {
+        chats().setDraft("remote:s1", "newer");
+        await flushDrafts();
+    } finally {
+        Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
+        log.mockRestore();
+    }
+    resetBackend("remote");
+    expect(chats().draftsBySession["remote:s1"]).toBe("newer");
+    expect(labels()).toHaveLength(1);
+    chats().setDraft("remote:s1", "");
+    expect(labels()).toEqual([]);
+});
+
+test("the message being sent is noted at once, until the backend has taken it", async () => {
+    const id = chats().beginSubmit(KEY, "go", ["image-1"]);
+    await relaunch();
+    expect(chats().submittedBySession[KEY]).toEqual({
+        clientMessageId: id,
+        text: "go",
+        imageIds: ["image-1"],
+        pending: false,
+    });
+    chats().endSubmit(KEY, id, true);
+    expect(localStorage.length).toBe(0);
 });
 
 test("a chat closed for good takes its draft along", async () => {

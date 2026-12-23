@@ -42,6 +42,8 @@ import {
 import { isSessionRunning } from "../timeline/turn-key";
 import { cn } from "../utils/cn";
 
+const CHANGED_ELSEWHERE =
+    "This queued message was changed elsewhere. Saving replaces that change with yours.";
 const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
 const EMPTY_QUEUED_PROMPTS: SdkQueuedPrompt[] = [];
 const EMPTY_OPTIMISTIC_QUEUED: SdkOptimisticQueuedPrompt[] = [];
@@ -172,9 +174,15 @@ export const SdkSessionView = memo(function SdkSessionView({
     // without touching the user's normal draft, and offer to copy any unsaved edits.
     useEffect(() => {
         if (!queuedEdit || !queueKnown) return;
-        const stillQueued = queuedPrompts.some((p) => p.id === queuedEdit.promptId);
-        if (stillQueued) {
-            useSdkSessionStore.getState().confirmRestoredEdit(sessionKey);
+        const row = queuedPrompts.find((p) => p.id === queuedEdit.promptId);
+        if (row) {
+            if (!queuedEdit.restored) return;
+            const store = useSdkSessionStore.getState();
+            store.confirmRestoredEdit(sessionKey);
+            if (row.revision === queuedEdit.promptRevision) return;
+            // Otherwise every save would be refused.
+            store.reconcileQueuedEdit(sessionKey, row);
+            if (row.text !== queuedEdit.originalText) setActionError(CHANGED_ELSEWHERE);
             return;
         }
         // It went out while the app was closed; nobody saw it go.
@@ -195,6 +203,19 @@ export const SdkSessionView = memo(function SdkSessionView({
             setLostEditNotice(queuedEdit.text);
         }
     }, [queuedEdit, queuedPrompts, queueKnown, composerImages, sessionKey]);
+
+    // A restart can cut a message off on its way: the backend then keeps it in the queue, and
+    // as a draft it would go out twice.
+    const submitted = useSdkSessionStore((state) => state.submittedBySession[sessionKey]);
+    useEffect(() => {
+        if (!submitted || submitted.pending || !queueKnown) return;
+        const { clientMessageId, text, imageIds } = submitted;
+        if (!queuedPrompts.some((p) => p.clientMessageId === clientMessageId)) return;
+        const store = useSdkSessionStore.getState();
+        composerImages?.remove(imageIds);
+        if (store.draftsBySession[sessionKey]?.trim() === text) store.setDraft(sessionKey, "");
+        store.endSubmit(sessionKey, clientMessageId, true);
+    }, [submitted, queuedPrompts, queueKnown, composerImages, sessionKey]);
     const hasPlanApproval =
         !readOnly &&
         pendingRequests.some((req) => req.kind === "approval" && req.requestKind === "plan");
@@ -357,14 +378,18 @@ export const SdkSessionView = memo(function SdkSessionView({
             }
 
             const submittedRevision = store.draftRevisionsBySession[targetKey] ?? 0;
+            const clientMessageId = store.beginSubmit(targetKey, text, options?.imageIds ?? []);
             try {
                 await store.sendPrompt(transport, sessionId, text, attachments, {
                     sessionKey: targetKey,
+                    clientMessageId,
                     ...(options?.mode ? { mode: options.mode } : {}),
                     ...(options?.previewImages ? { previewImages: options.previewImages } : {}),
                 });
-                useSdkSessionStore.getState().clearDraftIfRevision(targetKey, submittedRevision);
+                store.clearDraftIfRevision(targetKey, submittedRevision);
+                store.endSubmit(targetKey, clientMessageId, true);
             } catch (err) {
+                store.endSubmit(targetKey, clientMessageId, false);
                 if (activeSessionKeyRef.current === targetKey) {
                     setActionError(err instanceof Error ? err.message : String(err));
                 }
@@ -771,6 +796,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                         isRunning={isRunning}
                         activeTurnId={snapshotMeta?.activeTurnId}
                         disabled={isClosed}
+                        submitting={submitted?.pending}
                         config={snapshotMeta?.config}
                         contextLabel={formatSdkContextUsage(snapshotMeta?.usage)}
                         configOptions={configOptions}

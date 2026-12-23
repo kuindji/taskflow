@@ -9,7 +9,7 @@ import { useMarkdownInputStore } from "@/stores/markdown-input-store";
 import { useRestartStore, isCovered, startRestartSync } from "@/stores/restart-store";
 import { useSessionStore } from "@/stores/session-store";
 import { resetBackend } from "@/stores/store-reset";
-import { forgetDraftPart, saveDraftPart, settleDrafts } from "./draft-writes";
+import { forgetDraftPart, saveDraftPart } from "./draft-writes";
 import { startUnsavedInputs } from "./unsaved-inputs";
 import { sendUnsavedWork, setUnsavedWork, unsavedReport } from "./unsaved-work";
 import { startWindowFreeze } from "./window-freeze";
@@ -164,22 +164,6 @@ test("a draft write that fails is unsaved until the image is removed", async () 
     await saveDraftPart("local:s1", "image", () => Promise.reject(new Error("quota")));
     expect(labels()).toEqual(["Unsent message in a chat"]);
     forgetDraftPart("local:s1", "image");
-    expect(labels()).toEqual([]);
-});
-
-test("a detached machine's drafts hold nothing", async () => {
-    await saveDraftPart("remote:s1", "image", () => Promise.reject(new Error("quota")));
-    let fail: (error: Error) => void = () => {};
-    const write = saveDraftPart(
-        "remote:s2",
-        "image",
-        () => new Promise<void>((_resolve, reject) => (fail = reject)),
-    );
-    resetBackend("remote");
-    expect(labels()).toEqual([]);
-    expect(await settleDrafts(10)).toEqual({ allSaved: false });
-    fail(new Error("quota"));
-    await write;
     expect(labels()).toEqual([]);
 });
 

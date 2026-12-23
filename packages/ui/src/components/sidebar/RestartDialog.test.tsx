@@ -7,6 +7,7 @@ import type {
     RestartView,
     RestartWaitStatus,
 } from "@taskflow/shared";
+import { isDialogOpen } from "@/lib/global-shortcuts";
 import { RestartCover } from "@/components/RestartCover";
 import { setPrimary } from "@/lib/connection-registry";
 import { startRestartSync } from "@/stores/restart-store";
@@ -423,6 +424,8 @@ test("the cover takes all input and gives focus back", async () => {
 
         show(waiting({ phase: "committing" }));
         expect(cover()?.textContent).toContain("Restarting Taskflow…");
+        // The native menu's commands, Close Tab among them, ask this.
+        expect(isDialogOpen()).toBe(true);
         expect(dialog()).toBeNull();
         expect(document.activeElement).not.toBe(page);
         expect(send(page)).toEqual([true, true, true, true, true]);
