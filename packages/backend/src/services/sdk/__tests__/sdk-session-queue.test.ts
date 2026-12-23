@@ -3207,6 +3207,8 @@ describe("SdkSessionManager queued prompts and steering", () => {
             isMobileEnabled: () => true,
             isMobileSessionActive: () => true,
             isSessionMobileEligible: async () => true,
+            isTerminalMobileEligible: async () => false,
+            noteActivity: () => {},
         });
         const mobileCtx = {
             clientId: "mobile-1",
@@ -3223,9 +3225,11 @@ describe("SdkSessionManager queued prompts and steering", () => {
             const result = await guard(msg, { sessionId: "s-1" }, mobileCtx);
             expect(result).toBeUndefined();
         }
-        const filter = createMobileBroadcastFilter(() => true);
-        expect(filter({ type: MSG.SDK_SESSION_QUEUE_CHANGED, payload: { sessionId: "s-1" } })).toBe(
-            true,
+        const filter = createMobileBroadcastFilter(
+            () => true,
+            () => false,
         );
+        const changed = { type: MSG.SDK_SESSION_QUEUE_CHANGED, payload: { sessionId: "s-1" } };
+        expect(filter(changed, mobileCtx)).toBe(true);
     });
 });

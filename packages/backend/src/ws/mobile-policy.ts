@@ -67,6 +67,14 @@ const MOBILE_SCOPED_SESSION_WS_TYPES = new Set<string>([
     MSG.ATTACHMENT_DISCARD,
 ]);
 
+/** The handler checks these in the same tick in which it acts, so that input keeps its order. */
+const MOBILE_LIVE_TERMINAL_WS_TYPES = new Set<string>([
+    MSG.TERMINAL_ATTACH,
+    MSG.TERMINAL_DETACH,
+    MSG.SESSION_SNAPSHOT,
+    MSG.SESSION_INPUT,
+]);
+
 const MOBILE_ALLOWED_GLOBAL_BROADCASTS = new Set<string>([
     MSG.PROJECT_CREATED,
     MSG.PROJECT_UPDATED,
@@ -86,6 +94,12 @@ const MOBILE_SESSION_SCOPED_BROADCASTS = new Set<string>([
     MSG.SESSION_EXITED,
     MSG.SDK_PENDING_REQUESTS_CHANGED,
     MSG.SDK_SESSION_QUEUE_CHANGED,
+]);
+
+/** Only for phones that show the terminal: anything more is wasted mobile data. */
+const MOBILE_ATTACHED_TERMINAL_BROADCASTS = new Set<string>([
+    MSG.TERMINAL_OUTPUT,
+    MSG.TERMINAL_GRID,
 ]);
 
 /**
@@ -112,6 +126,10 @@ export interface MobileWsGuardDeps {
     isMobileEnabled: () => boolean;
     isMobileSessionActive: (mobileSessionId: string) => boolean;
     isSessionMobileEligible: (sessionId: string) => Promise<boolean>;
+    /** The same for terminal sessions, running or saved. */
+    isTerminalMobileEligible: (sessionId: string) => Promise<boolean>;
+    /** A paired phone sent something. */
+    noteActivity: (clientId: string) => void;
 }
 
 function asRecord(payload: unknown): Record<string, unknown> {
@@ -161,6 +179,7 @@ export function createMobileWsGuard(
         if (!deps.isMobileEnabled()) {
             throw new MobileAccessUnavailableError();
         }
+        deps.noteActivity(ctx.clientId);
 
         if (MOBILE_ALLOWED_READ_WS_TYPES.has(type)) {
             return;
@@ -264,6 +283,19 @@ export function createMobileWsGuard(
             return;
         }
 
+        if (MOBILE_LIVE_TERMINAL_WS_TYPES.has(type)) {
+            assertSessionId(asRecord(payload));
+            return;
+        }
+
+        if (type === MSG.SESSION_HISTORY) {
+            const sessionId = assertSessionId(asRecord(payload));
+            if (!(await deps.isTerminalMobileEligible(sessionId))) {
+                throw new MobilePolicyForbiddenError("Session is not accessible from mobile");
+            }
+            return;
+        }
+
         if (MOBILE_SCOPED_SESSION_WS_TYPES.has(type)) {
             const eligible = await deps.isSessionMobileEligible(assertSessionId(asRecord(payload)));
             if (!eligible) {
@@ -277,19 +309,23 @@ export function createMobileWsGuard(
 }
 
 export function createMobileBroadcastFilter(
-    isSessionVisibleToMobileBroadcast: (sessionId: string) => boolean,
-): (event: WsEvent) => boolean {
-    return (event) => {
+    isSessionVisible: (sessionId: string) => boolean,
+    isTerminalAttached: (clientId: string, sessionId: string) => boolean,
+): (event: WsEvent, client: { clientId: string }) => boolean {
+    return (event, { clientId }) => {
         if (MOBILE_ALLOWED_GLOBAL_BROADCASTS.has(event.type)) {
             return true;
         }
-        if (MOBILE_SESSION_SCOPED_BROADCASTS.has(event.type)) {
-            const payload = event.payload as { sessionId?: unknown } | null | undefined;
-            if (!payload || typeof payload.sessionId !== "string") {
-                return false;
-            }
-            return isSessionVisibleToMobileBroadcast(payload.sessionId);
+        const needsAttachment = MOBILE_ATTACHED_TERMINAL_BROADCASTS.has(event.type);
+        if (!needsAttachment && !MOBILE_SESSION_SCOPED_BROADCASTS.has(event.type)) return false;
+        const payload = event.payload as { sessionId?: unknown } | null | undefined;
+        if (!payload || typeof payload.sessionId !== "string") {
+            return false;
         }
-        return false;
+        const { sessionId } = payload;
+        return (
+            isSessionVisible(sessionId) &&
+            (!needsAttachment || isTerminalAttached(clientId, sessionId))
+        );
     };
 }

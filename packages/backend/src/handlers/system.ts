@@ -38,6 +38,7 @@ export function registerSystemHandlers(deps: SystemHandlerDeps): void {
             os,
             mobileProtocol,
             media: { version: 1, attachments: true, htmlRender: true },
+            terminals: { version: 1 },
         };
     });
 }

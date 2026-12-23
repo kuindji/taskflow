@@ -20,6 +20,7 @@ import type {
     SdkSessionConfig,
     SdkStreamEvent,
     SdkUsageTotals,
+    SessionHistoryResponse,
     SessionMode,
     SessionOwnerRef,
     SessionRef,
@@ -3094,6 +3095,36 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return isOwnerActiveForMobile(found.owner);
     }
 
+    /** Whether a phone may use this terminal session, running or saved. */
+    async function isTerminalMobileEligible(sessionId: string): Promise<boolean> {
+        if (sdkSessionManager?.has(sessionId)) return false;
+        const liveOwner = currentOwnerOf(sessionId);
+        if (liveOwner && ptyManager.has(sessionId)) {
+            return isOwnerVisibleToMobileBroadcast(liveOwner);
+        }
+        const found = await findSession(sessionId);
+        return (
+            found !== null &&
+            found.session.mode !== "sdk" &&
+            isOwnerVisibleToMobileBroadcast(found.owner) &&
+            isOwnerActiveForMobile(found.owner)
+        );
+    }
+
+    /**
+     * Throws unless a phone may use this running terminal now; other clients always may.
+     * From memory, so that input behind it keeps its order.
+     */
+    function assertLiveTerminalForMobile(sessionId: string, ctx: ClientContext): void {
+        if (ctx.principal !== "mobile") return;
+        assertPaired(ctx);
+        const owner = ptyManager.has(sessionId) ? currentOwnerOf(sessionId) : undefined;
+        if (!owner) throw new Error("This terminal isn't running");
+        if (!isOwnerVisibleToMobileBroadcast(owner)) {
+            throw new Error("Session is not accessible from mobile");
+        }
+    }
+
     /** The launch cwd of a session whose ref names none: the task's worktree, else the project root. */
     async function ownerWorkspaceDir(owner: SessionOwner): Promise<string | null> {
         if (owner.taskId) {
@@ -3216,8 +3247,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         if (exitingMobileEligibleSessionIds.has(sessionId)) return true;
         const owner = currentOwnerOf(sessionId);
         if (ptyManager.has(sessionId)) {
-            // CLI sessions are read-only for mobile: status only (`isSessionMobileEligible`
-            // still refuses them), once their owner is published.
+            // Once its owner is published.
             return isOwnerVisibleToMobileBroadcast(owner);
         }
         if (!publishedLiveGenerations.has(sessionId)) return false;
@@ -3252,6 +3282,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         );
     }
 
+    function assertPaired(ctx: ClientContext): void {
+        if (!isMobilePairingActive(ctx.mobileSessionId)) {
+            throw new Error("Mobile session has been revoked");
+        }
+    }
+
     /** Refuses a mobile caller that may not act on this chat. `action`: "resumed", "restored"… */
     async function assertMobileChatAccess(
         callerCtx: ClientContext | undefined,
@@ -3263,16 +3299,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         if (session.mode !== "sdk") {
             throw new Error(`Only SDK sessions can be ${action} from mobile`);
         }
-        const assertPaired = () => {
-            if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
-                throw new Error("Mobile session has been revoked");
-            }
-        };
-        assertPaired();
+        assertPaired(callerCtx);
         if (!(await isOwnerActiveForMobile(owner))) {
             throw new Error("Session is not accessible from mobile");
         }
-        assertPaired();
+        assertPaired(callerCtx);
     }
 
     /** The mobile checks of `resumeSession`, for a caller that must know before it begins. */
@@ -4057,16 +4088,34 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         recoveredSessionResumeHandler = handler;
     }
 
+    /** For a phone, the owner that counts is the session's own, not the one it named. */
     function readSessionHistory(
         sessionId: string,
         fallbackOwnerId: string,
-    ): Promise<{ data: string; lastSequence: number }> {
-        return sessionQueue.run(sessionId, () => {
-            const owner = currentOwnerOf(sessionId);
-            return taskStore.getSessionHistory(
-                owner ? ownerIdOf(owner) : fallbackOwnerId,
+        callerCtx?: ClientContext,
+    ): Promise<SessionHistoryResponse> {
+        return sessionQueue.run(sessionId, async () => {
+            if (callerCtx?.principal !== "mobile") {
+                const owner = currentOwnerOf(sessionId);
+                return taskStore.getSessionHistory(
+                    owner ? ownerIdOf(owner) : fallbackOwnerId,
+                    sessionId,
+                );
+            }
+            const owner = currentOwnerOf(sessionId) ?? (await findSession(sessionId))?.owner;
+            const assertReadable = () => {
+                assertPaired(callerCtx);
+                if (!owner || !isOwnerVisibleToMobileBroadcast(owner)) {
+                    throw new Error("Session is not accessible from mobile");
+                }
+                return owner;
+            };
+            const history = await taskStore.getSessionHistory(
+                ownerIdOf(assertReadable()),
                 sessionId,
             );
+            assertReadable();
+            return history;
         });
     }
 
@@ -4368,6 +4417,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         movesInFlight.add(move);
         try {
             const source = await move;
+            if (destination.master) deps.terminalViewers?.evictPhones(sessionId);
             await broadcastOwner(source);
             await broadcastOwner(destination);
             // A move out of master makes a session visible to mobile, which missed its
@@ -4527,6 +4577,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         countLiveSessionsByAgent,
         isSdkSession,
         isSessionMobileEligible,
+        isTerminalMobileEligible,
+        assertLiveTerminalForMobile,
         getMediaSessionContext,
         loadSdkTranscript,
         isSessionVisibleToMobileBroadcast,

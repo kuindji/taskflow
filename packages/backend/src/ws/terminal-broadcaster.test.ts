@@ -100,4 +100,23 @@ describe("terminal broadcaster", () => {
         broadcaster.drain(socket);
         expect(socket.sent).toEqual([JSON.stringify(output())]);
     });
+    it("a resync names only the terminals the client may still get", () => {
+        const socket = new Socket(1_048_577);
+        const allowed = new Set(["s1", "s2"]);
+        const broadcaster = createTerminalBroadcaster([socket], (_client, event) =>
+            allowed.has((event.payload as { sessionId: string }).sessionId),
+        );
+        for (const id of ["s1", "s2"])
+            broadcaster.broadcast(output(id), { dropOnBackpressure: true });
+        allowed.delete("s1");
+        broadcaster.drain(socket);
+        expect(socket.sent).toEqual([resync("s2")]);
+
+        broadcaster.broadcast(output("s2"), { dropOnBackpressure: true });
+        allowed.clear();
+        broadcaster.drain(socket);
+        allowed.add("s2");
+        broadcaster.drain(socket);
+        expect(socket.sent).toHaveLength(1);
+    });
 });

@@ -58,7 +58,7 @@ import { registerTaskHandlers } from "./handlers/task";
 import { registerAttributeHandlers } from "./handlers/attribute";
 import { registerClosedChatHandlers } from "./handlers/closed-chat";
 import { registerSessionHandlers } from "./handlers/session";
-import { createPtyViewers } from "./services/terminal-viewers";
+import { createPtyViewers, type TerminalViewers } from "./services/terminal-viewers";
 import { registerFileHandlers } from "./handlers/file";
 import { registerGitHandlers } from "./handlers/git";
 import { registerSettingsHandlers } from "./handlers/settings";
@@ -336,11 +336,15 @@ async function main() {
             mobileAuth?: MobileAuthService;
             sdkSessionManager?: SdkSessionManager;
             sessionLifecycle?: ReturnType<typeof createSessionLifecycle>;
+            terminalViewers?: TerminalViewers;
         } = {};
         const isMobileEnabled = () =>
             Boolean(mobileRefs.tailscaleServe?.isActive()) || devMobileLoopbackEnabled;
-        const mobileBroadcastFilter = createMobileBroadcastFilter((sessionId) =>
-            Boolean(mobileRefs.sessionLifecycle?.isSessionVisibleToMobileBroadcast(sessionId)),
+        const mobileBroadcastFilter = createMobileBroadcastFilter(
+            (sessionId) =>
+                Boolean(mobileRefs.sessionLifecycle?.isSessionVisibleToMobileBroadcast(sessionId)),
+            (clientId, sessionId) =>
+                Boolean(mobileRefs.terminalViewers?.isAttached(clientId, sessionId)),
         );
         const server = createServer(
             router,
@@ -371,6 +375,7 @@ async function main() {
             },
         );
         const terminalViewers = createPtyViewers(ptyManager, server.broadcast);
+        mobileRefs.terminalViewers = terminalViewers;
         const changeTracker = new ChangeTracker(gitService, server.broadcast);
         const wikiIndex = new WikiIndexService({
             onChange: (data) => server.broadcast({ type: MSG.WIKI_INDEX_CHANGED, payload: data }),
@@ -509,6 +514,9 @@ async function main() {
                     mobileAuth.touchSession(mobileSessionId),
                 isSessionMobileEligible: (sessionId) =>
                     sessionLifecycle.isSessionMobileEligible(sessionId),
+                isTerminalMobileEligible: (sessionId) =>
+                    sessionLifecycle.isTerminalMobileEligible(sessionId),
+                noteActivity: (clientId) => terminalViewers.noteActivity(clientId),
             }),
         );
         server.onDisconnect((clientId) => {

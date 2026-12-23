@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { expectRejects } from "../../tests/expect-rejects";
+import { createFakeTerminals } from "../../tests/fake-terminals";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -15,6 +16,7 @@ import {
     type SessionCreateResponse,
     type SessionRef,
     type SessionStatusEvent,
+    type TerminalGridEvent,
     type MediaUrlCreateResponse,
     type Task,
     type WsEvent,
@@ -44,7 +46,7 @@ import {
 } from "../services/tailscale-serve";
 import { createClosedChatStore, type ClosedChatStore } from "../services/closed-chat-store";
 import { registerClosedChatHandlers } from "../handlers/closed-chat";
-import { createPtyViewers } from "../services/terminal-viewers";
+import { createPtyViewers, type TerminalViewers } from "../services/terminal-viewers";
 import { registerSessionHandlers } from "../handlers/session";
 import { registerTaskHandlers } from "../handlers/task";
 import { registerProjectHandlers } from "../handlers/project";
@@ -108,6 +110,9 @@ class FakePtyManager {
     write(): void {}
     resize(): void {}
     getGrid(): null {
+        return null;
+    }
+    getGridEvent(): null {
         return null;
     }
     has(id: string): boolean {
@@ -244,6 +249,8 @@ async function createHarness(opts?: {
     servePort?: number;
     activityTimeoutMs?: number;
     devMobileLoopbackEnabled?: boolean;
+    /** Used for terminals instead of the fake one. */
+    ptyManager?: PtyManager;
 }): Promise<TestHarness> {
     const tempDir = await realpath(await mkdtemp(join(tmpdir(), "taskflow-mobile-e2e-")));
     const projectPath = join(tempDir, "project");
@@ -273,6 +280,7 @@ async function createHarness(opts?: {
 
     const settingsStore = new SettingsStore(join(tempDir, "settings.json"));
     const ptyManager = new FakePtyManager();
+    const usedPtyManager = opts?.ptyManager ?? (ptyManager as unknown as PtyManager);
     const tray = new TrayStateTracker({ activityTimeoutMs: opts?.activityTimeoutMs ?? 20 });
     const queue = new KeyedQueue();
     const driver = new FakeSdkDriver();
@@ -296,6 +304,7 @@ async function createHarness(opts?: {
         sdkManager?: SdkSessionManager;
         lifecycle?: ReturnType<typeof createSessionLifecycle>;
         mobileAuth?: MobileAuthService;
+        terminalViewers?: TerminalViewers;
     } = {};
 
     const isMobileEnabled = () => activeAuthority !== null || devMobileLoopbackEnabled;
@@ -328,19 +337,24 @@ async function createHarness(opts?: {
     };
 
     const server = createServer(router, 0, apiRouter, undefined, auth, IDENTITY, {
-        shouldBroadcastToMobile: createMobileBroadcastFilter((sessionId) =>
-            Boolean(refs.lifecycle?.isSessionVisibleToMobileBroadcast(sessionId)),
+        shouldBroadcastToMobile: createMobileBroadcastFilter(
+            (sessionId) => Boolean(refs.lifecycle?.isSessionVisibleToMobileBroadcast(sessionId)),
+            (clientId, sessionId) => Boolean(refs.terminalViewers?.isAttached(clientId, sessionId)),
         ),
         isMobileSessionDispatchAllowed: (mobileSessionId) =>
             mobileAuth.isSessionActive(mobileSessionId),
         isMobileAccessAvailable: isMobileEnabled,
     });
     refs.server = server;
+    const terminalViewers = createPtyViewers(usedPtyManager, server.broadcast);
+    refs.terminalViewers = terminalViewers;
+    server.onDisconnect((clientId) => terminalViewers.disconnect(clientId));
 
     let boundPort = 0;
     const lifecycle = createSessionLifecycle({
         apiToken: MASTER_TOKEN,
-        ptyManager: ptyManager as unknown as PtyManager,
+        ptyManager: usedPtyManager,
+        terminalViewers,
         taskStore: store,
         closedChats,
         nativeConversationExists: async () => null,
@@ -377,6 +391,8 @@ async function createHarness(opts?: {
             isMobileEnabled,
             isMobileSessionActive: (id) => mobileAuth.touchSession(id),
             isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
+            isTerminalMobileEligible: (id) => lifecycle.isTerminalMobileEligible(id),
+            noteActivity: (clientId) => terminalViewers.noteActivity(clientId),
         }),
     );
 
@@ -409,7 +425,6 @@ async function createHarness(opts?: {
         deleteBranch: async () => {},
     } as unknown as GitService;
 
-    const terminalViewers = createPtyViewers(ptyManager as unknown as PtyManager, server.broadcast);
     registerClosedChatHandlers({
         router,
         closedChats,
@@ -418,7 +433,7 @@ async function createHarness(opts?: {
     });
     registerSessionHandlers({
         router,
-        ptyManager: ptyManager as unknown as PtyManager,
+        ptyManager: usedPtyManager,
         terminalViewers,
         taskStore: store,
         sessionLifecycle: lifecycle,
@@ -431,7 +446,7 @@ async function createHarness(opts?: {
         browserTabService,
         gitService: fakeGit,
         broadcast: server.broadcast,
-        closeSession: (id) => ptyManager.close(id),
+        closeSession: (id) => usedPtyManager.close(id),
         withTaskCascadeRemoval: (id, work, o) => lifecycle.withTaskCascadeRemoval(id, work, o),
     });
     registerProjectHandlers(
@@ -439,7 +454,7 @@ async function createHarness(opts?: {
         store,
         fakeGit,
         browserTabService,
-        (id) => ptyManager.close(id),
+        (id) => usedPtyManager.close(id),
         undefined,
         server.broadcast,
         (id, work) => lifecycle.withProjectRemoval(id, work),
@@ -461,7 +476,7 @@ async function createHarness(opts?: {
     registerApiRoutes({
         apiRouter,
         taskStore: store,
-        ptyManager: ptyManager as unknown as PtyManager,
+        ptyManager: usedPtyManager,
         broadcast: server.broadcast,
         settingsStore,
         flowStore: {} as FlowStore,
@@ -1054,7 +1069,7 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
             MSG.TASK_ARCHIVE,
             MSG.PROJECT_ADD,
             MSG.MASTER_SESSIONS_LIST,
-            MSG.SESSION_INPUT,
+            MSG.TERMINAL_RESIZE,
         ]) {
             await expectRejects(mobile.request(deniedType, {}), /not permitted/i);
         }
@@ -2272,6 +2287,282 @@ describe("Mobile sees CLI session status, read-only", () => {
                 /not accessible from mobile/i,
             );
         }
+    });
+});
+
+describe("Mobile uses terminals", () => {
+    let h: TestHarness | null = null;
+    const narrow = { cols: 54, rows: 40 };
+    const wide = { cols: 180, rows: 50 };
+    const notRunning = "This terminal isn't running";
+    const notAccessible = "not accessible from mobile";
+
+    afterEach(async () => {
+        await h?.lifecycle.drainSessionOutput();
+        await h?.cleanup();
+        h = null;
+    });
+
+    type Client = Pick<Awaited<ReturnType<TestHarness["openLocalWs"]>>, "events" | "request">;
+
+    async function setUp() {
+        const { ptyManager, processes } = createFakeTerminals();
+        h = await createHarness({ ptyManager });
+        const { store, projectId, projectPath } = h;
+        const { id: taskId } = await store.createTask({ projectId, title: "T", description: "" });
+        const { token, mobileSessionId } = await h.pairDevice();
+        const phone = await h.openMobileWs(token);
+        const desktop = await h.openLocalWs();
+        return {
+            ...h,
+            processes,
+            taskId,
+            mobileSessionId,
+            phone,
+            desktop,
+            async start(payload: object = {}): Promise<string> {
+                const created = await desktop.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+                    ...("master" in payload || "projectId" in payload ? {} : { taskId }),
+                    type: "claude",
+                    mode: "cli",
+                    ...payload,
+                });
+                return created.sessionId;
+            },
+            /** A chat whose agent was cut off by a restart. */
+            saved: (id: string, ref: Partial<SessionRef> = {}): SessionRef => ({
+                id,
+                type: "claude",
+                label: id,
+                createdAt: "2026-12-01T10:00:00.000Z",
+                instance: config.instanceId,
+                bootId: "earlier",
+                state: "interrupted",
+                nativeSessionId: `native-${id}`,
+                cwd: projectPath,
+                ...ref,
+            }),
+        };
+    }
+
+    /** Everything a phone may send to a terminal. */
+    function useTerminal(client: Client, sessionId: string, taskId: string) {
+        return {
+            attach: () => client.request(MSG.TERMINAL_ATTACH, { sessionId, ...narrow }),
+            snapshot: () => client.request(MSG.SESSION_SNAPSHOT, { sessionId }),
+            input: () => client.request(MSG.SESSION_INPUT, { sessionId, data: "x" }),
+            history: () => client.request(MSG.SESSION_HISTORY, { sessionId, taskId }),
+        };
+    }
+
+    /** What a client got about terminals, in order. */
+    function heard(client: Client) {
+        return client.events.flatMap(({ type, payload }) => {
+            if (type === MSG.TERMINAL_OUTPUT) return [(payload as { data: string }).data];
+            if (type !== MSG.TERMINAL_GRID) return [];
+            const { cols, rows } = payload as TerminalGridEvent;
+            return [`${String(cols)}x${String(rows)}`];
+        });
+    }
+
+    test("a running terminal of a task takes everything but a resize", async () => {
+        const { phone, processes, start, taskId } = await setUp();
+        const id = await start();
+        const use = useTerminal(phone, id, taskId);
+        expect(await use.attach()).toEqual({ grid: narrow });
+        processes[0].print("hello");
+        await Bun.sleep(10);
+        expect(await use.snapshot()).toMatchObject({ snapshot: "hello", lastSequence: 1 });
+        await use.input();
+        expect(processes[0].written).toEqual(["x"]);
+        expect(await use.history()).toEqual({ data: "hello", lastSequence: 1 });
+        await phone.request(MSG.TERMINAL_DETACH, { sessionId: id });
+        await expectRejects(
+            phone.request(MSG.TERMINAL_RESIZE, { sessionId: id, ...narrow }),
+            "not permitted",
+        );
+        await expectRejects(
+            phone.request(MSG.SDK_SESSION_PROMPT, { sessionId: id, text: "x" }),
+            notAccessible,
+        );
+    });
+
+    test("a project's terminal works too; those of SDK and master sessions don't", async () => {
+        const { phone, processes, projectId, start, taskId } = await setUp();
+        const ofProject = await start({ projectId });
+        await useTerminal(phone, ofProject, taskId).attach();
+        // Its own owner decides, not the one the phone names.
+        expect(await useTerminal(phone, ofProject, taskId).history()).toEqual({
+            data: "",
+            lastSequence: 0,
+        });
+
+        const master = await start({ master: true });
+        for (const use of Object.values(useTerminal(phone, master, taskId))) {
+            await expectRejects(use(), notAccessible);
+        }
+        expect(processes[1].sizes).toHaveLength(1);
+        expect(processes[1].written).toEqual([]);
+
+        const { history, ...live } = useTerminal(phone, await start({ mode: "sdk" }), taskId);
+        await expectRejects(history(), notAccessible);
+        for (const use of Object.values(live)) await expectRejects(use(), "SDK sessions");
+    });
+
+    test("a saved terminal has only its history, and none once its task is archived", async () => {
+        const { phone, processes, saved, store, taskId } = await setUp();
+        await store.updateTask(taskId, { sessions: [saved("old")] });
+        await store.appendSessionOutput(taskId, "old", 1, "before");
+        const { history, ...live } = useTerminal(phone, "old", taskId);
+        expect(await history()).toEqual({ data: "before", lastSequence: 1 });
+        for (const use of Object.values(live)) await expectRejects(use(), notRunning);
+        await phone.request(MSG.TERMINAL_DETACH, { sessionId: "old" });
+
+        // The process that starts next gets nothing of what was typed before.
+        const refused = expectRejects(live.input(), notRunning);
+        await phone.request(MSG.TERMINAL_DETACH, { sessionId: "old" });
+        await h?.lifecycle.resumeSession("old");
+        await refused;
+        expect(processes[0].written).toEqual([]);
+
+        const { id: other } = await store.createTask({
+            projectId: (await store.listProjects())[0].id,
+            title: "Archived",
+            description: "",
+        });
+        await store.updateTask(other, { sessions: [saved("gone")] });
+        await store.archiveTask(other);
+        await expectRejects(useTerminal(phone, "gone", other).history(), notAccessible);
+    });
+
+    test("input frames keep their order", async () => {
+        const { phone, processes, start, store } = await setUp();
+        const id = await start();
+        let reads = 0;
+        const slow =
+            <A extends unknown[], R>(read: (...args: A) => Promise<R>) =>
+            async (...args: A): Promise<R> => {
+                reads += 1;
+                await Bun.sleep(Math.random() * 5);
+                return read(...args);
+            };
+        store.getTask = slow(store.getTask.bind(store));
+        store.listTasks = slow(store.listTasks.bind(store));
+        store.getProject = slow(store.getProject.bind(store));
+        store.listProjects = slow(store.listProjects.bind(store));
+
+        const typed = Array.from({ length: 200 }, (_, i) => String.fromCharCode(0x4e00 + i));
+        await Promise.all(
+            typed.map((data) => phone.request(MSG.SESSION_INPUT, { sessionId: id, data })),
+        );
+        expect(processes[0].written).toEqual(typed);
+        expect(reads).toBe(0);
+    });
+
+    test("attach followed at once by detach leaves the phone detached", async () => {
+        const { phone, processes, start } = await setUp();
+        const id = await start({ cols: 180, rows: 50 });
+        const attached = phone.request(MSG.TERMINAL_ATTACH, { sessionId: id, ...narrow });
+        await phone.request(MSG.TERMINAL_DETACH, { sessionId: id });
+        await attached;
+        processes[0].print("later");
+        await Bun.sleep(20);
+        expect(heard(phone)).not.toContain("later");
+    });
+
+    test("a phone hears only the terminals it is attached to", async () => {
+        const { desktop, phone, processes, start } = await setUp();
+        const [a, b] = [await start(), await start()];
+        await desktop.request(MSG.TERMINAL_ATTACH, { sessionId: a, ...wide });
+        await desktop.request(MSG.TERMINAL_ATTACH, { sessionId: b, ...wide });
+        desktop.events.length = 0;
+        phone.events.length = 0;
+        await phone.request(MSG.TERMINAL_ATTACH, { sessionId: a, ...narrow });
+        processes[0].print("of a");
+        processes[1].print("of b");
+        await desktop.request(MSG.TERMINAL_ATTACH, { sessionId: b, cols: 170, rows: 50 });
+        await Bun.sleep(20);
+        expect(heard(phone)).toEqual(["54x40", "of a"]);
+        expect(heard(desktop).sort()).toEqual(["170x50", "54x40", "of a", "of b"]);
+    });
+
+    test("a move to master ends it: no output, no size, no answer to what was waiting", async () => {
+        const { desktop, lifecycle, phone, processes, start, taskId } = await setUp();
+        const id = await start();
+        await desktop.request(MSG.TERMINAL_ATTACH, { sessionId: id, ...wide });
+        const use = useTerminal(phone, id, taskId);
+        await use.attach();
+        const gate = deferredSignal();
+        const blocked = lifecycle.sessionQueue.run(id, () => gate.promise);
+        const moved = lifecycle.moveSession(id, { master: true });
+        const waiting = expectRejects(use.history(), notAccessible);
+        await Bun.sleep(10);
+        gate.resolve();
+        await Promise.all([blocked, moved, waiting]);
+        expect(processes[0].sizes.at(-1)).toEqual(wide);
+        phone.events.length = 0;
+        processes[0].print("secret");
+        await Bun.sleep(20);
+        expect(heard(phone)).toEqual([]);
+        await expectRejects(use.input(), notAccessible);
+    });
+
+    test("a snapshot that was waiting when its session moved fails", async () => {
+        const { ptyManager } = createFakeTerminals();
+        const answer = deferredSignal();
+        const real = ptyManager.getSnapshot.bind(ptyManager);
+        ptyManager.getSnapshot = async (...args) => {
+            await answer.promise;
+            return real(...args);
+        };
+        h = await createHarness({ ptyManager });
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "T",
+            description: "",
+        });
+        const id = await h.lifecycle.createSession({ owner: { taskId: task.id }, type: "claude" });
+        const phone = await h.openMobileWs((await h.pairDevice()).token);
+        const waiting = expectRejects(
+            phone.request(MSG.SESSION_SNAPSHOT, { sessionId: id }),
+            notAccessible,
+        );
+        await Bun.sleep(10);
+        await h.lifecycle.moveSession(id, { master: true });
+        answer.resolve();
+        await waiting;
+    });
+
+    test("unpairing takes the phone's size away", async () => {
+        const { desktop, mobileAuth, mobileSessionId, phone, processes, start } = await setUp();
+        const id = await start();
+        await desktop.request(MSG.TERMINAL_ATTACH, { sessionId: id, ...wide });
+        await phone.request(MSG.TERMINAL_ATTACH, { sessionId: id, ...narrow });
+        await mobileAuth.revokeDevice(mobileSessionId);
+        await phone.closed;
+        phone.events.length = 0;
+        processes[0].print("secret");
+        await Bun.sleep(20);
+        expect(processes[0].sizes.at(-1)).toEqual(wide);
+        expect(heard(phone)).toEqual([]);
+    });
+
+    test("an attached phone hears that the process ended, by itself or closed on the desktop", async () => {
+        const { desktop, phone, processes, start } = await setUp();
+        const [byItself, closed] = [await start(), await start()];
+        for (const sessionId of [byItself, closed]) {
+            await phone.request(MSG.TERMINAL_ATTACH, { sessionId, ...narrow });
+        }
+        processes[0].exit(3);
+        await desktop.request(MSG.SESSION_CLOSE, { sessionId: closed });
+        await Bun.sleep(20);
+        const exited = phone.events
+            .filter(({ type }) => type === MSG.SESSION_EXITED)
+            .map(({ payload }) => payload);
+        expect(exited).toEqual([
+            { sessionId: byItself, exitCode: 3 },
+            { sessionId: closed, exitCode: 129 },
+        ]);
     });
 });
 

@@ -1,18 +1,13 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { rm } from "fs/promises";
 import { MSG } from "@taskflow/shared";
-import type {
-    SessionRef,
-    TerminalAttachPayload,
-    TerminalGrid,
-    TerminalGridEvent,
-} from "@taskflow/shared";
+import type { SessionRef, TerminalAttachPayload, TerminalGridEvent } from "@taskflow/shared";
 import { config } from "../../src/config";
 import { registerClosedChatHandlers } from "../../src/handlers/closed-chat";
-import { PtyManager } from "../../src/services/pty-manager";
 import type { ClientContext } from "../../src/ws/router";
 import { expectRejects } from "../expect-rejects";
 import { createSdkSessionHarness } from "../fake-sdk";
+import { createFakeTerminals } from "../fake-terminals";
 import { themeColors } from "../theme-colors";
 
 const desktop: ClientContext = { clientId: "desktop", principal: "local" };
@@ -21,15 +16,6 @@ const phone: ClientContext = { clientId: "phone", principal: "mobile", mobileSes
 const big = { cols: 180, rows: 50 };
 const narrow = { cols: 54, rows: 60 };
 const both = { cols: 54, rows: 50 };
-
-/** A process of a PTY that only records. */
-interface FakeProcess {
-    /** Its size at the start, then each new one. */
-    sizes: TerminalGrid[];
-    written: string[];
-    print(data: string): void;
-    exit(code: number): void;
-}
 
 let booted: Awaited<ReturnType<typeof createSdkSessionHarness>>[] = [];
 
@@ -41,25 +27,7 @@ afterEach(async () => {
 
 /** The session handlers over the real PTY manager and terminal viewers, with fake processes. */
 async function boot(reuse?: string) {
-    const processes: FakeProcess[] = [];
-    let failSpawn = false;
-    const ptyManager = new PtyManager({
-        openPty({ cols, rows, onData, onExit }) {
-            if (failSpawn) throw new Error("no such command");
-            const process: FakeProcess = {
-                sizes: [{ cols, rows }],
-                written: [],
-                print: onData,
-                exit: onExit,
-            };
-            processes.push(process);
-            return {
-                write: (data) => void process.written.push(data),
-                resize: (c, r) => void process.sizes.push({ cols: c, rows: r }),
-                kill: () => onExit(129),
-            };
-        },
-    });
+    const { ptyManager, processes, failSpawn } = createFakeTerminals();
     const harness = await createSdkSessionHarness("session-terminals-", {
         ptyManager,
         tempDir: reuse,
@@ -83,9 +51,7 @@ async function boot(reuse?: string) {
         project,
         processes,
         send,
-        failSpawn() {
-            failSpawn = true;
-        },
+        failSpawn,
         attach: (
             sessionId: string,
             payload: Omit<TerminalAttachPayload, "sessionId">,
@@ -304,7 +270,7 @@ describe("a process that starts", () => {
         await t.store.updateProject(t.project.id, {
             sessions: [t.ref("s1", { state: "interrupted", bootId: "earlier" })],
         });
-        await t.attach("s1", narrow, phone);
+        t.terminalViewers.attach({ clientId: "phone", mobile: true }, "s1", narrow);
         t.failSpawn();
         await expectRejects(
             t.send(MSG.SESSION_RESUME, { sessionId: "s1" }, desktop),

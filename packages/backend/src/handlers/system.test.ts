@@ -49,6 +49,7 @@ describe("system handlers", () => {
                 minSupported: MOBILE_PROTOCOL_MIN_SUPPORTED,
             },
             media: { version: 1, attachments: true, htmlRender: true },
+            terminals: { version: 1 },
         });
     });
 });

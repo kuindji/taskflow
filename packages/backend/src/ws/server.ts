@@ -36,7 +36,7 @@ import {
 } from "./mobile-policy";
 
 export interface CreateServerOptions {
-    shouldBroadcastToMobile?: (event: WsEvent) => boolean;
+    shouldBroadcastToMobile?: (event: WsEvent, client: { clientId: string }) => boolean;
     /** The pairing is still valid (not revoked or expired). */
     isMobileSessionDispatchAllowed?: (mobileSessionId: string) => boolean;
     /** Mobile access is on and reachable right now; when false, pairings stay valid. */
@@ -148,7 +148,10 @@ export function createServer(
     let server: Server<SocketData>;
     const clients = new Set<ServerWebSocket<SocketData>>();
     const clientsById = new Map<string, ServerWebSocket<AppSocketData>>();
-    const defaultMobileBroadcastFilter = createMobileBroadcastFilter(() => false);
+    const defaultMobileBroadcastFilter = createMobileBroadcastFilter(
+        () => false,
+        () => false,
+    );
     const broadcaster = createTerminalBroadcaster(clients, (client, event, opts) => {
         if (client.data.kind !== "app") return false;
         if (opts?.audience === "mobile" && client.data.principal !== "mobile") return false;
@@ -163,8 +166,8 @@ export function createServer(
                 return false;
             }
             return options?.shouldBroadcastToMobile
-                ? options.shouldBroadcastToMobile(event)
-                : defaultMobileBroadcastFilter(event);
+                ? options.shouldBroadcastToMobile(event, client.data)
+                : defaultMobileBroadcastFilter(event, client.data);
         }
         return true;
     });

@@ -47,13 +47,16 @@ export function createTerminalBroadcaster<
         },
         drain(client) {
             const sessions = dirty.get(client);
-            if (!sessions?.size) return;
+            if (!sessions) return;
+            // It may have detached, or lost access, since the output was dropped.
+            const sessionIds = [...sessions].filter((sessionId) => {
+                const payload: TerminalOutputEvent = { sessionId, data: "", sequence: 0 };
+                return shouldDeliver?.(client, { type: MSG.TERMINAL_OUTPUT, payload }) ?? true;
+            });
             if (
+                sessionIds.length === 0 ||
                 client.send(
-                    JSON.stringify({
-                        type: MSG.TERMINAL_RESYNC,
-                        payload: { sessionIds: [...sessions] },
-                    }),
+                    JSON.stringify({ type: MSG.TERMINAL_RESYNC, payload: { sessionIds } }),
                 ) !== 0
             ) {
                 dirty.delete(client);
