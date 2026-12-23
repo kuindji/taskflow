@@ -72,6 +72,7 @@ const EXIT_REPORT_MS = 250;
 const MISSES_UNTIL_UNREACHABLE = 3;
 const KEY_PRESS_QUIET_MS = 10_000;
 const COMMIT_PAUSE_MS = 5_000;
+const DOUBLE_CLICK_MS = 1_000;
 const QUIT_LIMIT_MS = 5_000;
 const INSTALL_LIMIT_MS = 30_000;
 
@@ -121,6 +122,8 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
     let commit: Commit | null = null;
     /** The commit whose list couldn't be saved was one the owner forced. */
     let failedWasForced = false;
+    /** Its button turns into Restart now, which the second half of a double click must not press. */
+    let triedAgainAt = -Infinity;
     let installing = false;
     let mustRelaunch = false;
     /** The app is quitting because of the restart. */
@@ -524,10 +527,12 @@ function createRestartWait(deps: RestartWaitDeps): RestartWait {
                 force: true,
                 withoutAnswer: options.withoutList || view.backendUnreachable,
             };
+            if (deps.now() - triedAgainAt < DOUBLE_CLICK_MS) return;
             const isRetry = view.error?.kind === "save-failed" && !options.withoutList;
             if (view.phase === "waiting" && isRetry && !failedWasForced) {
                 // Chats may have started a turn since, and nobody agreed to cut them off.
                 noCommitBefore = 0;
+                triedAgainAt = deps.now();
                 update({ error: null });
                 await pollNow();
             } else if (view.phase === "waiting") {

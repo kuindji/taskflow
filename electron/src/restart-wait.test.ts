@@ -451,6 +451,25 @@ describe("committing", () => {
         expect(f.events).toContain("install");
     });
 
+    test("a double click on Try again doesn't force, a later Update now does", async () => {
+        const f = setup();
+        f.reply("commit", SAVE_FAILED);
+        void f.wait.begin("update");
+        await f.settle();
+        f.reply("commit", COMMITTED);
+        f.blockers = [WORKING];
+        void f.wait.force(FORCE);
+        void f.wait.force(FORCE);
+        await f.advance(400);
+        // By then the button says Update now.
+        void f.wait.force(FORCE);
+        await f.advance(5_000);
+        expect(f.sent("commit")).toHaveLength(1);
+        void f.wait.force(FORCE);
+        await f.settle();
+        expect(f.sent("commit")[1]).toMatchObject({ force: true });
+    });
+
     test("Try again after a failed Update now still doesn't wait", async () => {
         const f = setup();
         await f.waitForChat();
