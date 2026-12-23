@@ -138,12 +138,23 @@ test("an approved icon turns and takes a label", () => {
     expect(svg?.hasAttribute("aria-hidden")).toBe(false);
 });
 
-test("a custom icon still renders its synced markup", () => {
-    act(() => root.render(<PenIcon name="agent-claude" />));
+test.each([
+    "agent-claude",
+    "arrow",
+    "check",
+    "chevron",
+    "delete",
+    "external-link",
+    "eye",
+    "info",
+    "palette",
+    "settings",
+] as const)("%s renders its synced BearingKind markup", (name) => {
+    act(() => root.render(<PenIcon name={name} />));
     const svg = container.querySelector("svg");
     if (!svg) throw new Error("No svg rendered");
     const expected = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    expected.innerHTML = PEN_ICON_SOURCES["agent-claude"].replaceAll("__PEN__", "pen");
+    expected.innerHTML = PEN_ICON_SOURCES[name].replaceAll("__PEN__", "pen");
     expect(normalizedIds(svg)).toBe(normalizedIds(expected));
 });
 
