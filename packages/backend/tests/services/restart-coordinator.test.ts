@@ -86,6 +86,8 @@ function addChat(sessionId: string, patch: Partial<ChatActivity> = {}, saved = t
         queueHeld: false,
         queued: false,
         unread: false,
+        unreadSince: null,
+        newerActivity: false,
         stopped: false,
         turnFailed: false,
         background: { commands: 0, other: 0 },
@@ -117,6 +119,7 @@ function entry(sessionId: string, patch: Partial<RestartResumeEntry> = {}): Rest
         queueHeld: false,
         queued: false,
         unread: false,
+        unreadSince: null,
         startedBySessionId: null,
         heldChats: [],
         ...patch,
@@ -829,6 +832,35 @@ describe("the list", () => {
             ["resumed", false, true],
             ["fails", false, true],
         ]);
+    });
+
+    it("saves since when a chat is unread, and keeps the right time over a second restart", async () => {
+        const T1 = "2026-12-23T10:00:00.000Z";
+        const T2 = "2026-12-23T11:00:00.000Z";
+        const earlier = { unread: true, unreadSince: T1 };
+        carried = [
+            entry("again", earlier),
+            entry("not-handed-over", earlier),
+            entry("seen-since", earlier),
+        ];
+        addChat("first", { unread: true, unreadSince: T2 });
+        addChat("again", { unread: true, unreadSince: T2, newerActivity: true });
+        addChat("not-handed-over");
+        addChat("seen-since", { newerActivity: true });
+        await commitForced();
+
+        const marks = Object.fromEntries(
+            ((await file.read())?.entries ?? []).map((e) => [
+                e.sessionId,
+                [e.unread, e.unreadSince],
+            ]),
+        );
+        expect(marks).toEqual({
+            first: [true, T2],
+            again: [true, T2],
+            "not-handed-over": [true, T1],
+            "seen-since": [false, null],
+        });
     });
 
     it("carries over what the resumer hasn't finished", async () => {

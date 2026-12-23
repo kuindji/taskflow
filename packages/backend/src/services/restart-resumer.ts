@@ -306,7 +306,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
     }
 
     async function handOff(chat: ListedChat): Promise<void> {
-        const { sessionId, cutOff, queueHeld, unread, heldChats } = chat.entry;
+        const { sessionId, cutOff, queueHeld, unread, unreadSince, heldChats } = chat.entry;
         try {
             for (const id of heldChats) await listed.get(id)?.settled.promise;
             while (!chat.finished) {
@@ -323,6 +323,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                         message: parts.length > 0 ? parts.join("\n\n") : null,
                         releaseQueue: !queueHeld,
                         unread,
+                        unreadSince: unreadSince ?? null,
                         mayHandOff: () => {
                             if (paused) return false;
                             chat.handedOff = true;

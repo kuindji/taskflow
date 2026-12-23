@@ -162,6 +162,10 @@ export interface ChatActivity {
     queued: boolean;
     /** It finished or failed and nobody has viewed it yet. */
     unread: boolean;
+    /** When that result came; null when nothing is unread or the time is unknown. */
+    unreadSince: string | null;
+    /** A turn started, or a result came, since this process started or resumed the chat. */
+    newerActivity: boolean;
     /** The owner pressed Stop since this process started or resumed the chat. */
     stopped: boolean;
     /** A turn failed or was interrupted since then. */
@@ -220,6 +224,8 @@ interface LiveSdkSession extends SdkSessionState {
      * generations; a client's `SDK_SESSION_VISIT` for this id marks it seen.
      */
     unseenOutcome: UnseenOutcome | null;
+    /** A live turn start or outcome was tracked: a result from before a restart is outdated. */
+    newerActivity: boolean;
     /** The last status published to all clients, so unchanged statuses aren't re-sent. */
     lastPublished: PublishedSdkStatus | undefined;
 }
@@ -1242,6 +1248,8 @@ export class SdkSessionManager {
                 queueHeld: false,
                 queued: false,
                 unread: false,
+                unreadSince: null,
+                newerActivity: false,
                 stopped: false,
                 turnFailed: false,
                 background: { commands: 0, other: 0 },
@@ -1273,6 +1281,8 @@ export class SdkSessionManager {
             queueHeld: session.queueHeld || session.pendingQueueHolds > 0,
             queued: session.queuedPrompts.length > 0,
             unread: session.unseenOutcome !== null,
+            unreadSince: session.unseenOutcome?.at ?? null,
+            newerActivity: session.newerActivity,
             stopped: session.stopGeneration > 0,
             turnFailed: session.turnFailed,
             background: session.handle.backgroundWork?.() ?? { commands: 0, other: 0 },
@@ -1522,6 +1532,7 @@ export class SdkSessionManager {
             pendingQueueHolds: 0,
             promptImagesById: new Map(),
             unseenOutcome: null,
+            newerActivity: false,
             lastPublished: undefined,
         };
 
@@ -2316,14 +2327,19 @@ export class SdkSessionManager {
     private trackOutcome(session: LiveSdkSession, event: SdkStreamEvent): void {
         if (event.type === "turn.started") {
             session.unseenOutcome = null;
+            session.newerActivity = true;
         } else if (event.type === "turn.completed") {
             // A user stop is not news; t3code doesn't flag interrupted runs either.
-            if (event.status !== "interrupted") session.unseenOutcome = newOutcome();
+            if (event.status !== "interrupted") {
+                session.unseenOutcome = newOutcome();
+                session.newerActivity = true;
+            }
         } else if (
             event.type === "session.status" &&
             (event.status === "error" || event.status === "attention")
         ) {
             session.unseenOutcome = newOutcome();
+            session.newerActivity = true;
         }
     }
 
@@ -4115,8 +4131,10 @@ export class SdkSessionManager {
             message: string | null;
             /** False keeps the queue on hold. */
             releaseQueue: boolean;
-            /** Sets the "finished, not read yet" mark. */
+            /** Sets the "finished, not read yet" mark, unless something newer replaced it. */
             unread: boolean;
+            /** When that result came, if known. */
+            unreadSince: string | null;
             /** Asked in the tick of the hand-off. */
             mayHandOff: () => boolean;
         },
@@ -4133,8 +4151,8 @@ export class SdkSessionManager {
         if (this.sendingHeld || !opts.mayHandOff()) return "paused";
         // The owner pressed Stop since the resume.
         if (session.stopGeneration > 0) return "done";
-        if (opts.unread) {
-            session.unseenOutcome = newOutcome();
+        if (opts.unread && !session.newerActivity) {
+            session.unseenOutcome = newOutcome(opts.unreadSince);
             this.publishStatus(session);
         }
         const releases =

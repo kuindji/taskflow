@@ -25,6 +25,7 @@ interface HandOff {
     message: string | null;
     releaseQueue: boolean;
     unread: boolean;
+    unreadSince: string | null;
 }
 
 let dir: string;
@@ -152,6 +153,8 @@ async function boot(): Promise<RestartResumer> {
                         queueHeld: queueHeld.has(sessionId),
                         queued: false,
                         unread: false,
+                        unreadSince: null,
+                        newerActivity: false,
                         stopped: stoppedByOwner.has(sessionId),
                         turnFailed: false,
                         background: { commands: 0, other: 0 },
@@ -287,15 +290,22 @@ describe("a normal start", () => {
     it("hands over the message, the queue, the unread mark and the parent", async () => {
         for (const id of ["cut", "held", "plain"]) addChat(id);
         await saveList([
-            entry("cut", { cutOff: true, unread: true }),
+            entry("cut", { cutOff: true, unread: true, unreadSince: "2026-12-23T10:00:00.000Z" }),
             entry("held", { queueHeld: true, startedBySessionId: "cut" }),
             entry("plain"),
         ]);
         await (await boot()).start();
         expect(handOffs).toEqual([
-            { id: "cut", message: CONTINUE, releaseQueue: true, unread: true },
-            { id: "held", message: null, releaseQueue: false, unread: false },
-            { id: "plain", message: null, releaseQueue: true, unread: false },
+            {
+                id: "cut",
+                message: CONTINUE,
+                releaseQueue: true,
+                unread: true,
+                unreadSince: "2026-12-23T10:00:00.000Z",
+            },
+            // Entries saved by a version without the time have none.
+            { id: "held", message: null, releaseQueue: false, unread: false, unreadSince: null },
+            { id: "plain", message: null, releaseQueue: true, unread: false, unreadSince: null },
         ]);
         expect([...startedBy]).toEqual([["held", "cut"]]);
         expect(resumeArgs[0]?.at(-1)).toMatchObject({ startTimeoutMs: 60_000 });
@@ -888,7 +898,7 @@ describe("a Resume by the owner", () => {
         expect(resumeArgs[0]?.slice(0, 3)).toEqual(["a", 80, 24]);
         await resumer.start();
         expect(handOffs).toEqual([
-            { id: "a", message: CONTINUE, releaseQueue: false, unread: false },
+            { id: "a", message: CONTINUE, releaseQueue: false, unread: false, unreadSince: null },
         ]);
         expect(log.filter((line) => line.startsWith("resume"))).toHaveLength(1);
         expect(resumer.resumeNow("a")).toBeNull();

@@ -2136,6 +2136,8 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 queueHeld: false,
                 queued: false,
                 unread: false,
+                unreadSince: null,
+                newerActivity: false,
                 stopped: false,
                 turnFailed: false,
                 background: { commands: 0, other: 0 },
@@ -2828,6 +2830,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
             message: null,
             releaseQueue: false,
             unread: false,
+            unreadSince: null,
             mayHandOff: () => true,
         };
 
@@ -3198,6 +3201,51 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 principal: "local",
             });
             expect(manager.getGlobalSessionStatus("r-unread")).not.toBe("attention");
+        });
+
+        test("an unread result keeps the time it had before the restart", async () => {
+            const unreadSince = "2026-12-23T10:00:00.000Z";
+            resumeWithQueue("r-since", []);
+            await manager.continueAfterRestart("r-since", {
+                ...defaults,
+                unread: true,
+                unreadSince,
+            });
+            expect(manager.getUnseenOutcomeTimes()).toEqual({ "r-since": unreadSince });
+            resumeWithQueue("r-untimed", []);
+            await manager.continueAfterRestart("r-untimed", { ...defaults, unread: true });
+            expect(manager.getUnseenOutcomeId("r-untimed")).not.toBeNull();
+            expect(manager.getUnseenOutcomeTimes()).not.toHaveProperty("r-untimed");
+        });
+
+        test("a late hand-off doesn't bring back a result that something newer replaced", async () => {
+            const late = { ...defaults, unread: true, unreadSince: "2026-12-23T10:00:00.000Z" };
+            const activity = () => manager.listActivity().find((c) => c.sessionId === "r-late");
+            const { reg } = resumeWithQueue("r-late", []);
+            expect(activity()?.newerActivity).toBe(false);
+            startTurn(reg, "new-turn");
+            endTurn(reg, "new-turn");
+            const outcome = manager.getUnseenOutcomeId("r-late");
+            const times = manager.getUnseenOutcomeTimes();
+            expect(activity()).toMatchObject({
+                newerActivity: true,
+                unread: true,
+                unreadSince: times["r-late"],
+            });
+            await manager.continueAfterRestart("r-late", late);
+            expect(manager.getUnseenOutcomeId("r-late")).toBe(outcome);
+            expect(manager.getUnseenOutcomeTimes()).toEqual(times);
+
+            await manager.visit("r-late", outcome ?? "", { clientId: "ui", principal: "local" });
+            await manager.continueAfterRestart("r-late", late);
+            expect(manager.getUnseenOutcomeId("r-late")).toBeNull();
+
+            // An error can come without a turn.
+            resumeWithQueue("r-error", []);
+            manager.reportSessionError("r-error", "boom");
+            const error = manager.getUnseenOutcomeId("r-error");
+            await manager.continueAfterRestart("r-error", late);
+            expect(manager.getUnseenOutcomeId("r-error")).toBe(error);
         });
     });
 
