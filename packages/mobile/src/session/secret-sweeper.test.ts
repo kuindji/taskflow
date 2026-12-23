@@ -10,7 +10,10 @@ import { sessionUi } from "./session-ui-store";
 
 const KEY = makeSdkSessionKey("b1", "s1");
 
+const disposals: (() => void)[] = [];
+
 afterEach(() => {
+    for (const dispose of disposals.splice(0)) dispose();
     useMobileStore.getState().reset();
     sessionUi.clearAll();
 });
@@ -36,21 +39,23 @@ function machine(state: SessionRef["state"] | null, count = 0): void {
 }
 
 function sweeper(isConnected = () => true) {
-    const timers = new Set<() => void>();
+    const timers = new Map<object, () => void>();
     const made = createSecretSweeper({
         backendId: "b1",
         isConnected,
         schedule: (run) => {
-            timers.add(run);
-            return () => timers.delete(run);
+            const id = {};
+            timers.set(id, run);
+            return () => timers.delete(id);
         },
     });
+    disposals.push(made.dispose);
     return {
         ...made,
         timers,
         wait: () => {
-            for (const run of [...timers]) {
-                timers.delete(run);
+            for (const [id, run] of [...timers]) {
+                timers.delete(id);
                 run();
             }
         },
@@ -63,8 +68,8 @@ const typed = () => sessionUi.getSecret(KEY, "k:pending").draft.value;
 test("a request settled while its chat isn't shown takes the typed key with it", () => {
     type();
     machine("live");
-    const { request, wait } = sweeper();
-    request();
+    const { requestsChanged, wait } = sweeper();
+    requestsChanged();
     expect(typed()).toBe("made-up");
     wait();
     expect(typed()).toBeUndefined();
@@ -73,8 +78,8 @@ test("a request settled while its chat isn't shown takes the typed key with it",
 test("a chat closed while the phone was offline takes the typed key with it", () => {
     type();
     machine(null);
-    const { request, wait } = sweeper();
-    request();
+    const { requestsChanged, wait } = sweeper();
+    requestsChanged();
     wait();
     expect(typed()).toBeUndefined();
 });
@@ -82,8 +87,8 @@ test("a chat closed while the phone was offline takes the typed key with it", ()
 test("the key stays while a request is open", () => {
     type();
     machine("live", 1);
-    const { request, wait } = sweeper();
-    request();
+    const { requestsChanged, wait } = sweeper();
+    requestsChanged();
     wait();
     expect(typed()).toBe("made-up");
 });
@@ -92,13 +97,13 @@ test("the key stays in a chat that only stopped: its card comes back with Resume
     type();
     // The machine reports no open requests before it says that the chat was interrupted.
     machine("live");
-    const { request, wait } = sweeper();
-    request();
+    const { requestsChanged, wait } = sweeper();
+    requestsChanged();
     machine("interrupted");
     wait();
     expect(typed()).toBe("made-up");
     machine("resuming");
-    request();
+    requestsChanged();
     wait();
     expect(typed()).toBe("made-up");
 });
@@ -107,26 +112,65 @@ test("nothing is decided without a connection or before the machine's data is he
     type();
     machine("live");
     const offline = sweeper(() => false);
-    offline.request();
+    offline.requestsChanged();
     offline.wait();
     expect(typed()).toBe("made-up");
     useMobileStore.setState({ initialLoaded: false });
     const loading = sweeper();
-    loading.request();
+    loading.requestsChanged();
     loading.wait();
     useMobileStore.setState({ initialLoaded: true, loadError: "offline" });
-    loading.request();
+    loading.requestsChanged();
     loading.wait();
     expect(typed()).toBe("made-up");
+});
+
+test("each report of open requests starts the wait anew: the chat may be stopping", () => {
+    type();
+    machine("live", 1);
+    const { requestsChanged, timers } = sweeper();
+    requestsChanged();
+    const [first] = timers.keys();
+    machine("live");
+    requestsChanged();
+    expect(timers.size).toBe(1);
+    expect(timers.has(first)).toBe(false);
+});
+
+test("a chat that is gone from the lists takes the typed key with it", () => {
+    type();
+    machine("live", 1);
+    const { timers, wait } = sweeper();
+    machine(null);
+    const [first] = timers.keys();
+    expect(typed()).toBe("made-up");
+    // Another change doesn't put off the check that is already due.
+    machine(null);
+    expect([...timers.keys()]).toEqual([first]);
+    wait();
+    expect(typed()).toBeUndefined();
+});
+
+test("a finished load is followed by a check", () => {
+    type();
+    machine("live");
+    useMobileStore.setState({ loading: true });
+    const { timers, wait } = sweeper();
+    expect(timers.size).toBe(0);
+    useMobileStore.setState({ loading: false });
+    wait();
+    expect(typed()).toBeUndefined();
 });
 
 test("several requests make one check, and none is left after dispose", () => {
     type();
     machine("live");
-    const { request, dispose, timers } = sweeper();
-    request();
-    request();
+    const { requestsChanged, dispose, timers } = sweeper();
+    requestsChanged();
+    requestsChanged();
     expect(timers.size).toBe(1);
     dispose();
+    expect(timers.size).toBe(0);
+    machine(null);
     expect(timers.size).toBe(0);
 });

@@ -191,10 +191,6 @@ export function createAppConnection(): AppConnection {
                 isConnected: () => scope.isCurrent() && scope.client.getStatus() === "connected",
                 schedule,
             });
-            // Every load, also the one after a reconnect: chats may have changed meanwhile.
-            const offLoaded = useMobileStore.subscribe((state, previous) => {
-                if (previous.loading && !state.loading) secretSweeper.request();
-            });
             const offEvents = scope.transport.subscribeEvents((event) => {
                 if (!scope.isCurrent()) return;
                 const store = useMobileStore.getState();
@@ -207,7 +203,9 @@ export function createAppConnection(): AppConnection {
                 }
                 if (restored) void store.refreshTasks(scope.transport);
                 if (event.type === MSG.SETTINGS_UPDATED) onSettingsUpdated(scope);
-                if (event.type === MSG.SDK_PENDING_REQUESTS_CHANGED) secretSweeper.request();
+                if (event.type === MSG.SDK_PENDING_REQUESTS_CHANGED) {
+                    secretSweeper.requestsChanged();
+                }
             });
             // The raw client reports a new socket as it opens, before any of its events; the
             // gated transport reports it after the handshake, when events may already be in.
@@ -223,7 +221,6 @@ export function createAppConnection(): AppConnection {
                 // on the open client.
                 attachmentDrafts.disposeAll();
                 secretSweeper.dispose();
-                offLoaded();
                 offEvents();
                 offSocketReopened();
                 offReconnect();

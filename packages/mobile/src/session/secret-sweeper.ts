@@ -4,8 +4,11 @@ import { makeSdkSessionKey } from "@taskflow/session-ui/core";
 import { findSessionContext } from "../lib/session-lookup";
 import { sessionUi } from "./session-ui-store";
 
-/** A chat that stops reports no open requests just before it is known to be interrupted. */
-const SETTLE_MS = 5000;
+/**
+ * A chat that stops reports no open requests before it is known to be interrupted. When the whole
+ * machine stops, it takes up to 5 s from that report until the connection ends.
+ */
+const SETTLE_MS = 10_000;
 
 /** Whether a card may still need what was typed into it. */
 function mayStillAsk(sessionId: string): boolean {
@@ -25,7 +28,7 @@ export function createSecretSweeper(deps: {
     backendId: string;
     isConnected: () => boolean;
     schedule: (run: () => void, delayMs: number) => () => void;
-}): { request: () => void; dispose: () => void } {
+}): { requestsChanged: () => void; dispose: () => void } {
     let cancel: (() => void) | null = null;
 
     const sweep = () => {
@@ -41,13 +44,29 @@ export function createSecretSweeper(deps: {
         }
     };
 
+    const ensureCheck = () => {
+        if (cancel === null && sessionUi.keysWithSecrets().length > 0) {
+            cancel = deps.schedule(sweep, SETTLE_MS);
+        }
+    };
+
+    // A load may bring changes the phone missed, and a removed task or project is only seen in the
+    // lists. These don't put off a check: with agents at work the lists change all the time.
+    const offStore = useMobileStore.subscribe((state, previous) => {
+        const loaded = previous.loading && !state.loading;
+        const changed = state.projects !== previous.projects || state.tasks !== previous.tasks;
+        if (loaded || changed) ensureCheck();
+    });
+
     return {
-        request() {
-            if (cancel === null && sessionUi.keysWithSecrets().length > 0) {
-                cancel = deps.schedule(sweep, SETTLE_MS);
-            }
+        /** The machine reported a chat's open requests: wait anew, the chat may be stopping. */
+        requestsChanged() {
+            cancel?.();
+            cancel = null;
+            ensureCheck();
         },
         dispose() {
+            offStore();
             cancel?.();
             cancel = null;
         },
