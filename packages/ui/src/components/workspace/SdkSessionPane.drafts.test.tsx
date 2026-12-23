@@ -650,6 +650,50 @@ describe("a restored queued edit", () => {
         expect(disk.names()).toEqual(["edit.png"]);
     });
 
+    test.each(["is still queued", "has gone out"])(
+        "leaves an image that didn't fit to the draft when only the answer was lost and it %s",
+        async (now) => {
+            const attached = (count: number) =>
+                Array.from({ length: count }, (_, i) => ({
+                    id: `old-${i}`,
+                    mimeType: "image/png" as const,
+                    sizeBytes: 4,
+                    name: `old-${i}.png`,
+                }));
+            const row = { ...queued(), attachments: attached(MEDIA_LIMITS.maxAttachments - 1) };
+            const full = {
+                ...row,
+                revision: 2,
+                attachments: attached(MEDIA_LIMITS.maxAttachments),
+            };
+            const before = [said("u-1", "earlier")];
+            snapshotOf = () => ({ ...snapshot([row]), items: before });
+            await open("local");
+            await act(async () => {
+                chats().beginQueuedEdit("local:s1", row);
+                chats().updateQueuedEditText("local:s1", "changed");
+            });
+            await wait();
+            await paste(png("edit.png"));
+            snapshotOf = () => ({ ...snapshot([full]), items: before });
+            await open("local");
+            saveAnswer = () => new Promise(() => {});
+            await pressEnter();
+            expect(savedEdits()).toHaveLength(1);
+            expect(savedEdits()[0]?.attachments).toBeUndefined();
+            await relaunch();
+            snapshotOf = () =>
+                now === "has gone out"
+                    ? { ...snapshot(), items: [...before, said("u-2", "changed")] }
+                    : { ...snapshot([{ ...full, revision: 3, text: "changed" }]), items: before };
+            await open("local");
+            expect(chats().queuedEditsBySession).toEqual({});
+            expect(input().value).toBe("");
+            expect(thumbnails()).toBe(1);
+            expect(disk.names()).toEqual(["edit.png"]);
+        },
+    );
+
     test("keeps an image that doesn't fit the draft for the next message", async () => {
         await editAndRelaunch("changed");
         composerImages("local:s1").add(

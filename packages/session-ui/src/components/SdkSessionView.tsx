@@ -200,6 +200,8 @@ export const SdkSessionView = memo(function SdkSessionView({
         const row = queuedPrompts.find((p) => p.id === queuedEdit.promptId);
         const store = useSdkSessionStore.getState();
         const lostSave = queuedEdit.saved;
+        const keepImages = () =>
+            composerImages?.move(queuedEditImageScope(queuedEdit.promptId), DRAFT_IMAGE_SCOPE);
         if (row) {
             const changed = row.revision !== queuedEdit.promptRevision;
             if (lostSave && changed && row.text === lostSave.text) {
@@ -207,8 +209,11 @@ export const SdkSessionView = memo(function SdkSessionView({
                 composerImages?.remove(lostSave.imageIds);
                 store.endEditSave(sessionKey, row.id, "taken");
                 store.confirmRestoredEdit(sessionKey);
-                if (queuedEdit.text.trim() === lostSave.text) store.cancelQueuedEdit(sessionKey);
-                else store.reconcileQueuedEdit(sessionKey, row);
+                if (queuedEdit.text.trim() === lostSave.text) {
+                    // One that didn't fit wasn't sent; without the edit it would be deleted.
+                    keepImages();
+                    store.cancelQueuedEdit(sessionKey);
+                } else store.reconcileQueuedEdit(sessionKey, row);
                 return;
             }
             store.confirmRestoredEdit(sessionKey);
@@ -223,12 +228,11 @@ export const SdkSessionView = memo(function SdkSessionView({
             composerImages?.remove(lostSave.imageIds);
             store.endEditSave(sessionKey, queuedEdit.promptId, "taken");
             if (queuedEdit.text.trim() === lostSave.text) {
+                keepImages();
                 store.cancelQueuedEdit(sessionKey);
                 return;
             }
         }
-        const keepImages = () =>
-            composerImages?.move(queuedEditImageScope(queuedEdit.promptId), DRAFT_IMAGE_SCOPE);
         // It went out while the app was closed; nobody saw it go.
         if (queuedEdit.restored) {
             keepImages();
