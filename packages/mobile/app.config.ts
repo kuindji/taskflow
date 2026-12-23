@@ -44,6 +44,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         ],
         "expo-secure-store",
         "expo-image",
+        // Alerts only: nothing wakes the app in the background.
+        ["expo-notifications", { enableBackgroundRemoteNotifications: false }],
         // Chat media plays in the foreground only; nothing records.
         ["expo-video", { supportsBackgroundPlayback: false, supportsPictureInPicture: false }],
         [
