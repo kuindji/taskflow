@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync } from "fs";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "fs/promises";
 import { tmpdir } from "os";
-import { basename, dirname, join } from "path";
+import { basename, dirname, join, relative } from "path";
+import { expectRejects } from "../../../../tests/expect-rejects";
+import { GitService } from "../../git-service";
 import { createSecretFiles } from "../secret-files";
 
 const HOUR = 60 * 60 * 1000;
@@ -71,6 +73,29 @@ describe("createSecretFiles", () => {
     it("keeps git away from the folder", async () => {
         await createSecretFiles({ dir }).save({ value: "x" });
         expect(await readFile(join(dir, ".gitignore"), "utf-8")).toBe("*\n");
+    });
+
+    it("stays out of every git view of a repository around the config folder", async () => {
+        const run = (...args: string[]) => Bun.$`git ${args}`.cwd(root).quiet();
+        await run("init");
+        await writeFile(join(root, "own.txt"), "x");
+        const { value } = await createSecretFiles({ dir }).save({ value: "made-up-value" });
+        const path = relative(root, value);
+        const git = new GitService();
+
+        const listed = async () => {
+            const { stagedFiles, unstagedFiles } = await git.status(root);
+            return [...stagedFiles, ...unstagedFiles].map((file) => file.path);
+        };
+        expect(await listed()).toEqual(["own.txt"]);
+        expect(await git.diffFile(root, path)).toEqual({});
+        expect(await git.getFileContentsForDiff(root, path)).toEqual({
+            staged: null,
+            unstaged: null,
+        });
+        await git.stage(root);
+        expect(await listed()).toEqual(["own.txt"]);
+        await expectRejects(git.stage(root, path));
     });
 
     it("leaves nothing behind when one of the writes fails", async () => {

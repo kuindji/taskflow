@@ -307,6 +307,15 @@ describe("the message for a late answer", () => {
         }
     });
 
+    it("is read back with Windows line breaks", () => {
+        const message = secretAnswerMessage(item({ status: "declined" }));
+        expect(readSecretAnswerMessage(message.replaceAll("\n", "\r\n"))).toEqual({
+            requestId: "req-1",
+            label: "OPENAI_API_KEY",
+            answer: "declined",
+        });
+    });
+
     it("isn't seen in ordinary text", () => {
         const message = secretAnswerMessage(item({ status: "declined" }));
         for (const text of ["", "hello", `Look:\n${message}`, ` ${message}`, "[request_secret] x"])

@@ -334,7 +334,7 @@ export function secretAnswerMessage(request: SdkSecretRequestItem): string {
 }
 
 const ANSWER_HEADER = new RegExp(
-    `^\\[${REQUEST_SECRET_TOOL_NAME} ([^\\s\\]]+)\\] (.+): (saved|declined)(?:\\n|$)`,
+    `^\\[${REQUEST_SECRET_TOOL_NAME} ([^\\s\\]]+)\\] (.+): (saved|declined)(?:\\r?\\n|$)`,
 );
 
 /** The request a message from `secretAnswerMessage` answers, or null for any other text. */

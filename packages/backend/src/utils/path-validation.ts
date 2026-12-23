@@ -68,6 +68,10 @@ export async function findSecretsDirBelow(path: string): Promise<string | null> 
     return below === "" || below.split(sep)[0] === ".." || isAbsolute(below) ? null : below;
 }
 
+function outsideWorkspaces(path: string): Error {
+    return new Error(`Path is outside known workspaces: ${path}`);
+}
+
 async function assertKnownWorkspace(
     roots: string[],
     resolvedPath: string,
@@ -77,7 +81,7 @@ async function assertKnownWorkspace(
         !roots.some((root) => isWithinRoot(resolvedPath, root)) ||
         (await isInSecretsDir(resolvedPath))
     ) {
-        throw new Error(`Path is outside known workspaces: ${path}`);
+        throw outsideWorkspaces(path);
     }
 }
 
@@ -134,7 +138,15 @@ export async function assertMutableWorkspaceEntry(
     taskStore: TaskStore,
     path: string,
 ): Promise<string> {
-    return assertMutableResolvedPath(taskStore, path, resolveWorkspaceEntry);
+    const entry = await assertMutableResolvedPath(taskStore, path, resolveWorkspaceEntry);
+    // Moving a folder above the keys would take them out of the folder that is
+    // kept out of file views; deleting it would delete them.
+    const isLink = await lstat(entry).then(
+        (info) => info.isSymbolicLink(),
+        () => false,
+    );
+    if (!isLink && (await findSecretsDirBelow(entry)) !== null) throw outsideWorkspaces(path);
+    return entry;
 }
 
 export async function assertWorkspacePath(taskStore: TaskStore, path: string): Promise<string> {

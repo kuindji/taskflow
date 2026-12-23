@@ -12,6 +12,7 @@ import type {
 import { config } from "../../src/config";
 import { registerSearchHandlers } from "../../src/handlers/search";
 import { TaskStore } from "../../src/services/task-store";
+import { expectRejects } from "../expect-rejects";
 import { TestRouter } from "../test-router";
 
 describe("search handlers", () => {
@@ -335,6 +336,18 @@ describe("search handlers", () => {
                     ],
                 ]);
             }
+        });
+
+        it("searches the folder it has checked when the path goes up through a symlink", async () => {
+            // The file system reads this as the project, joining the names as the folder above it.
+            const link = join(tempDir, "link");
+            await symlink(join(projectDir, "secrets"), link);
+            await writeFile(join(tempDir, "outside.txt"), value);
+            const path = `${link}/..`;
+            const replaceAll = { path, query: value, replacement: "x", ...options };
+            await expectRejects(found(path));
+            await expectRejects(router.handle(MSG.SEARCH_REPLACE_ALL, replaceAll));
+            expect(await readFile(join(tempDir, "outside.txt"), "utf-8")).toBe(value);
         });
 
         it("doesn't change them on replace all", async () => {

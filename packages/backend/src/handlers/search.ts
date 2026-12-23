@@ -53,6 +53,16 @@ function toRgReplacement(replacement: string): string {
 }
 
 /**
+ * The path to search, inside a workspace. Without `..`, so that the check, rg
+ * and the pattern for the owner's keys all mean the same folder.
+ */
+async function checkSearchPath(taskStore: TaskStore, path: string): Promise<string> {
+    const searchPath = resolvePath(path);
+    await assertWorkspacePath(taskStore, searchPath);
+    return searchPath;
+}
+
+/**
  * rg patterns that leave out exactly this folder. rg matches a pattern against
  * the path as it is, or without its working directory when the path starts with
  * that, even in the middle of a name (`/a/b` in `/a/b-c`).
@@ -66,7 +76,9 @@ function toRgFolderExcludes(folder: string): string[] {
             .join("/");
     const excludes = [`!**/${toGlob(folder)}`];
     const cwd = process.cwd();
-    if (folder.startsWith(cwd)) excludes.push(`!/${toGlob(folder.slice(cwd.length))}`);
+    // In any case: on Windows `c:` is `C:`. A pattern too many matches nothing.
+    if (folder.toLowerCase().startsWith(cwd.toLowerCase()))
+        excludes.push(`!/${toGlob(folder.slice(cwd.length))}`);
     return excludes;
 }
 
@@ -103,15 +115,14 @@ async function buildRgArgs(payload: SearchQueryPayload, replacement?: string): P
     }
 
     // Last, so that no include pattern brings the owner's keys back.
-    const root = resolvePath(payload.path);
-    const secretsDir = await findSecretsDirBelow(root);
+    const secretsDir = await findSecretsDirBelow(payload.path);
     if (secretsDir) {
-        for (const exclude of toRgFolderExcludes(join(root, secretsDir))) {
+        for (const exclude of toRgFolderExcludes(join(payload.path, secretsDir))) {
             args.push("--glob", exclude);
         }
     }
 
-    args.push("--", payload.query, root);
+    args.push("--", payload.query, payload.path);
     return args;
 }
 
@@ -267,13 +278,13 @@ export function registerSearchHandlers(deps: SearchHandlerDeps): void {
     const { router, taskStore } = deps;
 
     router.register(MSG.SEARCH_QUERY, async (payload) => {
-        const { path, query } = payload as SearchQueryPayload;
-        if (!query) return { result: { files: [], totalMatches: 0, searchId: "" } };
+        const p = payload as SearchQueryPayload;
+        if (!p.query) return { result: { files: [], totalMatches: 0, searchId: "" } };
 
-        await assertWorkspacePath(taskStore, path);
+        const path = await checkSearchPath(taskStore, p.path);
 
         const searchId = randomUUID();
-        const args = await buildRgArgs(payload as SearchQueryPayload);
+        const args = await buildRgArgs({ ...p, path });
 
         return new Promise<SearchQueryResponse>((resolve) => {
             const child = spawn(getRgPath(), args, {
@@ -323,11 +334,11 @@ export function registerSearchHandlers(deps: SearchHandlerDeps): void {
 
     router.register(MSG.SEARCH_REPLACE_ALL, async (payload) => {
         const p = payload as SearchReplaceAllPayload;
-        await assertWorkspacePath(taskStore, p.path);
+        const path = await checkSearchPath(taskStore, p.path);
 
         const args = await buildRgArgs(
             {
-                path: p.path,
+                path,
                 query: p.query,
                 caseSensitive: p.caseSensitive,
                 wholeWord: p.wholeWord,

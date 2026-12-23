@@ -12,6 +12,7 @@ import {
     readdir,
     readlink,
     realpath,
+    rename,
     rm,
     stat,
     symlink,
@@ -145,6 +146,34 @@ describe("file handlers", () => {
                     }),
                 refused,
             );
+        });
+
+        it("doesn't move or delete a folder that contains it", async () => {
+            const above = join(projectDir, "above");
+            await mkdir(above);
+            await rename(configDir, join(above, "config"));
+            config.secretsDir = join(above, "config", "secrets");
+            for (const path of [above, join(above, "config")]) {
+                await expectRejects(
+                    () =>
+                        router.handle(MSG.FILE_RENAME, {
+                            oldPath: path,
+                            newPath: join(projectDir, "moved"),
+                        }),
+                    refused,
+                );
+                await expectRejects(() => router.handle(MSG.FILE_DELETE_FILE, { path }), refused);
+            }
+            expect(await readdir(config.secretsDir)).toEqual(["0".repeat(32)]);
+
+            // A link to such a folder, and the files next to the keys, are the owner's.
+            const link = join(projectDir, "config-link");
+            await symlink(above, link);
+            await router.handle(MSG.FILE_DELETE_FILE, { path: link });
+            await router.handle(MSG.FILE_DELETE_FILE, {
+                path: join(above, "config", "settings.json"),
+            });
+            expect(await readdir(join(above, "config"))).toEqual(["secrets"]);
         });
 
         it("still opens the other files there", async () => {
