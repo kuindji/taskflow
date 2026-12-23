@@ -5469,7 +5469,8 @@ export class SdkSessionManager {
 
     /**
      * One change in the chat's queue: written first, shown second, so a crash can't leave a card
-     * that disagrees with its answer. `compute` runs right before the write and may throw.
+     * that disagrees with its answer. `compute` runs right before the write and may throw; it
+     * also decides whether the chat still has to be live.
      */
     private writeSecretRequest(
         session: LiveSdkSession,
@@ -5479,12 +5480,11 @@ export class SdkSessionManager {
         session.pendingSecretChanges += 1;
         return this.deps.sessionQueue
             .run(sessionId, async () => {
-                if (
-                    session.closed ||
-                    session.ingestionClosed ||
-                    this.liveSessions.get(sessionId) !== session
-                ) {
-                    throw new Error(`SDK session is not running: ${sessionId}`);
+                // A chat that has just closed still saves what became of an answer, like the rest
+                // of its last output. One that was resumed since has moved on.
+                const live = this.liveSessions.get(sessionId);
+                if ((live && live !== session) || this.startingSessionIds.has(sessionId)) {
+                    throw new Error(`SDK session restarted: ${sessionId}`);
                 }
                 const next = compute();
                 if (!next) return null;
@@ -6030,8 +6030,11 @@ export class SdkSessionManager {
             // Settle any in-flight queue checkpoint writes before the final sessionQueue barrier.
             await session.queueMutationChain.catch(() => undefined);
 
-            // Drain any pending `.sdk.jsonl` writes queued for this session.
-            await this.deps.sessionQueue.run(sessionId, async () => {});
+            // Drain any pending `.sdk.jsonl` writes queued for this session. An answer that wasn't
+            // sent after all is put back in line only once the write before it is done.
+            do {
+                await this.deps.sessionQueue.run(sessionId, async () => {});
+            } while (session.pendingSecretChanges > 0);
 
             if (terminationError !== null) {
                 // Retain the session entry (closed to client mutations, token revoked,

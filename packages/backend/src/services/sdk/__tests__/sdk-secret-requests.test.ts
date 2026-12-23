@@ -859,6 +859,53 @@ describe("a late answer", () => {
         expect(chat.texts()).toHaveLength(1);
     });
 
+    test("what became of it is saved even if the agent exits right after its turn", async () => {
+        const chat = await idleWithCard();
+        await save();
+        await settle();
+        output(chat.reg, chat.turn());
+        endTurn(chat.reg, chat.turn());
+        manager.handleNaturalExit("s");
+        await settle();
+        await resumeFromDisk("s");
+        expect(deliveryOf("s", "r1")).toBe("sent");
+    });
+
+    test("a shutdown just before the agent gets it keeps it for later", async () => {
+        const chat = await idleWithCard();
+        const gate = deferred();
+        const write = onWrite('"delivery":"sending"', () => gate.promise);
+        await save();
+        await Bun.sleep(5);
+        const stopping = manager.stopAllSessions();
+        await Bun.sleep(5);
+        gate.resolve();
+        await stopping;
+        write.restore();
+        expect(chat.texts()).toEqual([]);
+        // Nothing may still be on its way: the process ends here.
+        expect((await readLines("s")).at(-1)).toContain('"delivery":"queued"');
+    });
+
+    test("a result that comes after the chat was resumed doesn't touch it", async () => {
+        const chat = await idleWithCard();
+        const reply = deferred();
+        chat.handle.sendImpl = () => reply.promise;
+        await save();
+        await settle();
+        manager.handleNaturalExit("s");
+        const records = await readLines("s");
+        const resumed = agent(register("s", records));
+        await save();
+        await settle();
+        output(resumed.reg, resumed.turn());
+        await settle();
+        reply.reject(new Error("process gone"));
+        await settle();
+        expect(deliveryOf("s", "r1")).toBe("sent");
+        expect((await readLines("s")).join()).not.toContain('"unconfirmed"');
+    });
+
     test("after a planned restart: the continue message, the answer, then the queue", async () => {
         const { reg } = register("s");
         startTurn(reg);
