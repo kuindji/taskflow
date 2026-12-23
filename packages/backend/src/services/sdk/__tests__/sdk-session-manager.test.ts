@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -23,6 +23,7 @@ import {
     SDK_STOP_KILL_GRACE_MS,
     SDK_STOP_TERM_GRACE_MS,
     SdkSessionManager,
+    type SdkSessionManagerDeps,
 } from "../sdk-session-manager";
 import type { SdkDriverHandle, SdkPromptImage } from "../types";
 import { ApiRouter } from "../../../api/router";
@@ -93,6 +94,9 @@ describe("SdkSessionManager", () => {
     let claimCalls: Array<{ sessionId: string; ids: string[] }>;
     let claimImpl: (sessionId: string, ids: string[]) => Promise<SdkPromptImage[]>;
     let manager: SdkSessionManager;
+    let openedRequests: Array<{ sessionId: string; requestId: string; kind: string }>;
+    let onUnseenOutcome: NonNullable<SdkSessionManagerDeps["onUnseenOutcome"]>;
+    let onRequestOpened: NonNullable<SdkSessionManagerDeps["onRequestOpened"]>;
 
     beforeEach(async () => {
         tempDir = await realpath(await mkdtemp(join(tmpdir(), "taskflow-sdk-mgr-")));
@@ -115,6 +119,9 @@ describe("SdkSessionManager", () => {
         activeMobileSessions = new Set(["mob-1"]);
         stoppedPids = [];
         devServerCount = 0;
+        openedRequests = [];
+        onRequestOpened = (sessionId, request) => openedRequests.push({ sessionId, ...request });
+        onUnseenOutcome = () => {};
         claimCalls = [];
         claimImpl = async (_sessionId, ids) =>
             ids.map((id) => ({
@@ -142,6 +149,8 @@ describe("SdkSessionManager", () => {
             coalesceWindowMs: 25,
             wakeGraceMs: WAKE_GRACE_MS,
             countDevServers: () => devServerCount,
+            onRequestOpened: (...args) => onRequestOpened(...args),
+            onUnseenOutcome: (...args) => onUnseenOutcome(...args),
             claimAttachments: (sessionId, ids) => {
                 claimCalls.push({ sessionId, ids });
                 return claimImpl(sessionId, ids);
@@ -681,6 +690,202 @@ describe("SdkSessionManager", () => {
                 report(1);
                 runTurn(reg, "turn-1", "failed");
                 expect(tray.getSessionStatus("s-bg4")).toBe("attention");
+            });
+        });
+
+        describe("reports for notifications", () => {
+            let reported: string[];
+            const opened = (reg: ReturnType<typeof start>, sessionId: string, id = "r1") =>
+                reg.onEvent({ type: "request.opened", request: approval(sessionId, id) });
+            const resolved = (reg: ReturnType<typeof start>, id = "r1") =>
+                reg.onEvent({ type: "request.resolved", requestId: id, decision: "allow_once" });
+            const started = (reg: ReturnType<typeof start>, turnId = "turn-1") =>
+                reg.onEvent({ type: "turn.started", turnId, startedAt: at });
+            const completed = (reg: ReturnType<typeof start>, turnId = "turn-1") =>
+                reg.onEvent({
+                    type: "turn.completed",
+                    turnId,
+                    status: "completed",
+                    finishedAt: at,
+                });
+            const outcomeOf = (sessionId: string) => {
+                const outcome = manager.getUnseenOutcomeId(sessionId);
+                if (outcome === null) throw new Error("expected an outcome");
+                return outcome;
+            };
+
+            function startWithWork(sessionId: string) {
+                const handle = new FakeHandle();
+                const reg = start(sessionId, { handle });
+                const report = (commands: number) => {
+                    handle.work = { commands, other: 0 };
+                    reg.onEvent({ type: "session.background", work: handle.work });
+                };
+                return { reg, report };
+            }
+
+            beforeEach(() => {
+                reported = [];
+                onUnseenOutcome = (_sessionId, outcome) => reported.push(outcome);
+            });
+
+            test("each opened request once, with its kind", () => {
+                const reg = start("s-req");
+                started(reg);
+                opened(reg, "s-req", "r1");
+                opened(reg, "s-req", "r2");
+                expect(openedRequests).toEqual([
+                    { sessionId: "s-req", requestId: "r1", kind: "approval" },
+                    { sessionId: "s-req", requestId: "r2", kind: "approval" },
+                ]);
+                expect(manager.hasPendingRequest("s-req", "r1")).toBe(true);
+                resolved(reg, "r1");
+                expect(manager.hasPendingRequest("s-req", "r1")).toBe(false);
+                expect(manager.hasPendingRequest("s-req", "r2")).toBe(true);
+                expect(manager.hasPendingRequest("s-none", "r2")).toBe(false);
+                expect(openedRequests).toHaveLength(2);
+            });
+
+            test("a finished turn once, until it is seen", async () => {
+                const reg = start("s-fin");
+                runTurn(reg, "turn-1");
+                const outcome = outcomeOf("s-fin");
+                expect(reported).toEqual([outcome]);
+                expect(manager.isWaitingUnseen("s-fin", outcome)).toBe(true);
+                expect(manager.isWaitingUnseen("s-fin", "another")).toBe(false);
+                manager.publishCurrentStatus("s-fin", "all");
+                expect(reported).toEqual([outcome]);
+                await manager.visit("s-fin", outcome, { clientId: "c1", principal: "local" });
+                expect(manager.isWaitingUnseen("s-fin", outcome)).toBe(false);
+                expect(reported).toEqual([outcome]);
+            });
+
+            test("nothing for a turn the owner stopped", () => {
+                runTurn(start("s-stopped"), "turn-1", "interrupted");
+                expect(reported).toEqual([]);
+            });
+
+            test("a turn that left work running, once that ends without waking the agent", async () => {
+                const { reg, report } = startWithWork("s-work");
+                report(1);
+                runTurn(reg, "turn-1");
+                report(0);
+                expect(reported).toEqual([]);
+                expect(manager.isWaitingUnseen("s-work", outcomeOf("s-work"))).toBe(false);
+                await Bun.sleep(WAKE_GRACE_MS + 30);
+                expect(reported).toEqual([outcomeOf("s-work")]);
+            });
+
+            test("only the last turn when the work wakes the agent", async () => {
+                const { reg, report } = startWithWork("s-woken");
+                report(1);
+                runTurn(reg, "turn-1");
+                report(0);
+                started(reg, "turn-2");
+                await Bun.sleep(WAKE_GRACE_MS + 30);
+                expect(reported).toEqual([]);
+                completed(reg, "turn-2");
+                expect(reported).toEqual([outcomeOf("s-woken")]);
+            });
+
+            test("an outcome again after a request that came on top of it", () => {
+                const reg = start("s-again");
+                runTurn(reg, "turn-1");
+                const outcome = outcomeOf("s-again");
+                opened(reg, "s-again");
+                expect(manager.isWaitingUnseen("s-again", outcome)).toBe(false);
+                expect(reported).toEqual([outcome]);
+                resolved(reg);
+                expect(reported).toEqual([outcome, outcome]);
+            });
+
+            test("an outcome whose status looks unchanged when it starts to count", async () => {
+                const { reg, report } = startWithWork("s-hidden");
+                report(1);
+                runTurn(reg, "turn-1");
+                opened(reg, "s-hidden");
+                report(0);
+                await Bun.sleep(WAKE_GRACE_MS + 30);
+                expect(reported).toEqual([]);
+                const statuses = statusEvents("s-hidden").length;
+                resolved(reg);
+                expect(statusEvents("s-hidden")).toHaveLength(statuses);
+                expect(reported).toEqual([outcomeOf("s-hidden")]);
+            });
+
+            test("an outcome again when its dev server became work and then ended", async () => {
+                const { reg, report } = startWithWork("s-dev");
+                devServerCount = 1;
+                report(1);
+                runTurn(reg, "turn-1");
+                const outcome = outcomeOf("s-dev");
+                expect(reported).toEqual([outcome]);
+                devServerCount = 0;
+                manager.devServersChanged();
+                expect(manager.isWaitingUnseen("s-dev", outcome)).toBe(false);
+                report(0);
+                await Bun.sleep(WAKE_GRACE_MS + 30);
+                expect(reported).toEqual([outcome, outcome]);
+            });
+
+            test("a first turn that ended before the chat was published", () => {
+                const reg = start("s-early", { requirePublish: true });
+                runTurn(reg, "turn-1");
+                expect(reported).toEqual([]);
+                reg.markPublished();
+                manager.publishCurrentStatus("s-early", "all");
+                expect(reported).toEqual([outcomeOf("s-early")]);
+            });
+
+            test("never an outcome restored after a restart", async () => {
+                const reg = start("s-restored");
+                await manager.continueAfterRestart("s-restored", {
+                    message: null,
+                    releaseQueue: false,
+                    unread: true,
+                    mayHandOff: () => true,
+                });
+                expect(outcomeOf("s-restored")).toBeString();
+                opened(reg, "s-restored");
+                resolved(reg);
+                expect(reported).toEqual([]);
+                runTurn(reg, "turn-2");
+                expect(reported).toEqual([outcomeOf("s-restored")]);
+            });
+
+            test("nothing is pending or waiting in a chat that is closing", async () => {
+                const handle = new FakeHandle();
+                const gate = Promise.withResolvers<void>();
+                handle.closeGate = gate.promise;
+                const reg = start("s-closing", { handle });
+                runTurn(reg, "turn-1");
+                const outcome = outcomeOf("s-closing");
+                opened(reg, "s-closing");
+                const stopping = manager.stopSession("s-closing");
+                expect(manager.hasPendingRequest("s-closing", "r1")).toBe(false);
+                expect(manager.isWaitingUnseen("s-closing", outcome)).toBe(false);
+                gate.resolve();
+                await stopping;
+                expect(reported).toEqual([outcome]);
+            });
+
+            test("a callback that throws changes nothing", () => {
+                const error = spyOn(console, "error").mockImplementation(() => {});
+                try {
+                    onRequestOpened = onUnseenOutcome = () => {
+                        throw new Error("push is broken");
+                    };
+                    const reg = start("s-throws");
+                    started(reg);
+                    opened(reg, "s-throws");
+                    expect(statusEvents("s-throws").at(-1)?.status).toBe("attention");
+                    resolved(reg);
+                    completed(reg);
+                    expect(statusEvents("s-throws").at(-1)?.outcome).toBe(outcomeOf("s-throws"));
+                    expect(error).toHaveBeenCalledTimes(2);
+                } finally {
+                    error.mockRestore();
+                }
             });
         });
 

@@ -221,6 +221,10 @@ interface LiveSdkSession extends SdkSessionState {
      * generations; a client's `SDK_SESSION_VISIT` for this id marks it seen.
      */
     unseenOutcomeId: string | null;
+    /** The outcome the chat waits with, as last told to `onUnseenOutcome`. */
+    waitingOutcomeId: string | null;
+    /** An outcome from before a restart: marked unread again, but no news. */
+    restoredOutcomeId: string | null;
     /** What the agent waits for between turns, as clients know it. */
     backgroundWork: SdkBackgroundWork;
     /** Runs between the end of that work and the turn it wakes the agent for. */
@@ -257,6 +261,13 @@ export interface SdkSessionManagerDeps {
     wakeGraceMs?: number;
     /** Called with each message of the user that a transcript records. */
     onUserMessage?: (sessionId: string, text: string) => void;
+    /** A permission, plan or question came up. */
+    onRequestOpened?: (
+        sessionId: string,
+        request: { requestId: string; kind: SdkPendingAttentionKind },
+    ) => void;
+    /** `isWaitingUnseen` became true for this outcome, maybe not for the first time. */
+    onUnseenOutcome?: (sessionId: string, outcome: string) => void;
     stopProcess?: StopProcess;
     coalesceWindowMs?: number;
     stopTimeoutMs?: number;
@@ -1582,6 +1593,8 @@ export class SdkSessionManager {
             pendingQueueHolds: 0,
             promptImagesById: new Map(),
             unseenOutcomeId: null,
+            waitingOutcomeId: null,
+            restoredOutcomeId: null,
             backgroundWork: NO_BACKGROUND_WORK,
             wakeTimer: null,
             lastPublished: undefined,
@@ -2363,6 +2376,9 @@ export class SdkSessionManager {
                     openedRequestId: event.request.requestId,
                 },
             });
+            const { requestId } = event.request;
+            const kind = pendingKindOf(event.request);
+            this.report(() => this.deps.onRequestOpened?.(sessionId, { requestId, kind }));
         } else if (event.type === "request.resolved") {
             this.deps.broadcast({
                 type: MSG.SDK_PENDING_REQUESTS_CHANGED,
@@ -2446,9 +2462,51 @@ export class SdkSessionManager {
         );
     }
 
+    hasPendingRequest(sessionId: string, requestId: string): boolean {
+        const session = this.liveSessions.get(sessionId);
+        return Boolean(
+            session && this.canPublishStatus(session) && session.pendingRequests.has(requestId),
+        );
+    }
+
+    /** The chat waits for the owner because of this outcome alone, and nobody has viewed it. */
+    isWaitingUnseen(sessionId: string, outcome: string): boolean {
+        const session = this.liveSessions.get(sessionId);
+        return Boolean(
+            session &&
+            this.canPublishStatus(session) &&
+            session.unseenOutcomeId === outcome &&
+            session.pendingRequests.size === 0 &&
+            this.getGlobalSessionStatus(sessionId) === "attention",
+        );
+    }
+
+    private reportWaitingOutcome(session: LiveSdkSession): void {
+        const { sessionId, unseenOutcomeId } = session;
+        const waiting =
+            unseenOutcomeId !== null && this.isWaitingUnseen(sessionId, unseenOutcomeId)
+                ? unseenOutcomeId
+                : null;
+        if (waiting === session.waitingOutcomeId) return;
+        session.waitingOutcomeId = waiting;
+        if (waiting === null || waiting === session.restoredOutcomeId) return;
+        this.report(() => this.deps.onUnseenOutcome?.(sessionId, waiting));
+    }
+
+    /** What listens to the chats must not disturb them. */
+    private report(call: () => void): void {
+        try {
+            call();
+        } catch (err) {
+            console.error("[sdk] A listener failed:", err);
+        }
+    }
+
     /** Broadcasts the status when it (or its unseen outcome) changed since the last one. */
     private publishStatus(session: LiveSdkSession): void {
         if (!this.canPublishStatus(session)) return;
+        // Also when the status looks the same: it is "attention" for a request and an outcome.
+        this.reportWaitingOutcome(session);
         const current = this.currentStatus(session);
         const last = session.lastPublished;
         if (last && last.status === current.status && last.outcome === current.outcome) return;
@@ -2466,6 +2524,7 @@ export class SdkSessionManager {
         if (!session || !this.canPublishStatus(session)) return;
         const current = this.currentStatus(session);
         if (target === "all") {
+            this.reportWaitingOutcome(session);
             session.lastPublished = current;
             this.setTrayStatus(sessionId, current.status);
             this.deps.broadcast(this.statusEvent(session, current));
@@ -4192,6 +4251,7 @@ export class SdkSessionManager {
         if (session.stopGeneration > 0) return "done";
         if (opts.unread) {
             session.unseenOutcomeId = randomUUID();
+            session.restoredOutcomeId = session.unseenOutcomeId;
             this.publishStatus(session);
         }
         const releases =
