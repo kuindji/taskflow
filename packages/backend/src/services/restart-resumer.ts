@@ -334,6 +334,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                         // It shows as working; the other chats and the report don't wait for it.
                         sending.catch((error: unknown) => {
                             console.error(`[restart] Couldn't continue ${sessionId}:`, error);
+                            return reportLate(chat);
                         });
                     }
                     if (result === "paused") return;
@@ -349,26 +350,39 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
         }
     }
 
+    /** False when it can't be saved. */
+    async function notifyOwner(id: string, about: readonly RestartReport[]): Promise<boolean> {
+        const first = about.find((report) => report.kind === "not-resumed") ?? about[0];
+        try {
+            const owner = (await lookUp(first.sessionId))?.owner ?? first.owner;
+            const taskProjectId = owner.taskId ? await deps.projectIdOfTask(owner.taskId) : null;
+            await deps.notify({
+                id: `restart-${id}`,
+                projectId: owner.projectId ?? taskProjectId ?? "",
+                taskId: owner.taskId,
+                sessionId: first.sessionId,
+                message: reportMessage(about),
+            });
+            return true;
+        } catch (error) {
+            console.error("[restart] Couldn't report the chats that didn't resume:", error);
+            return false;
+        }
+    }
+
+    /** For a chat whose agent refused its message when it was off the list already. */
+    async function reportLate(chat: ListedChat): Promise<void> {
+        const { sessionId } = chat.entry;
+        const activity = chats.listActivity().find((other) => other.sessionId === sessionId);
+        // Ended by a quit, the next restart or the owner.
+        if (paused || chats.isClosing(sessionId) || activity?.stopped) return;
+        await notifyOwner(`${listId}-${sessionId}`, [notResumed(chat)]);
+    }
+
     async function reportToOwner(id: string): Promise<void> {
-        const first = reports.find((report) => report.kind === "not-resumed") ?? reports[0];
-        if (first) {
-            try {
-                const owner = (await lookUp(first.sessionId))?.owner ?? first.owner;
-                const taskProjectId = owner.taskId
-                    ? await deps.projectIdOfTask(owner.taskId)
-                    : null;
-                await deps.notify({
-                    id: `restart-${id}`,
-                    projectId: owner.projectId ?? taskProjectId ?? "",
-                    taskId: owner.taskId,
-                    sessionId: first.sessionId,
-                    message: reportMessage(reports),
-                });
-            } catch (error) {
-                // The list stays, so the next start reports it.
-                console.error("[restart] Couldn't report the chats that didn't resume:", error);
-                return;
-            }
+        if (reports.length > 0) {
+            // Otherwise the list stays, so the next start reports it.
+            if (!(await notifyOwner(id, reports))) return;
             reports = [];
         }
         await file.removeList(id).catch((error: unknown) => {

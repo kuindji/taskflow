@@ -37,6 +37,7 @@ let log: string[];
 let handOffs: HandOff[];
 let startedBy: Map<string, string>;
 let closing: Set<string>;
+let stoppedByOwner: Set<string>;
 let queueHeld: Set<string>;
 let sendingHeld: boolean;
 /** Hold up or fail a resume, by chat. */
@@ -151,7 +152,7 @@ async function boot(): Promise<RestartResumer> {
                         queueHeld: queueHeld.has(sessionId),
                         queued: false,
                         unread: false,
-                        stopped: false,
+                        stopped: stoppedByOwner.has(sessionId),
                         turnFailed: false,
                         background: { commands: 0, other: 0 },
                     })),
@@ -216,6 +217,7 @@ beforeEach(async () => {
     handOffs = [];
     startedBy = new Map();
     closing = new Set();
+    stoppedByOwner = new Set();
     queueHeld = new Set();
     sendingHeld = false;
     onResume = new Map();
@@ -553,6 +555,41 @@ describe("chats that don't come back", () => {
         expect(handedOff()).toEqual(["stuck", "parent"]);
         expect(await messages()).toEqual(["Couldn't resume 1 chat after the restart: Chat fails."]);
         await resumer.pause();
+    });
+
+    it("names a chat whose agent refuses its message late, unless it was ended on purpose", async () => {
+        const answers = new Map(
+            ["refuses", "closed", "stopped", "restarted"].map((id) => [id, deferred()]),
+        );
+        for (const [id, answer] of answers) {
+            addChat(id);
+            onSend.set(id, () => answer.promise);
+        }
+        await saveList([...answers.keys()].map((id) => entry(id, { cutOff: true })));
+        const resumer = await boot();
+        await resumer.start();
+        expect(await store.list()).toEqual([]);
+        const refuse = async (id: string) => {
+            answers.get(id)?.reject(new Error("no"));
+            await Bun.sleep(20);
+        };
+        closing.add("closed");
+        await refuse("closed");
+        stoppedByOwner.add("stopped");
+        await refuse("stopped");
+        expect(await store.list()).toEqual([]);
+        await refuse("refuses");
+        expect(await store.list()).toMatchObject([
+            {
+                projectId: "p1",
+                taskId: "t1",
+                sessionId: "refuses",
+                message: "Couldn't resume 1 chat after the restart: Chat refuses.",
+            },
+        ]);
+        await resumer.pause();
+        await refuse("restarted");
+        expect(await store.list()).toHaveLength(1);
     });
 
     it("is running until the report is saved", async () => {
