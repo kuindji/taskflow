@@ -459,6 +459,7 @@ async function main() {
                 openSecretRequest: (...args) => sdkSessionManager.openSecretRequest(...args),
                 getSecretRequest: (...args) => sdkSessionManager.getSecretRequest(...args),
                 changeSecretRequest: (...args) => sdkSessionManager.changeSecretRequest(...args),
+                stopState: (sessionId) => sdkSessionManager.stopState(sessionId),
             },
             gate: dataDirGate,
             waitMs: (sessionId) => secretWaitMs(sdkSessionManager.agentTypeOf(sessionId)),

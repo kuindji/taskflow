@@ -401,6 +401,39 @@ describe("asking for a key end to end", () => {
         );
     });
 
+    test("an answer that comes while a stop saves the queue's hold is refused", async () => {
+        const { callbacks } = h.driver.last();
+        callbacks.onEvent({
+            type: "turn.started",
+            turnId: "t1",
+            startedAt: "2026-12-23T12:00:00Z",
+        });
+        await h.sdkManager.sendPrompt(sessionId, "queued");
+        const call = callTool(ASK);
+        const { id } = await card();
+        const writing = deferred();
+        const append = h.store.appendSdkSessionEvents.bind(h.store);
+        spies.push(
+            spyOn(h.store, "appendSdkSessionEvents").mockImplementation(
+                async (owner, chat, lines) => {
+                    if (lines.some((line) => line.includes("queue.checkpoint")))
+                        await writing.promise;
+                    return append(owner, chat, lines);
+                },
+            ),
+        );
+        const stopping = h.sdkManager.interrupt(sessionId);
+        const answered = answerFromDesktop(id, SAVE);
+        while ((await savedFiles()).length === 0) await Bun.sleep(1);
+        await Bun.sleep(10);
+        writing.resolve();
+        await stopping;
+        expect((await answered).error).toBe("This request was closed.");
+        expect((await call).structuredContent?.status).toBe("cancelled");
+        expect((await card((item) => item.status !== "pending")).status).toBe("cancelled");
+        expect(await savedFiles()).toEqual([]);
+    });
+
     test("a restart that starts between the answer and the hand-over waits for it", async () => {
         const writing = deferred();
         const append = h.store.appendSdkSessionEvents.bind(h.store);

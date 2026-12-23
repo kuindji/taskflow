@@ -5439,6 +5439,15 @@ export class SdkSessionManager {
         return item;
     }
 
+    /** Counts from the click: a stop first saves that the queue is on hold. */
+    stopState(sessionId: string): { count: number; stopping: boolean } {
+        const session = this.liveSessions.get(sessionId);
+        return {
+            count: session?.stopGeneration ?? 0,
+            stopping: session !== undefined && session.stoppingCount > 0,
+        };
+    }
+
     getSecretRequest(sessionId: string, requestId: string): SdkSecretRequestItem | null {
         const session = this.liveSessions.get(sessionId);
         return session ? this.secretRequestOf(session, requestId) : null;

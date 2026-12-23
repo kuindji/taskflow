@@ -26,6 +26,9 @@ class FakeChats {
     held: Promise<void> | null = null;
     failingWrites = 0;
     onShown: ((item: SdkSecretRequestItem) => void) | undefined;
+    readonly stops: string[] = [];
+    /** Between the click on Stop and the moment it reaches the service. */
+    stopping = false;
     private tail: Promise<unknown> = Promise.resolve();
 
     private write(
@@ -79,6 +82,13 @@ class FakeChats {
             const current = this.items.get(id);
             return current ? change(current) : null;
         });
+    }
+
+    stopState(sessionId: string) {
+        return {
+            count: this.stops.filter((id) => id === sessionId).length,
+            stopping: this.stopping,
+        };
     }
 
     only(): SdkSecretRequestItem {
@@ -144,6 +154,20 @@ afterEach(() => {
 
 async function flush(): Promise<void> {
     for (let i = 0; i < 100; i += 1) await Promise.resolve();
+}
+
+/** The owner clicks Stop. The chat may first save that its queue is on hold. */
+function startStop(sessionId = CHAT): () => void {
+    chats.stops.push(sessionId);
+    chats.stopping = true;
+    return () => {
+        service.hooks.stopRequested(sessionId);
+        chats.stopping = false;
+    };
+}
+
+function stop(sessionId = CHAT): void {
+    startStop(sessionId)();
 }
 
 /** The agent's call, with the card on screen. */
@@ -239,7 +263,7 @@ describe("how a call ends", () => {
 
     test("a stop closes the card", async () => {
         const call = await ask();
-        service.hooks.stopRequested(CHAT);
+        stop();
         expect((await call.result).outcome).toEqual({ status: "cancelled" });
         expect(chats.only().status).toBe("cancelled");
         await expectRejects(service.answer(CHAT, call.id, SAVE), CLOSED);
@@ -248,7 +272,7 @@ describe("how a call ends", () => {
 
     test("a stop before the card is there closes it, too", async () => {
         const result = service.request(CHAT, DETAILS, new AbortController().signal);
-        service.hooks.stopRequested(CHAT);
+        stop();
         expect((await result).outcome).toEqual({ status: "cancelled" });
         expect(chats.only().status).toBe("cancelled");
     });
@@ -266,7 +290,7 @@ describe("how a call ends", () => {
             chats.items.clear();
             const call = await ask();
             if (order === "drop first") call.connection.abort();
-            service.hooks.stopRequested(CHAT);
+            stop();
             call.connection.abort();
             expect((await call.result).outcome).toEqual({ status: "cancelled" });
             expect(chats.only().status).toBe("cancelled");
@@ -277,7 +301,7 @@ describe("how a call ends", () => {
         const call = await ask();
         call.connection.abort();
         await call.result;
-        service.hooks.stopRequested(CHAT);
+        stop();
         await flush();
         expect(chats.only().status).toBe("pending");
     });
@@ -340,11 +364,41 @@ describe("an answer after the call has ended", () => {
         files.held = saving.promise;
         const answered = service.answer(CHAT, id, SAVE);
         await flush();
-        service.hooks.stopRequested("another-chat");
-        service.hooks.stopRequested(CHAT);
+        stop("another-chat");
+        stop();
         saving.resolve();
         await answered;
         expect(chats.only()).toMatchObject({ status: "saved", delivery: "unconfirmed" });
+    });
+});
+
+describe("a late answer and a stop that is still on its way", () => {
+    async function lateCard() {
+        const call = await ask();
+        call.connection.abort();
+        await call.result;
+        return call.id;
+    }
+
+    test("the stop came after the answer: the owner decides", async () => {
+        const id = await lateCard();
+        const saving = deferred();
+        files.held = saving.promise;
+        const answered = service.answer(CHAT, id, SAVE);
+        await flush();
+        const finishStop = startStop();
+        saving.resolve();
+        await answered;
+        finishStop();
+        expect(chats.only().delivery).toBe("unconfirmed");
+    });
+
+    test("the stop came before the answer: it is delivered", async () => {
+        const id = await lateCard();
+        const finishStop = startStop();
+        await service.answer(CHAT, id, SAVE);
+        finishStop();
+        expect(chats.only().delivery).toBe("queued");
     });
 });
 
@@ -406,7 +460,7 @@ describe("an answer in the same moment as something else", () => {
         chats.failingWrites = 1;
         const refused = expectRejects(service.answer(CHAT, call.id, SAVE), "disk full");
         await flush();
-        service.hooks.stopRequested(CHAT);
+        stop();
         call.connection.abort();
         writing.resolve();
         await refused;
@@ -420,11 +474,21 @@ describe("an answer in the same moment as something else", () => {
         files.held = saving.promise;
         const refused = expectRejects(service.answer(CHAT, call.id, SAVE), CLOSED);
         await flush();
-        service.hooks.stopRequested(CHAT);
+        stop();
         saving.resolve();
         await refused;
         expect((await call.result).outcome).toEqual({ status: "cancelled" });
         expect(files.saved.size).toBe(0);
+    });
+
+    test("a stop that is still on its way: refused, nothing is kept", async () => {
+        const call = await ask();
+        const finishStop = startStop();
+        await expectRejects(service.answer(CHAT, call.id, SAVE), CLOSED);
+        expect(files.saved.size).toBe(0);
+        finishStop();
+        expect((await call.result).outcome).toEqual({ status: "cancelled" });
+        expect(chats.only().status).toBe("cancelled");
     });
 
     test("the chat closes while the files are written: refused, nothing is kept", async () => {
@@ -525,7 +589,7 @@ describe("handing over", () => {
         const call = await ask();
         await service.answer(CHAT, call.id, SAVE);
         const { handedOver } = await call.result;
-        service.hooks.stopRequested(CHAT);
+        stop();
         await handedOver("dropped");
         expect(chats.only().delivery).toBe("unconfirmed");
     });
@@ -545,7 +609,7 @@ describe("an answer that may not have arrived", () => {
     async function unconfirmed() {
         const call = await ask();
         await service.answer(CHAT, call.id, SAVE);
-        service.hooks.stopRequested(CHAT);
+        stop();
         await (await call.result).handedOver("dropped");
         expect(chats.only().delivery).toBe("unconfirmed");
         return call.id;

@@ -48,8 +48,8 @@ export interface SecretRequestService {
 /** An answer from the owner's click until its fate is written. */
 interface Answer {
     sessionId: string;
-    /** The owner has pressed Stop since: it isn't sent by itself any more. */
-    stopped: boolean;
+    /** The chat's stops so far. After another one it isn't sent by itself any more. */
+    stopCount: number;
     /** Ends the work a restart waits for. Set once the answer has claimed a call. */
     release: (() => void) | null;
 }
@@ -115,7 +115,7 @@ export function createSecretRequestService(deps: {
     files: Pick<SecretFiles, "save" | "exist" | "remove">;
     chats: Pick<
         SdkSessionManager,
-        "openSecretRequest" | "getSecretRequest" | "changeSecretRequest"
+        "openSecretRequest" | "getSecretRequest" | "changeSecretRequest" | "stopState"
     >;
     gate: Pick<DataDirGate, "run" | "track">;
     waitMs: (sessionId: string) => number;
@@ -123,10 +123,15 @@ export function createSecretRequestService(deps: {
     const { files, chats, gate } = deps;
     /** By request id. */
     const calls = new Map<string, OpenCall>();
-    const answers = new Set<Answer>();
 
     function callsOf(sessionId: string): OpenCall[] {
         return [...calls.values()].filter((call) => call.sessionId === sessionId);
+    }
+
+    /** Where an answer goes that the agent doesn't have yet. */
+    function deliveryOf(answer: Answer): "queued" | "unconfirmed" {
+        const stopped = chats.stopState(answer.sessionId).count !== answer.stopCount;
+        return stopped ? "unconfirmed" : "queued";
     }
 
     async function request(
@@ -194,7 +199,7 @@ export function createSecretRequestService(deps: {
             await chats.changeSecretRequest(answer.sessionId, requestId, (item) => {
                 if (item.delivery !== "sending") return null;
                 if (result === "sent") return { ...item, delivery: "sent" };
-                return { ...item, delivery: answer.stopped ? "unconfirmed" : "queued" };
+                return { ...item, delivery: deliveryOf(answer) };
             });
         } catch (error) {
             // It still says `sending` on disk, and the next resume makes that `unconfirmed`.
@@ -205,7 +210,6 @@ export function createSecretRequestService(deps: {
                 );
             }
         } finally {
-            answers.delete(answer);
             answer.release?.();
         }
     }
@@ -242,8 +246,10 @@ export function createSecretRequestService(deps: {
             ...(saved ? { files: saved } : {}),
         };
         if (!call || call.outcome) {
-            return { ...answered, delivery: answer.stopped ? "unconfirmed" : "queued" };
+            return { ...answered, delivery: deliveryOf(answer) };
         }
+        // The stop that is about to end this call came first.
+        if (chats.stopState(answer.sessionId).stopping) throw new Error(CLOSED);
         call.claim = answer;
         const handOver = Promise.withResolvers<null>();
         answer.release = () => handOver.resolve(null);
@@ -270,7 +276,6 @@ export function createSecretRequestService(deps: {
             const call = calls.get(requestId);
             if (call) dropClaim(call, answer);
             answer.release?.();
-            answer.release = null;
             if (saved) await removeFiles(saved);
             throw error;
         }
@@ -298,7 +303,7 @@ export function createSecretRequestService(deps: {
                 const { delivery: _delivery, ...settled } = item;
                 if (type === "dismiss") return settled;
                 if (usable) {
-                    return { ...item, delivery: answer.stopped ? "unconfirmed" : "queued" };
+                    return { ...item, delivery: deliveryOf(answer) };
                 }
                 const { files: _files, ...asked } = settled;
                 return { ...asked, status: "pending" };
@@ -317,21 +322,18 @@ export function createSecretRequestService(deps: {
         const { type, values } = readReply(reply);
         const item = chats.getSecretRequest(sessionId, requestId);
         if (!item) throw new Error(CLOSED);
-        const own: Answer = { sessionId, stopped: false, release: null };
-        answers.add(own);
-        try {
-            if (type === "resend" || type === "dismiss") {
-                await decideAgain(requestId, own, type, callerCtx);
-                return;
-            }
-            if (item.status !== "pending") throw new Error(refusalFor(item));
-            const saved =
-                type === "save" ? await saveFiles(readSecretValues(item, values)) : undefined;
-            await giveAnswer(requestId, own, saved, callerCtx);
-        } finally {
-            // A claimed one stays until it is handed over: a stop still counts for it.
-            if (!own.release) answers.delete(own);
+        const own: Answer = {
+            sessionId,
+            stopCount: chats.stopState(sessionId).count,
+            release: null,
+        };
+        if (type === "resend" || type === "dismiss") {
+            await decideAgain(requestId, own, type, callerCtx);
+            return;
         }
+        if (item.status !== "pending") throw new Error(refusalFor(item));
+        const saved = type === "save" ? await saveFiles(readSecretValues(item, values)) : undefined;
+        await giveAnswer(requestId, own, saved, callerCtx);
     }
 
     return {
@@ -341,9 +343,6 @@ export function createSecretRequestService(deps: {
             isWaiting: (sessionId) =>
                 callsOf(sessionId).some((call) => call.outcome === null && call.claim === null),
             stopRequested: (sessionId) => {
-                for (const pending of answers) {
-                    if (pending.sessionId === sessionId) pending.stopped = true;
-                }
                 for (const call of callsOf(sessionId)) endCall(call, "cancelled");
             },
             messageSent: (sessionId) => {
