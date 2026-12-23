@@ -22,7 +22,9 @@ import { cdpKey, parseUiOrigins } from "./ws/auth";
 import { createMobileBroadcastFilter, createMobileWsGuard } from "./ws/mobile-policy";
 import { createCdpGateway } from "./services/cdp/cdp-gateway";
 import { MobileAuthService } from "./services/mobile-auth";
+import { createApnsClient } from "./services/push/apns-client";
 import { createPushKeyStore } from "./services/push/push-key-store";
+import { createPushNotifier, type PushNotifier } from "./services/push/push-notifier";
 import { TailscaleServeService } from "./services/tailscale-serve";
 import { registerMobileHandlers } from "./handlers/mobile";
 import { TaskStore } from "./services/task-store";
@@ -448,6 +450,8 @@ async function main() {
         };
         // The attachment store needs the manager (uploadTarget), so it is built after it.
         const attachmentsRef: { current?: AttachmentStore } = {};
+        // So does the notifier, which asks it whether an alert still stands.
+        const pushNotifierRef: { current?: PushNotifier } = {};
         const sdkSessionManager = new SdkSessionManager({
             taskStore: store,
             trayStateTracker,
@@ -462,6 +466,10 @@ async function main() {
             loadTranscript: (sessionId, callerCtx, build) =>
                 sessionLifecycle.loadSdkTranscript(sessionId, callerCtx, build),
             onUserMessage: (sessionId, text) => chatNamer.noteMessage(sessionId, text),
+            onRequestOpened: (sessionId, request) =>
+                pushNotifierRef.current?.requestOpened(sessionId, request),
+            onUnseenOutcome: (sessionId, outcome) =>
+                pushNotifierRef.current?.outcomeUnseen(sessionId, outcome),
             countDevServers: (sessionId) => devServerService.countRunning(sessionId),
             drivers: [
                 new ClaudeSdkDriver({
@@ -498,6 +506,19 @@ async function main() {
         });
         mobileRefs.sdkSessionManager = sdkSessionManager;
         sessionLifecycle.setSdkSessionManager(sdkSessionManager);
+        const apnsClient = createApnsClient();
+        const pushNotifier = createPushNotifier({
+            keyStore: pushKeys,
+            client: apnsClient,
+            auth: mobileAuth,
+            isMobileEnabled,
+            isVisibleToMobile: (sessionId) =>
+                sessionLifecycle.isSessionVisibleToMobileBroadcast(sessionId),
+            findSession: (sessionId) => sessionLifecycle.findSession(sessionId),
+            taskStore: store,
+            chats: sdkSessionManager,
+        });
+        pushNotifierRef.current = pushNotifier;
         agentTokenVerifier.current = (token) => sdkSessionManager.verifyAgentToken(token);
         router.setPrincipalGuard(
             createMobileWsGuard({
@@ -1183,6 +1204,8 @@ async function main() {
             restartCoordinator.onShutdownRequest();
             const minimumPassed = Bun.sleep(minimumMs);
             providerUpdates.dispose();
+            pushNotifier.dispose();
+            apnsClient.dispose();
             // Immediately clear Tailscale authority & disconnect mobile WebSockets synchronously,
             // and run bounded Serve teardown in parallel with session shutdown so a hung tailscaled
             // never blocks Electron's 5s graceful quit deadline.

@@ -97,3 +97,7 @@ export interface PushAlertData {
     requestId?: string;
     outcome?: string;
 }
+
+export interface PushTestResponse {
+    results: Array<{ deviceName: string; ok: boolean; message: string | null }>;
+}
