@@ -102,7 +102,7 @@ export const SecretRequestCard = memo(function SecretRequestCard(props: {
             <View style={styles.kickerRow}>
                 <PenIcon name="help" color={theme.questionAccent} size={14} />
                 <AppText weight="semibold" style={[styles.kicker, { color: theme.questionAccent }]}>
-                    Needs a key
+                    {isUnconfirmed ? "Your answer" : "Needs a key"}
                 </AppText>
                 {isUnconfirmed ? null : (
                     <Pressable

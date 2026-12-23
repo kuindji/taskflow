@@ -333,6 +333,8 @@ describe("SecretRequestCard", () => {
         const card = mount(secretRequest({ status: "saved", delivery: "unconfirmed" }));
         expect(inputs.size).toBe(0);
         expect(card.container.textContent).toContain("This may not have reached the agent.");
+        expect(card.container.textContent).toContain("Your answer");
+        expect(card.container.textContent).not.toContain("Needs a key");
         await card.press("Send again");
         await card.press("Dismiss");
         expect(card.replies.map(({ reply }) => reply)).toEqual([
