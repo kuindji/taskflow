@@ -51,3 +51,19 @@ export interface PhoneAlertSettings {
     /** Finished turns and agents waiting for a reply. */
     finished: boolean;
 }
+
+/** The key for Apple's push service. The key itself never leaves the backend. */
+export type PushKeyStatus =
+    /** Not macOS, so there is no Keychain. */
+    | { state: "unsupported" }
+    | { state: "none" }
+    | { state: "set"; keyId: string; teamId: string }
+    /** The Keychain is locked or refused. */
+    | { state: "error"; message: string };
+
+export interface PushKeySetPayload {
+    /** Text of the `.p8` file. */
+    p8: string;
+    keyId: string;
+    teamId: string;
+}

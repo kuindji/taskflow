@@ -92,6 +92,8 @@ async function stopProbeTree(child: {
 interface CaptureCliOptions {
     env?: Record<string, string | undefined>;
     cwd?: string;
+    /** Text the command gets on stdin, which then ends. */
+    stdin?: string;
     /** Stop the process and return null if it runs longer than this. */
     timeoutMs?: number;
     /** Aborting stops the process and returns null. */
@@ -113,6 +115,7 @@ async function captureCliOutput(
     {
         env = process.env,
         cwd,
+        stdin,
         timeoutMs = VERSION_TIMEOUT_MS,
         signal,
         waitForExit = false,
@@ -120,7 +123,7 @@ async function captureCliOutput(
 ): Promise<{ stdout: string; stderr: string; exitCode: number } | null> {
     if (signal?.aborted) return null;
     const proc = Bun.spawn(cmd, {
-        stdin: "ignore",
+        stdin: stdin === undefined ? "ignore" : new Blob([stdin]),
         stdout: "pipe",
         stderr: "pipe",
         env,

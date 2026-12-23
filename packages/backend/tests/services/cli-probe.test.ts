@@ -46,6 +46,11 @@ async function started(...names: string[]): Promise<void> {
 }
 
 describe("captureCliOutput", () => {
+    posixOnly("passes text on stdin and then ends it", async () => {
+        const result = await captureCliOutput(["cat"], { stdin: "one\ntwo\n", timeoutMs: 5000 });
+        expect(result).toEqual({ stdout: "one\ntwo\n", stderr: "", exitCode: 0 });
+    });
+
     posixOnly("runs in the given folder and reports the exit code", async () => {
         const result = await captureCliOutput(["sh", "-c", "pwd -P; echo oops >&2; exit 3"], {
             cwd: dir,
