@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Project, SessionRef, Task } from "@taskflow/shared";
 
-import { findSessionContext } from "./session-lookup";
+import { findSessionContext, hasChatSetToNotify } from "./session-lookup";
 
 const session = (id: string): SessionRef => ({
     id,
@@ -36,5 +36,19 @@ describe("findSessionContext", () => {
     });
     test("returns null for a missing session", () => {
         expect(findSessionContext(projects, tasks, "nope")).toBeNull();
+    });
+});
+
+describe("hasChatSetToNotify", () => {
+    const on: SessionRef = { ...session("s1"), notifications: "on" };
+    const off: SessionRef = { ...session("s2"), notifications: "off" };
+
+    test("is true for a chat set to on, in a task or a project", () => {
+        expect(hasChatSetToNotify([], [task("t1", "Fix", [off, on])])).toBe(true);
+        expect(hasChatSetToNotify([project("p1", "Demo", [on])], [])).toBe(true);
+    });
+    test("is false for chats that are off or follow the default", () => {
+        const tasks = [task("t1", "Fix", [off, session("s3")])];
+        expect(hasChatSetToNotify([project("p1", "Demo", [session("s4")])], tasks)).toBe(false);
     });
 });

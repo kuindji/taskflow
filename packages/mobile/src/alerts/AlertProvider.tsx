@@ -17,7 +17,7 @@ import { openSession } from "../navigation/open-session";
 import type { RootStackParamList } from "../navigation/types";
 import { workspaceTarget } from "../navigation/workspace-target";
 import { AlertBanner } from "./AlertBanner";
-import { alertPreference } from "./alert-preference-store";
+import { alertSettings } from "./alert-settings-store";
 
 function schedule(run: () => void, delayMs: number): () => void {
     const timer = setTimeout(run, delayMs);
@@ -63,7 +63,7 @@ export function AlertProvider(props: {
                 getState: useMobileStore.getState,
                 // With alerts off the detector still follows statuses, but schedules nothing.
                 isForeground: () =>
-                    AppState.currentState === "active" && alertPreference.isEnabled(),
+                    AppState.currentState === "active" && alertSettings.get().enabled,
                 schedule,
                 newId: () => `alert-${++nextId}`,
             });
@@ -81,8 +81,8 @@ export function AlertProvider(props: {
         const sub = AppState.addEventListener("change", (next) => {
             if (next === "background") detector.backgrounded();
         });
-        const offPreference = alertPreference.subscribe(() => {
-            if (alertPreference.isEnabled()) return;
+        const offPreference = alertSettings.subscribe(() => {
+            if (alertSettings.get().enabled) return;
             // Alerts already waiting to show, and the one showing.
             detector.backgrounded();
             setBanner(null);

@@ -11,7 +11,7 @@ import {
     type WsEvent,
 } from "@taskflow/shared";
 
-import { createAlertPreference } from "../alerts/alert-preference";
+import { createAlertSettings } from "../alerts/alert-settings";
 import {
     ATTENTION_SETTLE_MS,
     createAlertDetector,
@@ -717,20 +717,20 @@ describe("alert detector", () => {
         /** Wired as in `AlertProvider`. */
         const setupWithPreference = (tasks: Task[]) => {
             setup({ tasks });
-            const preference = createAlertPreference({
-                load: () => Promise.resolve(null),
+            const preference = createAlertSettings({
+                load: () => Promise.resolve({}),
                 save: () => Promise.resolve(),
             });
-            preference.set(true);
+            preference.set({ enabled: true });
             detector = createAlertDetector({
                 emit: (alert) => alerts.push(alert),
                 getState: store.get,
-                isForeground: () => foreground && preference.isEnabled(),
+                isForeground: () => foreground && preference.get().enabled,
                 schedule: scheduler.schedule,
                 newId: () => `a${++nextId}`,
             });
             preference.subscribe(() => {
-                if (!preference.isEnabled()) detector.backgrounded();
+                if (!preference.get().enabled) detector.backgrounded();
             });
             return preference;
         };
@@ -739,8 +739,8 @@ describe("alert detector", () => {
             const preference = setupWithPreference([sdkTask()]);
             send(status("s1", "working"));
             send(status("s1", "attention"));
-            preference.set(false);
-            preference.set(true);
+            preference.set({ enabled: false });
+            preference.set({ enabled: true });
             scheduler.advance(ATTENTION_SETTLE_MS);
             expect(alerts).toEqual([]);
 
@@ -761,8 +761,8 @@ describe("alert detector", () => {
                     openedRequestId: "r1",
                 }),
             );
-            preference.set(false);
-            preference.set(true);
+            preference.set({ enabled: false });
+            preference.set({ enabled: true });
             store.load({ tasks: [sdkTask()] });
             detector.ownersChanged();
             expect(alerts).toEqual([]);

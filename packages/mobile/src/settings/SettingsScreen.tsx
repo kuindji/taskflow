@@ -1,8 +1,11 @@
+import { useMobileStore } from "@taskflow/mobile-core";
+import type { PhoneAlertSettings } from "@taskflow/shared";
 import { useState, useSyncExternalStore, type ReactElement } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 
-import { alertPreference } from "../alerts/alert-preference-store";
+import { alertSettings } from "../alerts/alert-settings-store";
 import { useConnection } from "../connection/useConnection";
+import { hasChatSetToNotify } from "../lib/session-lookup";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
@@ -14,6 +17,17 @@ import { SPACING, TAB_COLUMN, TAB_HEADER } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { MachinesSection } from "./MachinesSection";
 
+interface AlertSwitch {
+    setting: keyof PhoneAlertSettings;
+    label: string;
+}
+
+const MAIN_SWITCH: AlertSwitch = { setting: "enabled", label: "Show notifications" };
+const KIND_SWITCHES: readonly AlertSwitch[] = [
+    { setting: "requests", label: "Permissions and questions" },
+    { setting: "finished", label: "Finished or waiting for you" },
+];
+
 /** The Settings tab: machines, notifications, then about. */
 export function SettingsScreen(props: {
     onPair: () => void;
@@ -22,10 +36,11 @@ export function SettingsScreen(props: {
 }): ReactElement {
     const theme = useTheme();
     const { machines } = useConnection();
-    const alertsEnabled = useSyncExternalStore(
-        alertPreference.subscribe,
-        alertPreference.isEnabled,
-    );
+    const alerts = useSyncExternalStore(alertSettings.subscribe, alertSettings.get);
+    const someChatNotifies = useMobileStore((s) => hasChatSetToNotify(s.projects, s.tasks));
+    // Without either, the kinds change nothing.
+    const switches =
+        alerts.enabled || someChatNotifies ? [MAIN_SWITCH, ...KIND_SWITCHES] : [MAIN_SWITCH];
     const [editing, setEditing] = useState(false);
     const [headerHeight, setHeaderHeight] = useState(0);
     const tabBarClearance = useTabBarClearance();
@@ -47,22 +62,24 @@ export function SettingsScreen(props: {
                     />
                     <ListSection
                         title="Notifications"
-                        footer="Shows a banner in the app when a session needs you. Saved on this device."
+                        footer="Tells you when a chat needs you. You can set one chat differently in its session options. Saved on this device."
                         style={styles.section}>
-                        <View style={styles.row}>
-                            <AppText
-                                weight="medium"
-                                style={[styles.rowLabel, { color: theme.cardForeground }]}>
-                                Show notifications
-                            </AppText>
-                            <Switch
-                                accessibilityLabel="Show notifications"
-                                value={alertsEnabled}
-                                onValueChange={alertPreference.set}
-                                trackColor={{ false: theme.muted, true: theme.success }}
-                                style={styles.switch}
-                            />
-                        </View>
+                        {switches.map(({ setting, label }) => (
+                            <View key={setting} style={styles.row}>
+                                <AppText
+                                    weight="medium"
+                                    style={[styles.rowLabel, { color: theme.cardForeground }]}>
+                                    {label}
+                                </AppText>
+                                <Switch
+                                    accessibilityLabel={label}
+                                    value={alerts[setting]}
+                                    onValueChange={(on) => alertSettings.set({ [setting]: on })}
+                                    trackColor={{ false: theme.muted, true: theme.success }}
+                                    style={styles.switch}
+                                />
+                            </View>
+                        ))}
                     </ListSection>
                     <ListSection title="About" style={styles.section}>
                         <Pressable

@@ -45,3 +45,10 @@ export function findSessionContext(
     }
     return null;
 }
+
+/** Whether a loaded chat notifies even with "Show notifications" off. */
+export function hasChatSetToNotify(projects: readonly Project[], tasks: readonly Task[]): boolean {
+    return [...projects, ...tasks].some((owner) =>
+        owner.sessions.some((session) => session.notifications === "on"),
+    );
+}

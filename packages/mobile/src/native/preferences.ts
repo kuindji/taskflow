@@ -1,8 +1,15 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import type { PhoneAlertSettings } from "@taskflow/shared";
 
 const LAST_MACHINE_KEY = "taskflow.lastMachineId";
 const SIDEBAR_WIDTH_KEY = "taskflow.sidebarWidth";
-const ALERTS_ENABLED_KEY = "taskflow.alertsEnabled";
+
+const ALERT_SETTINGS = ["enabled", "requests", "finished"] as const;
+const ALERT_KEYS: Record<keyof PhoneAlertSettings, string> = {
+    enabled: "taskflow.alertsEnabled",
+    requests: "taskflow.alertRequests",
+    finished: "taskflow.alertFinished",
+};
 
 let cachedSidebarWidth: number | null = null;
 
@@ -48,12 +55,22 @@ export async function saveSidebarWidth(width: number): Promise<void> {
     }
 }
 
-/** Null when this device never changed it. */
-export async function loadAlertsEnabled(): Promise<boolean | null> {
-    const raw = await AsyncStorage.getItem(ALERTS_ENABLED_KEY);
-    return raw === null ? null : raw !== "false";
+/** Leaves out the switches this device never changed. */
+export async function loadAlertSettings(): Promise<Partial<PhoneAlertSettings>> {
+    const stored = new Map(await AsyncStorage.multiGet(Object.values(ALERT_KEYS)));
+    const settings: Partial<PhoneAlertSettings> = {};
+    for (const name of ALERT_SETTINGS) {
+        const raw = stored.get(ALERT_KEYS[name]);
+        if (typeof raw === "string") settings[name] = raw !== "false";
+    }
+    return settings;
 }
 
-export async function saveAlertsEnabled(enabled: boolean): Promise<void> {
-    await AsyncStorage.setItem(ALERTS_ENABLED_KEY, String(enabled));
+export async function saveAlertSettings(patch: Partial<PhoneAlertSettings>): Promise<void> {
+    const pairs: [string, string][] = [];
+    for (const name of ALERT_SETTINGS) {
+        const value = patch[name];
+        if (value !== undefined) pairs.push([ALERT_KEYS[name], String(value)]);
+    }
+    await AsyncStorage.multiSet(pairs);
 }
