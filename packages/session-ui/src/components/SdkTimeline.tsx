@@ -18,6 +18,7 @@ import type {
 import { useSdkSessionStore } from "../store/sdk-session-store";
 import { SdkMarkdown } from "../markdown/SdkMarkdown";
 import { SdkProposedPlanCard } from "./SdkProposedPlanCard";
+import { SdkSecretRequestRow } from "./SdkSecretRequestRow";
 import { SdkToolCallCard } from "./SdkToolCallCard";
 import {
     buildTimelineSegments,
@@ -26,6 +27,7 @@ import {
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
 } from "../timeline/segments";
+import { secretAnswerRow, secretRequestOutcome } from "../requests/secret-requests";
 import { WorkLogBlock, WorkLogButton, WorkLogList } from "./WorkLog";
 import {
     deserializePlanItemRefs,
@@ -423,6 +425,7 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     sessionKey,
     itemId,
     intermediate = false,
+    readOnly,
     pendingPlanApproval,
     isRespondingToPlan,
     onOpenFile,
@@ -432,6 +435,7 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     sessionKey: string;
     itemId: string;
     intermediate?: boolean;
+    readOnly: boolean;
     pendingPlanApproval?: SdkPendingApprovalRequest;
     isRespondingToPlan?: boolean;
     onOpenFile?: (path: string, line?: number) => void;
@@ -566,6 +570,14 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
                 </div>
             );
 
+        case "secret_request": {
+            const outcome = secretRequestOutcome(item, readOnly);
+            return outcome ? <SdkSecretRequestRow label={item.label} outcome={outcome} /> : null;
+        }
+
+        case "secret_answer":
+            return <SdkSecretRequestRow {...secretAnswerRow(item)} />;
+
         default:
             return null;
     }
@@ -625,6 +637,8 @@ export interface SdkTimelineProps {
     workspaceRoot?: string;
     /** Hide thinking steps, tool calls, and commands; show only a minimal working indicator. */
     hideWorkDetails?: boolean;
+    /** The chat isn't live: a key request nobody answered has no card, so its row says it. */
+    readOnly?: boolean;
     linkedPlanApprovals?: ReadonlyMap<string, SdkPendingApprovalRequest>;
     respondingRequestIds?: ReadonlySet<string>;
     onLoadOlderHistory?: () => void;
@@ -645,6 +659,7 @@ export const SdkTimeline = memo(function SdkTimeline({
     sessionKey,
     workspaceRoot,
     hideWorkDetails = false,
+    readOnly = false,
     linkedPlanApprovals,
     respondingRequestIds,
     onLoadOlderHistory,
@@ -827,6 +842,7 @@ export const SdkTimeline = memo(function SdkTimeline({
                                     sessionKey={sessionKey}
                                     itemId={segment.itemId}
                                     intermediate={intermediateAssistantIds.has(segment.itemId)}
+                                    readOnly={readOnly}
                                     pendingPlanApproval={linkedPlan}
                                     isRespondingToPlan={
                                         linkedPlan

@@ -1517,9 +1517,10 @@ describe("open key requests", () => {
             reply: { type: "save" as const, values: { value: "made-up-value" } },
         };
         const before = useSdkSessionStore.getState();
-        await expect(before.answerSecretRequest(transport, payload)).rejects.toThrow(
-            "This request was already answered.",
-        );
+        const refusal = await before
+            .answerSecretRequest(transport, payload)
+            .catch((error: unknown) => error);
+        expect(refusal).toEqual(new Error("This request was already answered."));
         expect(requests.at(-1)).toEqual({ type: MSG.SDK_SESSION_ANSWER_SECRET, payload });
         expect(useSdkSessionStore.getState()).toBe(before);
     });

@@ -2206,12 +2206,12 @@ describe("SdkSessionView key requests", () => {
         expect(opened).toEqual(["https://example.com/keys"]);
     });
 
-    test("a chat that can only be read shows no card", async () => {
+    test("a chat that can only be read shows no card, and says that it wasn't answered", async () => {
         const { container, card } = await mountView(
-            { openSecretRequests: [secretRequest("a")] },
+            { items: [secretRequest("a")], openSecretRequests: [secretRequest("a")] },
             { readOnly: true },
         );
-        expect(container.textContent).toContain("Check the build");
+        expect(container.textContent).toContain("KEY_a · Not answered");
         expect(card("a")).toBeNull();
     });
 });

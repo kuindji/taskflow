@@ -233,10 +233,13 @@ export function findIntermediateAssistantIds(
         const item = id ? itemsById[id] : undefined;
         if (!item) continue;
 
-        if (item.kind === "user_message") {
+        // A sent answer to a key request is a message from the owner, too.
+        if (item.kind === "user_message" || item.kind === "secret_answer") {
             resetTurn();
             continue;
         }
+        // Changes after its turn, so it says nothing about where one ends.
+        if (item.kind === "secret_request") continue;
 
         const itemTurnId = item.turnId.trim();
         if (itemTurnId === "") {

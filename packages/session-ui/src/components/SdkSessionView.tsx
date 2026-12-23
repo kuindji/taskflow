@@ -841,6 +841,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                     sessionKey={sessionKey}
                     workspaceRoot={workspaceRoot}
                     hideWorkDetails={hideWorkDetails}
+                    readOnly={readOnly}
                     linkedPlanApprovals={linkedPlanApprovals}
                     respondingRequestIds={respondingIds}
                     onLoadOlderHistory={handleLoadOlderHistory}

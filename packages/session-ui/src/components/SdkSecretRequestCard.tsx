@@ -10,6 +10,7 @@ import {
 } from "@taskflow/shared";
 import { secretSaveReply, typedSecret, type SecretDraft } from "../requests/secret-requests";
 import { cn } from "../utils/cn";
+import { KeyIcon, StrokeIcon } from "./KeyIcon";
 
 const ACCESS_NOTE =
     "Kept out of the chat, in a private file this agent's commands can read for 24 hours";
@@ -124,6 +125,16 @@ export const SdkSecretRequestCard = memo(function SdkSecretRequestCard({
                 <div className="mt-3 flex flex-col gap-2.5">{fields}</div>
             )}
 
+            {/* Above the buttons: below them it could be out of view. */}
+            {error !== null ? (
+                <p
+                    id={errorId}
+                    role="alert"
+                    className="text-destructive mt-2 mb-0 text-xs break-words">
+                    {error}
+                </p>
+            ) : null}
+
             <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
                 {isSingle && !isUnconfirmed ? (
                     <div className="min-w-48 flex-1">{fields}</div>
@@ -144,15 +155,6 @@ export const SdkSecretRequestCard = memo(function SdkSecretRequestCard({
                     </button>
                 </div>
             </div>
-
-            {error !== null ? (
-                <p
-                    id={errorId}
-                    role="alert"
-                    className="text-destructive mt-2 mb-0 text-xs break-words">
-                    {error}
-                </p>
-            ) : null}
         </form>
     );
 });
@@ -166,7 +168,7 @@ function Reason({
 }) {
     const { before, link, after } = secretRequestReasonParts(request);
     return (
-        <p className="text-muted-foreground mt-1.5 mb-0 text-sm leading-relaxed break-words whitespace-pre-line select-text">
+        <p className="text-foreground/85 mt-1.5 mb-0 text-sm leading-relaxed break-words whitespace-pre-line select-text">
             {before}
             {link ? (
                 <a
@@ -266,31 +268,6 @@ function SecretField({
             </label>
             {control}
         </div>
-    );
-}
-
-function StrokeIcon({ className, children }: { className: string; children: ReactNode }) {
-    return (
-        <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className={className}>
-            {children}
-        </svg>
-    );
-}
-
-function KeyIcon({ className }: { className: string }) {
-    return (
-        <StrokeIcon className={className}>
-            <circle cx="7.5" cy="15.5" r="4.5" />
-            <path d="M10.7 12.3 20 3M16 7l3 3" />
-        </StrokeIcon>
     );
 }
 

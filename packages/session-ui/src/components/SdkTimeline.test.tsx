@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { MSG, type MediaUrlCreatePayload, type SdkTurnItem } from "@taskflow/shared";
+import {
+    MSG,
+    type MediaUrlCreatePayload,
+    type SdkSecretRequestItem,
+    type SdkTurnItem,
+} from "@taskflow/shared";
 import { makeSdkSessionKey, useSdkSessionStore } from "../store/sdk-session-store";
 import type { SdkSessionMedia, SdkTransport } from "../types";
 import type { MediaItem } from "../media/media-items";
@@ -77,6 +82,7 @@ async function mount(
     mediaOverride?: Partial<SdkSessionMedia>,
     opts?: {
         hideWorkDetails?: boolean;
+        readOnly?: boolean;
         working?: boolean;
         pendingRequests?: NonNullable<
             ReturnType<typeof useSdkSessionStore.getState>["sessions"][string]
@@ -109,7 +115,11 @@ async function mount(
                 transport={transport}
                 media={{ ...MEDIA, ...mediaOverride }}
                 openViewer={(galleryItems, index) => viewer.push({ items: galleryItems, index })}>
-                <SdkTimeline sessionKey={SESSION_KEY} hideWorkDetails={opts?.hideWorkDetails} />
+                <SdkTimeline
+                    sessionKey={SESSION_KEY}
+                    hideWorkDetails={opts?.hideWorkDetails}
+                    readOnly={opts?.readOnly}
+                />
             </SdkMediaProvider>,
         );
     });
@@ -585,5 +595,56 @@ describe("SdkTimeline hideWorkDetails", () => {
         const intermediates = container.querySelectorAll("[data-assistant-intermediate]");
         expect(intermediates).toHaveLength(1);
         expect(intermediates[0]?.textContent).toContain("Running the suite…");
+    });
+});
+
+describe("SdkTimeline key requests", () => {
+    const secretRequest = (overrides?: Partial<SdkSecretRequestItem>): SdkSecretRequestItem => ({
+        ...BASE,
+        id: "secret-1",
+        kind: "secret_request",
+        label: "OPENAI_API_KEY",
+        reason: "Needed.",
+        status: "pending",
+        ...overrides,
+    });
+    const rows = (container: HTMLElement) =>
+        Array.from(container.querySelectorAll("[data-secret-row]"), (row) => row.textContent);
+
+    test("a settled one is a quiet row", async () => {
+        const { container } = await mount([
+            secretRequest({ status: "saved", delivery: "sent" }),
+            secretRequest({ id: "secret-2", label: "Login", status: "declined" }),
+        ]);
+        expect(rows(container)).toEqual(["OPENAI_API_KEY · Saved", "Login · Declined"]);
+    });
+
+    test("an open one has its card, so no row", async () => {
+        const { container } = await mount([secretRequest()]);
+        expect(rows(container)).toEqual([]);
+    });
+
+    test("a transcript says that it wasn't answered", async () => {
+        const { container } = await mount([secretRequest()], undefined, { readOnly: true });
+        expect(rows(container)).toEqual(["OPENAI_API_KEY · Not answered"]);
+    });
+
+    test("the message with a late answer is a row, not something the owner wrote", async () => {
+        const answer = { ...BASE, kind: "secret_answer", requestId: "secret-1" } as const;
+        const { container } = await mount([
+            { ...answer, id: "m1", label: "OPENAI_API_KEY", answer: "saved" },
+            { ...answer, id: "m2", label: "Login", answer: "declined" },
+        ]);
+        expect(rows(container)).toEqual([
+            "Your answer: OPENAI_API_KEY · Saved",
+            "Your answer: Login · Declined",
+        ]);
+    });
+
+    test("rows show with work details hidden, too", async () => {
+        const { container } = await mount([secretRequest({ status: "saved" })], undefined, {
+            hideWorkDetails: true,
+        });
+        expect(rows(container)).toEqual(["OPENAI_API_KEY · Saved"]);
     });
 });
