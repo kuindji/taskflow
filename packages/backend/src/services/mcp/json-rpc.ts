@@ -1,6 +1,14 @@
 // Ported from t3code (MIT): apps/server/src/mcp/McpHttpServer.ts at 6e8a3394 (JSON result shaping).
 import { HTML_RENDER_MCP_SERVER } from "@taskflow/shared";
 import appPackage from "../../../../../electron/package.json";
+
+/**
+ * Codex hides the tools behind a search and lists the server with this text only, cut after
+ * about 250 characters. Without it Codex asks for a key in the chat.
+ */
+const INSTRUCTIONS =
+    "Need an API key, password or other secret from the user? Call request_secret, which opens a private card. Never ask for it in chat. Also shows HTML pages in the chat: html_render, html_preview.";
+
 /** "dropped": the client was gone before the reply was written and the stream had ended. */
 export type HandOver = "sent" | "dropped";
 export interface McpToolResult {
@@ -175,6 +183,7 @@ export function createMcpHandler(
                         params.protocolVersion === "2025-03-26" ? "2025-03-26" : "2025-06-18",
                     capabilities: { tools: {} },
                     serverInfo: { name: HTML_RENDER_MCP_SERVER, version: appPackage.version },
+                    instructions: INSTRUCTIONS,
                 });
             case "ping":
                 return result({});
