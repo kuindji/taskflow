@@ -7,6 +7,7 @@ import type {
     MouseEncoding,
     SessionSnapshotResponse,
     TerminalGrid,
+    TerminalGridEvent,
     ThemeColors,
 } from "@taskflow/shared";
 import { buildShellPath } from "./shell-path";
@@ -227,13 +228,7 @@ export class PtyManager {
         const { CLAUDECODE: _a, CLAUDE_CODE_ENTRYPOINT: _b, ...cleanEnv } = process.env;
         const cols = options.cols ?? 80;
         const rows = options.rows ?? 24;
-        const last = this.lastGrids.get(id);
-        const isSameSize = last?.cols === cols && last.rows === rows;
-        const grid = {
-            cols,
-            rows,
-            revision: (last?.revision ?? 0) + (last && !isSameSize ? 1 : 0),
-        };
+        const grid = { cols, rows, revision: (this.lastGrids.get(id)?.revision ?? 0) + 1 };
         this.lastGrids.set(id, grid);
 
         const scrollback: string[] = [];
@@ -494,6 +489,13 @@ export class PtyManager {
 
     getGrid(id: string): RevisedGrid | null {
         return this.sessions.get(id)?.grid ?? null;
+    }
+
+    /** The size as clients are told about it: what applies after the output so far. */
+    getGridEvent(id: string): TerminalGridEvent | null {
+        const session = this.sessions.get(id);
+        if (!session) return null;
+        return { sessionId: id, ...session.grid, sequence: session.lastSequence };
     }
 
     /** Returns the sequence of the last output at the old size. */

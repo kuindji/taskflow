@@ -27,6 +27,7 @@ import type {
     WsEvent,
 } from "@taskflow/shared";
 import type { BroadcastOptions } from "../ws/terminal-broadcaster";
+import { viewerClientOf, type TerminalViewers } from "./terminal-viewers";
 import type { PtyManager } from "./pty-manager";
 import type { TaskStore } from "./task-store";
 import type { ClosedChatEntry, ClosedChatStore } from "./closed-chat-store";
@@ -244,6 +245,8 @@ interface SessionLifecycleDeps {
     discoverCodexModels?: typeof fetchCodexModels;
     apiToken: string;
     ptyManager: PtyManager;
+    /** Decides the size of new terminals. Absent in tests that don't need it. */
+    terminalViewers?: TerminalViewers;
     sdkSessionManager?: SdkSessionManager;
     taskStore: TaskStore;
     /** The history of closed chats. Absent in tests that don't need one. */
@@ -2665,6 +2668,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             let cliExitedBeforePublish = false;
             cliLaunch.startedAt = Date.now();
             const wasReplaced = () => cliLaunches.get(sessionId) !== cliLaunch;
+            // From here until `started` nothing waits, so no client can change the size.
+            deps.terminalViewers?.starting(sessionId, callerCtx && viewerClientOf(callerCtx));
+            const startGrid = deps.terminalViewers?.startGrid(sessionId, { cols, rows }) ?? {
+                cols,
+                rows,
+            };
             cliLaunches.set(sessionId, cliLaunch);
             lastLaunchIds.set(sessionId, launchId);
 
@@ -2680,8 +2689,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         initialOutput: priorHistory.data,
                         startSequence: priorHistory.lastSequence,
                     }),
-                    cols,
-                    rows,
+                    ...startGrid,
                     onData: (data, sequence) => {
                         if (wasReplaced()) return;
                         void sessionQueue
@@ -2737,6 +2745,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             if (!opts.internal) {
                                 trayStateTracker.clearSession(sessionId);
                             }
+                            deps.terminalViewers?.ended(sessionId);
                             return;
                         }
                         // Restored, and gone at once by itself: the conversation could not be
@@ -2795,15 +2804,18 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 exitingMobileEligibleSessionIds.delete(sessionId);
                             }
                         }
+                        deps.terminalViewers?.ended(sessionId);
                         onSessionExited?.(sessionId, exitCode);
                     },
                 });
             } catch (error) {
                 if (!wasReplaced()) cliLaunches.delete(sessionId);
+                deps.terminalViewers?.ended(sessionId);
                 if (search) conversationFinder.settle(search);
                 await releaseNativeLaunchLock?.();
                 throw error;
             }
+            deps.terminalViewers?.started(sessionId);
 
             try {
                 if (!opts.internal) {

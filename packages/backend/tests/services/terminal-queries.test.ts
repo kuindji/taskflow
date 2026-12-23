@@ -77,7 +77,7 @@ describe("resize", () => {
         const pending = f.manager.getSnapshot("s1");
         f.release();
         const { snapshot, grid } = await pending;
-        expect(grid).toEqual({ cols: 10, rows: 10, revision: 1 });
+        expect(grid).toEqual({ cols: 10, rows: 10, revision: 2 });
         const screen = new HeadlessTerminal({ cols: 10, rows: 10, allowProposedApi: true });
         await new Promise<void>((resolve) => screen.write(snapshot ?? "", resolve));
         const row = (y: number) => screen.buffer.active.getLine(y)?.translateToString(true);
@@ -96,25 +96,25 @@ describe("resize", () => {
     });
     it("each change has the next revision, also across processes", () => {
         const f = fixture();
-        expect(f.manager.getGrid("s1")).toEqual({ cols: 80, rows: 24, revision: 0 });
+        expect(f.manager.getGrid("s1")).toEqual({ cols: 80, rows: 24, revision: 1 });
         f.manager.resize("s1", { cols: 54, rows: 40 });
-        expect(f.manager.getGrid("s1")).toEqual({ cols: 54, rows: 40, revision: 1 });
+        expect(f.manager.getGrid("s1")).toEqual({ cols: 54, rows: 40, revision: 2 });
         f.manager.close("s1");
         expect(f.manager.getGrid("s1")).toBeNull();
         expect(f.manager.resize("s1", { cols: 54, rows: 40 })).toBeNull();
         f.start();
-        expect(f.manager.getGrid("s1")).toEqual({ cols: 80, rows: 24, revision: 2 });
+        expect(f.manager.getGrid("s1")).toEqual({ cols: 80, rows: 24, revision: 3 });
     });
     it("a snapshot has the grid its screen was parsed at", async () => {
         const f = fixture();
         await f.show("text");
         const { grid } = await f.manager.getSnapshot("s1");
-        expect(grid).toEqual({ cols: 80, rows: 24, revision: 0 });
+        expect(grid).toEqual({ cols: 80, rows: 24, revision: 1 });
         f.manager.resize("s1", { cols: 54, rows: 40 });
         expect((await f.manager.getSnapshot("s1")).grid).toEqual({
             cols: 54,
             rows: 40,
-            revision: 1,
+            revision: 2,
         });
     });
     it("a snapshot has as much scrollback as asked for", async () => {

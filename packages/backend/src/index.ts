@@ -58,6 +58,7 @@ import { registerTaskHandlers } from "./handlers/task";
 import { registerAttributeHandlers } from "./handlers/attribute";
 import { registerClosedChatHandlers } from "./handlers/closed-chat";
 import { registerSessionHandlers } from "./handlers/session";
+import { createPtyViewers } from "./services/terminal-viewers";
 import { registerFileHandlers } from "./handlers/file";
 import { registerGitHandlers } from "./handlers/git";
 import { registerSettingsHandlers } from "./handlers/settings";
@@ -369,6 +370,7 @@ async function main() {
                 simStreamGateway,
             },
         );
+        const terminalViewers = createPtyViewers(ptyManager, server.broadcast);
         const changeTracker = new ChangeTracker(gitService, server.broadcast);
         const wikiIndex = new WikiIndexService({
             onChange: (data) => server.broadcast({ type: MSG.WIKI_INDEX_CHANGED, payload: data }),
@@ -376,6 +378,7 @@ async function main() {
         server.onConnect(() => changeTracker.sendCurrentStats());
         server.onDisconnect((clientId) => {
             void fileWatcher.releaseClient(clientId);
+            terminalViewers.disconnect(clientId);
         });
         let serverPort = config.port;
 
@@ -419,6 +422,7 @@ async function main() {
         const sessionLifecycle = createSessionLifecycle({
             apiToken,
             ptyManager,
+            terminalViewers,
             taskStore: store,
             closedChats,
             settingsStore,
@@ -771,7 +775,7 @@ async function main() {
         });
         registerAttributeHandlers({ router, store, broadcast: server.broadcast });
         const agents = await detectAgents();
-        registerClosedChatHandlers({ router, closedChats, sessionLifecycle });
+        registerClosedChatHandlers({ router, closedChats, sessionLifecycle, terminalViewers });
         const restartResumeFile = new RestartResumeFile(config.restartResumeFile);
         // Left by a crash in the middle of a restart that never happened.
         await restartResumeFile.discardPending().catch((error: unknown) => {
@@ -794,6 +798,7 @@ async function main() {
         registerSessionHandlers({
             router,
             ptyManager,
+            terminalViewers,
             taskStore: store,
             sessionLifecycle,
             sdkSessionManager,

@@ -89,6 +89,7 @@ describe("MEDIA_URL_CREATE", () => {
         registerSessionHandlers({
             router,
             ptyManager: ptyManager as unknown as PtyManager,
+            terminalViewers: h.terminalViewers,
             taskStore: store,
             sessionLifecycle: lifecycle,
             sdkSessionManager: sdkManager,
@@ -404,6 +405,7 @@ describe("ATTACHMENT_UPLOAD_CREATE and ATTACHMENT_DISCARD", () => {
         registerSessionHandlers({
             router,
             ptyManager: h.ptyManager as unknown as PtyManager,
+            terminalViewers: h.terminalViewers,
             taskStore: h.store,
             sessionLifecycle: h.lifecycle,
             sdkSessionManager: h.sdkManager,

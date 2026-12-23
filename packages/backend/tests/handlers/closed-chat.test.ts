@@ -49,6 +49,7 @@ describe("closed chat requests", () => {
             router: harness.router,
             closedChats: harness.closedChats,
             sessionLifecycle: harness.lifecycle,
+            terminalViewers: harness.terminalViewers,
         });
         const project = await harness.store.addProject({ name: "P", path: harness.projectPath });
         projectId = project.id;

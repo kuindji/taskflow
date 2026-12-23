@@ -112,6 +112,15 @@ const ANSI_NAMES = [
     "brightWhite",
 ] as const satisfies readonly (keyof ThemeColors["ansi"])[];
 
+export function isThemeColors(value: unknown): value is ThemeColors {
+    const colors = value as Partial<ThemeColors> | null | undefined;
+    const used = [
+        ...DYNAMIC_IDS.map((id) => colors?.[DYNAMIC_COLORS[id]]),
+        ...ANSI_NAMES.map((name) => colors?.ansi?.[name]),
+    ];
+    return used.every((color) => typeof color === "string");
+}
+
 /** The 6×6×6 cube and the greys that follow the 16 theme colours. */
 function standardColor(index: number): Rgb {
     if (index >= 232) {

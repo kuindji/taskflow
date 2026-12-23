@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from "bun:te
 
 const isWindows = process.platform === "win32";
 const testShell = isWindows ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh";
+import { createPtyViewers } from "../../src/services/terminal-viewers";
 import { registerSessionHandlers } from "../../src/handlers/session";
 import { registerTaskHandlers } from "../../src/handlers/task";
 import { registerProjectHandlers } from "../../src/handlers/project";
@@ -202,6 +203,7 @@ describe("session handlers", () => {
         registerSessionHandlers({
             router,
             ptyManager: ptyManager as never,
+            terminalViewers: createPtyViewers(ptyManager as never, () => {}),
             taskStore: store,
             sessionLifecycle,
         });

@@ -44,6 +44,7 @@ import {
 } from "../services/tailscale-serve";
 import { createClosedChatStore, type ClosedChatStore } from "../services/closed-chat-store";
 import { registerClosedChatHandlers } from "../handlers/closed-chat";
+import { createPtyViewers } from "../services/terminal-viewers";
 import { registerSessionHandlers } from "../handlers/session";
 import { registerTaskHandlers } from "../handlers/task";
 import { registerProjectHandlers } from "../handlers/project";
@@ -106,6 +107,9 @@ class FakePtyManager {
     }
     write(): void {}
     resize(): void {}
+    getGrid(): null {
+        return null;
+    }
     has(id: string): boolean {
         return this.sessions.has(id);
     }
@@ -405,10 +409,17 @@ async function createHarness(opts?: {
         deleteBranch: async () => {},
     } as unknown as GitService;
 
-    registerClosedChatHandlers({ router, closedChats, sessionLifecycle: lifecycle });
+    const terminalViewers = createPtyViewers(ptyManager as unknown as PtyManager, server.broadcast);
+    registerClosedChatHandlers({
+        router,
+        closedChats,
+        sessionLifecycle: lifecycle,
+        terminalViewers,
+    });
     registerSessionHandlers({
         router,
         ptyManager: ptyManager as unknown as PtyManager,
+        terminalViewers,
         taskStore: store,
         sessionLifecycle: lifecycle,
         sdkSessionManager: sdkManager,

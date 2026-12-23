@@ -1,4 +1,8 @@
-import type { TerminalGrid, ThemeColors } from "@taskflow/shared";
+import { MSG } from "@taskflow/shared";
+import type { TerminalGrid, ThemeColors, WsEvent } from "@taskflow/shared";
+import type { ClientContext } from "../ws/router";
+import type { PtyManager } from "./pty-manager";
+import { isThemeColors } from "./terminal-queries";
 
 export interface TerminalViewerClient {
     clientId: string;
@@ -239,6 +243,7 @@ export function createTerminalViewers(deps: TerminalViewersDeps): TerminalViewer
             refresh(sessionId);
         },
         setColors(clientId, colors) {
+            if (!isThemeColors(colors)) throw new Error("Invalid terminal colors");
             clientColors.set(clientId, colors);
             for (const sessionId of sessionsOf(clientId)) refresh(sessionId);
         },
@@ -280,5 +285,39 @@ export function createTerminalViewers(deps: TerminalViewersDeps): TerminalViewer
         },
         isAttached: (clientId, sessionId) =>
             terminals.get(sessionId)?.viewers.has(clientId) ?? false,
+    };
+}
+
+export function viewerClientOf({ clientId, principal }: ClientContext): TerminalViewerClient {
+    return { clientId, mobile: principal === "mobile" };
+}
+
+/** The viewers of the manager's terminals. The clients are told about each new size. */
+export function createPtyViewers(
+    ptyManager: Pick<PtyManager, "answerQueries" | "getGrid" | "getGridEvent" | "resize">,
+    broadcast: (event: WsEvent) => void,
+): TerminalViewers {
+    function announce(sessionId: string): void {
+        const payload = ptyManager.getGridEvent(sessionId);
+        if (payload) broadcast({ type: MSG.TERMINAL_GRID, payload });
+    }
+    const viewers = createTerminalViewers({
+        gridOf(sessionId) {
+            const grid = ptyManager.getGrid(sessionId);
+            return grid && { cols: grid.cols, rows: grid.rows };
+        },
+        applyGrid(sessionId, grid) {
+            ptyManager.resize(sessionId, grid);
+            announce(sessionId);
+        },
+        applyAnswering: (sessionId, colors) => ptyManager.answerQueries(sessionId, colors),
+    });
+    return {
+        ...viewers,
+        started(sessionId) {
+            // Clients that waited for the process, or saw an earlier one, don't know its size.
+            announce(sessionId);
+            viewers.started(sessionId);
+        },
     };
 }

@@ -125,6 +125,7 @@ describe("chat media end to end", () => {
         registerSessionHandlers({
             router,
             ptyManager: harness.ptyManager as unknown as PtyManager,
+            terminalViewers: harness.terminalViewers,
             taskStore: harness.store,
             sessionLifecycle: harness.lifecycle,
             sdkSessionManager: harness.sdkManager,

@@ -27,6 +27,7 @@ import {
     FakeSdkDriver,
     FakeSdkHandle,
 } from "../../../tests/fake-sdk";
+import type { TerminalViewers } from "../../services/terminal-viewers";
 import { registerSessionHandlers } from "../session";
 import { registerTaskHandlers } from "../task";
 import { registerProjectHandlers } from "../project";
@@ -47,6 +48,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
     let store: TaskStore;
     let settingsStore: SettingsStore;
     let ptyManager: FakePtyManager;
+    let terminalViewers: TerminalViewers;
     let tray: TrayStateTracker;
     let queue: KeyedQueue;
     let driver: FakeSdkDriver;
@@ -64,6 +66,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             store,
             settingsStore,
             ptyManager,
+            terminalViewers,
             tray,
             queue,
             driver,
@@ -480,6 +483,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         registerSessionHandlers({
             router: rebootRouter,
             ptyManager: ptyManager as unknown as PtyManager,
+            terminalViewers,
             taskStore: store,
             sessionLifecycle: rebootLifecycle,
             sdkSessionManager: rebootSdkManager,
