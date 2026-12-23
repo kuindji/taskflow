@@ -8,6 +8,7 @@ import { act, createElement, createRoot } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
 
 let obscured: boolean | undefined;
+const menusFor: string[] = [];
 
 const Box = (props: { children?: ReactNode }) => createElement("div", null, props.children);
 const Nothing = () => null;
@@ -24,7 +25,12 @@ await mock.module("../session/SessionScreen", () => ({
 }));
 await mock.module("../chats/ChatsPanel", () => ({ ChatsPanel: Nothing }));
 await mock.module("../session/close-session", () => ({ confirmAndCloseSession: () => {} }));
-await mock.module("../session/SessionMenuButton", () => ({ SessionMenuButton: Nothing }));
+await mock.module("../session/SessionMenuButton", () => ({
+    SessionMenuButton: (props: { sessionId: string }) => {
+        menusFor.push(props.sessionId);
+        return null;
+    },
+}));
 await mock.module("../sidebar/FailedWorktreeRecoveryBox", () => ({
     FailedWorktreeRecoveryBox: Nothing,
 }));
@@ -33,7 +39,9 @@ await mock.module("../ui/Chrome", () => ({ GradientEdgeHeader: Box }));
 await mock.module("../ui/Dropdown", () => ({ EnsureDropdownHost: Box }));
 await mock.module("../ui/GlassSurface", () => ({ GlassIconButton: Nothing }));
 await mock.module("./TabBar", () => ({ TabBar: Nothing }));
-await mock.module("./WorkspaceHeader", () => ({ WorkspaceHeader: Nothing }));
+await mock.module("./WorkspaceHeader", () => ({
+    WorkspaceHeader: (props: { right?: ReactNode }) => props.right,
+}));
 
 const { ConnectionContext } = await import("../connection/useConnection");
 const { ThemeProvider } = await import("../theme/ThemeProvider");
@@ -98,5 +106,16 @@ describe("WorkspacePane", () => {
         expect(chatIsObscured({ ...panel, open: true, mode: "beside" })).toBe(false);
         unmount();
         expect(chatIsObscured({ ...panel, open: false, mode: "over" })).toBe(false);
+    });
+
+    test("shows the session menu for a terminal too", () => {
+        const [pill] = workspace.pills;
+        if (!pill) throw new Error("no pill");
+        const original = pill.mode;
+        pill.mode = "cli";
+        menusFor.length = 0;
+        chatIsObscured(null);
+        pill.mode = original;
+        expect(menusFor).toContain("s1");
     });
 });

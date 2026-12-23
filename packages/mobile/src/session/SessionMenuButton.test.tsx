@@ -17,6 +17,9 @@ import { sessionUi } from "./session-ui-store";
 const sheetCalls: { visible: boolean; onClose?: () => void }[] = [];
 const closeCalls: { sessionId: string; interrupted: boolean }[] = [];
 let mockTransport: SdkTransport | null = null;
+const storedTextSize = 12;
+const savedTextSizes: number[] = [];
+const prompts: { current?: string; rename: (name: string) => void }[] = [];
 
 await mock.module("react-native", () => {
     const View = forwardRef(function MockView(props: { children?: ReactNode }, ref) {
@@ -56,6 +59,19 @@ await mock.module("react-native", () => {
             isReduceTransparencyEnabled: () => Promise.resolve(false),
             addEventListener: () => ({ remove: () => {} }),
             sendAccessibilityEvent: () => {},
+        },
+        Alert: {
+            alert: () => {},
+            prompt: (
+                _title: string,
+                _message: string | undefined,
+                buttons: { text: string; onPress?: (name: string) => void }[],
+                _type: string,
+                current: string,
+            ) => {
+                const rename = buttons.find((button) => button.text === "Rename")?.onPress;
+                prompts.push({ current, rename: rename ?? (() => {}) });
+            },
         },
         Keyboard: {
             addListener: () => ({ remove: () => {} }),
@@ -102,9 +118,20 @@ await mock.module("./SessionOptionsSheet", () => ({
     },
 }));
 
+await mock.module("../native/preferences", () => ({
+    loadTerminalFontSize: () => Promise.resolve(storedTextSize),
+    saveTerminalFontSize: (size: number) => {
+        savedTextSizes.push(size);
+        return Promise.resolve();
+    },
+}));
+
 await mock.module("./close-session", () => ({
-    confirmAndCloseSession: (args: { sessionId: string; interrupted: boolean }) => {
-        closeCalls.push({ sessionId: args.sessionId, interrupted: args.interrupted });
+    confirmAndCloseSession: ({ session }: { session: { id: string; state?: string } }) => {
+        closeCalls.push({
+            sessionId: session.id,
+            interrupted: session.state === "interrupted",
+        });
     },
 }));
 
@@ -167,13 +194,14 @@ afterEach(() => {
     sessionUi.clearAll();
 });
 
-async function mountMenu(sessionId: string, onChats?: () => void) {
+async function mountMenu(sessionId: string, onChats?: () => void, terminalsSupported = true) {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
     const connection = {
         backendId: "b1",
         transport: mockTransport,
+        terminalsSupported,
     } as unknown as ConnectionContextValue;
     await act(async () => {
         root.render(
@@ -304,7 +332,7 @@ describe("SessionMenuButton", () => {
         expect(requests).toHaveLength(0);
     });
 
-    test("shows only Close session for interrupted SDK sessions and renders nothing for CLI sessions", async () => {
+    test("shows only Close session for interrupted SDK sessions", async () => {
         mockTransport = {
             sendRequest: async <TRes,>() => ({}) as TRes,
             subscribeEvents: () => () => {},
@@ -322,12 +350,6 @@ describe("SessionMenuButton", () => {
         expect(container.querySelector('button[aria-label="Session options"]')).toBeNull();
         expect(container.querySelector('button[aria-label="Stop"]')).toBeNull();
         expect(container.querySelector('button[aria-label="Close session"]')).not.toBeNull();
-
-        act(() => {
-            seedProject({ id: "s-cli", type: "shell", mode: "cli", label: "zsh" });
-        });
-        const cliMount = await mountMenu("s-cli");
-        expect(cliMount.container.querySelector('button[aria-label="Session actions"]')).toBeNull();
     });
 
     test("offers Chats first, only where the host can open them", async () => {
@@ -364,5 +386,90 @@ describe("SessionMenuButton", () => {
             await Promise.resolve();
         });
         expect(opened).toBe(1);
+    });
+
+    const menuLabels = (container: HTMLElement) =>
+        Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+            .filter((button) => !button.getAttribute("aria-label")?.startsWith("Session actions"))
+            .map((button) => button.getAttribute("aria-label"));
+    const item = (container: HTMLElement, label: string) => {
+        const found = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+        if (!found) throw new Error(`No "${label}"`);
+        return found;
+    };
+    const pick = async (container: HTMLElement, label: string) => {
+        await openMenu(container);
+        await act(async () => {
+            item(container, label).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            await Promise.resolve();
+        });
+    };
+
+    test("a terminal's menu has Chats, text size, Rename and Close", async () => {
+        const requests: { type: string; payload: unknown }[] = [];
+        mockTransport = {
+            sendRequest: async <TRes,>(type: string, payload: unknown) => {
+                requests.push({ type, payload });
+                return {} as TRes;
+            },
+            subscribeEvents: () => () => {},
+        };
+        seedProject({ id: "s-cli", type: "shell", mode: "cli", label: "zsh" });
+        const pane = await mountMenu("s-cli");
+        await openMenu(pane.container);
+        const own = ["Smaller text", "Larger text", "Rename", "Close session"];
+        expect(menuLabels(pane.container).filter((label) => own.includes(label ?? ""))).toEqual(
+            own,
+        );
+        expect(menuLabels(pane.container)).not.toContain("Chats");
+        const phone = await mountMenu("s-cli", () => {});
+        await openMenu(phone.container);
+        expect(menuLabels(phone.container)).toContain("Chats");
+
+        const { container } = await mountMenu("s-cli");
+        await pick(container, "Rename");
+        expect(prompts.at(-1)?.current).toBe("zsh");
+        prompts.at(-1)?.rename("   ");
+        expect(requests).toEqual([]);
+        prompts.at(-1)?.rename("  build ");
+        expect(requests).toEqual([
+            { type: MSG.SESSION_RENAME, payload: { sessionId: "s-cli", label: "build" } },
+        ]);
+
+        await pick(container, "Close session");
+        expect(closeCalls).toEqual([{ sessionId: "s-cli", interrupted: false }]);
+    });
+
+    test("text size stops at 8 and 20", async () => {
+        mockTransport = {
+            sendRequest: async <TRes,>() => ({}) as TRes,
+            subscribeEvents: () => () => {},
+        };
+        seedProject({ id: "s-cli", type: "shell", mode: "cli", label: "zsh" });
+        const { container } = await mountMenu("s-cli");
+        for (let size = 13; size <= 20; size += 1) await pick(container, "Larger text");
+        expect(savedTextSizes.at(-1)).toBe(20);
+        await openMenu(container);
+        expect(item(container, "Larger text").disabled).toBe(true);
+        expect(item(container, "Smaller text").disabled).toBe(false);
+        await openMenu(container);
+        for (let size = 19; size >= 8; size -= 1) await pick(container, "Smaller text");
+        expect(savedTextSizes.at(-1)).toBe(8);
+        await openMenu(container);
+        expect(item(container, "Smaller text").disabled).toBe(true);
+    });
+
+    test("a terminal on an older machine has nothing but Chats", async () => {
+        mockTransport = {
+            sendRequest: async <TRes,>() => ({}) as TRes,
+            subscribeEvents: () => () => {},
+        };
+        seedProject({ id: "s-cli", type: "claude", mode: "cli", label: "Claude" });
+        const pane = await mountMenu("s-cli", undefined, false);
+        expect(pane.container.querySelector('button[aria-label="Session actions"]')).toBeNull();
+        const phone = await mountMenu("s-cli", () => {}, false);
+        await openMenu(phone.container);
+        expect(menuLabels(phone.container)).toContain("Chats");
+        expect(menuLabels(phone.container)).not.toContain("Close session");
     });
 });

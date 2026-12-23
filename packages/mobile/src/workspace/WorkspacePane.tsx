@@ -4,7 +4,8 @@ import { StyleSheet, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
 import { ChatsPanel } from "../chats/ChatsPanel";
-import { workspaceOwner, type WorkspaceModel } from "../lib/sidebar-model";
+import { findSessionContext } from "../lib/session-lookup";
+import { workspaceOwner, type PillModel, type WorkspaceModel } from "../lib/sidebar-model";
 import { confirmAndCloseSession } from "../session/close-session";
 import { SessionMenuButton } from "../session/SessionMenuButton";
 import { SessionScreen } from "../session/SessionScreen";
@@ -41,7 +42,7 @@ export function WorkspacePane(props: {
     obscured: boolean;
 }): ReactElement {
     const theme = useTheme();
-    const { transport } = useConnection();
+    const { transport, terminalsSupported } = useConnection();
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
     const { workspace, chats } = props;
     const [paneHeaderHeight, setPaneHeaderHeight] = useState(0);
@@ -61,6 +62,12 @@ export function WorkspacePane(props: {
     }
 
     const activePill = workspace.pills.find((pill) => pill.sessionId === props.activeSessionId);
+
+    const closeTab = (pill: PillModel) => {
+        const { projects, tasks } = useMobileStore.getState();
+        const session = findSessionContext(projects, tasks, pill.sessionId)?.ref;
+        if (transport && session) confirmAndCloseSession({ transport, session, refreshTasks });
+    };
 
     return (
         <View style={styles.row}>
@@ -92,7 +99,7 @@ export function WorkspacePane(props: {
                                         onPress={() => chats.onOpenChange(!chats.open)}
                                     />
                                 ) : null}
-                                {activePill?.mode === "sdk" ? (
+                                {activePill ? (
                                     <SessionMenuButton
                                         key={activePill.sessionId}
                                         sessionId={activePill.sessionId}
@@ -113,18 +120,8 @@ export function WorkspacePane(props: {
                         pills={workspace.pills}
                         activeSessionId={props.activeSessionId}
                         onSelectTab={props.onSelectTab}
-                        onCloseTab={
-                            transport
-                                ? (pill) =>
-                                      confirmAndCloseSession({
-                                          transport,
-                                          sessionId: pill.sessionId,
-                                          label: pill.label || pill.type,
-                                          interrupted: pill.state === "interrupted",
-                                          refreshTasks,
-                                      })
-                                : undefined
-                        }
+                        canCloseTerminals={terminalsSupported}
+                        onCloseTab={transport ? closeTab : undefined}
                         onNewSession={props.onNewSession}
                     />
                 </GradientEdgeHeader>

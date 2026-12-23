@@ -1,12 +1,12 @@
 import type { SdkTransport } from "@taskflow/session-ui/core";
-import { MSG } from "@taskflow/shared";
+import { AGENT_DISPLAY_NAMES, isAgentType, MSG, type SessionRef } from "@taskflow/shared";
 import { Alert } from "react-native";
+
+type ClosingSession = Pick<SessionRef, "id" | "type" | "label" | "mode" | "state" | "messaged">;
 
 export interface CloseSessionOptions {
     transport: SdkTransport;
-    sessionId: string;
-    label: string;
-    interrupted: boolean;
+    session: ClosingSession;
     refreshTasks: (transport: SdkTransport) => Promise<void>;
     onConfirm?: () => void;
     onClosed?: () => void;
@@ -19,22 +19,37 @@ function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-/** Confirmation title and body copy for closing an SDK session from mobile. */
-export function closeSessionAlertCopy(
-    label: string,
-    interrupted: boolean,
-): { title: string; message: string } {
-    const trimmed = label.trim();
-    const title = `Close ${trimmed || "this session"}?`;
-    const message = interrupted
-        ? "You can restore it from Chats for 30 days."
-        : "This stops the agent. You can restore the chat from Chats for 30 days.";
-    return { title, message };
+function closeSessionMessage(session: Omit<ClosingSession, "id">): string | undefined {
+    const isInterrupted = session.state === "interrupted";
+    if (!isAgentType(session.type)) {
+        if (isInterrupted) return undefined;
+        return session.type === "shell"
+            ? "This stops the shell and anything running in it."
+            : "This stops the editor.";
+    }
+    // A terminal nothing was sent in doesn't become a closed chat.
+    const isKept = session.mode === "sdk" || session.messaged !== false;
+    if (isInterrupted) return isKept ? "You can restore it from Chats for 30 days." : undefined;
+    const name = session.mode === "sdk" ? "the agent" : AGENT_DISPLAY_NAMES[session.type];
+    const stops = `This stops ${name}.`;
+    return isKept ? `${stops} You can restore the chat from Chats for 30 days.` : stops;
+}
+
+/** What the owner is asked before a session closes. */
+export function closeSessionAlertCopy(session: Omit<ClosingSession, "id">): {
+    title: string;
+    message: string | undefined;
+} {
+    return {
+        title: `Close ${session.label.trim() || "this session"}?`,
+        message: closeSessionMessage(session),
+    };
 }
 
 /** Sends one `MSG.SESSION_CLOSE` at a time per session id, refreshes tasks, and reports completion or error. */
 export async function executeCloseSession(options: CloseSessionOptions): Promise<boolean> {
-    const { transport, sessionId, refreshTasks, onClosed, onError } = options;
+    const { transport, refreshTasks, onClosed, onError } = options;
+    const sessionId = options.session.id;
     if (closingSessionIds.has(sessionId)) return false;
     closingSessionIds.add(sessionId);
     try {
@@ -55,10 +70,10 @@ export async function executeCloseSession(options: CloseSessionOptions): Promise
     }
 }
 
-/** Prompts for confirmation before closing an SDK session on the connected machine. */
+/** Prompts for confirmation before closing a session on the connected machine. */
 export function confirmAndCloseSession(options: CloseSessionOptions): void {
-    if (closingSessionIds.has(options.sessionId)) return;
-    const { title, message } = closeSessionAlertCopy(options.label, options.interrupted);
+    if (closingSessionIds.has(options.session.id)) return;
+    const { title, message } = closeSessionAlertCopy(options.session);
     Alert.alert(title, message, [
         { text: "Cancel", style: "cancel" },
         {
