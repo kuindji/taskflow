@@ -6,13 +6,16 @@ import type { ScheduleStore } from "./schedule-store";
 interface SpawnResult {
     sessionId: string;
     isShell: boolean;
+    /** Sends the prompt of a run that is a chat. A rejection ends the run. */
+    start?: () => Promise<void>;
 }
 
 interface SchedulerDeps {
     scheduleStore: ScheduleStore;
     spawnSession: (schedule: Schedule) => Promise<SpawnResult>;
     checkCondition?: (schedule: Schedule, signal: AbortSignal) => Promise<boolean>;
-    closeSession: (sessionId: string) => void;
+    /** With `self`, the session is asking for this in a request that isn't answered yet. */
+    closeSession: (sessionId: string, opts?: { self?: boolean }) => void;
     broadcast: (event: WsEvent) => void;
     isOnline: () => boolean;
     enabled?: boolean;
@@ -23,6 +26,8 @@ interface SchedulerDeps {
      * moving). A skipped run stays due and the next tick retries it.
      */
     tryRun?: (work: () => Promise<void>) => Promise<void> | null;
+    /** Takes the end of a run that nobody awaits, so a restart waits until it is stored. */
+    track?: (work: Promise<void>) => void;
 }
 
 const SYSTEM_PROMPT_ADDON = `You are running as a scheduled job. When you have completed your work, you MUST call the following command to signal completion:
@@ -381,17 +386,22 @@ class SchedulerService {
                 this.timeoutTimers.set(
                     scheduleId,
                     this.schedule(() => {
-                        this.background(
+                        this.ending(
                             this.finishRun(
                                 scheduleId,
                                 runInfo.sessionId,
                                 `Timed out after ${schedule.timeout} minutes`,
-                                true,
+                                "first",
                             ),
                         );
                     }, schedule.timeout * 60_000),
                 );
             }
+            // Not awaited: it may take the whole first turn.
+            runInfo.start?.().catch((error: unknown) => {
+                const message = error instanceof Error ? error.message : String(error);
+                this.ending(this.finishRun(scheduleId, runInfo.sessionId, message, "first"));
+            });
         } catch (error) {
             if (result) {
                 this.clearTimeoutTimer(scheduleId);
@@ -424,7 +434,7 @@ class SchedulerService {
         if (result) this.earlyExits.delete(result.sessionId);
         if (this.launching.size === 0) this.earlyExits.clear();
         if (result && recorded && exitCode !== undefined) {
-            this.background(this.handleSessionExit(result.sessionId, exitCode));
+            this.ending(this.handleSessionExit(result.sessionId, exitCode));
         }
     }
 
@@ -432,14 +442,14 @@ class SchedulerService {
         scheduleId: string,
         sessionId: string,
         lastError: string | null,
-        close: boolean,
+        close: "first" | "last" | "no",
     ): Promise<void> {
         if (this.runningSessions.get(scheduleId)?.sessionId !== sessionId) return;
         // Claim completion before closing the PTY; its exit callback must see no live run.
         this.runningSessions.delete(scheduleId);
         this.clearTimeoutTimer(scheduleId);
         try {
-            if (close) this.deps.closeSession(sessionId);
+            if (close === "first") this.deps.closeSession(sessionId);
             if (await this.deps.scheduleStore.getById(scheduleId)) {
                 const updated = await this.deps.scheduleStore.update(scheduleId, (current) =>
                     current.runningSessionId === sessionId
@@ -455,13 +465,15 @@ class SchedulerService {
             }
         } finally {
             this.admitted.delete(scheduleId);
+            // The session asked for this itself, and is still waiting for the answer.
+            if (close === "last") this.deps.closeSession(sessionId, { self: true });
         }
         await this.scheduleNext(scheduleId);
     }
 
     async handleComplete(sessionId: string): Promise<void> {
         const schedule = await this.deps.scheduleStore.findBySessionId(sessionId);
-        if (schedule) await this.finishRun(schedule.id, sessionId, null, true);
+        if (schedule) await this.finishRun(schedule.id, sessionId, null, "last");
     }
 
     async handleSessionExit(sessionId: string, exitCode: number): Promise<void> {
@@ -471,7 +483,7 @@ class SchedulerService {
                 runInfo.isShell && exitCode === 0
                     ? null
                     : `${runInfo.isShell ? "Shell" : "Agent"} exited unexpectedly with code ${exitCode}`;
-            await this.finishRun(scheduleId, sessionId, error, false);
+            await this.finishRun(scheduleId, sessionId, error, "no");
             return;
         }
         if (this.launching.size > 0) this.earlyExits.set(sessionId, exitCode);
@@ -556,6 +568,11 @@ class SchedulerService {
         if (running) this.background(running);
     }
 
+    private ending(work: Promise<void>): void {
+        if (this.deps.track) this.deps.track(work);
+        else this.background(work);
+    }
+
     private background(work: Promise<void>): void {
         void work.catch((error: unknown) => {
             console.error("Scheduler callback failed:", error);
@@ -567,4 +584,5 @@ class SchedulerService {
     }
 }
 
+export type { SchedulerDeps };
 export { SchedulerService, SYSTEM_PROMPT_ADDON, validateExpression };

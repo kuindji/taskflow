@@ -12,6 +12,7 @@ import { ApiRouter } from "../../api/router";
 import { registerFlowRoutes } from "../../api/routes/flow-routes";
 import { createSdkSessionHarness } from "../../../tests/fake-sdk";
 import { expectRejects } from "../../../tests/expect-rejects";
+import { until } from "../../../tests/until";
 import { flowSessions } from "../background-sessions";
 import { FlowRunner } from "../flow-runner";
 import { FlowStore } from "../flow-store";
@@ -33,14 +34,6 @@ function twoSteps(sessionMode: SavedSessionMode | undefined = "sdk"): FlowDefini
         createdAt: now,
         updatedAt: now,
     };
-}
-
-async function until(check: () => boolean | Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + 4_000;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error("Timed out waiting");
-        await Bun.sleep(5);
-    }
 }
 
 describe("SDK flow steps", () => {
@@ -192,6 +185,7 @@ describe("SDK flow steps", () => {
             expect(second).not.toBe(first);
             await until(() => inHistory().length === 1);
             expect(firstHandle.closed).toBe(true);
+            await Promise.all(tracked);
             expect(inHistory()).toEqual([first]);
             expect((await refs()).map((ref) => ref.id)).toEqual([second]);
             expect((await run()).status).toBe("running");

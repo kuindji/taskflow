@@ -1,11 +1,13 @@
 import { savedModeLaunch } from "@taskflow/shared";
 import type { FlowRunnerDeps } from "./flow-runner";
+import { resolveScheduleLaunch } from "./schedule-launch";
+import { SYSTEM_PROMPT_ADDON, type SchedulerDeps } from "./scheduler-service";
 import type { createSessionLifecycle } from "./session-lifecycle";
 
 interface BackgroundSessionDeps {
     lifecycle: Pick<
         ReturnType<typeof createSessionLifecycle>,
-        "createSession" | "closeManagedSession"
+        "createSession" | "createSessionWithMeta" | "closeManagedSession" | "startInternalChat"
     >;
     /** Counts work nobody awaits, so a restart waits for it. */
     track: (work: Promise<void>) => void;
@@ -41,4 +43,47 @@ function flowSessions({
     };
 }
 
-export { flowSessions };
+/** How the scheduler starts and ends its hidden sessions. */
+function scheduleSessions({
+    lifecycle,
+    track,
+    shellPath,
+    onExit,
+    ...launchDeps
+}: BackgroundSessionDeps & Parameters<typeof resolveScheduleLaunch>[1]): Pick<
+    SchedulerDeps,
+    "spawnSession" | "closeSession"
+> {
+    return {
+        spawnSession: async (schedule) => {
+            const { prompt, sessionType, sessionMode, agentOptions } = await resolveScheduleLaunch(
+                schedule,
+                launchDeps,
+            );
+            const isShell = sessionType === "shell";
+            const { sessionId, mode } = await lifecycle.createSessionWithMeta({
+                ...savedModeLaunch(sessionMode, sessionType),
+                owner: { projectId: schedule.projectId },
+                type: sessionType,
+                shell: isShell ? shellPath : undefined,
+                label: `[Scheduled] ${schedule.name}`,
+                prompt,
+                systemPrompt: isShell ? undefined : SYSTEM_PROMPT_ADDON,
+                agentOptions,
+                internal: true,
+                onSessionExited: (id, exitCode) => track(onExit(id, exitCode)),
+            });
+            return {
+                sessionId,
+                isShell,
+                // A terminal has its prompt already.
+                ...(mode === "sdk" && {
+                    start: () => lifecycle.startInternalChat(sessionId, prompt),
+                }),
+            };
+        },
+        closeSession: (sessionId, opts) => track(lifecycle.closeManagedSession(sessionId, opts)),
+    };
+}
+
+export { flowSessions, scheduleSessions };

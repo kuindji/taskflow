@@ -84,12 +84,11 @@ import { ensureCliScript } from "./services/internal-agent-skill";
 import { FlowStore } from "./services/flow-store";
 import { runScheduleCondition } from "./services/schedule-condition";
 import { buildShellPath } from "./services/shell-path";
-import { resolveScheduleLaunch } from "./services/schedule-launch";
 import { createBuiltinActions } from "./services/builtin-actions";
 import { createBuiltinActionRunner } from "./services/builtin-action-runner";
 import { createScheduleNameGenerator } from "./services/schedule-name";
 import { FlowRunner } from "./services/flow-runner";
-import { flowSessions } from "./services/background-sessions";
+import { flowSessions, scheduleSessions } from "./services/background-sessions";
 import { createSessionLifecycle } from "./services/session-lifecycle";
 import { SdkSessionManager } from "./services/sdk/sdk-session-manager";
 import { ClaudeSdkDriver } from "./services/sdk/claude-driver";
@@ -100,7 +99,7 @@ import { KeyedQueue } from "./services/keyed-queue";
 import { registerFlowHandlers } from "./handlers/flow";
 import { registerBuiltinActionHandlers } from "./handlers/builtin-action";
 import { ScheduleStore } from "./services/schedule-store";
-import { SchedulerService, SYSTEM_PROMPT_ADDON } from "./services/scheduler-service";
+import { SchedulerService } from "./services/scheduler-service";
 import { registerScheduleHandlers } from "./handlers/schedule";
 import { TrayStateTracker } from "./services/tray-state-tracker";
 import { NotificationStore } from "./services/notification-store";
@@ -580,7 +579,7 @@ async function main() {
         const connectivityReady = connectivityService.init();
 
         const scheduleStore = new ScheduleStore(config.schedulesFile);
-        const schedulerService = new SchedulerService({
+        const schedulerService: SchedulerService = new SchedulerService({
             scheduleStore,
             checkCondition: async (schedule, signal) => {
                 const project = await store.getProject(schedule.projectId);
@@ -599,35 +598,16 @@ async function main() {
                     },
                 });
             },
-            spawnSession: async (schedule) => {
-                const { prompt, sessionType, agentOptions } = await resolveScheduleLaunch(
-                    schedule,
-                    {
-                        getActions: () => flowStore.getActions(),
-                        getSettings: () => settingsStore.get(),
-                    },
-                );
-                const isShell = sessionType === "shell";
-
-                const sessionId = await sessionLifecycle.createSession({
-                    owner: { projectId: schedule.projectId },
-                    type: sessionType,
-                    shell: isShell ? (systemShellPath ?? undefined) : undefined,
-                    label: `[Scheduled] ${schedule.name}`,
-                    prompt,
-                    systemPrompt: isShell ? undefined : SYSTEM_PROMPT_ADDON,
-                    agentOptions,
-                    internal: true,
-                    onSessionExited: (sessionId, exitCode) => {
-                        void schedulerService.handleSessionExit(sessionId, exitCode);
-                    },
-                });
-
-                return { sessionId, isShell };
-            },
-            closeSession: (sessionId) => {
-                ptyManager.close(sessionId);
-            },
+            ...scheduleSessions({
+                lifecycle: sessionLifecycle,
+                track: trackSessionWork,
+                shellPath: systemShellPath ?? undefined,
+                onExit: (sessionId, exitCode) =>
+                    schedulerService.handleSessionExit(sessionId, exitCode),
+                getActions: () => flowStore.getActions(),
+                getSettings: () => settingsStore.get(),
+            }),
+            track: trackSessionWork,
             broadcast: server.broadcast,
             isOnline: () => connectivityService.isOnline,
             enabled: config.instanceId === "main",
@@ -772,6 +752,7 @@ async function main() {
             projectIdOfTask: async (taskId) => (await store.getTask(taskId))?.projectId ?? null,
             notify: (notification) => notify(notificationStore, server.broadcast, notification),
         });
+        await sessionLifecycle.retireStaleInternalChats();
         // Before the server listens, so that an early Resume already goes by the list.
         await restartResumer.load();
         await useBuiltInClaudeSdk();
