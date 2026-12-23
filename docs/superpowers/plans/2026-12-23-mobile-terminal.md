@@ -4,7 +4,7 @@
 
 **Goal:** Open, use, start, resume and close terminal (CLI) sessions from the iPhone and iPad app.
 
-**Architecture:** The backend tracks which clients show each PTY and sizes it to the smallest of them. Phones get the existing snapshot, output and input messages, limited to terminals they are attached to. While a phone is there, the backend itself answers what apps ask the terminal. The app draws them in a native view ported from t3code (`libghostty-vt`), driven by the desktop's own attachment logic, moved into `@taskflow/shared`.
+**Architecture:** The backend tracks which clients show each PTY and sizes it to the smallest of them. Phones get the existing snapshot, output and input messages, limited to terminals they are attached to. Once a phone has used a terminal, the backend itself answers what apps ask it. The app draws them in a native view ported from t3code (`libghostty-vt`), driven by the desktop's own attachment logic, moved into `@taskflow/shared`.
 
 **Tech Stack:** Bun, TypeScript, `@xterm/headless`, React + xterm.js (desktop), OpenTUI, React Native 0.88 + Expo 58, Swift, `libghostty-vt` 1.0.2.
 
@@ -32,7 +32,7 @@ State and facts for the next session: [handoff.md](2026-12-23-mobile-terminal/ha
 - A client never reports the shared grid as its own size.
 - A size change keeps its place in the output: what came before it is parsed at the old size, by everyone.
 - A phone silent for 35 seconds counts as gone until its next message.
-- While a phone is attached, the backend's own terminal answers the app's queries and clients' answers are dropped. The phone never answers. A session no phone has touched works as today.
+- Once a phone has been attached to a process, the backend's own terminal answers its queries until it ends, and clients' answers are dropped. The phone never answers. A session no phone has touched works as today.
 - A phone receives `TERMINAL_OUTPUT` and `TERMINAL_GRID` only for terminals it is attached to.
 - Input frames from one client reach the PTY in the order they were sent. No disk read may sit in front of a live PTY's input.
 - Phones still can't send `cwd`, `shell`, `editorId`, `filePath`, `line` or `master` on create. Add no other limits on what a phone may do.

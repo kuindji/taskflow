@@ -13,10 +13,9 @@ After this section a phone can do everything the app will need, provable over th
 - Produces:
 
 ```ts
-// session-lifecycle.ts. Both are also added to MobileWsGuardDeps.
-/** A running terminal a phone may use. From memory, no disk read. */
-isLiveTerminalMobileEligible(sessionId: string): boolean;
-/** The same for a running or saved one. */
+// session-lifecycle.ts. /** Throws unless a phone may use this running terminal now. From memory, no disk read. */
+assertLiveTerminalForMobile(sessionId: string, ctx: ClientContext): void;
+/** A running or saved one. Also added to MobileWsGuardDeps. */
 isTerminalMobileEligible(sessionId: string): Promise<boolean>;
 createMobileBroadcastFilter(
     isSessionVisible: (sessionId: string) => boolean,
@@ -26,19 +25,21 @@ createMobileBroadcastFilter(
 
 Eligible: a CLI session whose owner is an active task or an existing project that isn't being removed. Never master, never SDK.
 
-- **Attach, detach, snapshot and input need a running terminal** and are decided at once, from memory. Without one they fail with `This terminal isn't running`. So a key can't wait for a check and land in the process that replaced its own. Detach always succeeds.
+- **Attach, snapshot and input need a running terminal.** The guard lets them through and the handler calls `assertLiveTerminalForMobile` in the same tick as the write or attach, so nothing can change in between and frames keep their order. Without a running one they fail with `This terminal isn't running`; the disk lookup in the input handler is for local clients only. Detach always succeeds.
+- **The owner check for a running terminal** is `isOwnerVisibleToMobileBroadcast`: a task or project, not master, not being removed. A task that another Taskflow instance archived keeps its terminal usable from the phone until the process ends. That is accepted: it is still running on the owner's machine.
 - **History** also works for a saved one. A ref without a `mode` is CLI, as in `resolveEffectiveMode`.
 - **`TERMINAL_RESIZE` stays refused:** the app only attaches.
 - **A move to master, or the removal of its owner, takes effect at once:** `moveSession` calls `evictPhones`. Snapshot and history check again before they return, history inside the session's queue with the owner it reads from. Unpairing and disabling Mobile Access already close the socket.
 
 - [ ] **Step 1: Failing tests:**
-  - Attach, detach, snapshot, history and input pass for a task's CLI session, and are refused for an SDK session, a master session and an archived task's. SDK-only messages are still refused for a CLI session.
+  - Attach, detach, snapshot, history and input pass for a task's CLI session, and are refused for an SDK session, a master session and a saved one of an archived task. SDK-only messages are still refused for a CLI session.
   - Input for an interrupted session is refused, and nothing reaches the process that a resume starts a moment later. Attach followed at once by detach leaves the phone detached.
   - `input frames keep their order`: 200 one-character `SESSION_INPUT` frames sent without waiting, with a task store whose reads take a random 0–5 ms, reach the PTY in order and read nothing from it.
   - A phone attached to terminal A gets A's `TERMINAL_OUTPUT` and `TERMINAL_GRID`, and nothing of terminal B. A local client still gets both.
   - After the session moves to master, or the phone is unpaired, it gets nothing more and its size is gone. The same for a snapshot and a history request that were waiting when it moved: they fail.
   - An attached phone gets `SESSION_EXITED` when the process ends by itself and when the desktop closes it.
   - `TERMINAL_RESYNC` reaches a phone that fell behind, and names only terminals it is still attached to and may see.
+  - `SYSTEM_INFO` has `terminals: { version: 1 }`.
 - [ ] **Step 2:** Implement. The broadcast filter asks for both, visible and attached. `drain` in `terminal-broadcaster.ts` puts each session through the same filter. `noteActivity` runs for every accepted phone message. Update tests that expect these messages to be refused.
 - [ ] **Step 3:** Commit `feat(backend): let a phone use terminals`.
 
@@ -84,10 +85,10 @@ export function renderTerminalHistory(
 
 Each log line gains `cols` and `rows`, the grid from `onData` (2.3). Old readers ignore them.
 
-The log keeps only its tail, so its start is best effort: when the first entry isn't sequence 1, drop its text up to the first line break or escape character. An app that switched to the alternate screen before the tail begins is replayed on the normal one, which draws the same picture.
+The log keeps only its tail, so its start is best effort: when the first entry isn't sequence 1, drop its text up to the first line break, BEL or escape character. Modes set before the tail, such as scroll margins, are lost: an old full-screen picture can come out with lines in the wrong place. That is accepted for saved output, which is only for reading, and the log keeps its format. An app that switched to the alternate screen before the tail begins is replayed on the normal one, which draws the same picture.
 
 - [ ] **Step 1: Failing tests:**
-  - `output printed at 180 columns is readable at 54`: a 100-character line written at 180×50 comes back whole, wrapped, with no character lost; a line redrawn with `\r` and `\x1b[2K` appears once.
+  - `output printed at 180 columns is readable at 54`: a 100-character line written at 180×50 comes back whole, wrapped, with no character lost, with the cursor after it, on it, and in a scroll region with origin mode on; a line redrawn with `\r` and `\x1b[2K` appears once.
   - `a size change in the middle is replayed`: entries at 180, then 54, using cursor addressing at each size, give the text a terminal of that history shows.
   - `lines without a size are replayed at 120×40`.
   - `a full-screen app's last screen` (alternate buffer) comes back wrapped at 54, with its colours and without switching the reader to the alternate buffer.
@@ -95,6 +96,6 @@ The log keeps only its tail, so its start is best effort: when the first entry i
   - `a log that starts in the middle`: the first entry begins with the rest of a cut colour code; none of it shows as text. Run it once through a real compaction in the task store.
   - `a resumed terminal keeps its older output readable`: lines printed at 180, resumed at 54, then new output. The snapshot has the old lines whole, and the new process's output below them.
   - Without `fit`, `SESSION_HISTORY` returns exactly what it does today, also for a log with sizes.
-- [ ] **Step 2:** Implement: replay in a `@xterm/headless` terminal, resizing when an entry's grid differs, then resize to `fit` and serialize with 2,000 lines of scrollback. xterm doesn't reflow the alternate buffer: if it is active at the end, take the serialized text after `CSI ?1049h`, feed it to a second terminal's normal buffer at the original size, and resize that one (checked on 2026-12-23: text and wrapping survive). Dispose the terminals. Reuse the 256 KB tail read.
-- [ ] **Step 3:** Resume seeds the new process's terminal (`initialOutput`) with the same rendering at the size it starts with, instead of the raw text.
+- [ ] **Step 2:** Implement: replay in a `@xterm/headless` terminal, resizing when an entry's grid differs. Then write `CSI r`, `CSI ?6l`, `CSI 999;1H` and a line break, resize to `fit`, and serialize with 2,000 lines of scrollback. Without that fresh line, xterm cuts the line the cursor is on instead of wrapping it (checked). xterm doesn't reflow the alternate buffer: if it is active at the end, take the serialized text after `CSI ?1049h`, feed it to a second terminal's normal buffer at the original size, and do the same there (checked on 2026-12-23: text, colours and wrapping survive). Dispose the terminals. Reuse the 256 KB tail read.
+- [ ] **Step 3:** Resume seeds the new process's terminal (`initialOutput`) with the same rendering at the size from `starting`, instead of the raw text. If the shared size changes while it renders, the process still starts at the rendered size and `started` applies the new one. `PtyManager` parses the seed whole; its 50,000-character limit applies only to the text it keeps. Test a rendering of 200,000 characters.
 - [ ] **Step 4:** Backend suite passes. Commit `feat(backend): replay saved terminal output at a phone's width`.

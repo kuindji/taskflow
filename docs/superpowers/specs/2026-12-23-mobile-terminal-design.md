@@ -85,7 +85,7 @@ is mounted but not visible.
   the same terminal.
 - The PTY and headless terminal take the smallest `cols` and the smallest `rows` over all sizes. If
   no client has a size, the last grid stays.
-- `TERMINAL_GRID { sessionId, cols, rows, sequence }` is broadcast whenever the grid changes. Output
+- `TERMINAL_GRID { sessionId, cols, rows, sequence, revision }` is broadcast whenever the grid changes. Output
   up to `sequence` belongs to the old grid, for the backend and every client.
   `SESSION_SNAPSHOT` also returns the grid it was taken at.
 - A phone that goes silent keeps its size for at most about 35 seconds. It sends a heartbeat every
@@ -116,13 +116,13 @@ now decides, instead of the last one to resize.
 Apps ask the terminal questions such as cursor position or colours. Exactly one answer must come
 back: two corrupt the app's input, and none can stall it.
 
-- While a phone is attached, the backend's own headless terminal answers, and answers from clients
-  are dropped. It always runs and is never behind.
+- Once a phone has been attached to a process, the backend's own headless terminal answers until the
+  process ends, and answers from clients are dropped. It always runs and is never behind.
 - The desktop can't be relied on: it parses output in animation frames, which are expected to stop
   when its window is hidden or the Mac is locked. When it wakes up it answers old questions late, so
   those are dropped too.
 - The phone never answers. A terminal started from the phone can ask before the phone shows it.
-- Colours are the ones the phone draws with; it sends them when it attaches or starts a terminal.
+- Colours are the ones the phone draws with, or the desktop once the phone is gone.
 - The backend recognises answers by their form, so desktop and TUI, older ones included, don't have
   to mark them.
 - A session no phone has touched works as today, including two desktops answering twice.
@@ -197,7 +197,8 @@ Opening a CLI session, on the iPhone screen or in the iPad pane, shows:
     therefore starts recording the grid it was printed at.
   - The backend replays the log at those grids, narrows the result to the phone's width and sends
     that screen, so long lines wrap instead of garbling.
-  - Logs from before this change are replayed at 120 columns.
+  - Logs from before this change are replayed at 120 columns. Only the end of a long log is kept, so
+    an old full-screen picture can come out with lines in the wrong place.
   - A resumed session starts from the same rendering, so its older output stays readable.
 - A session that ends while open stays on screen with its exit line until the owner leaves it. The
   backend removes it from the list at once, as today.
