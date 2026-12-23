@@ -39,7 +39,8 @@ test("the main button is accent-coloured, 28px high, and only fades its colours"
 test("small sizes", () => {
     expect(classesOf({ size: "sm" })).toContain("h-6.5");
     const xs = classesOf({ size: "xs" });
-    expectAll(xs, ["h-5.5", "text-[11px]"]);
+    // Without its own line height the text inherits 16.5px and sits a pixel too high.
+    expectAll(xs, ["h-5.5", "text-[11px]", "leading-4"]);
     expect(xs).not.toContain("text-xs");
 });
 

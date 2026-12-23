@@ -553,8 +553,8 @@ export function CommitDialogBody({
                         </a>
                     )}
                     {lookup?.status === "unavailable" && (
-                        <div className="text-ansi-comment text-xs">
-                            <p>{lookup.message}</p>
+                        <div className="text-ansi-comment flex items-center justify-between gap-2 text-xs">
+                            <p className="min-w-0 break-words">{lookup.message}</p>
                             <Button
                                 variant="ghost"
                                 size="sm"
