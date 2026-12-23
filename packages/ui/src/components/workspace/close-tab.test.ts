@@ -81,6 +81,22 @@ test("a close that goes through disposes the terminal", async () => {
     expect(disposed).toBe(true);
 });
 
+test("a close leaves the terminal of a chat restored meanwhile", async () => {
+    useSessionStore.setState({
+        closeTab: async () => {
+            terminalCache.delete(SESSION);
+            cacheFakeTerminal();
+        },
+    });
+
+    requestCloseTab(MASTER_WORKSPACE_KEY, tab);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(terminalCache.has(SESSION)).toBe(true);
+    expect(disposed).toBe(false);
+});
+
 test("an unmounted terminal waits for its tab in another pane, but not without a tab", () => {
     scheduleDetach(SESSION);
     expect(disposed).toBe(false);

@@ -89,7 +89,18 @@ export function createTerminalAttachment(deps: {
         return { chunks, sequence, complete: sequence >= highestReceived };
     }
 
+    /** Start over: the session runs a new process, which numbers its output from the start. */
+    function forgetProcess(): void {
+        lastAccepted = null;
+        highestReceived = 0;
+        recent.length = 0;
+        recentBytes = 0;
+        pending = [];
+        exits.length = 0;
+    }
+
     async function replace(): Promise<void> {
+        const shown = lastAccepted ?? 0;
         buffering = true;
         pending = [
             ...new Map([...recent, ...pending].map((chunk) => [chunk.sequence, chunk])).values(),
@@ -114,8 +125,14 @@ export function createTerminalAttachment(deps: {
             }
             if (!replacement || !catchUp(replacement.lastSequence).complete) await history();
             if (disposed || !replacement) return;
-            if (!catchUp(replacement.lastSequence).complete)
+            if (!catchUp(replacement.lastSequence).complete) {
+                // The history of one process never ends before what was shown of it.
+                if (replacement.lastSequence < shown) {
+                    forgetProcess();
+                    return await replace();
+                }
                 throw new Error("Terminal history does not cover the output gap");
+            }
             replaying = true;
             await deps.writer.flush();
             if (disposed) return;

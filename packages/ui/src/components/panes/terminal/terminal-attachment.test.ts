@@ -97,6 +97,24 @@ function fixture() {
 }
 
 describe("terminal attachment replay", () => {
+    it("follows a restored chat's new process, which counts its output from the start", async () => {
+        const f = fixture();
+        await f.load();
+        f.output(5, "old");
+        f.attachment.receiveExit(0);
+        const recovery = f.attachment.resync();
+        f.snapshots[1].resolve(snapshot("new", 2));
+        await tick();
+        // Numbered like output of the old process, so it can only come from asking again.
+        f.output(3, "three");
+        f.histories[0].resolve({ data: "new", lastSequence: 2 });
+        await tick();
+        f.snapshots[2].resolve(snapshot("new three", 3));
+        await recovery;
+        expect(f.writes).toEqual(["new three"]);
+        f.output(4, "four");
+        expect(f.writes).toEqual(["new three", "four"]);
+    });
     it("snapshot replay drops terminal replies and user keys until parsing completes", async () => {
         const f = fixture();
         f.onWrite(() => {

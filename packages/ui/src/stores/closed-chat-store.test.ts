@@ -12,6 +12,7 @@ import type { Scoped } from "@/lib/backend-scope";
 import { closeConnection, openConnection } from "@/lib/connection-registry";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
 import { CLOSED_CHATS_OUTDATED, useClosedChatStore } from "./closed-chat-store";
+import { useMarkdownInputStore } from "./markdown-input-store";
 import { useProjectStore } from "./project-store";
 import { forgetSession, noteSessionBackend } from "./session-activity";
 import { createSessionTab } from "./session-helpers";
@@ -468,6 +469,19 @@ describe("restore", () => {
         launch.release();
         expect(await creating).toBe("no such agent");
         await until(() => tabIds().length === 2);
+    });
+
+    it("brings no unsent draft back", async () => {
+        const { setBuffer } = useMarkdownInputStore.getState();
+        const draft = (id: string) => useMarkdownInputStore.getState().editors[id]?.buffer;
+        history[KEY] = [chat("a")];
+        setBuffer("a", "unsent");
+        await store().restore(KEY, "a");
+        expect(draft("a")).toBeUndefined();
+        // Restored by another client, when this one saw only the close.
+        setBuffer("a", "unsent");
+        server.broadcast(MSG.SESSION_EXITED, { sessionId: "a", exitCode: 0 });
+        await until(() => draft("a") === undefined);
     });
 
     it("closes a chat once, however often it is asked to", async () => {

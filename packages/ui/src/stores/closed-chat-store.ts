@@ -17,6 +17,7 @@ import {
 } from "@/hooks/useActiveWorkspace";
 import { onBackendReady } from "@/lib/backend-ready";
 import { onEvent, sendRequest } from "@/lib/connection-registry";
+import { useMarkdownInputStore } from "./markdown-input-store";
 import { useProjectStore } from "./project-store";
 import { restoringChats } from "./restoring-chats";
 import { isClosedSinceWatched, runningClosesSettled, watchForClose } from "./running-closes";
@@ -194,6 +195,7 @@ async function restoreNow(
     try {
         // A close still finishing would take the restored tab away: it has the same id.
         await runningClosesSettled(workspaceKey, sessionId);
+        useMarkdownInputStore.getState().cleanup(sessionId);
         const size = useSessionStore.getState().lastTerminalSize;
         const payload: ClosedChatRestorePayload = { sessionId, ...size };
         activation = activateWhenOpen(sessionId);

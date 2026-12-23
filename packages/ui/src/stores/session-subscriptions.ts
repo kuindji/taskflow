@@ -34,6 +34,7 @@ import {
     settleInactiveSession,
 } from "./session-activity";
 import { useBrowserTabStore } from "./browser-tab-store";
+import { useMarkdownInputStore } from "./markdown-input-store";
 import { syncBrowserTabs } from "./browser-tab-sync";
 import { useSimTabStore } from "./sim-tab-store";
 import { dropForeignMasterSimTabs, rekeySimTabs, syncSimTabs } from "./sim-tab-sync";
@@ -264,6 +265,7 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
         forgetSession(sessionId);
         // A closed SDK session's transcript and draft are not coming back.
         useSdkSessionStore.getState().forgetSession(backendId, sessionId);
+        useMarkdownInputStore.getState().cleanup(sessionId);
         const state = store.getState();
         const { [sessionId]: _, ...remaining } = state.sessionStatus;
         const next: Parameters<SessionStoreApi["setState"]>[0] = { sessionStatus: remaining };

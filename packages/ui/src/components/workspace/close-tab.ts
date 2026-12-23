@@ -1,6 +1,7 @@
 import { useSessionStore, isSessionExited } from "@/stores/session-store";
 import type { Tab } from "@/stores/session-store";
 import { destroyTerminal } from "@/components/panes/TerminalPane";
+import { terminalCache } from "@/components/panes/terminal/terminal-lifecycle";
 import { isEditorDirty, clearEditorDirty } from "@/components/panes/editor-dirty-state";
 import { workspaceBackendId } from "@/hooks/useActiveWorkspace";
 import { confirm } from "@/stores/dialog-store";
@@ -15,6 +16,7 @@ function requestCloseTab(workspaceKey: string, tab: Tab): void {
 
     const doClose = () => {
         if (tab.filePath && backendId !== null) clearEditorDirty(backendId, tab.filePath);
+        const terminal = tab.sessionId ? terminalCache.get(tab.sessionId) : undefined;
         // A close the session's machine refuses keeps the tab, so the terminal
         // goes only once the close went through.
         void useSessionStore
@@ -22,7 +24,10 @@ function requestCloseTab(workspaceKey: string, tab: Tab): void {
             .closeTab(workspaceKey, tab.id)
             .then(
                 () => {
-                    if (tab.sessionId && tab.sessionMode !== "sdk") destroyTerminal(tab.sessionId);
+                    if (!tab.sessionId || tab.sessionMode === "sdk") return;
+                    // Another one belongs to the chat restored by another client meanwhile.
+                    if (terminalCache.get(tab.sessionId) === terminal)
+                        destroyTerminal(tab.sessionId);
                 },
                 (error: unknown) => console.warn("Close tab failed; the tab stays", error),
             );
