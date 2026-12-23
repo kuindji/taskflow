@@ -239,6 +239,8 @@ export interface SessionStatusEvent {
      * has viewed), or `null` when none is unseen. Absent from backends that predate visits.
      */
     outcome?: string | null;
+    /** When `outcome` was recorded; null without an outcome or when that is unknown. */
+    outcomeAt?: string | null;
 }
 
 export interface SessionExitedEvent {

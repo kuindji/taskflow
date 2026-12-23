@@ -528,7 +528,12 @@ describe("SdkSessionManager", () => {
 
     describe("SDK status and unseen outcome", () => {
         const at = "2026-12-18T10:00:00.000Z";
-        type StatusPayload = { sessionId: string; status: string | null; outcome?: string | null };
+        type StatusPayload = {
+            sessionId: string;
+            status: string | null;
+            outcome?: string | null;
+            outcomeAt?: string | null;
+        };
 
         function statusEvents(sessionId: string, events: WsEvent[] = broadcasts): StatusPayload[] {
             return events
@@ -592,6 +597,26 @@ describe("SdkSessionManager", () => {
             expect(second?.outcome).not.toBe(first?.outcome);
         });
 
+        test("an outcome says when it was recorded, until it is viewed", async () => {
+            const reg = start("s-at");
+            const before = Date.now();
+            runTurn(reg, "turn-1");
+            const first = statusEvents("s-at").at(-1);
+            const recordedAt = Date.parse(first?.outcomeAt ?? "");
+            expect(recordedAt).toBeGreaterThanOrEqual(before);
+            expect(recordedAt).toBeLessThanOrEqual(Date.now());
+            expect(manager.getUnseenOutcomeTimes()).toEqual({ "s-at": first?.outcomeAt ?? "" });
+
+            await Bun.sleep(5);
+            runTurn(reg, "turn-2");
+            const second = statusEvents("s-at").at(-1);
+            expect(Date.parse(second?.outcomeAt ?? "")).toBeGreaterThan(recordedAt);
+
+            await manager.visit("s-at", second?.outcome ?? "", { clientId: "c1" });
+            expect(statusEvents("s-at").at(-1)).toMatchObject({ outcome: null, outcomeAt: null });
+            expect(manager.getUnseenOutcomeTimes()).toEqual({});
+        });
+
         test("a repeated error gets a new outcome even though the status stays attention", () => {
             start("s-err2");
             manager.reportSessionError("s-err2", "boom");
@@ -611,6 +636,7 @@ describe("SdkSessionManager", () => {
                 status: "attention",
                 mode: "sdk",
                 outcome: null,
+                outcomeAt: null,
             } as StatusPayload);
             reg.onEvent({
                 type: "turn.completed",
@@ -849,6 +875,7 @@ describe("SdkSessionManager", () => {
 
     describe("pending request kinds", () => {
         const openedAt = "2026-12-16T10:00:01.000Z";
+        const laterOpenedAt = "2026-12-16T10:05:00.000Z";
         function approvalRequest(
             requestId: string,
             requestKind: "command" | "plan",
@@ -869,7 +896,7 @@ describe("SdkSessionManager", () => {
             sessionId: "s-kind",
             turnId: "turn-1",
             kind: "user_input",
-            createdAt: openedAt,
+            createdAt: laterOpenedAt,
             questions: [],
         };
 
@@ -902,12 +929,13 @@ describe("SdkSessionManager", () => {
                 sessionId: "s-kind",
                 count: 1,
                 kind: "plan",
+                since: openedAt,
                 openedKind: "plan",
                 openedRequestId: "plan-1",
             });
         });
 
-        test("the oldest open request names the kind; the opened one rides along", async () => {
+        test("the oldest open request names the kind and the time; the opened one rides along", async () => {
             const reg = await startSession({ taskId: "t-kind" });
             reg.onEvent({ type: "request.opened", request: approvalRequest("a-1", "command") });
             reg.onEvent({ type: "request.opened", request: questionRequest });
@@ -915,12 +943,13 @@ describe("SdkSessionManager", () => {
                 sessionId: "s-kind",
                 count: 2,
                 kind: "approval",
+                since: openedAt,
                 openedKind: "question",
                 openedRequestId: "q-1",
             });
         });
 
-        test("resolving reports the new count and kind without an opened kind", async () => {
+        test("resolving reports the new count, kind and time without an opened kind", async () => {
             const reg = await startSession({ taskId: "t-kind" });
             reg.onEvent({ type: "request.opened", request: approvalRequest("a-1", "command") });
             reg.onEvent({ type: "request.opened", request: questionRequest });
@@ -929,9 +958,27 @@ describe("SdkSessionManager", () => {
                 sessionId: "s-kind",
                 count: 1,
                 kind: "question",
+                since: laterOpenedAt,
             });
             reg.onEvent({ type: "request.resolved", requestId: "q-1", decision: "allow_once" });
             expect(pendingBroadcasts().at(-1)).toEqual({ sessionId: "s-kind", count: 0 });
+        });
+
+        test("stopping a chat with an open request reports 0 without a time", async () => {
+            const reg = await startSession({ taskId: "t-kind" });
+            reg.onEvent({ type: "request.opened", request: questionRequest });
+            await manager.stopSession("s-kind");
+            expect(pendingBroadcasts().at(-1)).toEqual({ sessionId: "s-kind", count: 0 });
+        });
+
+        test("the lists of times follow the counts' mobile eligibility", async () => {
+            const reg = await startSession({ master: true });
+            reg.onEvent({ type: "request.opened", request: questionRequest });
+            expect(manager.getPendingRequestTimes()).toEqual({ "s-kind": laterOpenedAt });
+            expect(manager.getPendingRequestTimes("mobile")).toEqual({});
+            manager.reportSessionError("s-kind", "boom");
+            expect(Object.keys(manager.getUnseenOutcomeTimes())).toEqual(["s-kind"]);
+            expect(manager.getUnseenOutcomeTimes("mobile")).toEqual({});
         });
 
         test("getPendingRequestKinds follows the counts' mobile eligibility", async () => {

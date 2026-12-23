@@ -14,6 +14,7 @@ import {
     type SdkItemDeltaField,
     type SdkPendingAttentionKind,
     type SdkPendingRequest,
+    type SdkPendingRequestsChangedEvent,
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
     type SdkSessionCommandsResponse,
@@ -38,6 +39,7 @@ import {
     type SdkUsageTotals,
     type SessionOwnerRef,
     type SessionStatus,
+    type UnseenOutcome,
     type WsEvent,
     pickSdkContextUsage,
     type ChatBusyState,
@@ -217,14 +219,18 @@ interface LiveSdkSession extends SdkSessionState {
      * A finished turn or an error nobody has viewed yet, under an id unique across
      * generations; a client's `SDK_SESSION_VISIT` for this id marks it seen.
      */
-    unseenOutcomeId: string | null;
+    unseenOutcome: UnseenOutcome | null;
     /** The last status published to all clients, so unchanged statuses aren't re-sent. */
     lastPublished: PublishedSdkStatus | undefined;
 }
 
 interface PublishedSdkStatus {
     status: SessionStatus | null;
-    outcome: string | null;
+    outcome: UnseenOutcome | null;
+}
+
+function newOutcome(at: string | null = new Date().toISOString()): UnseenOutcome {
+    return { id: randomUUID(), at };
 }
 
 const SENDING_HELD_MESSAGE = "Taskflow is about to restart. This message will be sent afterwards.";
@@ -1266,7 +1272,7 @@ export class SdkSessionManager {
             hasTurns: session.turns.length > 0,
             queueHeld: session.queueHeld || session.pendingQueueHolds > 0,
             queued: session.queuedPrompts.length > 0,
-            unread: session.unseenOutcomeId !== null,
+            unread: session.unseenOutcome !== null,
             stopped: session.stopGeneration > 0,
             turnFailed: session.turnFailed,
             background: session.handle.backgroundWork?.() ?? { commands: 0, other: 0 },
@@ -1302,13 +1308,13 @@ export class SdkSessionManager {
         if (session.activeTurnId !== null || session.status === "working") {
             return "working";
         }
-        if (session.unseenOutcomeId !== null) return "attention";
+        if (session.unseenOutcome !== null) return "attention";
         if (session.turns.length === 0 && session.status !== "error") return "initializing";
         return null;
     }
 
     getUnseenOutcomeId(sessionId: string): string | null {
-        return this.liveSessions.get(sessionId)?.unseenOutcomeId ?? null;
+        return this.liveSessions.get(sessionId)?.unseenOutcome?.id ?? null;
     }
 
     // --- Launch tracking & per-session sdk-agent tokens ---
@@ -1515,7 +1521,7 @@ export class SdkSessionManager {
             pendingQueueMutations: 0,
             pendingQueueHolds: 0,
             promptImagesById: new Map(),
-            unseenOutcomeId: null,
+            unseenOutcome: null,
             lastPublished: undefined,
         };
 
@@ -2281,8 +2287,7 @@ export class SdkSessionManager {
                 type: MSG.SDK_PENDING_REQUESTS_CHANGED,
                 payload: {
                     sessionId,
-                    count: session.pendingRequests.size,
-                    kind: this.oldestPendingKind(session),
+                    ...this.pendingSummary(session),
                     openedKind: pendingKindOf(event.request),
                     openedRequestId: event.request.requestId,
                 },
@@ -2292,8 +2297,7 @@ export class SdkSessionManager {
                 type: MSG.SDK_PENDING_REQUESTS_CHANGED,
                 payload: {
                     sessionId,
-                    count: session.pendingRequests.size,
-                    kind: this.oldestPendingKind(session),
+                    ...this.pendingSummary(session),
                 },
             });
         }
@@ -2311,22 +2315,22 @@ export class SdkSessionManager {
     /** Live events only (never replay): a finished turn or an error is news until viewed. */
     private trackOutcome(session: LiveSdkSession, event: SdkStreamEvent): void {
         if (event.type === "turn.started") {
-            session.unseenOutcomeId = null;
+            session.unseenOutcome = null;
         } else if (event.type === "turn.completed") {
             // A user stop is not news; t3code doesn't flag interrupted runs either.
-            if (event.status !== "interrupted") session.unseenOutcomeId = randomUUID();
+            if (event.status !== "interrupted") session.unseenOutcome = newOutcome();
         } else if (
             event.type === "session.status" &&
             (event.status === "error" || event.status === "attention")
         ) {
-            session.unseenOutcomeId = randomUUID();
+            session.unseenOutcome = newOutcome();
         }
     }
 
     private currentStatus(session: LiveSdkSession): PublishedSdkStatus {
         return {
             status: this.getGlobalSessionStatus(session.sessionId),
-            outcome: session.unseenOutcomeId,
+            outcome: session.unseenOutcome,
         };
     }
 
@@ -2347,7 +2351,8 @@ export class SdkSessionManager {
                 sessionId: session.sessionId,
                 status: current.status,
                 mode: "sdk",
-                outcome: current.outcome,
+                outcome: current.outcome?.id ?? null,
+                outcomeAt: current.outcome?.at ?? null,
             },
         };
     }
@@ -2357,8 +2362,7 @@ export class SdkSessionManager {
             type: MSG.SDK_PENDING_REQUESTS_CHANGED,
             payload: {
                 sessionId: session.sessionId,
-                count: session.pendingRequests.size,
-                kind: this.oldestPendingKind(session),
+                ...this.pendingSummary(session),
             },
         };
     }
@@ -2375,7 +2379,8 @@ export class SdkSessionManager {
         if (!this.canPublishStatus(session)) return;
         const current = this.currentStatus(session);
         const last = session.lastPublished;
-        if (last && last.status === current.status && last.outcome === current.outcome) return;
+        if (last && last.status === current.status && last.outcome?.id === current.outcome?.id)
+            return;
         session.lastPublished = current;
         this.setTrayStatus(session.sessionId, current.status);
         this.deps.broadcast(this.statusEvent(session, current));
@@ -2402,7 +2407,7 @@ export class SdkSessionManager {
 
     /** Teardown has begun: nothing is unseen or answerable any more. */
     private enterClosing(session: LiveSdkSession): void {
-        session.unseenOutcomeId = null;
+        session.unseenOutcome = null;
         this.deps.trayStateTracker.setExactSessionStatus(session.sessionId, null);
         if (!session.published) return;
         const last = session.lastPublished;
@@ -2424,8 +2429,8 @@ export class SdkSessionManager {
         if (this.requireMutableSession(sessionId) !== session) {
             throw new Error(`SDK session restarted: ${sessionId}`);
         }
-        if (session.unseenOutcomeId === outcome) {
-            session.unseenOutcomeId = null;
+        if (session.unseenOutcome?.id === outcome) {
+            session.unseenOutcome = null;
             this.publishStatus(session);
         }
         this.publishCurrentStatus(sessionId, { clientId: ctx.clientId });
@@ -3621,15 +3626,21 @@ export class SdkSessionManager {
         return state;
     }
 
-    getPendingRequestCounts(principal: WsPrincipal = "local"): Record<string, number> {
-        const counts: Record<string, number> = {};
+    /** The sessions whose status this principal may see: published, live, not closing. */
+    private *reportedSessions(principal: WsPrincipal): Generator<[string, LiveSdkSession]> {
         for (const [sessionId, session] of this.liveSessions) {
             if (!session.published || session.closed || this.closingSessionIds.has(sessionId)) {
                 continue;
             }
-            if (session.pendingRequests.size === 0) continue;
             if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
-            counts[sessionId] = session.pendingRequests.size;
+            yield [sessionId, session];
+        }
+    }
+
+    getPendingRequestCounts(principal: WsPrincipal = "local"): Record<string, number> {
+        const counts: Record<string, number> = {};
+        for (const [sessionId, { pendingRequests }] of this.reportedSessions(principal)) {
+            if (pendingRequests.size > 0) counts[sessionId] = pendingRequests.size;
         }
         return counts;
     }
@@ -3638,48 +3649,60 @@ export class SdkSessionManager {
         principal: WsPrincipal = "local",
     ): Record<string, SdkPendingAttentionKind> {
         const kinds: Record<string, SdkPendingAttentionKind> = {};
-        for (const [sessionId, session] of this.liveSessions) {
-            if (!session.published || session.closed || this.closingSessionIds.has(sessionId)) {
-                continue;
-            }
-            const kind = this.oldestPendingKind(session);
-            if (!kind) continue;
-            if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
-            kinds[sessionId] = kind;
+        for (const [sessionId, session] of this.reportedSessions(principal)) {
+            const { kind } = this.pendingSummary(session);
+            if (kind) kinds[sessionId] = kind;
         }
         return kinds;
     }
 
-    /** `undefined` (so absent on the wire) when nothing is pending. */
-    private oldestPendingKind(session: LiveSdkSession): SdkPendingAttentionKind | undefined {
-        return summarizePendingKind(session.pendingRequests.values()) ?? undefined;
+    /** When each session's oldest open request opened. */
+    getPendingRequestTimes(principal: WsPrincipal = "local"): Record<string, string> {
+        const times: Record<string, string> = {};
+        for (const [sessionId, session] of this.reportedSessions(principal)) {
+            const { since } = this.pendingSummary(session);
+            if (since) times[sessionId] = since;
+        }
+        return times;
+    }
+
+    /** `kind` and `since` are the oldest request's: `undefined`, so absent on the wire, without one. */
+    private pendingSummary({
+        pendingRequests,
+    }: LiveSdkSession): Pick<SdkPendingRequestsChangedEvent, "count" | "kind" | "since"> {
+        const [oldest] = pendingRequests.values();
+        return {
+            count: pendingRequests.size,
+            kind: summarizePendingKind(pendingRequests.values()) ?? undefined,
+            since: oldest?.createdAt,
+        };
     }
 
     getGlobalSessionStatuses(principal: WsPrincipal = "local"): Record<string, SessionStatus> {
         const statuses: Record<string, SessionStatus> = {};
-        for (const [sessionId, session] of this.liveSessions) {
-            if (!session.published || session.closed || this.closingSessionIds.has(sessionId)) {
-                continue;
-            }
-            if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
+        for (const [sessionId] of this.reportedSessions(principal)) {
             const status = this.getGlobalSessionStatus(sessionId);
             if (status !== null) statuses[sessionId] = status;
         }
         return statuses;
     }
 
-    /** Sessions with an unseen outcome, by outcome id (same filtering as the statuses). */
+    /** Sessions with an unseen outcome, by outcome id. */
     getUnseenOutcomes(principal: WsPrincipal = "local"): Record<string, string> {
         const outcomes: Record<string, string> = {};
-        for (const [sessionId, session] of this.liveSessions) {
-            if (!session.published || session.closed || this.closingSessionIds.has(sessionId)) {
-                continue;
-            }
-            if (session.unseenOutcomeId === null) continue;
-            if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
-            outcomes[sessionId] = session.unseenOutcomeId;
+        for (const [sessionId, { unseenOutcome }] of this.reportedSessions(principal)) {
+            if (unseenOutcome) outcomes[sessionId] = unseenOutcome.id;
         }
         return outcomes;
+    }
+
+    /** When each unseen outcome was recorded, where that is known. */
+    getUnseenOutcomeTimes(principal: WsPrincipal = "local"): Record<string, string> {
+        const times: Record<string, string> = {};
+        for (const [sessionId, { unseenOutcome }] of this.reportedSessions(principal)) {
+            if (unseenOutcome?.at) times[sessionId] = unseenOutcome.at;
+        }
+        return times;
     }
 
     // --- Interactive session controls ---
@@ -4111,7 +4134,7 @@ export class SdkSessionManager {
         // The owner pressed Stop since the resume.
         if (session.stopGeneration > 0) return "done";
         if (opts.unread) {
-            session.unseenOutcomeId = randomUUID();
+            session.unseenOutcome = newOutcome();
             this.publishStatus(session);
         }
         const releases =

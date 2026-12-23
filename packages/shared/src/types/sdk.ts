@@ -523,6 +523,8 @@ export interface SdkPendingRequestsChangedEvent {
     count: number;
     /** The oldest open request's kind; absent when `count` is 0. */
     kind?: SdkPendingAttentionKind;
+    /** When the oldest open request opened; absent when `count` is 0. */
+    since?: string;
     /** Set only when this broadcast was caused by a request opening: that request's kind and id. */
     openedKind?: SdkPendingAttentionKind;
     openedRequestId?: string;
@@ -534,4 +536,8 @@ export interface SdkPendingRequestsListResponse {
     kinds?: Record<string, SdkPendingAttentionKind>;
     /** SDK sessions with an unseen outcome, by id (see `SessionStatusEvent.outcome`). */
     outcomes?: Record<string, string>;
+    /** When each session's oldest open request opened. */
+    since?: Record<string, string>;
+    /** When each unseen outcome was recorded; a session whose time is unknown is absent. */
+    outcomeTimes?: Record<string, string>;
 }

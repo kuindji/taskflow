@@ -570,6 +570,8 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             statuses,
             kinds: sdkManager.getPendingRequestKinds(principal),
             outcomes: sdkManager.getUnseenOutcomes(principal),
+            since: sdkManager.getPendingRequestTimes(principal),
+            outcomeTimes: sdkManager.getUnseenOutcomeTimes(principal),
         };
     });
 }
