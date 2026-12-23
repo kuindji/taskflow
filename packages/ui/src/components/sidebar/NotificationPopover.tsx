@@ -167,27 +167,27 @@ function NotificationPopover({
             <Dialog open={selectedNotification !== null} onOpenChange={handleDialogOpenChange}>
                 <DialogContent className="flex max-h-[80vh] flex-col sm:max-w-md">
                     <DialogHeader>
-                        <DialogTitle className="text-sm font-medium">
+                        <DialogTitle>
                             {selectedNotification ? getProjectName(selectedNotification) : ""}
                         </DialogTitle>
                         <DialogDescription className="sr-only">
                             Notification details
                         </DialogDescription>
                     </DialogHeader>
-                    <p className="text-foreground min-h-0 flex-1 overflow-y-auto text-sm whitespace-pre-wrap">
+                    <p className="text-foreground min-h-0 flex-1 overflow-y-auto text-xs whitespace-pre-wrap">
                         {selectedNotification ? selectedNotification.message : ""}
                     </p>
                     <DialogFooter className="sm:justify-between">
-                        <span className="text-muted-foreground text-xs">
+                        <span className="text-ansi-comment text-xs">
                             {selectedNotification
                                 ? formatRelativeTime(selectedNotification.createdAt)
                                 : ""}
                         </span>
                         <div className="flex gap-2">
-                            <Button variant="ghost" size="sm" onClick={handleDialogDismiss}>
+                            <Button variant="secondary" size="sm" onClick={handleDialogDismiss}>
                                 Dismiss
                             </Button>
-                            <Button variant="outline" size="sm" onClick={handleDialogNavigate}>
+                            <Button size="sm" onClick={handleDialogNavigate}>
                                 Go to session
                             </Button>
                         </div>

@@ -107,7 +107,7 @@ function BackendRow({ entry, isPrimary, onError }: BackendRowProps) {
 
     return (
         <li className="flex flex-col gap-1.5 py-3">
-            <div className="text-muted-foreground truncate text-xs" title={entry.id}>
+            <div className="text-ansi-comment truncate text-xs" title={entry.id}>
                 {entry.host}
                 {entry.instanceId !== "main" && ` · ${entry.instanceId}`}
             </div>
@@ -195,9 +195,9 @@ function ManageBackendsDialog({ open, onOpenChange }: ManageBackendsDialogProps)
                     </DialogDescription>
                 </DialogHeader>
                 {entries.length === 0 ? (
-                    <p className="text-muted-foreground text-sm">No saved machines.</p>
+                    <p className="text-ansi-comment text-xs">No saved machines.</p>
                 ) : (
-                    <ul className="divide-border divide-y">
+                    <ul className="divide-foreground/11 divide-y">
                         {entries.map((entry) => (
                             <BackendRow
                                 key={entry.id}
@@ -208,7 +208,7 @@ function ManageBackendsDialog({ open, onOpenChange }: ManageBackendsDialogProps)
                         ))}
                     </ul>
                 )}
-                {error && <p className="text-destructive text-xs">{error}</p>}
+                {error && <p className="text-destructive-text text-xs">{error}</p>}
             </DialogContent>
         </Dialog>
     );

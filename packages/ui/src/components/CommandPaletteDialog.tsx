@@ -3,6 +3,7 @@ import type { ActionDefinition } from "@taskflow/shared";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { PenIconName } from "@/components/pen-icons/types";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { menuLabel } from "@/components/ui/overlay-styles";
 import { fuzzyMatch } from "@/lib/fuzzy-match";
 import { isDialogOpen } from "@/lib/global-shortcuts";
 import { cn } from "@/lib/utils";
@@ -191,23 +192,21 @@ function CommandPaletteDialog() {
                     onKeyDown={onInputKeyDown}
                     placeholder="Run an action or script..."
                     spellCheck={false}
-                    className="placeholder:text-muted-foreground border-border w-full border-b bg-transparent px-4 py-3 text-sm outline-none"
+                    className="placeholder:text-ansi-comment border-foreground/11 w-full border-b bg-transparent px-3 py-2.5 text-xs outline-none"
                 />
                 <div ref={listRef} className="max-h-[50vh] overflow-y-auto p-1">
                     {!hasContext ? (
-                        <p className="text-muted-foreground px-3 py-6 text-center text-sm">
+                        <p className="text-ansi-comment px-3 py-6 text-center text-xs">
                             Select a task or project to run actions
                         </p>
                     ) : flatRows.length === 0 ? (
-                        <p className="text-muted-foreground px-3 py-6 text-center text-sm">
+                        <p className="text-ansi-comment px-3 py-6 text-center text-xs">
                             {query ? "No results" : "No actions or scripts available"}
                         </p>
                     ) : (
                         groups.map((group) => (
                             <div key={group.title}>
-                                <div className="text-muted-foreground px-3 pt-2 pb-1 text-xs font-semibold tracking-wide uppercase">
-                                    {group.title}
-                                </div>
+                                <div className={menuLabel}>{group.title}</div>
                                 {group.rows.map((row) => {
                                     rowIndex += 1;
                                     const index = rowIndex;
@@ -220,19 +219,22 @@ function CommandPaletteDialog() {
                                             onMouseEnter={() => setSelectedIndex(index)}
                                             onClick={() => runRow(row)}
                                             className={cn(
-                                                "text-muted-foreground flex cursor-pointer items-center gap-2 rounded-sm px-3 py-1.5 text-sm",
+                                                "flex cursor-pointer items-center gap-2 rounded-[5px] px-2 py-[5px] text-xs",
                                                 index === activeIndex &&
-                                                    "bg-accent text-accent-foreground",
+                                                    "bg-foreground/8 [&_.text-ansi-comment]:text-foreground",
                                                 row.disabled && "cursor-default opacity-50",
                                             )}>
-                                            <PenIcon name={icon} className="h-4 w-4 shrink-0" />
+                                            <PenIcon
+                                                name={icon}
+                                                className="text-ansi-comment size-[13px] shrink-0"
+                                            />
                                             <span className="truncate">
                                                 <HighlightedLabel
                                                     text={row.label}
                                                     indices={row.indices}
                                                 />
                                             </span>
-                                            <span className="text-muted-foreground ml-auto shrink-0 text-xs">
+                                            <span className="text-ansi-comment ml-auto shrink-0">
                                                 {row.detail}
                                             </span>
                                         </div>
@@ -242,7 +244,7 @@ function CommandPaletteDialog() {
                         ))
                     )}
                 </div>
-                <div className="text-muted-foreground border-border flex items-center gap-3 border-t px-3 py-1.5 text-xs">
+                <div className="text-ansi-comment border-foreground/11 flex items-center gap-3 border-t px-3 py-1.5 text-xs">
                     <span>&#8593;&#8595; navigate</span>
                     <span>&#8629; run</span>
                     <span>esc close</span>

@@ -132,11 +132,10 @@ function UpdateDialog({
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                        <AlertDialogCancel size="sm">Later</AlertDialogCancel>
+                        <AlertDialogCancel>Later</AlertDialogCancel>
                         {failureTitle
                             ? canRetry && (
                                   <AlertDialogAction
-                                      size="sm"
                                       disabled={busy || (errorContext === "install" && !canInstall)}
                                       onClick={errorContext === "install" ? onInstall : onRetry}>
                                       Retry
@@ -144,7 +143,6 @@ function UpdateDialog({
                               )
                             : (canInstall || installing) && (
                                   <AlertDialogAction
-                                      size="sm"
                                       disabled={busy || !canInstall}
                                       onClick={onInstall}>
                                       Restart Now

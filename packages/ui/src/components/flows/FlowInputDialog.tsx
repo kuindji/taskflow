@@ -63,7 +63,7 @@ function FlowInputDialog({
                 <DialogHeader>
                     <DialogTitle>Flow Input: {flowName}</DialogTitle>
                 </DialogHeader>
-                <div className="flex flex-col gap-4 py-2">
+                <div className="flex flex-col gap-3">
                     {inputs.map((input) => (
                         <div key={input.id} className="flex flex-col gap-1.5">
                             <Label htmlFor={`flow-input-${input.id}`}>{input.label}</Label>

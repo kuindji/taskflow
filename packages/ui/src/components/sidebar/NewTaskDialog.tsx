@@ -326,7 +326,7 @@ export function NewTaskDialog({
                                 <TooltipTrigger>
                                     <PenIcon
                                         name="info"
-                                        className="text-muted-foreground h-3 w-3 shrink-0"
+                                        className="text-ansi-comment h-3 w-3 shrink-0"
                                     />
                                 </TooltipTrigger>
                                 <TooltipContent side="top">
@@ -363,7 +363,7 @@ export function NewTaskDialog({
                                     <TooltipTrigger>
                                         <PenIcon
                                             name="info"
-                                            className="text-muted-foreground h-3 w-3 shrink-0"
+                                            className="text-ansi-comment h-3 w-3 shrink-0"
                                         />
                                     </TooltipTrigger>
                                     <TooltipContent side="top">
@@ -419,7 +419,7 @@ export function NewTaskDialog({
                                     <TooltipTrigger>
                                         <PenIcon
                                             name="info"
-                                            className="text-muted-foreground h-3 w-3 shrink-0"
+                                            className="text-ansi-comment h-3 w-3 shrink-0"
                                         />
                                     </TooltipTrigger>
                                     <TooltipContent side="top">
@@ -444,15 +444,15 @@ export function NewTaskDialog({
 
                     {isAgentType(startWithChoice) && (
                         <Collapsible open={agentOptionsOpen} onOpenChange={setAgentOptionsOpen}>
-                            <CollapsibleTrigger className="text-muted-foreground hover:text-foreground flex w-full items-center gap-1 text-sm transition-colors">
+                            <CollapsibleTrigger className="text-ansi-comment hover:text-foreground flex w-full items-center gap-1 text-xs transition-colors">
                                 <PenIcon
                                     name="chevron"
-                                    className={`h-4 w-4 transition-transform ${agentOptionsOpen ? "rotate-90" : ""}`}
+                                    className={`size-[13px] transition-transform ${agentOptionsOpen ? "rotate-90" : ""}`}
                                 />
                                 Agent Options
                             </CollapsibleTrigger>
                             <CollapsibleContent>
-                                <div className="border-border mt-1.5 rounded-md border p-3">
+                                <div className="border-foreground/11 mt-1.5 rounded-md border p-3">
                                     <AgentOptionsPanel
                                         projectId={projectId}
                                         backendId={
@@ -468,7 +468,7 @@ export function NewTaskDialog({
                     )}
                 </div>
 
-                {submitError && <p className="text-destructive text-xs">{submitError}</p>}
+                {submitError && <p className="text-destructive-text text-xs">{submitError}</p>}
 
                 <DialogFooter>
                     <Button variant="secondary" size="sm" onClick={() => handleOpenChange(false)}>

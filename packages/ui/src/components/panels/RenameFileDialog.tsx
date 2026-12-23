@@ -107,16 +107,17 @@ function RenameFileDialog({ open, onOpenChange, filePath, isDirectory }: RenameF
                         onKeyDown={handleKeyDown}
                         disabled={submitting}
                     />
-                    {error && <p className="text-destructive text-sm">{error}</p>}
+                    {error && <p className="text-destructive-text text-xs">{error}</p>}
                 </div>
                 <DialogFooter>
                     <Button
-                        variant="outline"
+                        variant="secondary"
+                        size="sm"
                         onClick={() => onOpenChange(false)}
                         disabled={submitting}>
                         Cancel
                     </Button>
-                    <Button onClick={() => void handleSubmit()} disabled={submitting}>
+                    <Button size="sm" onClick={() => void handleSubmit()} disabled={submitting}>
                         Rename
                     </Button>
                 </DialogFooter>

@@ -96,14 +96,14 @@ export function NewProjectDialog({ open, onOpenChange, onSubmit, error }: NewPro
                         )}
                     </div>
 
-                    {error && <p className="text-destructive text-xs">{error}</p>}
+                    {error && <p className="text-destructive-text text-xs">{error}</p>}
                 </div>
 
                 <DialogFooter>
-                    <Button variant="secondary" onClick={() => handleOpenChange(false)}>
+                    <Button variant="secondary" size="sm" onClick={() => handleOpenChange(false)}>
                         Cancel
                     </Button>
-                    <Button onClick={handleSubmit} disabled={!canSubmit}>
+                    <Button size="sm" onClick={handleSubmit} disabled={!canSubmit}>
                         Add Project
                     </Button>
                 </DialogFooter>

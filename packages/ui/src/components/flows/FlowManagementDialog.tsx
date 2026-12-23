@@ -210,7 +210,7 @@ function FlowManagementDialog() {
     return (
         <Dialog open={open} onOpenChange={handleOpenChange}>
             <DialogContent
-                className="bg-dialog-shell border-border w-4xl max-w-[calc(100vw-2rem)] gap-0 rounded-xl p-1.5 sm:max-w-[calc(100vw-2rem)]"
+                className="bg-dialog-shell border-foreground/11 w-4xl max-w-[calc(100vw-2rem)] gap-0 rounded-xl p-1.5 sm:max-w-[calc(100vw-2rem)]"
                 aria-describedby={undefined}>
                 <DialogHeader className="px-2 py-2">
                     <DialogTitle className="text-[15px]">Actions and Flows</DialogTitle>

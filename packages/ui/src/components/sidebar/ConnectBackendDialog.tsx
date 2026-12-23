@@ -79,7 +79,7 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
     return (
         <Dialog open={open} onOpenChange={handleOpenChange}>
             <DialogContent className="sm:max-w-md">
-                <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(e)}>
+                <form className="flex flex-col gap-3" onSubmit={(e) => void handleSubmit(e)}>
                     <DialogHeader>
                         <DialogTitle>Connect to backend</DialogTitle>
                         <DialogDescription>
@@ -141,17 +141,18 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
                                 onChange={(e) => setToken(e.target.value)}
                             />
                         </div>
-                        {error && <p className="text-destructive text-xs">{error}</p>}
+                        {error && <p className="text-destructive-text text-xs">{error}</p>}
                     </div>
 
                     <DialogFooter>
                         <Button
                             type="button"
                             variant="secondary"
+                            size="sm"
                             onClick={() => handleOpenChange(false)}>
                             Cancel
                         </Button>
-                        <Button type="submit" disabled={busy || host.trim().length === 0}>
+                        <Button type="submit" size="sm" disabled={busy || host.trim().length === 0}>
                             Connect
                         </Button>
                     </DialogFooter>

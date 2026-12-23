@@ -552,7 +552,7 @@ function SettingsModal() {
     return (
         <Dialog open={open} onOpenChange={handleOpenChange}>
             <DialogContent
-                className="bg-dialog-shell border-border flex max-h-[min(32rem,calc(100vh-2rem))] w-[min(40rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden rounded-xl p-1.5 sm:max-w-3xl"
+                className="bg-dialog-shell border-foreground/11 flex max-h-[min(32rem,calc(100vh-2rem))] w-[min(40rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden rounded-xl p-1.5 sm:max-w-3xl"
                 aria-describedby={undefined}>
                 <DialogHeader className="px-2 py-2">
                     <DialogTitle className="text-[15px]">Settings</DialogTitle>
@@ -769,15 +769,16 @@ function SettingsModal() {
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                        <Button variant="outline" onClick={() => setConflictPath(null)}>
+                        <Button variant="secondary" size="sm" onClick={() => setConflictPath(null)}>
                             Cancel
                         </Button>
                         <Button
                             variant="destructive"
+                            size="sm"
                             onClick={() => void handleConflictChoice("overwrite")}>
                             Overwrite
                         </Button>
-                        <Button onClick={() => void handleConflictChoice("adopt")}>
+                        <Button size="sm" onClick={() => void handleConflictChoice("adopt")}>
                             Use Existing
                         </Button>
                     </AlertDialogFooter>

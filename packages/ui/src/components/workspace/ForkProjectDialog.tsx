@@ -109,7 +109,7 @@ export function ForkProjectDialog({ open, onOpenChange, project }: ForkProjectDi
                     <DialogTitle>Fork Project</DialogTitle>
                 </DialogHeader>
 
-                <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-3">
                     <div className="flex flex-col gap-1.5">
                         <Label htmlFor="fork-branch-name">Branch name</Label>
                         <Input
@@ -132,20 +132,21 @@ export function ForkProjectDialog({ open, onOpenChange, project }: ForkProjectDi
                             placeholder={slugify(branch) || "derived-from-branch"}
                         />
                         {targetPath && (
-                            <p className="text-muted-foreground text-xs break-all">
+                            <p className="text-ansi-comment text-xs break-all">
                                 Will be created at: {targetPath}
                             </p>
                         )}
                     </div>
 
-                    {error && <p className="text-destructive text-sm">{error}</p>}
+                    {error && <p className="text-destructive-text text-xs">{error}</p>}
                 </div>
 
                 <DialogFooter>
-                    <Button variant="secondary" onClick={() => onOpenChange(false)}>
+                    <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
                     <Button
+                        size="sm"
                         onClick={() => void handleSubmit()}
                         disabled={!canSubmit}
                         loading={loading}>

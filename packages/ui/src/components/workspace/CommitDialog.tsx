@@ -484,7 +484,7 @@ export function CommitDialogBody({
                                 </div>
 
                                 {useAgent && (
-                                    <p className="text-muted-foreground ml-6 text-xs">
+                                    <p className="text-ansi-comment ml-6 text-xs">
                                         Configured in Actions and Flows → Built-in
                                     </p>
                                 )}
@@ -537,34 +537,38 @@ export function CommitDialogBody({
                                 event.preventDefault();
                                 openPullRequestUrl(lookup.pr.url);
                             }}
-                            className="text-accent text-sm">
+                            className="text-accent text-xs">
                             {labels.short} {labels.short === "MR" ? "!" : "#"}
                             {lookup.pr.number} {lookup.pr.state}
                         </a>
                     )}
                     {lookup?.status === "unavailable" && (
-                        <div className="text-muted-foreground text-sm">
+                        <div className="text-ansi-comment text-xs">
                             <p>{lookup.message}</p>
-                            <Button variant="ghost" onClick={() => setRetry((value) => value + 1)}>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setRetry((value) => value + 1)}>
                                 Retry
                             </Button>
                         </div>
                     )}
                     {behind > 0 && (
-                        <p className="text-info text-sm">
+                        <p className="text-info text-xs">
                             There {behind === 1 ? "is" : "are"} {behind} remote{" "}
                             {behind === 1 ? "commit" : "commits"}. Pull before committing.
                         </p>
                     )}
 
-                    {error && <p className="text-destructive text-sm">{error}</p>}
+                    {error && <p className="text-destructive-text text-xs">{error}</p>}
                 </div>
 
                 <DialogFooter>
-                    <Button variant="secondary" onClick={() => handleOpenChange(false)}>
+                    <Button variant="secondary" size="sm" onClick={() => handleOpenChange(false)}>
                         Cancel
                     </Button>
                     <Button
+                        size="sm"
                         onClick={() => void handleSubmit()}
                         loading={loading || hasChanges === null || ahead === null}
                         disabled={commitButtonDisabled}

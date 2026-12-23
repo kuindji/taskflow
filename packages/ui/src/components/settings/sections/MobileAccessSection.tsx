@@ -443,9 +443,9 @@ export function MobileAccessSection({
                                 </svg>
                             </div>
 
-                            <div className="text-muted-foreground text-[12px]">
+                            <div className="text-ansi-comment text-xs">
                                 {pairingExpired ? (
-                                    <span className="text-destructive font-medium">
+                                    <span className="text-destructive-text font-medium">
                                         Pairing code expired
                                     </span>
                                 ) : (
@@ -453,18 +453,18 @@ export function MobileAccessSection({
                                 )}
                             </div>
 
-                            <dl className="grid w-full grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-[12px]">
-                                <dt className="text-muted-foreground">Address</dt>
+                            <dl className="grid w-full grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-xs">
+                                <dt className="text-ansi-comment">Address</dt>
                                 <dd className="min-w-0 text-right font-mono break-all">
                                     {pairingHost(pairing.url) ?? "—"}
                                 </dd>
-                                <dt className="text-muted-foreground">Code</dt>
+                                <dt className="text-ansi-comment">Code</dt>
                                 <dd className="text-right font-mono text-[15px] font-medium tracking-wider">
                                     {`${pairing.code.slice(0, 4)}-${pairing.code.slice(4)}`}
                                 </dd>
                             </dl>
 
-                            <div className="border-border bg-muted/40 flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5">
+                            <div className="border-foreground/11 bg-background flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5">
                                 <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
                                     {pairing.url}
                                 </span>
