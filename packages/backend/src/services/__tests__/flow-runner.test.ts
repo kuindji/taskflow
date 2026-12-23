@@ -165,7 +165,7 @@ describe("startFlow", () => {
     test("pauses and marks the action failed if session launch fails", async () => {
         spawnError = new Error("spawn failed");
 
-        expect(runner.startFlow(taskOwner, testFlow)).rejects.toThrow("spawn failed");
+        await expectRejects(runner.startFlow(taskOwner, testFlow), "spawn failed");
 
         const run = await flowStore.getFlowRun("task-1", "flow-1");
         expect(run).not.toBeNull();
