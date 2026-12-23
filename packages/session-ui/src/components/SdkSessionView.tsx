@@ -36,7 +36,12 @@ import type {
     SdkSessionMedia,
     SdkTransport,
 } from "../types";
-import { SdkComposer, type SdkComposerSendOptions, type SdkConfigPatch } from "./SdkComposer";
+import {
+    SdkComposer,
+    type SdkChatNotifications,
+    type SdkComposerSendOptions,
+    type SdkConfigPatch,
+} from "./SdkComposer";
 import { SdkPendingApprovalCard } from "./SdkPendingApprovalCard";
 import { SdkPendingUserInputCard } from "./SdkPendingUserInputCard";
 import { SdkQueuedPrompts } from "./SdkQueuedPrompts";
@@ -131,6 +136,8 @@ export interface SdkSessionViewProps {
     modelsError?: boolean;
     onRetryModels?: () => void;
     onOptionsOpenChange?: (open: boolean) => void;
+    /** Phone notifications for this chat; the option is hidden without it. */
+    notifications?: SdkChatNotifications;
     forceStopDelayMs?: number;
     interruptOnEscape?: boolean;
     /** Icon for the composer's session-options button. */
@@ -167,6 +174,7 @@ export const SdkSessionView = memo(function SdkSessionView({
     modelsError,
     onRetryModels,
     onOptionsOpenChange,
+    notifications,
     forceStopDelayMs,
     interruptOnEscape,
     composerOptionsIcon,
@@ -713,6 +721,24 @@ export const SdkSessionView = memo(function SdkSessionView({
         [sessionKey, transport, sessionId],
     );
 
+    const composerNotifications = useMemo<SdkChatNotifications | undefined>(
+        () =>
+            notifications && {
+                value: notifications.value,
+                async onChange(value) {
+                    setActionError(null);
+                    try {
+                        await notifications.onChange(value);
+                    } catch (err) {
+                        if (activeSessionKeyRef.current === sessionKey) {
+                            setActionError(err instanceof Error ? err.message : String(err));
+                        }
+                    }
+                },
+            },
+        [notifications, sessionKey],
+    );
+
     const commands = useSdkSessionStore((state) => state.commandsBySession[sessionKey]);
     const handleCommandsNeeded = useCallback(() => {
         void useSdkSessionStore.getState().loadCommands(sessionKey, transport, sessionId);
@@ -979,6 +1005,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                         onSendPrompt={handleSendPrompt}
                         onInterrupt={handleInterrupt}
                         onSetConfig={handleSetConfig}
+                        notifications={composerNotifications}
                     />
                 )}
             </div>

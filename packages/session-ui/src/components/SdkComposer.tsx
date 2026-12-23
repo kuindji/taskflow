@@ -15,6 +15,7 @@ import {
     isSdkSlashCommandPrompt,
     isSendableImageMime,
     SENDABLE_IMAGE_MIME_TYPES,
+    type ChatNotifications,
     type SdkImageAttachment,
     type SdkPromptFollowUpMode,
     type SdkSessionConfig,
@@ -33,7 +34,7 @@ import {
     ensureConfigOptionPresent,
     resolvePermissionFieldValue,
 } from "../config/agent-options";
-import type { SdkComposerConfigOptions } from "../types";
+import type { SdkComposerConfigOptions, SdkConfigOption } from "../types";
 import { canSendPrompt, type UploadFn } from "../media/attachment-drafts";
 import { ComposerAttachmentStrip } from "../media/ComposerAttachmentStrip";
 import {
@@ -54,6 +55,12 @@ import { turnKeyFor } from "../timeline/turn-key";
 import { SdkSlashMenu } from "./SdkSlashMenu";
 
 export type SdkConfigPatch = Omit<SdkSessionSetConfigPayload, "sessionId">;
+
+export interface SdkChatNotifications {
+    /** Null follows the phone's own setting. */
+    value: ChatNotifications | null;
+    onChange: (value: ChatNotifications | null) => Promise<void> | void;
+}
 
 export interface SdkComposerSendOptions {
     mode?: SdkPromptFollowUpMode;
@@ -110,6 +117,8 @@ export interface SdkComposerProps {
     ) => Promise<void> | void;
     onInterrupt: (force?: boolean) => Promise<void> | void;
     onSetConfig?: (patch: SdkConfigPatch) => Promise<void> | void;
+    /** Phone notifications for this chat; the option is hidden without it. */
+    notifications?: SdkChatNotifications;
     /** Escape in the textarea interrupts a running turn, as the Interrupt button does. */
     interruptOnEscape?: boolean;
     /** Icon for the session-options button; the host supplies it from its icon set. */
@@ -151,6 +160,12 @@ const MULTILINE_THRESHOLD_PX = 44;
 const PAPERCLIP_PATH =
     "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551";
 
+const NOTIFICATION_OPTIONS: readonly SdkConfigOption[] = [
+    { value: "default", label: "Default" },
+    { value: "on", label: "On" },
+    { value: "off", label: "Off" },
+];
+
 function hasFiles(data: DataTransfer | null): boolean {
     return data !== null && Array.from(data.types).includes("Files");
 }
@@ -158,6 +173,58 @@ function hasFiles(data: DataTransfer | null): boolean {
 function isMacPlatform(): boolean {
     if (typeof navigator === "undefined") return false;
     return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+}
+
+interface SegmentedChoicesProps {
+    label: string;
+    /** ID of the element that explains the choice. */
+    describedBy?: string;
+    options: readonly SdkConfigOption[];
+    /** More options than this wrap. */
+    maxColumns: number;
+    disabled?: boolean;
+    value: string;
+    onValueChange: (value: string) => void;
+}
+
+/** One choice of a few, side by side. */
+function SegmentedChoices({
+    label,
+    describedBy,
+    options,
+    maxColumns,
+    disabled,
+    value,
+    onValueChange,
+}: SegmentedChoicesProps) {
+    return (
+        <RadioGroup.Root
+            aria-label={label}
+            aria-describedby={describedBy}
+            disabled={disabled}
+            value={value}
+            onValueChange={onValueChange}
+            className={cn(
+                "border-border/70 bg-background/70 gap-1 rounded-lg border p-1",
+                options.length <= maxColumns ? "grid auto-cols-fr grid-flow-col" : "flex flex-wrap",
+            )}>
+            {options.map((opt) => (
+                <RadioGroup.Item
+                    key={opt.value}
+                    value={opt.value}
+                    className={cn(
+                        "focus-visible:ring-ring cursor-pointer truncate rounded-md px-2 py-1 text-center text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
+                        value !== opt.value
+                            ? "text-muted-foreground hover:text-foreground"
+                            : opt.value === "plan"
+                              ? "bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,var(--card))] font-semibold text-[var(--ansi-magenta,var(--accent))]"
+                              : "text-foreground ring-accent/35 bg-[color-mix(in_srgb,var(--accent)_16%,var(--card))] font-semibold ring-1 ring-inset",
+                    )}>
+                    {opt.label}
+                </RadioGroup.Item>
+            ))}
+        </RadioGroup.Root>
+    );
 }
 
 export const SdkComposer = memo(function SdkComposer({
@@ -189,6 +256,7 @@ export const SdkComposer = memo(function SdkComposer({
     onSendPrompt,
     onInterrupt,
     onSetConfig,
+    notifications,
     interruptOnEscape = false,
     optionsIcon,
     imageInput = false,
@@ -302,6 +370,7 @@ export const SdkComposer = memo(function SdkComposer({
         highlightSlash(row);
     };
     const slashListboxId = useId();
+    const notificationsHintId = useId();
 
     /** Where an insertion puts the caret, once the textarea shows its text. */
     const nextCaretRef = useRef<{ text: string; caret: number } | null>(null);
@@ -462,8 +531,9 @@ export const SdkComposer = memo(function SdkComposer({
 
     const hasModelSection = modelOptions.length > 0 || modelsLoading || modelsError;
     const hasConfigBar =
-        onSetConfig !== undefined &&
-        (hasModelSection || effortOptions.length > 0 || permissionOptions.length > 0);
+        notifications !== undefined ||
+        (onSetConfig !== undefined &&
+            (hasModelSection || effortOptions.length > 0 || permissionOptions.length > 0));
 
     const handleOptionsOpenChange = useCallback(
         (nextOpen: boolean) => {
@@ -1076,8 +1146,10 @@ export const SdkComposer = memo(function SdkComposer({
                                                 <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
                                                     Effort
                                                 </span>
-                                                <RadioGroup.Root
-                                                    aria-label="Effort"
+                                                <SegmentedChoices
+                                                    label="Effort"
+                                                    options={effortOptions}
+                                                    maxColumns={4}
                                                     disabled={disabled}
                                                     value={config?.effort ?? ""}
                                                     onValueChange={(next) => {
@@ -1085,29 +1157,7 @@ export const SdkComposer = memo(function SdkComposer({
                                                             void onSetConfig?.({ effort: next });
                                                         }
                                                     }}
-                                                    className={cn(
-                                                        "border-border/70 bg-background/70 gap-1 rounded-lg border p-1",
-                                                        effortOptions.length <= 4
-                                                            ? "grid auto-cols-fr grid-flow-col"
-                                                            : "flex flex-wrap",
-                                                    )}>
-                                                    {effortOptions.map((opt) => {
-                                                        const active = config?.effort === opt.value;
-                                                        return (
-                                                            <RadioGroup.Item
-                                                                key={opt.value}
-                                                                value={opt.value}
-                                                                className={cn(
-                                                                    "focus-visible:ring-ring cursor-pointer truncate rounded-md px-2 py-1 text-center text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
-                                                                    active
-                                                                        ? "text-foreground ring-accent/35 bg-[color-mix(in_srgb,var(--accent)_16%,var(--card))] font-semibold ring-1 ring-inset"
-                                                                        : "text-muted-foreground hover:text-foreground",
-                                                                )}>
-                                                                {opt.label}
-                                                            </RadioGroup.Item>
-                                                        );
-                                                    })}
-                                                </RadioGroup.Root>
+                                                />
                                             </div>
                                         ) : null}
 
@@ -1116,38 +1166,43 @@ export const SdkComposer = memo(function SdkComposer({
                                                 <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
                                                     Permissions
                                                 </span>
-                                                <RadioGroup.Root
-                                                    aria-label="Permission mode"
+                                                <SegmentedChoices
+                                                    label="Permission mode"
+                                                    options={permissionOptions}
+                                                    maxColumns={3}
                                                     disabled={disabled}
                                                     value={currentPermissionValue ?? ""}
                                                     onValueChange={handlePermissionChange}
-                                                    className={cn(
-                                                        "border-border/70 bg-background/70 gap-1 rounded-lg border p-1",
-                                                        permissionOptions.length <= 3
-                                                            ? "grid auto-cols-fr grid-flow-col"
-                                                            : "flex flex-wrap",
-                                                    )}>
-                                                    {permissionOptions.map((opt) => {
-                                                        const active =
-                                                            currentPermissionValue === opt.value;
-                                                        const isPlanOption = opt.value === "plan";
-                                                        return (
-                                                            <RadioGroup.Item
-                                                                key={opt.value}
-                                                                value={opt.value}
-                                                                className={cn(
-                                                                    "focus-visible:ring-ring cursor-pointer truncate rounded-md px-2 py-1 text-center text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
-                                                                    active
-                                                                        ? isPlanOption
-                                                                            ? "bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,var(--card))] font-semibold text-[var(--ansi-magenta,var(--accent))]"
-                                                                            : "text-foreground ring-accent/35 bg-[color-mix(in_srgb,var(--accent)_16%,var(--card))] font-semibold ring-1 ring-inset"
-                                                                        : "text-muted-foreground hover:text-foreground",
-                                                                )}>
-                                                                {opt.label}
-                                                            </RadioGroup.Item>
-                                                        );
-                                                    })}
-                                                </RadioGroup.Root>
+                                                />
+                                            </div>
+                                        ) : null}
+
+                                        {notifications ? (
+                                            <div className="flex flex-col gap-1.5">
+                                                <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
+                                                    Notifications
+                                                </span>
+                                                <SegmentedChoices
+                                                    label="Notifications"
+                                                    describedBy={notificationsHintId}
+                                                    options={NOTIFICATION_OPTIONS}
+                                                    maxColumns={3}
+                                                    disabled={disabled}
+                                                    value={notifications.value ?? "default"}
+                                                    onValueChange={(next) =>
+                                                        void notifications.onChange(
+                                                            next === "on" || next === "off"
+                                                                ? next
+                                                                : null,
+                                                        )
+                                                    }
+                                                />
+                                                <span
+                                                    id={notificationsHintId}
+                                                    className="text-muted-foreground text-[11px]">
+                                                    For your phone. Chats started from this one get
+                                                    the same setting.
+                                                </span>
                                             </div>
                                         ) : null}
                                     </Popover.Content>

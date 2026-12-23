@@ -1,4 +1,4 @@
-import type { SessionMode, SessionRef } from "@taskflow/shared";
+import type { ChatNotifications, SessionMode, SessionRef } from "@taskflow/shared";
 import { isAgentType } from "@taskflow/shared";
 import { useTaskStore } from "./task-store";
 import { useUIStore } from "./ui-store";
@@ -35,6 +35,8 @@ interface Tab {
     resumeAvailable?: boolean;
     /** Why the conversation of a chat restored from history can't be continued. */
     restoreError?: string;
+    /** The chat's own setting for phone notifications. */
+    notifications?: ChatNotifications;
     /** Agent session tab that can be dragged onto another task or project. */
     movable?: true;
     /** The session's recorded working directory; it does not change when the session moves. */
@@ -100,6 +102,7 @@ function createSessionTab(session: SessionRef): Tab {
         sessionState: session.state,
         resumeAvailable: session.state === "interrupted" && Boolean(session.nativeSessionId),
         ...(session.restoreError && { restoreError: session.restoreError }),
+        ...(session.notifications && { notifications: session.notifications }),
         ...(session.type === "shell" && { autoTitle: true }),
         ...(session.trayExclude && { trayExclude: true }),
         ...(isMovableSession(session) && { movable: true }),

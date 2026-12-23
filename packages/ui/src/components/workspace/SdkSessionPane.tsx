@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
     DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    MSG,
     supportsSdkMode,
+    type ChatNotifications,
     type ChatSettings,
+    type SessionSetNotificationsPayload,
 } from "@taskflow/shared";
 import {
     makeSdkSessionKey,
@@ -22,6 +25,7 @@ import { useBackendStore } from "@/stores/backend-store";
 import { useRestartStore } from "@/stores/restart-store";
 import { useUIStore } from "@/stores/ui-store";
 import { useIsLocalBackend } from "@/hooks/useIsLocalBackend";
+import { sendRequest } from "@/lib/connection-registry";
 import { composerImages } from "@/lib/draft-images";
 import { desktopSdkTransport } from "@/lib/sdk-transport";
 import { openFileInApp } from "@/lib/open-file";
@@ -166,6 +170,22 @@ function SdkSessionPane({
         };
     }, [backendId, cwd, workspaceKey, media, isLocal, sessionId, projectId]);
 
+    // The chat's own machine is the one that notifies. One from before Mobile Access has no section.
+    const mobileAccess = useSettingsStore((s) =>
+        backendId ? s.byBackend[backendId]?.mobileAccess?.enabled : false,
+    );
+    const ownNotifications = tab.notifications ?? null;
+    const notifications = useMemo(() => {
+        if (!backendId || !mobileAccess) return undefined;
+        return {
+            value: ownNotifications,
+            async onChange(value: ChatNotifications | null) {
+                const payload: SessionSetNotificationsPayload = { sessionId, notifications: value };
+                await sendRequest(backendId, MSG.SESSION_SET_NOTIFICATIONS, payload);
+            },
+        };
+    }, [backendId, mobileAccess, ownNotifications, sessionId]);
+
     const interrupted = tab.sessionState === "interrupted" || tab.sessionState === "resuming";
     const snapshotMeta = useSdkSessionStore((s) =>
         sessionKey ? s.sessions[sessionKey]?.snapshotMeta : undefined,
@@ -241,6 +261,7 @@ function SdkSessionPane({
                 modelsError={modelsError}
                 onRetryModels={retryModels}
                 onOptionsOpenChange={setOptionsOpen}
+                notifications={notifications}
                 interruptOnEscape
                 composerOptionsIcon={COMPOSER_OPTIONS_ICON}
                 readOnly={interrupted}

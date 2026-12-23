@@ -5,6 +5,7 @@ import {
     MEDIA_LIMITS,
     MSG,
     type AttachmentUploadCreatePayload,
+    type ChatNotifications,
     type SdkCommand,
 } from "@taskflow/shared";
 import type { SdkCommandsState } from "../store/sdk-session-store";
@@ -130,6 +131,59 @@ describe("SdkComposer session options", () => {
             await Promise.resolve();
         });
         expect(patches).toEqual([{ permissionMode: "plan" }]);
+    });
+
+    test("notifications: hidden without the prop, else three choices, also as the only option", async () => {
+        const chosen: unknown[] = [];
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+        const render = (value?: ChatNotifications | null) =>
+            act(() => {
+                root?.render(
+                    <SdkComposer
+                        isRunning={false}
+                        onSendPrompt={() => {}}
+                        onInterrupt={() => {}}
+                        notifications={
+                            value === undefined
+                                ? undefined
+                                : { value, onChange: (next) => void chosen.push(next) }
+                        }
+                    />,
+                );
+            });
+        const optionsButton = () =>
+            container.querySelector<HTMLButtonElement>("button[aria-label^='Session options']");
+        render();
+        expect(optionsButton()).toBeNull();
+
+        render(null);
+        await act(async () => optionsButton()?.click());
+        const radios = () => [
+            ...document.querySelectorAll<HTMLButtonElement>(
+                "[role='radiogroup'][aria-label='Notifications'] [role='radio']",
+            ),
+        ];
+        const checked = () =>
+            radios()
+                .filter((radio) => radio.getAttribute("aria-checked") === "true")
+                .map((radio) => radio.textContent);
+        expect(radios().map((radio) => radio.textContent)).toEqual(["Default", "On", "Off"]);
+        expect(checked()).toEqual(["Default"]);
+        expect(document.body.textContent).toContain(
+            "For your phone. Chats started from this one get the same setting.",
+        );
+        await act(async () => radios()[1].click());
+        await act(async () => radios()[2].click());
+        expect(chosen).toEqual(["on", "off"]);
+
+        render("on");
+        expect(checked()).toEqual(["On"]);
+        await act(async () => radios()[0].click());
+        expect(chosen).toEqual(["on", "off", null]);
+        render("off");
+        expect(checked()).toEqual(["Off"]);
     });
 
     test("shows the context size above the capsule while idle, and nothing without one", () => {

@@ -55,6 +55,7 @@ function syncPaneTabs(existing: Tab[], sessionsById: Map<string, SessionRef>): T
         const sessionState = session.state;
         const resumeAvailable = sessionState === "interrupted" && Boolean(session.nativeSessionId);
         const restoreError = session.restoreError;
+        const notifications = session.notifications;
         const movable = isMovableSession(session) ? true : undefined;
         const cwd = session.cwd;
         const shell = session.shell;
@@ -65,6 +66,7 @@ function syncPaneTabs(existing: Tab[], sessionsById: Map<string, SessionRef>): T
             tab.sessionState === sessionState &&
             tab.resumeAvailable === resumeAvailable &&
             tab.restoreError === restoreError &&
+            tab.notifications === notifications &&
             tab.movable === movable &&
             tab.cwd === cwd &&
             tab.shell === shell &&
@@ -79,6 +81,7 @@ function syncPaneTabs(existing: Tab[], sessionsById: Map<string, SessionRef>): T
                 sessionState,
                 resumeAvailable,
                 restoreError,
+                notifications,
                 movable,
                 cwd,
                 shell,

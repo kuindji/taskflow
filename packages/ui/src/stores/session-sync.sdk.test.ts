@@ -497,3 +497,28 @@ describe("restoreError", () => {
         expect(tab()?.restoreError).toBeUndefined();
     });
 });
+
+describe("notifications", () => {
+    test("follow the record, in a task and in the master workspace", () => {
+        const on = makeSdkSession("s1", { notifications: "on" });
+        expect(createSessionTab(on).notifications).toBe("on");
+
+        const store = useSessionStore.getState();
+        const syncs: Array<[string, (session: SessionRef) => void]> = [
+            ["task:t1", (session) => store.syncWithTasks("machine", [makeTask("t1", [session])])],
+            ["master", (session) => store.syncWithMasterSessions("machine", [session])],
+        ];
+        for (const [workspaceKey, sync] of syncs) {
+            const tab = () => useSessionStore.getState().tabsByWorkspace[workspaceKey]?.[0];
+            sync(makeSdkSession("s1"));
+            expect(tab()?.notifications).toBeUndefined();
+            sync(on);
+            expect(tab()?.notifications).toBe("on");
+            const before = tab();
+            sync(on);
+            expect(tab()).toBe(before);
+            sync(makeSdkSession("s1"));
+            expect(tab()?.notifications).toBeUndefined();
+        }
+    });
+});

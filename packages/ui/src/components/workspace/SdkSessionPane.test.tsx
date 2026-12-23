@@ -17,6 +17,7 @@ import { closeConnection, openConnection, setPrimary } from "@/lib/connection-re
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
 import { useClosedChatStore } from "@/stores/closed-chat-store";
 import { useSessionStore, type Tab } from "@/stores/session-store";
+import { syncPaneTabs } from "@/stores/session-sync";
 import { resetBackend } from "@/stores/store-reset";
 import { focusChangesFile } from "@/stores/diff-store";
 import { useProjectStore } from "@/stores/project-store";
@@ -1086,6 +1087,131 @@ describe("SdkSessionPane", () => {
 
         resetBackend(BACKEND);
         expect(useSdkSessionStore.getState().sessions[key]).toBeUndefined();
+    });
+});
+
+describe("SdkSessionPane notifications", () => {
+    const record: SessionRef = {
+        id: "sdk-1",
+        type: "claude",
+        mode: "sdk",
+        label: "Claude SDK",
+        cwd: "/repo/p1",
+        createdAt: "2026-12-16T00:00:00.000Z",
+        state: "live",
+    };
+    const settings = (enabled: boolean) => ({
+        ...settingsWith("monaco"),
+        mobileAccess: { enabled, tailscalePort: 443 },
+    });
+
+    /** The chat's machine isn't the primary one, whose Mobile Access is `primaryEnabled`. */
+    async function openOptions(
+        { enabled, primaryEnabled }: { enabled: boolean; primaryEnabled: boolean },
+        answer: () => unknown = () => ({ success: true }),
+    ) {
+        const { requests } = await attach((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: snapshot({ status: "idle", activeTurnId: null }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            return type === MSG.SESSION_SET_NOTIFICATIONS ? answer() : {};
+        });
+        const primaryRequests: string[] = [];
+        const primary = startTestServer(OTHER_BACKEND, (type) => {
+            primaryRequests.push(type);
+            return {};
+        });
+        servers.push(primary);
+        await openConnection(OTHER_BACKEND, primary.origin);
+        setPrimary(OTHER_BACKEND);
+        useSettingsStore.setState({
+            settings: settings(primaryEnabled),
+            byBackend: {
+                [BACKEND]: settings(enabled),
+                [OTHER_BACKEND]: settings(primaryEnabled),
+            },
+        });
+        const el = showTabs([sdkTab], sdkTab.id);
+        await settle();
+        await act(async () => {
+            el.querySelector<HTMLButtonElement>("button[aria-label^='Session options']")?.click();
+        });
+        return { el, requests, primaryRequests };
+    }
+
+    const radios = () => [
+        ...document.querySelectorAll<HTMLButtonElement>(
+            "[role='radiogroup'][aria-label='Notifications'] [role='radio']",
+        ),
+    ];
+    const choose = (label: string) =>
+        withPortalClickGuard(async () => {
+            await act(async () => {
+                radios()
+                    .find((radio) => radio.textContent === label)
+                    ?.click();
+            });
+            await settle();
+        });
+
+    afterEach(() => useSettingsStore.setState({ byBackend: {} }));
+
+    test("a choice goes to the chat's own machine", async () => {
+        const { requests, primaryRequests } = await openOptions({
+            enabled: true,
+            primaryEnabled: false,
+        });
+        await choose("On");
+        expect(requests.filter((r) => r.type === MSG.SESSION_SET_NOTIFICATIONS)).toEqual([
+            {
+                type: MSG.SESSION_SET_NOTIFICATIONS,
+                payload: { sessionId: "sdk-1", notifications: "on" },
+            },
+        ]);
+        expect(primaryRequests).not.toContain(MSG.SESSION_SET_NOTIFICATIONS);
+    });
+
+    test("hidden while the chat's machine has Mobile Access off", async () => {
+        await openOptions({ enabled: false, primaryEnabled: true });
+        expect(document.querySelector("[role='radiogroup']")).not.toBeNull();
+        expect(radios()).toEqual([]);
+    });
+
+    test("a value changed elsewhere shows up", async () => {
+        await openOptions({ enabled: true, primaryEnabled: false });
+        const checked = () =>
+            radios().find((radio) => radio.getAttribute("aria-checked") === "true")?.textContent;
+        expect(checked()).toBe("Default");
+        // `showTabs` renders one list; the workspace passes the store's.
+        const [tab] = syncPaneTabs(
+            [sdkTab],
+            new Map([["sdk-1", { ...record, notifications: "off" }]]),
+        );
+        act(() => {
+            root?.render(
+                <TabContent
+                    tabs={[tab]}
+                    activeTabId={tab.id}
+                    workspaceKey={WORKSPACE}
+                    paneFocused
+                />,
+            );
+        });
+        expect(checked()).toBe("Off");
+    });
+
+    test("a failure shows in the chat", async () => {
+        const { el } = await openOptions(
+            { enabled: true, primaryEnabled: false },
+            () => new Error("Session not found: sdk-1"),
+        );
+        await choose("Off");
+        expect(el.querySelector("[role='alert']")?.textContent).toContain(
+            "Session not found: sdk-1",
+        );
     });
 });
 
