@@ -131,12 +131,13 @@ const LIT_STYLES = [
     "text-decoration-line",
     "scrollbar-color",
 ] as const;
+/** The overlay itself may still be fading in, so only its scrollbar is kept. */
+const LIT_ROOT_STYLES = ["scrollbar-color"] as const;
 
 /** The copy can't be hovered or focused, so it would drop those looks as its fade starts. */
 function keepLitStyles(originals: Element[], nodes: Element[]): void {
     const lit = new Set(
         originals
-            .slice(1)
             .filter((node) => node.matches(":hover, :focus"))
             .flatMap((node) => (node.matches(CONTROLS) ? withDescendants(node) : [node])),
     );
@@ -145,7 +146,8 @@ function keepLitStyles(originals: Element[], nodes: Element[]): void {
         if (!lit.has(node) && !node.matches(GROUP_STYLED)) return;
         if (!(copy instanceof HTMLElement || copy instanceof SVGElement)) return;
         const style = getComputedStyle(node);
-        for (const name of LIT_STYLES) copy.style.setProperty(name, style.getPropertyValue(name));
+        const names = i === 0 ? LIT_ROOT_STYLES : LIT_STYLES;
+        for (const name of names) copy.style.setProperty(name, style.getPropertyValue(name));
     });
 }
 

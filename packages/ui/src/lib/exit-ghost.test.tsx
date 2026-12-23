@@ -525,6 +525,29 @@ test("what shows through a lit group around it stays, and so does a visible scro
     }
 });
 
+test("a menu that scrolls itself keeps its scrollbar, and nothing else is fixed on its copy", async () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = "[role=menu]:focus { scrollbar-color: red blue; opacity: 0.5; }";
+    document.head.appendChild(sheet);
+    try {
+        await render(
+            <DropdownMenu open>
+                <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+                <DropdownMenuContent>
+                    <DropdownMenuItem>One</DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>,
+        );
+        await act(async () => document.querySelector<HTMLElement>("[role=menu]")?.focus());
+        await render(null);
+        const [copy] = ghosts();
+        expect(copy.style.getPropertyValue("scrollbar-color")).toBe("red blue");
+        expect(copy.style.opacity).toBe("");
+    } finally {
+        sheet.remove();
+    }
+});
+
 test("embedded pages and media in the copy have nothing to load", async () => {
     await render(
         <Dialog open>
