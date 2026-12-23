@@ -1,6 +1,6 @@
 # Handoff: Attention screen (TSK-65)
 
-**Status:** plan approved by the owner 2026-12-23. Section 1 done and reviewed (`263befd7..817f8b50`). Section 2 (desktop) done and reviewed (`817f8b50..68361543`). Section 3 (iPhone and iPad) done and reviewed by Neon in one round (`68361543..d1ee2bb0`): no P1 or P2. **Next step:** Section 4 (whole suite, final review). The branch's code starts at `263befd7`. The section file names Sol as the reviewer; `chain.md` is newer: it is Neon.
+**Status:** all four sections done and reviewed 2026-12-23. The code is `263befd7..d1ee2bb0`; Section 4 changed no code. **Next step:** the owner tries it. Merge, push, version bump and TestFlight wait for the owner.
 
 Read the plan index, then only your section's file, then the parts of the spec it covers. Line numbers drift; go by names.
 
@@ -47,6 +47,17 @@ Two rounds: fifteen findings, thirteen taken. The fixes after round two were not
 - A clean backend stop clears its open requests first, so the list empties before "Reconnecting…". Only a sudden drop keeps the rows.
 - Not from this work, not fixed: in iPhone landscape the shared header's fade covers the first points of the content, on Limits too.
 - Checks: 78 test files of mobile, mobile-core and scripts, one process each (only the two known failures), typecheck, lint.
+
+## What Section 4 found
+
+- Whole suite: 359 test files outside the backend and TUI, one process each, plus the backend suite, typecheck, lint and `build:ui`. Only known failures are left: `startFlow` "pauses and marks…", and one test each in mobile's `HtmlRender.test.tsx` and `ChatFeed.test.tsx`. Under a load of several hundred, `GitService`, `process stopper`, one `ClaudeSdkDriver` and one `Claude reader` test also failed; each file passes alone.
+- Neon reviewed the whole branch: no P1 or P2.
+- One sandboxed backend with desktop (headless Chrome) and iPhone simulator together: same rows, order, times and dots. An approval answered on the phone left both lists; a finished chat viewed on desktop left the phone's list. A CLI session in `attention` had its dot and was on neither list.
+- Restart through `/api/system/restart`: the finished chat was still listed with its old time on both apps.
+- Both apps against the backend from `main` (`6e3985df`): rows without times, open request first, and a viewed chat left both lists.
+- `main` has moved 20 commits on. A trial merge has one conflict, the `export` lines at the end of `packages/ui/src/stores/session-helpers.ts`: keep both sides.
+- Not from this branch, not fixed: the phone's chat header shows an amber dot while a request is open, where the lists show blue. `RootNavigator` passes the raw status instead of `displaySessionStatus`.
+- For an approval in a sandbox chat, ask for a `node -e` command: the owner's global Claude setting is `acceptEdits`, so edits don't ask.
 
 ## Simulator notes
 
