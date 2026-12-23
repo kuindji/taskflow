@@ -8,7 +8,9 @@
 - **Section 1 done** (2026-12-23): `9158de10` shared rule and wording, `b06a485a` the setting on a chat, `79159422` chained chats copy it. Neon round 1: no P1 or P2.
 - **Section 2 done** (2026-12-23): `11c72edb` the key in the Keychain, `47f78401` sending to Apple. Neon round 1: no P1 or P2. Checked for real: set, read, replace and remove in the login keychain without a prompt, and a compiled binary gets Apple's 403 from the sandbox host.
 
-**Next step:** Section 3.
+- **Section 3 done** (2026-12-23): `0c8058fb` phones register, `b14b17db` the chat manager reports, `1e0d5cff` when to send, `1a130c74` desktop requests. Neon round 1: no P1 or P2. Checked for real in a sandboxed backend: a phone registered, `push-key:test` with a made-up key got Apple's refusal, the phone was told, and the key left no trace after removal.
+
+**Next step:** Section 4.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -32,10 +34,19 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - A collapse ID over 64 bytes is sent as its SHA-256.
 - `captureCliOutput` (`cli-probe.ts`) takes a `stdin` text now.
 
+## From Section 3
+
+- `MOBILE_PUSH_REGISTER` answers `key: "set"` with the Keychain's message in `lastError` when a key can't be read, so the phone doesn't say there is none.
+- Its validation error is `Invalid notification settings`; an incomplete `PUSH_KEY_SET` gets `A push key needs its file, key ID and team ID`. Tokens are stored in lower case.
+- `MobileAuthService.lastPushError(id)` is new beside the planned methods. `createPushNotifier` also takes an optional `now`.
+- `PUSH_TEST` works while Mobile Access is off; the desktop shows the button only while it is on. A phone removed during the test gets `It is no longer registered.`
+- `ApnsMessage` extends the shared `PushRegistration`.
+- A token that changes while the connection opens stops that send; a retry uses the new one.
+
 ## Facts
 
 - Run backend tests with `--timeout 30000`: the first one in a file starts the login shell, which takes 4 to 8 s here, and the default limit is 5 s.
-- Failing before this work too: `flow-runner.test.ts` (startFlow, "pauses and marks the action failed"), `stdio-bridge.test.ts` (backend bridge subcommand), `ChatFeed.test.tsx` (full-screen modal), `HtmlRender.test.tsx` (expand button). Process and timing tests also fail when the Mac is busy; run those files alone.
+- Failing before this work too: `flow-runner.test.ts` (startFlow, "pauses and marks the action failed"), `stdio-bridge.test.ts` (backend bridge subcommand), `ChatFeed.test.tsx` (full-screen modal), `HtmlRender.test.tsx` (expand button). Process and timing tests also fail when the Mac is busy (`editor-resolver`, `usage-limits-readers`; the latter also when the owner's Taskflow reads limits at that moment); run those files alone.
 - `bun fmt` on a folder also changes files you didn't touch: pass file names.
 - Checked on 2026-12-23: Bun 1.5.0 reaches `api.sandbox.push.apple.com` with `node:http2` (`403 MissingProviderToken` for a dummy request), also in a compiled binary.
 - `startedBySessionId` is kept in memory only and carries phone permissions with it. Don't reuse it for the setting.
