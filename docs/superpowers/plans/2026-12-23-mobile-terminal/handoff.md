@@ -6,7 +6,7 @@
 - Plan written 2026-12-23, base `6369f437`. Approved by the owner on 2026-12-23, to run as chained Taskflow sessions.
 - Codex reviewed it three times; every finding was fixed in the plan or is an accepted limit below. The main change since the first draft: once a phone has used a terminal, the backend answers its queries, instead of the phone. The spec says the same now.
 
-**Next step:** Section 2, `02-shared-size.md`.
+**Next step:** Section 3, `03-phone-access.md`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -33,13 +33,37 @@ Differs from the plan:
 
 Open: the Escape key on a real hardware keyboard. XCUITest doesn't deliver Escape even to a minimal app, so only a real keyboard can prove it. Xterm underlines OSC 8 links and Ghostty doesn't; left as is.
 
+### Section 2: shared size. Done 2026-12-23
+
+Commits `4ef87286` (shared attachment logic), `c10c055f` (who shows a terminal), `c7328098` (resize in order, query answers), `af8236bd` (smallest viewer), `c33209ad` (desktop), `ae2a06b8` (TUI), `409187e4` and `ccbfd174` (after the checks). Neon found one P2 in the first round, a terminal that moved to another pane and was hidden at once kept its size. Fixed; the second round found nothing.
+
+Checked in a sandbox with two browser windows of different widths: both drew the smaller columns and rows (each axis on its own), and closing the small one widened the other. A browser tab in the background doesn't draw, so it changes size only when it is shown.
+
+Differs from the plan:
+
+- **Shared helpers, for the phone too:** `createTerminalPresence` (attach, detach, the fallback for an older backend), `isReplyLikeKey`, `isUnsupportedRequest`, and `createGridQueue` and `createSnapshotRequest` in `terminal-catch-up.ts`, which the shared attachment and the TUI bridge both use.
+- **Each process start is announced** with `TERMINAL_GRID` and a new revision, even when the size is the same. `PtyManager.getGridEvent` builds that message.
+- **Interrupted desktop panes attach too**, so they count when the process starts.
+- **The desktop sends its colours only when it attaches**, not on create, resume or restore.
+- `TerminalSizing` also has `hasShared` and `subscribe`; the store's `resizeTerminal` is now `noteTerminalSize`, which only remembers the size.
+- **TUI:** `resetResize`, `resetResizes` and `resetSessionResizes` are gone. A machine only comes back through the connection event that reconnects every bridge, and `reconnect` reports the size. OpenTUI sends Shift+F3 as `CSI 13;2~`, so it never looks like a cursor report there; `typed` is set all the same.
+- The handler tests are in `tests/handlers/session-terminals.test.ts`, because `session.test.ts` uses a fake PTY.
+
+`terminalViewers.evictPhones` exists and nothing calls it yet: Section 3 does. `SystemInfo.terminals` is typed but not sent yet, also Section 3.
+
+Known test problems, not from this section: `flow-runner.test.ts` "pauses and marks the action failed if session launch fails" and the TUI's `controller.test.ts` "returns to interrupted after a failed resume" don't await `expect(...).rejects`, and fail. The second also fails on the code before the TUI commit.
+
+`wiki-index.test.ts` fails now and then, also when run alone: it waits 4 seconds for a file event. On a busy machine some `git-service` and `taskflow-cli` tests run into their 5 second limit; they pass alone.
+
+Run the backend suite with `bash docs/superpowers/plans/2026-12-22-chat-names-and-history/run-backend-tests.sh`; the script isn't executable.
+
 ## Roles
 
 Set by the owner on 2026-12-23: Opus implements, Neon reviews. See `chain.md`.
 
 ## Facts
 
-- **Sizes today:** `TERMINAL_RESIZE` from any client resizes the PTY at once. Desktop panes send `term.cols/rows`, so once xterm draws the shared grid that value is no longer the pane's own size.
+- **Sizes:** a client that attached is counted with its own size (`sizing.own()` on the desktop, `setActive` in the TUI). `term.cols/rows` is the shared grid, never report it. `TERMINAL_RESIZE` is only for older clients and older backends.
 - **Desktop parsing stops when hidden:** `TimeBudgetedWriter` writes in `requestAnimationFrame`, and the main window keeps background throttling. That is why the desktop can't be the one that answers queries. When the window comes back it parses the backlog and answers old queries late.
 - **The backend's headless xterm answers queries through `onData`**, which nobody listens to today: cursor, status, device attributes, mode and setting. Not colours. The desktop's xterm answers the same ones plus colours, and neither answers kitty keyboard queries.
 - **xterm cuts the cursor's line when it narrows** instead of wrapping it. A fresh line at the bottom before the resize avoids it.
