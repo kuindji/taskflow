@@ -6,8 +6,11 @@ import { createTerminalSizing } from "./terminal/terminal-grid";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const focused: string[] = [];
+/** Whether each terminal was visible when it told the backend how it is shown. */
+const shown: [string, boolean][] = [];
 
 function fakeTerminal(sessionId: string) {
+    const writer = { visible: false };
     return {
         term: {
             focus: () => focused.push(sessionId),
@@ -18,9 +21,9 @@ function fakeTerminal(sessionId: string) {
         },
         fit: {},
         element: document.createElement("div"),
-        writer: { visible: false },
+        writer,
         sizing: createTerminalSizing(),
-        show: () => {},
+        show: () => shown.push([sessionId, writer.visible]),
         attachment: { forwardInput: () => {} },
         ensureHistoryLoaded: async () => {},
     };
@@ -107,6 +110,47 @@ test("returning to a split workspace focuses only the active pane's terminal", a
     act(() => useUIStore.setState({ navigationMode: false }));
     await act(frames);
     expect(focused).toEqual(["left"]);
+});
+
+test("a terminal that moves to another pane as a hidden tab says that it is hidden", async () => {
+    const pane = (key: string, visible: boolean) => (
+        <TerminalPane
+            key={key}
+            sessionId="moved"
+            sessionType="shell"
+            visible={visible}
+            onClose={() => {}}
+        />
+    );
+    act(() => root.render(pane("right", true)));
+    await act(frames);
+    cache.get("moved")?.sizing.setOwn({ cols: 80, rows: 50 });
+    shown.length = 0;
+    act(() => root.render(pane("left", false)));
+    await act(frames);
+    expect(shown).toEqual([["moved", false]]);
+});
+
+test("a hidden terminal says so when the focused panel changes with it", async () => {
+    const pane = (visible: boolean) => (
+        <TerminalPane
+            sessionId="switched"
+            sessionType="shell"
+            visible={visible}
+            onClose={() => {}}
+        />
+    );
+    useUIStore.setState({ focusedPanel: "sidebar" });
+    act(() => root.render(pane(true)));
+    await act(frames);
+    cache.get("switched")?.sizing.setOwn({ cols: 80, rows: 50 });
+    shown.length = 0;
+    act(() => {
+        useUIStore.setState({ focusedPanel: "workspace" });
+        root.render(pane(false));
+    });
+    await act(frames);
+    expect(shown).toEqual([["switched", false]]);
 });
 
 test("Close on an interrupted terminal closes the tab like its close button", async () => {

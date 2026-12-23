@@ -46,6 +46,13 @@ interface TerminalPaneProps {
     onClose: () => void;
 }
 
+/** A hidden terminal gives up its size. A shown one says its size once it is measured. */
+function setTerminalVisible(cached: CachedTerminal, visible: boolean): void {
+    if (cached.writer.visible === visible) return;
+    cached.writer.visible = visible;
+    if (!visible && cached.sizing.own()) cached.show();
+}
+
 function TerminalPane({
     taskId,
     projectId,
@@ -165,7 +172,7 @@ function TerminalPane({
 
         const cached = getOrCreateTerminal(sessionId, taskId, projectId, master);
         const { term, element, sizing } = cached;
-        cached.writer.visible = visible;
+        setTerminalVisible(cached, visible);
 
         termRef.current = term;
         cachedRef.current = cached;
@@ -276,10 +283,7 @@ function TerminalPane({
     useEffect(() => {
         visibleRef.current = visible;
         const cached = terminalCache.get(sessionId);
-        if (!cached || cached.writer.visible === visible) return;
-        cached.writer.visible = visible;
-        // A shown terminal says its size once it is measured.
-        if (!visible) cached.show();
+        if (cached) setTerminalVisible(cached, visible);
     }, [sessionId, visible]);
 
     useEffect(() => {
