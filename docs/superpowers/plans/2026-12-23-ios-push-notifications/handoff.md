@@ -6,8 +6,9 @@
 - Plan written on 2026-12-23. Codex review round 1: 1 P1, 10 P2, 3 P3, all confirmed and fixed. Declined: refusing `action run` from an agent whose token was revoked meanwhile (the setting grants nothing; that route's access rules aren't part of this work). Round 2: no P1, 6 P2, 2 P3; all fixed except one accepted limit: a chat moved into a subtask or switched off within milliseconds of a send may still notify once, because closing that gap would mean holding the chat's queue while sending.  Round 3: no P1, 3 P2, all fixed; not reviewed again.
 - Plan approved by the owner on 2026-12-23, to run as chained Taskflow sessions: Opus implements, Neon reviews. See `chain.md`.
 - **Section 1 done** (2026-12-23): `9158de10` shared rule and wording, `b06a485a` the setting on a chat, `79159422` chained chats copy it. Neon round 1: no P1 or P2.
+- **Section 2 done** (2026-12-23): `11c72edb` the key in the Keychain, `47f78401` sending to Apple. Neon round 1: no P1 or P2. Checked for real: set, read, replace and remove in the login keychain without a prompt, and a compiled binary gets Apple's 403 from the sandbox host.
 
-**Next step:** Section 2.
+**Next step:** Section 3.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -22,12 +23,21 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - Beyond the plan: a change another Taskflow instance makes while a chat moves or closes is kept too (`changesSince`, before `renameSince`). `renameSession` and `setSessionNotifications` share `changeListedSession`.
 - `taskflow-cli action run` (shell) now prints the API's error text and exits 1, as `agent run` does.
 
+## From Section 2
+
+- `services/push/push-key-store.ts`: `read()` throws when the Keychain refuses; `status()` never throws. `PushKey` is the shared `PushKeySetPayload`. `set()` checks and tidies the IDs and the file, but expects strings: the handler must check the payload's types.
+- All its error messages are written for people and safe to show. They never hold the key.
+- `services/push/apns-client.ts`: `send()` never throws. After `dispose()` it answers `not-wanted`. Call `keyChanged()` after `set` and `remove`.
+- The client doesn't check `token` or `bundleId`. A value that can't be a header ends as "Couldn't reach Apple's push service", so check both at registration (Section 3).
+- A collapse ID over 64 bytes is sent as its SHA-256.
+- `captureCliOutput` (`cli-probe.ts`) takes a `stdin` text now.
+
 ## Facts
 
 - Run backend tests with `--timeout 30000`: the first one in a file starts the login shell, which takes 4 to 8 s here, and the default limit is 5 s.
-- Failing before this work too: `flow-runner.test.ts` (startFlow, "pauses and marks the action failed"), `ChatFeed.test.tsx` (full-screen modal), `HtmlRender.test.tsx` (expand button). Process and timing tests also fail when the Mac is busy; run those files alone.
+- Failing before this work too: `flow-runner.test.ts` (startFlow, "pauses and marks the action failed"), `stdio-bridge.test.ts` (backend bridge subcommand), `ChatFeed.test.tsx` (full-screen modal), `HtmlRender.test.tsx` (expand button). Process and timing tests also fail when the Mac is busy; run those files alone.
 - `bun fmt` on a folder also changes files you didn't touch: pass file names.
-- Checked on 2026-12-23: Bun 1.5.0 reaches `api.sandbox.push.apple.com` with `node:http2` (`403 MissingProviderToken` for a dummy request). Not yet checked in a compiled binary (Task 2.2).
+- Checked on 2026-12-23: Bun 1.5.0 reaches `api.sandbox.push.apple.com` with `node:http2` (`403 MissingProviderToken` for a dummy request), also in a compiled binary.
 - `startedBySessionId` is kept in memory only and carries phone permissions with it. Don't reuse it for the setting.
 - A resumed session gets a new `SessionRef` in two places in `session-lifecycle.ts` (SDK and CLI); `keepChanges` merges what changed meanwhile.
 - The phone's token is `<pairing id>.<secret>`. The id isn't secret; the backend calls it `mobileSessionId`.
