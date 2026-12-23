@@ -91,6 +91,11 @@ import { createScheduleNameGenerator } from "./services/schedule-name";
 import { FlowRunner } from "./services/flow-runner";
 import { createSessionLifecycle } from "./services/session-lifecycle";
 import { SdkSessionManager } from "./services/sdk/sdk-session-manager";
+import { createSecretFiles } from "./services/secrets/secret-files";
+import {
+    createSecretRequestService,
+    secretWaitMs,
+} from "./services/secrets/secret-request-service";
 import { ClaudeSdkDriver } from "./services/sdk/claude-driver";
 import { createClaudeSdkStore } from "./services/sdk/claude-sdk-store";
 import { CodexAppServerDriver } from "./services/sdk/codex-driver";
@@ -446,7 +451,20 @@ async function main() {
         };
         // The attachment store needs the manager (uploadTarget), so it is built after it.
         const attachmentsRef: { current?: AttachmentStore } = {};
+        const secretFiles = createSecretFiles({ dir: config.secretsDir });
+        const secretRequests = createSecretRequestService({
+            files: secretFiles,
+            // The manager calls the service, too, so it is built after it.
+            chats: {
+                openSecretRequest: (...args) => sdkSessionManager.openSecretRequest(...args),
+                getSecretRequest: (...args) => sdkSessionManager.getSecretRequest(...args),
+                changeSecretRequest: (...args) => sdkSessionManager.changeSecretRequest(...args),
+            },
+            gate: dataDirGate,
+            waitMs: (sessionId) => secretWaitMs(sdkSessionManager.agentTypeOf(sessionId)),
+        });
         const sdkSessionManager = new SdkSessionManager({
+            secretRequests: secretRequests.hooks,
             taskStore: store,
             trayStateTracker,
             broadcast: server.broadcast,
@@ -543,6 +561,7 @@ async function main() {
             });
         }, ATTACHMENT_SWEEP_INTERVAL_MS);
         attachmentSweep.unref();
+        const stopSecretSweep = secretFiles.start();
         const purgeClosedChats = () => {
             dataDirGate
                 .tryRun(() => sessionLifecycle.purgeClosedChats(), "Deleting expired chats")
@@ -801,6 +820,7 @@ async function main() {
             mediaAccess,
             attachments,
             restartResumer,
+            secretRequests,
         });
         registerFileHandlers({
             router,
@@ -1029,6 +1049,7 @@ async function main() {
             connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
             mediaAccess,
             htmlRenderService,
+            secretRequests,
             attachments,
         });
 
@@ -1203,6 +1224,7 @@ async function main() {
             schedulerService.shutdown();
             clearInterval(attachmentSweep);
             clearInterval(closedChatPurge);
+            stopSecretSweep();
             changeTracker.dispose();
             ptyManager.closeAll();
             simTeardownActive = true;

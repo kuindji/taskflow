@@ -16,10 +16,15 @@ export const SECRET_FILE_GUIDE =
     "Read a file only inside the command that needs it. Pass the value through the environment or stdin, not as an argument, " +
     'for example OPENAI_API_KEY="$(cat <file>)" bun test.';
 
+/** What an agent is told about an answer, in the tool's result and in a late answer. */
+export const SECRET_SAVED_GUIDE = `${SECRET_FILE_GUIDE} Never print it. The files are deleted 24 hours after they were saved.`;
+export const SECRET_DECLINED_GUIDE =
+    "Don't ask for it again, in the chat or elsewhere. Say what is blocked and go on without it.";
+
+export const SECRET_REQUEST_MAX_FIELDS = 8;
 const MAX_LINE_LENGTH = 200;
 const MAX_REASON_LENGTH = 2000;
 const MAX_URL_LENGTH = 2000;
-const MAX_FIELDS = 8;
 const MAX_VALUE_LENGTH = 4096;
 /** Five open cards fit into a chat's snapshot. */
 const MAX_DETAILS_BYTES = 16 * 1024;
@@ -86,8 +91,8 @@ function readField(value: unknown, index: number): SecretRequestField {
 }
 
 function readFields(value: unknown): SecretRequestField[] {
-    if (!Array.isArray(value) || value.length === 0 || value.length > MAX_FIELDS) {
-        throw new Error(`"fields" must be a list of 1 to ${MAX_FIELDS} values.`);
+    if (!Array.isArray(value) || value.length === 0 || value.length > SECRET_REQUEST_MAX_FIELDS) {
+        throw new Error(`"fields" must be a list of 1 to ${SECRET_REQUEST_MAX_FIELDS} values.`);
     }
     const fields = value.map(readField);
     const names = new Set<string>();
@@ -320,17 +325,13 @@ export function secretAnswerMessage(request: SdkSecretRequestItem): string {
     }
     const header = `[${REQUEST_SECRET_TOOL_NAME} ${id}] ${label}: ${status}`;
     if (status === "declined") {
-        return `${header}\nDon't ask for it again, in the chat or elsewhere. Say what is blocked and go on without it.`;
+        return `${header}\n${SECRET_DECLINED_GUIDE}`;
     }
     const files = request.files ?? {};
     const lines = secretRequestInputs(request)
         .filter(({ key }) => Object.hasOwn(files, key))
         .map(({ key }) => `${key}: \`${files[key]}\``);
-    return [
-        header,
-        ...lines,
-        `${SECRET_FILE_GUIDE} Never print it. The files are deleted 24 hours after they were saved.`,
-    ].join("\n");
+    return [header, ...lines, SECRET_SAVED_GUIDE].join("\n");
 }
 
 const ANSWER_HEADER = new RegExp(

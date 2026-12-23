@@ -21,6 +21,7 @@ export interface McpTool {
         idempotentHint: boolean;
         openWorldHint: boolean;
     };
+    _meta?: Record<string, unknown>;
     /** May wait for minutes: answered as an event stream that is kept alive. */
     longRunning?: true;
     /** `signal` aborts when the agent gives up on the call. */

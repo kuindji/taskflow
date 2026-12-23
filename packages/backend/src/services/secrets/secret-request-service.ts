@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import {
     readSecretValues,
+    type SdkAgentType,
     type SdkSecretRequestItem,
     type SecretRequestDetails,
     type SecretRequestReply,
@@ -14,7 +15,16 @@ import type { SecretFiles } from "./secret-files";
 const ANSWERED = "This request was already answered.";
 const CLOSED = "This request was closed.";
 
-type SecretRequestOutcome =
+const WAIT_MS = 5 * 60_000;
+/** Antigravity ends every tool call after 3 minutes, and no setting changes that. */
+const ANTIGRAVITY_WAIT_MS = 165_000;
+
+/** How long a tool call waits before the answer has to come as a message. */
+export function secretWaitMs(agentType: SdkAgentType | null): number {
+    return agentType === "antigravity" ? ANTIGRAVITY_WAIT_MS : WAIT_MS;
+}
+
+export type SecretRequestOutcome =
     | { status: "saved"; files: Record<string, string> }
     | { status: "declined" | "waiting" | "cancelled" };
 

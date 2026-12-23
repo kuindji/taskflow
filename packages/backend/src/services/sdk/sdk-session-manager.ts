@@ -5189,6 +5189,10 @@ export class SdkSessionManager {
     }
 
     /** The live, published, not-closed, not-closing session's generation; null otherwise. */
+    agentTypeOf(sessionId: string): SdkAgentType | null {
+        return this.liveSessions.get(sessionId)?.agentType ?? null;
+    }
+
     liveGeneration(sessionId: string): string | null {
         if (this.closingSessionIds.has(sessionId)) return null;
         const session = this.liveSessions.get(sessionId);
@@ -5461,7 +5465,7 @@ export class SdkSessionManager {
         const session = this.requireMutableSession(sessionId);
         return this.writeSecretRequest(session, () => {
             this.requireMutableSession(sessionId);
-            this.assertMobileMutationSync(sessionId, callerCtx);
+            this.assertAndBindMobileMutationSync(sessionId, callerCtx);
             const current = this.secretRequestOf(session, requestId);
             return current && change(current);
         });

@@ -15,6 +15,7 @@ import type {
     SdkSessionQueueReorderPayload,
     SdkSessionQueueResumePayload,
     SdkSessionRespondRequestPayload,
+    SdkSessionAnswerSecretPayload,
     SdkSessionSetConfigPayload,
     SdkSessionSubscribePayload,
     SdkSessionTranscriptPayload,
@@ -40,6 +41,7 @@ import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/la
 import { config } from "../config";
 import type { MediaAccess, MintPrincipal } from "../services/media/media-access";
 import type { RestartResumer } from "../services/restart-resumer";
+import type { SecretRequestService } from "../services/secrets/secret-request-service";
 import type { AttachmentStore } from "../services/media/attachments";
 
 interface SessionHandlerDeps {
@@ -51,6 +53,7 @@ interface SessionHandlerDeps {
     mediaAccess?: MediaAccess;
     attachments?: AttachmentStore;
     restartResumer?: Pick<RestartResumer, "resumeNow">;
+    secretRequests?: Pick<SecretRequestService, "answer">;
 }
 
 /** At most this many ids per discard request. */
@@ -142,6 +145,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         mediaAccess,
         attachments,
         restartResumer,
+        secretRequests,
     } = deps;
     const sessionLaunches = createLaunchDedupe<{ sessionId: string; mode: SessionMode }>({
         ttlMs: 10 * 60_000,
@@ -513,6 +517,15 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         );
         return { success: true };
     });
+
+    if (secretRequests) {
+        // The payload holds the value: it goes nowhere but to the service.
+        router.register(MSG.SDK_SESSION_ANSWER_SECRET, async (payload, ctx) => {
+            const { sessionId, requestId, reply } = payload as SdkSessionAnswerSecretPayload;
+            await secretRequests.answer(sessionId, requestId, reply, ctx);
+            return { success: true };
+        });
+    }
 
     router.register(MSG.SDK_SESSION_SET_CONFIG, async (payload, ctx) => {
         const { sessionId, model, effort, permissionMode, approvalPolicy, sandbox, mode, options } =

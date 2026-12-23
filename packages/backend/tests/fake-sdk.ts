@@ -187,6 +187,7 @@ export async function createSdkSessionHarness(
     opts: {
         mediaSinkFor?: (sessionId: string) => SdkMediaSink;
         claimAttachments?: SdkSessionManagerDeps["claimAttachments"];
+        secretRequests?: SdkSessionManagerDeps["secretRequests"];
         /** Given to the TaskStore, so deleting a session removes its media store. */
         mediaStore?: MediaStore;
         /** Reuse an earlier harness's temp dir: a backend restart over the same files. */
@@ -290,6 +291,7 @@ export async function createSdkSessionHarness(
         drivers: [opts.sdkDriver ?? driver],
         coalesceWindowMs: 10,
         claimAttachments: opts.claimAttachments,
+        secretRequests: opts.secretRequests,
         onUserMessage: (id, text) => chatNamer?.noteMessage(id, text),
     });
     lifecycle.setSdkSessionManager(sdkManager);
