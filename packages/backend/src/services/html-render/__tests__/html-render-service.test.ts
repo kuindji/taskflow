@@ -376,7 +376,11 @@ test("oversized preview PNG returns a clear tool error instead of silently losin
             MEDIA_LIMITS.maxImageBytes,
         );
         size++;
-        const result = await htmlPreviewTool(service).call("s", { html: "<html>ok", width: 1600 });
+        const result = await htmlPreviewTool(service).call(
+            "s",
+            { html: "<html>ok", width: 1600 },
+            { signal: new AbortController().signal },
+        );
         expect(result.isError).toBe(true);
         expect(result.content).toEqual([
             {
