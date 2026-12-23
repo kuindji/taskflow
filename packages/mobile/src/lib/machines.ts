@@ -1,3 +1,5 @@
+import type { PushAlertData } from "@taskflow/shared";
+
 /** One paired machine. `token` is null once the machine revoked this device: the entry stays, so the owner sees which machine to pair again. */
 export interface SavedMachine {
     id: string;
@@ -63,6 +65,19 @@ export function removeMachine(list: MachineList, id: string): MachineList {
         machines: list.machines.filter((entry) => entry.id !== id),
         lastUsedId: list.lastUsedId === id ? null : list.lastUsedId,
     };
+}
+
+/** This device's public ID on a machine: its token's part before the dot. */
+export function pairingId(machine: SavedMachine): string | null {
+    return machine.token?.split(".")[0] || null;
+}
+
+/** The machine a notification came from; null once it no longer knows this device. */
+export function machineOfPush(
+    machines: readonly SavedMachine[],
+    data: PushAlertData,
+): SavedMachine | null {
+    return machines.find((machine) => pairingId(machine) === data.device) ?? null;
 }
 
 export function renameMachine(list: MachineList, id: string, label: string): MachineList {

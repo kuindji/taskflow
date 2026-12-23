@@ -37,6 +37,8 @@ export interface MobileStoreState {
     loading: boolean;
     initialLoaded: boolean;
     loadError: string | null;
+    /** How many loads brought both the projects and the tasks, so a waiting tap sees the next one. */
+    listLoads: number;
     loadInitialData: (transport: SdkTransport) => Promise<void>;
     refreshTasks: (transport: SdkTransport) => Promise<void>;
     /** Resolves true on success, false when the request failed (the error stays non-fatal). */
@@ -324,6 +326,7 @@ const initialState = {
     loading: false,
     initialLoaded: false,
     loadError: null as string | null,
+    listLoads: 0,
 };
 
 let loadGeneration = 0;
@@ -358,7 +361,7 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
             // Commit each slice as soon as its response arrives AND replay live events
             // observed while that list request was in flight so concurrent server writes
             // cannot be overwritten by a stale list scan.
-            await Promise.all([
+            const lists = Promise.all([
                 transport.sendRequest<ProjectListResponse>(MSG.PROJECT_LIST, {}).then((res) => {
                     if (gen !== loadGeneration) return;
                     const replayed = buffers.projects ?? [];
@@ -393,6 +396,12 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                         };
                     });
                 }),
+            ]).then(() => {
+                if (gen !== loadGeneration) return;
+                set((state) => ({ listLoads: state.listLoads + 1 }));
+            });
+            await Promise.all([
+                lists,
                 transport.sendRequest<AgentListResponse>(MSG.AGENTS_LIST, {}).then((res) => {
                     if (gen !== loadGeneration) return;
                     set({ agents: res.agents ?? [] });

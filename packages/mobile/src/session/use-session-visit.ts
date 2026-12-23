@@ -7,7 +7,8 @@ import { AppState } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
 import { sessionUi } from "./session-ui-store";
-import { shouldVisitSession } from "../lib/session-visit";
+import { isSessionOnScreen, shouldVisitSession } from "../lib/session-visit";
+import { clearPushes } from "../native/push";
 
 function useAppActive(): boolean {
     const [active, setActive] = useState(() => AppState.currentState === "active");
@@ -22,7 +23,8 @@ function useAppActive(): boolean {
  * Marks the session's unseen outcome seen while the owner is looking at it: the screen is
  * focused, no sheet covers it, the app is in the foreground, the chat has loaded and the
  * connection is ready. Sent once per outcome per ready socket; the backend's status broadcast
- * then clears the dot, so nothing is cleared here.
+ * then clears the dot, so nothing is cleared here. Looking at a chat also takes its notification
+ * away.
  */
 export function useSessionVisit(args: {
     transport: SdkTransport | null;
@@ -42,7 +44,7 @@ export function useSessionVisit(args: {
     /** `${readyEpoch}:${outcome}` of the last visit sent (ids are unique, epochs only grow). */
     const sent = useRef<string | null>(null);
 
-    const visit = shouldVisitSession({
+    const view = {
         outcome,
         mode: args.mode,
         state: args.state,
@@ -51,7 +53,13 @@ export function useSessionVisit(args: {
         obscured: args.obscured,
         connected: readyEpoch > 0,
         chatReady: args.chatReady,
-    });
+    };
+    const visit = shouldVisitSession(view);
+    const onScreen = isSessionOnScreen(view);
+
+    useEffect(() => {
+        if (onScreen) clearPushes(sessionId);
+    }, [onScreen, sessionId, outcome]);
 
     useEffect(() => {
         if (!visit || !transport || outcome === undefined) return;

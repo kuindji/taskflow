@@ -7,7 +7,7 @@ import {
     NavigationContainer,
     type Theme,
 } from "@react-navigation/native";
-import { lazy, Suspense, useEffect, useMemo, type ReactElement } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactElement } from "react";
 import { Appearance, Linking, StatusBar } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -74,6 +74,7 @@ function Navigation(): ReactElement {
     const theme = useTheme();
     const { resetKey } = useConnection();
     const links = usePairingLinks();
+    const [readyKey, setReadyKey] = useState<number | null>(null);
     useMediaMachine();
     const isLight = isLightColor(theme.background);
 
@@ -100,12 +101,15 @@ function Navigation(): ReactElement {
     return (
         <AlertProvider navigationRef={navigationRef}>
             <StatusBar barStyle={isLight ? "dark-content" : "light-content"} />
-            <PushProvider>
+            <PushProvider navigationRef={navigationRef} navigationReady={readyKey === resetKey}>
                 <NavigationContainer
                     key={resetKey}
                     ref={navigationRef}
                     theme={navTheme}
-                    onReady={links.onReady}>
+                    onReady={() => {
+                        links.onReady();
+                        setReadyKey(resetKey);
+                    }}>
                     <RootNavigator />
                 </NavigationContainer>
             </PushProvider>

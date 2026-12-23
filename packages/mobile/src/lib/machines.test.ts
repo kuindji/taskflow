@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+    machineOfPush,
     markRevoked,
     parseSavedMachines,
     removeMachine,
@@ -96,5 +97,29 @@ describe("parseSavedMachines", () => {
         expect(parseSavedMachines(null)).toEqual([]);
         expect(parseSavedMachines("{not json")).toEqual([]);
         expect(parseSavedMachines('{"a":1}')).toEqual([]);
+    });
+});
+
+describe("machineOfPush", () => {
+    const list = ["a", "b"].reduce(
+        (all, id) =>
+            upsertMachine(all, {
+                id,
+                label: id,
+                origin: `https://${id}.ts.net`,
+                token: `pair-${id}.secret`,
+                pairedAt: "",
+            }),
+        empty,
+    );
+
+    test("finds the machine by the public part of its token", () => {
+        expect(machineOfPush(list.machines, { device: "pair-b" })?.id).toBe("b");
+    });
+
+    test("gives null for a pairing that is gone, or only looks alike", () => {
+        expect(machineOfPush(list.machines, { device: "pair" })).toBeNull();
+        expect(machineOfPush(list.machines, { device: "pair-b.secret" })).toBeNull();
+        expect(machineOfPush(markRevoked(list, "b").machines, { device: "pair-b" })).toBeNull();
     });
 });

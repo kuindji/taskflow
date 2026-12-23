@@ -1,23 +1,20 @@
-import {
-    StackActions,
-    type NavigationAction,
-    type NavigationContainerRefWithCurrent,
-} from "@react-navigation/native";
+import type { NavigationContainerRefWithCurrent } from "@react-navigation/native";
 import { useMobileStore } from "@taskflow/mobile-core";
 import * as Haptics from "expo-haptics";
-import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { Alert, AppState, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useCallback, useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { Alert, AppState, StyleSheet, View } from "react-native";
 import { FullWindowOverlay } from "react-native-screens";
 
 import { useConnection } from "../connection/useConnection";
 import { createAlertDetector, type AlertDetector, type MobileAlert } from "../lib/alert-detector";
-import { isRegularWidth } from "../lib/layout";
-import { buildSidebar, findWorkspace, workspaceOfSession } from "../lib/sidebar-model";
-import { openSession } from "../navigation/open-session";
+import { pairingId } from "../lib/machines";
+import { SESSION_GONE } from "../lib/push-open";
+import { openAlert } from "../navigation/open-alert";
 import type { RootStackParamList } from "../navigation/types";
 import { workspaceTarget } from "../navigation/workspace-target";
 import { AlertBanner } from "./AlertBanner";
 import { alertSettings } from "./alert-settings-store";
+import { shownAlerts } from "./shown-alerts-store";
 
 function schedule(run: () => void, delayMs: number): () => void {
     const timer = setTimeout(run, delayMs);
@@ -43,21 +40,30 @@ export function AlertProvider(props: {
     navigationRef: NavigationContainerRefWithCurrent<RootStackParamList>;
     children: ReactNode;
 }): ReactElement {
-    const { setEventTap } = useConnection();
-    const { width } = useWindowDimensions();
-    const regular = isRegularWidth(width);
-    const regularRef = useRef(regular);
+    const { controller, setEventTap } = useConnection();
     const [banner, setBanner] = useState<BannerState | null>(null);
 
     useEffect(() => {
-        regularRef.current = regular;
-    }, [regular]);
-
-    useEffect(() => {
         let nextId = 0;
+        /** False when the alert's push came first: the detector can wait for the workspace. */
+        const claim = ({ sessionId, requestId, outcome }: MobileAlert): boolean => {
+            const state = controller.getState();
+            const device = "machine" in state ? pairingId(state.machine) : null;
+            return shownAlerts.showBanner(
+                device === null
+                    ? null
+                    : {
+                          device,
+                          sessionId,
+                          requestId: requestId ?? undefined,
+                          outcome: outcome ?? undefined,
+                      },
+            );
+        };
         const create = (): AlertDetector =>
             createAlertDetector({
                 emit: (alert) => {
+                    if (!claim(alert)) return;
                     buzz();
                     setBanner((prev) => ({ alert, more: prev ? prev.more + 1 : 0 }));
                 },
@@ -97,7 +103,7 @@ export function AlertProvider(props: {
             offStore();
             detector.dispose();
         };
-    }, [setEventTap]);
+    }, [controller, setEventTap]);
 
     const dismiss = useCallback(
         (alertId: string) => setBanner((prev) => (prev?.alert.id === alertId ? null : prev)),
@@ -108,36 +114,9 @@ export function AlertProvider(props: {
     const open = useCallback(() => {
         const alert = banner?.alert;
         setBanner(null);
-        if (!alert || !navigationRef.isReady()) return;
-        // New Task or New Session holds a submission it can't drop; it stays on top.
-        if (workspaceTarget.isSheetBusy()) return;
-        const sections = buildSidebar(useMobileStore.getState());
-        // The desktop may have moved the session since the alert (into a subtask, it's hidden).
-        const currentWorkspaceId = workspaceOfSession(sections, alert.sessionId);
-        if (currentWorkspaceId === null || findWorkspace(sections, currentWorkspaceId) === null) {
-            Alert.alert("Nothing to open", "That session is no longer in the sidebar.");
-            return;
+        if (alert && openAlert(navigationRef, alert) === "missing") {
+            Alert.alert("Nothing to open", SESSION_GONE);
         }
-        const target = {
-            workspaceId: currentWorkspaceId,
-            sessionId: alert.sessionId,
-            requestId: alert.requestId,
-        };
-        // An iPhone opens the session as a screen; everything else is the sidebar's selection.
-        if (!regularRef.current) {
-            workspaceTarget.post({ ...target, reveal: false });
-            // The container's own `getState` has none until something has navigated.
-            const navigation = {
-                getState: () => navigationRef.getRootState(),
-                dispatch: (action: NavigationAction) => navigationRef.dispatch(action),
-            };
-            openSession(navigation, alert.sessionId, alert.requestId ?? undefined);
-            return;
-        }
-        if ((navigationRef.getRootState()?.routes.length ?? 0) > 1) {
-            navigationRef.dispatch(StackActions.popToTop());
-        }
-        workspaceTarget.post({ ...target, reveal: true });
     }, [banner, navigationRef]);
 
     return (

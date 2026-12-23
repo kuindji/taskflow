@@ -1,3 +1,4 @@
+import type { NavigationContainerRefWithCurrent } from "@react-navigation/native";
 import { useMobileStore } from "@taskflow/mobile-core";
 import { MSG, type MobilePushRegisterResponse } from "@taskflow/shared";
 import {
@@ -8,19 +9,26 @@ import {
     type ReactElement,
     type ReactNode,
 } from "react";
-import { AppState } from "react-native";
+import { Alert, AppState } from "react-native";
 
 import { alertSettings } from "../alerts/alert-settings-store";
+import { shownAlerts } from "../alerts/shown-alerts-store";
 import { useConnection } from "../connection/useConnection";
+import { createPushOpen, type PushOpen } from "../lib/push-open";
 import { createPushSync, type PushSync } from "../lib/push-sync";
 import { hasChatSetToNotify } from "../lib/session-lookup";
 import {
     askPushPermission,
+    onPushTap,
     onPushTokenChange,
     pushPermission,
     readPushRegistration,
+    setForegroundPushRule,
 } from "../native/push";
 import { useForeground } from "../native/use-foreground";
+import { openAlert } from "../navigation/open-alert";
+import type { RootStackParamList } from "../navigation/types";
+import { workspaceTarget } from "../navigation/workspace-target";
 import { PushContext } from "./usePush";
 
 function schedule(run: () => void, delayMs: number): () => void {
@@ -43,8 +51,65 @@ function anyChatOn(): boolean {
     return hasChatSetToNotify(projects, tasks);
 }
 
-/** Notifications from Apple: keeps the connected machine's registration of this device current. */
-export function PushProvider(props: { children: ReactNode }): ReactElement {
+/** Opens the chat of a tapped notification, also when the tap launched the app. */
+function usePushTaps(
+    navigationRef: NavigationContainerRefWithCurrent<RootStackParamList>,
+    navigationReady: boolean,
+): void {
+    const { controller, reloadData, state, machines } = useConnection();
+    const [ready] = useState(() => createLatest(navigationReady));
+    const [taps] = useState<PushOpen>(() =>
+        createPushOpen({
+            machines: controller.getMachines,
+            connection: controller.getState,
+            lists: () => {
+                const { initialLoaded, listLoads } = useMobileStore.getState();
+                return { loaded: initialLoaded, loads: listLoads };
+            },
+            isNavigationReady: ready.get,
+            isSheetBusy: workspaceTarget.isSheetBusy,
+            switchTo: controller.switchTo,
+            reload: () => {
+                // The store keeps a failed load's error.
+                reloadData().catch(() => {});
+            },
+            openAlert: (target) => openAlert(navigationRef, target),
+            say: (message) => Alert.alert("Nothing to open", message),
+            schedule,
+        }),
+    );
+    const projects = useMobileStore((s) => s.projects);
+    const tasks = useMobileStore((s) => s.tasks);
+    const loaded = useMobileStore((s) => s.initialLoaded);
+    const listLoads = useMobileStore((s) => s.listLoads);
+
+    // In an effect, so the screens already show what changed.
+    useEffect(() => {
+        ready.set(navigationReady);
+        taps.advance();
+    }, [taps, ready, navigationReady, state, machines, projects, tasks, loaded, listLoads]);
+
+    useEffect(() => {
+        setForegroundPushRule(shownAlerts.showPush);
+        const offTap = onPushTap(taps.tapped);
+        return () => {
+            offTap();
+            taps.dispose();
+        };
+    }, [taps]);
+}
+
+/**
+ * Notifications from Apple: keeps the connected machine's registration of this device current, and
+ * opens what is tapped.
+ */
+export function PushProvider(props: {
+    navigationRef: NavigationContainerRefWithCurrent<RootStackParamList>;
+    /** The navigator of the current connection is up; a machine switch replaces it. */
+    navigationReady: boolean;
+    children: ReactNode;
+}): ReactElement {
+    usePushTaps(props.navigationRef, props.navigationReady);
     const { controller, transport, readyEpoch } = useConnection();
     const [latestTransport] = useState(() => createLatest(transport));
 

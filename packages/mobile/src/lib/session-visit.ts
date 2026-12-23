@@ -38,19 +38,23 @@ export function isChatCurrent(input: {
     );
 }
 
-/**
- * True when the owner can actually see a live SDK session's unseen outcome, so the app may tell
- * the backend it was seen. Input (an open request) is never cleared by a visit.
- */
-export function shouldVisitSession(input: SessionVisitInput): boolean {
+/** True when the owner is looking at a live SDK session as it is now. */
+export function isSessionOnScreen(input: SessionVisitInput): boolean {
     return (
         input.mode === "sdk" &&
         input.state === "live" &&
-        input.outcome !== undefined &&
         input.screenFocused &&
         !input.obscured &&
         input.appActive &&
         input.connected &&
         input.chatReady
     );
+}
+
+/**
+ * True when the owner can actually see a live SDK session's unseen outcome, so the app may tell
+ * the backend it was seen. Input (an open request) is never cleared by a visit.
+ */
+export function shouldVisitSession(input: SessionVisitInput): boolean {
+    return input.outcome !== undefined && isSessionOnScreen(input);
 }

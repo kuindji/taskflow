@@ -395,6 +395,46 @@ describe("loadInitialData", () => {
     });
 });
 
+describe("listLoads", () => {
+    const answers: Record<string, unknown> = {
+        [MSG.PROJECT_LIST]: { projects: [project] },
+        [MSG.TASK_LIST]: { tasks: [task] },
+        [MSG.AGENTS_LIST]: { agents: [] },
+        [MSG.SETTINGS_GET]: null,
+        [MSG.SDK_PENDING_REQUESTS_LIST]: { counts: {}, statuses: {}, kinds: {} },
+    };
+    const load = (failing?: string) =>
+        useMobileStore.getState().loadInitialData({
+            sendRequest: <T>(type: string) =>
+                type === failing
+                    ? Promise.reject(new Error("not ready"))
+                    : Promise.resolve(answers[type] as T),
+            subscribeEvents: () => () => {},
+        });
+    const count = () => useMobileStore.getState().listLoads;
+
+    test("counts a load once its projects and tasks are in", async () => {
+        const before = count();
+        await load();
+        expect(count()).toBe(before + 1);
+        await load(MSG.AGENTS_LIST);
+        expect(count()).toBe(before + 2);
+    });
+
+    test("doesn't count a load that missed one of them", async () => {
+        const before = count();
+        await load(MSG.PROJECT_LIST);
+        await load(MSG.TASK_LIST);
+        expect(count()).toBe(before);
+    });
+
+    test("doesn't count a load that a newer one replaced", async () => {
+        const before = count();
+        await Promise.all([load(), load()]);
+        expect(count()).toBe(before + 1);
+    });
+});
+
 describe("loadArchivedTasks", () => {
     test("resolves true on success and stores the list", async () => {
         const transport = {

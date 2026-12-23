@@ -26,6 +26,8 @@ export interface MobileAlert {
     text: string;
     /** The request that opened, for request alerts; the tap focuses its card while it's pending. */
     requestId: string | null;
+    /** The unseen outcome of an SDK chat that waits; its push carries the same one. */
+    outcome: string | null;
 }
 
 export interface AlertDetector {
@@ -194,7 +196,7 @@ export function createAlertDetector(deps: {
         kind: SessionAlertKind,
         sessionId: string,
         owner: Owner,
-        requestId: string | null,
+        about: { requestId?: string | null; outcome?: string | null },
     ): void => {
         // Asked only now: until an alert is due, events are followed whatever the settings are.
         if (!wantsSessionAlert(deps.settings(), owner.notifications, kind)) return;
@@ -204,7 +206,8 @@ export function createAlertDetector(deps: {
             sessionId,
             workspaceId: owner.workspaceId,
             text: sessionAlertText(owner.type, owner.title, kind),
-            requestId,
+            requestId: about.requestId ?? null,
+            outcome: about.outcome ?? null,
         });
     };
 
@@ -221,7 +224,8 @@ export function createAlertDetector(deps: {
                 ? hookStatusBySession.get(sessionId) === "attention"
                 : state.sessionStatuses[sessionId] === "attention";
         if (!waiting || (state.pendingCountsBySession[sessionId] ?? 0) > 0) return;
-        emit("waiting", sessionId, owner, null);
+        const outcome = owner.mode === "sdk" ? state.sessionOutcomes[sessionId] : null;
+        emit("waiting", sessionId, owner, { outcome });
     };
 
     const onStatus = (
@@ -311,12 +315,9 @@ export function createAlertDetector(deps: {
                         });
                         return;
                     }
-                    emit(
-                        payload.openedKind,
-                        payload.sessionId,
-                        owner,
-                        payload.openedRequestId ?? null,
-                    );
+                    emit(payload.openedKind, payload.sessionId, owner, {
+                        requestId: payload.openedRequestId,
+                    });
                     return;
                 }
                 case MSG.SESSION_STATUS: {
@@ -363,7 +364,7 @@ export function createAlertDetector(deps: {
                 dropAwaiting(sessionId);
                 if (!deps.isForeground()) continue;
                 if ((state.pendingCountsBySession[sessionId] ?? 0) === 0) continue;
-                emit(entry.kind, sessionId, owner, entry.requestId);
+                emit(entry.kind, sessionId, owner, { requestId: entry.requestId });
             }
         },
         wants(alert) {

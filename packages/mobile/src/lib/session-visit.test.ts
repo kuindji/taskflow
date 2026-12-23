@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { isChatCurrent, shouldVisitSession } from "./session-visit";
+import { isChatCurrent, isSessionOnScreen, shouldVisitSession } from "./session-visit";
 
 type SessionVisitInput = Parameters<typeof shouldVisitSession>[0];
 
@@ -36,6 +36,15 @@ describe("shouldVisitSession", () => {
             expect(shouldVisitSession({ ...visible, ...flip })).toBe(false);
         });
     }
+});
+
+describe("isSessionOnScreen", () => {
+    test("also without an unseen outcome", () => {
+        expect(isSessionOnScreen({ ...visible, outcome: undefined })).toBe(true);
+    });
+    test("not behind a sheet", () => {
+        expect(isSessionOnScreen({ ...visible, obscured: true })).toBe(false);
+    });
 });
 
 describe("isChatCurrent", () => {

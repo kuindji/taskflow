@@ -52,7 +52,12 @@ function project(id: string, name: string, sessions: SessionRef[] = []): Project
 
 type StoreSlice = Pick<
     MobileStoreState,
-    "projects" | "tasks" | "sessionStatuses" | "pendingCountsBySession" | "pendingKindBySession"
+    | "projects"
+    | "tasks"
+    | "sessionStatuses"
+    | "sessionOutcomes"
+    | "pendingCountsBySession"
+    | "pendingKindBySession"
 >;
 
 function without<T>(record: Record<string, T>, key: string): Record<string, T> {
@@ -65,6 +70,7 @@ function makeStore(initial: Partial<StoreSlice>) {
         projects: [],
         tasks: [],
         sessionStatuses: {},
+        sessionOutcomes: {},
         pendingCountsBySession: {},
         pendingKindBySession: {},
         ...initial,
@@ -84,6 +90,9 @@ function makeStore(initial: Partial<StoreSlice>) {
                         p.status === null
                             ? without(state.sessionStatuses, p.sessionId)
                             : { ...state.sessionStatuses, [p.sessionId]: p.status },
+                    sessionOutcomes: p.outcome
+                        ? { ...state.sessionOutcomes, [p.sessionId]: p.outcome }
+                        : without(state.sessionOutcomes, p.sessionId),
                 };
             } else if (event.type === MSG.SESSION_EXITED) {
                 const p = event.payload as SessionExitedEvent;
@@ -201,6 +210,7 @@ describe("alert detector", () => {
                 workspaceId: "t1",
                 text: "Claude needs approval in Fix login",
                 requestId: "r1",
+                outcome: null,
             },
         ]);
     });
@@ -289,7 +299,12 @@ describe("alert detector", () => {
         send(status("s1", "working", { mode: "sdk", outcome: null }));
         send(status("s1", "attention", { mode: "sdk", outcome: "o1" }));
         scheduler.advance(ATTENTION_SETTLE_MS);
-        expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
+        expect(alerts.map((a) => [a.kind, a.outcome])).toEqual([["waiting", "o1"]]);
+    });
+
+    test("a request has no outcome", () => {
+        send(pending({ sessionId: "s1", count: 1, openedKind: "approval", openedRequestId: "r1" }));
+        expect(alerts.map((a) => [a.requestId, a.outcome])).toEqual([["r1", null]]);
     });
 
     test("a null status after attention cancels the settle and alerts nothing", () => {
