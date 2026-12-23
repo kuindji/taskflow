@@ -262,8 +262,7 @@ function AgentAccountsSection({
                     <div key={account.id} className="flex items-center gap-1.5">
                         <Input
                             id={`${agent}-account-name-${account.id}`}
-                            size="sm"
-                            className="w-40 text-[13px]"
+                            className="w-40"
                             value={account.name}
                             placeholder="Account name"
                             aria-label={`Account name for ${account.name}`}
@@ -272,8 +271,7 @@ function AgentAccountsSection({
                         />
                         <Input
                             id={`${agent}-account-home-${account.id}`}
-                            size="sm"
-                            className="flex-1 text-[13px]"
+                            className="flex-1"
                             value={account.homeDir}
                             placeholder={HOME_DIR_PLACEHOLDERS[agent]}
                             aria-label={`Home directory for ${account.name}`}
@@ -297,7 +295,6 @@ function AgentAccountsSection({
                             <span title={localOnlyHint ?? undefined}>
                                 <Button
                                     variant="outline"
-                                    size="sm"
                                     disabled={localOnlyHint !== null}
                                     onClick={() => void handleBrowse(account.id)}>
                                     Browse
@@ -306,7 +303,7 @@ function AgentAccountsSection({
                         )}
                         <Button
                             variant="ghost"
-                            size="icon-sm"
+                            size="icon"
                             disabled={isDefault}
                             title={isDefault ? "Choose another default account first" : undefined}
                             aria-label={`Delete account ${account.name}`}

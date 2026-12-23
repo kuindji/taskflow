@@ -107,8 +107,6 @@ function OpenCodeModelSelect({
                 value={value}
                 placeholder={inheritedLabel ?? "e.g. anthropic/claude-sonnet-4-20250514"}
                 onChange={(e) => onChange(e.target.value)}
-                size="sm"
-                className="text-[13px]"
             />
         );
     }
@@ -135,7 +133,6 @@ function OpenCodeModelSelect({
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             onKeyDown={handleKeyDown}
-                            className="h-7 text-sm"
                         />
                     </div>
                     <div className="max-h-60 overflow-y-auto p-1">

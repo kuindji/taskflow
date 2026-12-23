@@ -72,13 +72,7 @@ function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
 
     // Fallback: plain text input when queryLocalFonts is not available
     if (!apiAvailable) {
-        return (
-            <SettingInput
-                value={value}
-                onChange={(e) => onChange(e.target.value)}
-                className="h-8 text-sm"
-            />
-        );
+        return <SettingInput value={value} onChange={(e) => onChange(e.target.value)} />;
     }
 
     return (
@@ -102,7 +96,6 @@ function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
                             placeholder="Search fonts..."
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
-                            className="h-7 text-sm"
                         />
                     </div>
                     <div className="max-h-60 overflow-y-auto p-1">

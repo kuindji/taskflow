@@ -59,7 +59,7 @@ function FontRow({ section, title, fontFamily, fontSize, onUpdate }: FontRowProp
                     max={32}
                     value={fontSize}
                     onChange={handleSize}
-                    className="h-8 w-[80px] shrink-0 text-sm"
+                    className="w-[80px] shrink-0"
                 />
             </div>
         </div>

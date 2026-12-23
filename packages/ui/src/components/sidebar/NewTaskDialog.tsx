@@ -292,7 +292,7 @@ export function NewTaskDialog({
                         <div className="flex flex-col gap-1.5">
                             <Label htmlFor="new-task-project">Project</Label>
                             <Select value={projectId} onValueChange={handleProjectChange}>
-                                <SelectTrigger id="new-task-project" size="sm" className="w-full">
+                                <SelectTrigger id="new-task-project" className="w-full">
                                     <SelectValue placeholder="Select a project" />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -336,7 +336,6 @@ export function NewTaskDialog({
                         </div>
                         <Input
                             id="new-task-title"
-                            size="sm"
                             placeholder="Short task name..."
                             value={title}
                             onChange={(e) => setTitle(e.target.value)}
@@ -350,9 +349,7 @@ export function NewTaskDialog({
                                 checked={worktree}
                                 onCheckedChange={setWorktree}
                             />
-                            <Label
-                                htmlFor="new-task-worktree"
-                                className="cursor-pointer tracking-normal normal-case">
+                            <Label htmlFor="new-task-worktree" className="cursor-pointer">
                                 Use git worktree
                             </Label>
                         </div>
@@ -376,7 +373,6 @@ export function NewTaskDialog({
                             </div>
                             <Input
                                 id="new-task-init-command"
-                                size="sm"
                                 placeholder={defaultInitCommandPlaceholder}
                                 value={initCommand}
                                 onChange={(e) => setInitCommand(e.target.value)}
@@ -387,7 +383,7 @@ export function NewTaskDialog({
                     <div className="flex flex-col gap-1.5">
                         <Label htmlFor="new-task-start-with">Start immediately with</Label>
                         <Select value={startWithChoice} onValueChange={handleStartWithChange}>
-                            <SelectTrigger id="new-task-start-with" size="sm" className="w-full">
+                            <SelectTrigger id="new-task-start-with" className="w-full">
                                 <SelectValue placeholder="Don't start" />
                             </SelectTrigger>
                             <SelectContent>
@@ -432,7 +428,7 @@ export function NewTaskDialog({
                                 </Tooltip>
                             </div>
                             <Select value={flowId} onValueChange={setStartWithFlowId}>
-                                <SelectTrigger id="new-task-flow" size="sm" className="w-full">
+                                <SelectTrigger id="new-task-flow" className="w-full">
                                     <SelectValue placeholder="Select a flow" />
                                 </SelectTrigger>
                                 <SelectContent>

@@ -4,6 +4,7 @@ import type {
     SessionType,
     AgentLaunchOptions,
 } from "@taskflow/shared";
+import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
     DropdownMenu,
@@ -71,9 +72,7 @@ function FlowActionList({
     return (
         <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
-                <span className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
-                    Actions
-                </span>
+                <Label>Actions</Label>
                 <div className="flex gap-1">
                     {libraryActions.length > 0 && (
                         <DropdownMenu>

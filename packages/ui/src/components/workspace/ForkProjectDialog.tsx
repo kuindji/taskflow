@@ -123,10 +123,7 @@ export function ForkProjectDialog({ open, onOpenChange, project }: ForkProjectDi
                     </div>
 
                     <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="fork-folder-name">
-                            Folder name{" "}
-                            <span className="text-muted-foreground font-normal">(optional)</span>
-                        </Label>
+                        <Label htmlFor="fork-folder-name">Folder name (optional)</Label>
                         <Input
                             id="fork-folder-name"
                             value={folder}

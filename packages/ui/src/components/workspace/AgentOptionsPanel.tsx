@@ -398,7 +398,7 @@ function AgentOptionsPanel({
                         onValueChange={(value) =>
                             setSessionMode(isSessionMode(value) ? value : "default")
                         }>
-                        <SelectTrigger id="agent-session-mode" size="sm" className="text-[13px]">
+                        <SelectTrigger id="agent-session-mode">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>

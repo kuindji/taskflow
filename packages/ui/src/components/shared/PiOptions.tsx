@@ -130,7 +130,7 @@ function PiOptionsContent({
                                 : normalizePiThinkingLevel(v as PiThinkingLevel, supportsXhigh),
                         )
                     }>
-                    <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                    <SelectTrigger className="w-[220px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -152,8 +152,7 @@ function PiOptionsContent({
             {!headless && (
                 <SettingRow label={l.tools} hint={l.toolsHint}>
                     <Input
-                        size="sm"
-                        className="w-[220px] text-[13px]"
+                        className="w-[220px]"
                         placeholder={
                             inheritsSettings ? toolsDefault : "read,bash,edit,write,grep,find,ls"
                         }

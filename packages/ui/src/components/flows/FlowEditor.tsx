@@ -262,11 +262,7 @@ function FlowEditor({
 
                 <div className="flex flex-col gap-4">
                     <div className="flex flex-col gap-1.5">
-                        <Label
-                            htmlFor="flow-name"
-                            className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
-                            Name
-                        </Label>
+                        <Label htmlFor="flow-name">Name</Label>
                         <Input
                             id="flow-name"
                             value={name}
@@ -275,11 +271,7 @@ function FlowEditor({
                         />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                        <Label
-                            htmlFor="flow-desc"
-                            className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
-                            Description
-                        </Label>
+                        <Label htmlFor="flow-desc">Description</Label>
                         <Input
                             id="flow-desc"
                             value={description}
@@ -291,9 +283,7 @@ function FlowEditor({
                     <div className="flex flex-col gap-1.5">
                         <div className="flex items-center gap-2">
                             <Switch id="flow-loop" checked={loop} onCheckedChange={setLoop} />
-                            <Label
-                                htmlFor="flow-loop"
-                                className="cursor-pointer tracking-normal normal-case">
+                            <Label htmlFor="flow-loop" className="cursor-pointer">
                                 Loop this flow
                             </Label>
                         </div>
@@ -308,11 +298,7 @@ function FlowEditor({
                     </div>
 
                     <div className="flex flex-col gap-1.5">
-                        <Label
-                            htmlFor="flow-project"
-                            className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
-                            Project
-                        </Label>
+                        <Label htmlFor="flow-project">Project</Label>
                         <Select
                             value={projectId ?? "__global__"}
                             onValueChange={(v) => setProjectId(v === "__global__" ? undefined : v)}>
@@ -332,9 +318,7 @@ function FlowEditor({
 
                     <div className="flex flex-col gap-2">
                         <div className="flex items-center justify-between">
-                            <Label className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
-                                Inputs
-                            </Label>
+                            <Label>Inputs</Label>
                             <Button variant="outline" size="sm" onClick={addInput}>
                                 <PenIcon name="plus" className="h-3 w-3" /> Add Input
                             </Button>

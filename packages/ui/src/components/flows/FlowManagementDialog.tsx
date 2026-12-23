@@ -249,7 +249,7 @@ function FlowManagementDialog() {
                                     setSelectedId(null);
                                     setCreating(false);
                                 }}>
-                                <SelectTrigger className="h-7 w-full text-xs">
+                                <SelectTrigger className="w-full">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>

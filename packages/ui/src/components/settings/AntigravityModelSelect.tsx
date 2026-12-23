@@ -110,8 +110,6 @@ function AntigravityModelSelect({
                 value={value}
                 placeholder={inheritedLabel ?? "e.g. gemini-4-neon-high"}
                 onChange={(e) => onChange(e.target.value)}
-                size="sm"
-                className="text-[13px]"
             />
         );
     }
@@ -138,7 +136,6 @@ function AntigravityModelSelect({
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             onKeyDown={handleKeyDown}
-                            className="h-7 text-sm"
                         />
                     </div>
                     <div className="max-h-60 overflow-y-auto p-1">

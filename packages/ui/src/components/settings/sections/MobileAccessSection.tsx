@@ -251,16 +251,14 @@ export function MobileAccessSection({
             <SettingRow
                 label="Enable Mobile Companion (Tailscale HTTPS)"
                 hint="Expose this Taskflow backend over Tailscale Serve HTTPS for your phone"
-                className="h-8">
+                className="h-7">
                 <div className="flex items-center gap-2.5">
                     <Switch
                         id="mobile-access-enabled"
                         checked={settings.enabled}
                         onCheckedChange={(enabled: boolean) => onUpdate({ enabled })}
                     />
-                    <Label
-                        htmlFor="mobile-access-enabled"
-                        className="text-muted-foreground cursor-pointer text-[13px] font-normal normal-case">
+                    <Label htmlFor="mobile-access-enabled" className="cursor-pointer">
                         {settings.enabled ? "Enabled" : "Disabled"}
                     </Label>
                 </div>
@@ -278,9 +276,8 @@ export function MobileAccessSection({
                         <SettingInput
                             id="mobile-tailscale-port"
                             aria-label="Tailscale HTTPS Port"
-                            size="sm"
                             inputMode="numeric"
-                            className="w-[100px] text-right font-mono text-[13px]"
+                            className="w-[100px] text-right font-mono"
                             placeholder={String(DEFAULT_TAILSCALE_SERVE_PORT)}
                             value={portDraft}
                             onChange={(e) => {

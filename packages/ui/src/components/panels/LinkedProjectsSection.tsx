@@ -265,7 +265,7 @@ function LinkedProjectsSection({ project }: LinkedProjectsSectionProps) {
                                     }))
                                 }
                                 placeholder="Relation note..."
-                                className="mt-1 h-7 text-xs"
+                                className="mt-1"
                             />
                         </div>
                     ))}

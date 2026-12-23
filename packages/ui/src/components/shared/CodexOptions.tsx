@@ -10,6 +10,7 @@ import {
 import { loadCodexDiscovery } from "@/lib/agent-discovery";
 import { CodexModelSelect } from "@/components/settings/CodexModelSelect";
 import { SettingRow } from "@/components/settings/sections/SettingRow";
+import { cn } from "@/lib/utils";
 import { Label } from "@/components/ui/label";
 import {
     Select,
@@ -239,7 +240,7 @@ function CodexOptionsContext({
                     onValueChange={(value) =>
                         onReasoningEffortChange(value as Inheritable<CodexReasoningEffort>)
                     }>
-                    <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                    <SelectTrigger className="w-[220px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -264,7 +265,7 @@ function CodexOptionsContext({
             </SettingRow>
             {!headless && (
                 <>
-                    <SettingRow label={labels.bypass} hint={labels.bypassHint} className="h-8">
+                    <SettingRow label={labels.bypass} hint={labels.bypassHint} className="h-7">
                         {inheritsSettings ? (
                             <Select
                                 value={String(dangerouslyBypassApprovalsAndSandbox)}
@@ -274,8 +275,10 @@ function CodexOptionsContext({
                                     )
                                 }>
                                 <SelectTrigger
-                                    size="sm"
-                                    className={`w-[220px] text-[13px] ${effectiveBypass ? "text-destructive" : ""}`}>
+                                    className={cn(
+                                        "w-[220px]",
+                                        effectiveBypass && "text-destructive-text",
+                                    )}>
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -301,7 +304,10 @@ function CodexOptionsContext({
                                 />
                                 <Label
                                     htmlFor={bypassId}
-                                    className={`${effectiveBypass ? "text-destructive" : "text-muted-foreground"} cursor-pointer text-[13px] font-normal normal-case`}>
+                                    className={cn(
+                                        "cursor-pointer",
+                                        effectiveBypass && "text-destructive-text",
+                                    )}>
                                     {bypassLabel(effectiveBypass)}
                                 </Label>
                             </div>
@@ -314,7 +320,7 @@ function CodexOptionsContext({
                                 onSandboxChange(value as Inheritable<CodexSandboxMode>)
                             }
                             disabled={effectiveBypass}>
-                            <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                            <SelectTrigger className="w-[220px]">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -340,7 +346,7 @@ function CodexOptionsContext({
                                 onApprovalPolicyChange(value as Inheritable<CodexApprovalPolicy>)
                             }
                             disabled={effectiveBypass}>
-                            <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                            <SelectTrigger className="w-[220px]">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>

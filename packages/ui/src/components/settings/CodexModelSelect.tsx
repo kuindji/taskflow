@@ -144,8 +144,6 @@ function CodexModelSelectContext({
                 value={value}
                 placeholder={inheritedLabel ?? "Codex default"}
                 onChange={(event) => onChange(event.target.value)}
-                size="sm"
-                className="text-[13px]"
             />
         );
     }
@@ -170,7 +168,6 @@ function CodexModelSelectContext({
                             value={search}
                             onChange={(event) => setSearch(event.target.value)}
                             onKeyDown={handleKeyDown}
-                            className="h-7 text-sm"
                         />
                     </div>
                     <div className="max-h-72 overflow-y-auto p-1">

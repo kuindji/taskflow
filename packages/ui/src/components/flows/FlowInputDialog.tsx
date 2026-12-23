@@ -70,7 +70,6 @@ function FlowInputDialog({
                             <div className="flex gap-2">
                                 <Input
                                     id={`flow-input-${input.id}`}
-                                    size="sm"
                                     value={values[input.id] ?? ""}
                                     onChange={(e) => updateValue(input.id, e.target.value)}
                                     placeholder={
@@ -83,7 +82,7 @@ function FlowInputDialog({
                                     <span title={localOnlyHint ?? "Browse..."}>
                                         <Button
                                             variant="outline"
-                                            size="icon-sm"
+                                            size="icon"
                                             onClick={() => void handleFilePick(input.id)}
                                             disabled={localOnlyHint !== null}>
                                             <PenIcon name="folder-open" className="h-4 w-4" />

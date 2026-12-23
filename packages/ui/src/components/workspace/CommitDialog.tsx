@@ -443,7 +443,7 @@ export function CommitDialogBody({
                         <div className="flex flex-col gap-1.5">
                             <Label htmlFor="pr-title">
                                 {labels.titleField}{" "}
-                                <span className="text-muted-foreground/60 text-xs tracking-normal normal-case">
+                                <span className="text-muted-foreground/60">
                                     (optional — defaults to branch name)
                                 </span>
                             </Label>
@@ -463,7 +463,7 @@ export function CommitDialogBody({
                             <div className="flex flex-col gap-1.5">
                                 <Label htmlFor="commit-message">
                                     Message{" "}
-                                    <span className="text-muted-foreground/60 text-xs tracking-normal normal-case">
+                                    <span className="text-muted-foreground/60">
                                         (optional — auto-generated if empty)
                                     </span>
                                 </Label>
@@ -484,9 +484,7 @@ export function CommitDialogBody({
                                         checked={useAgent}
                                         onCheckedChange={setUseAgent}
                                     />
-                                    <Label
-                                        htmlFor="commit-use-agent"
-                                        className="cursor-pointer tracking-normal normal-case">
+                                    <Label htmlFor="commit-use-agent" className="cursor-pointer">
                                         Use agent
                                     </Label>
                                 </div>
@@ -505,7 +503,7 @@ export function CommitDialogBody({
                                     />
                                     <Label
                                         htmlFor="commit-include-unstaged"
-                                        className="cursor-pointer tracking-normal normal-case">
+                                        className="cursor-pointer">
                                         Include unstaged changes
                                     </Label>
                                 </div>
@@ -516,9 +514,7 @@ export function CommitDialogBody({
                                         checked={push}
                                         onCheckedChange={handlePushChange}
                                     />
-                                    <Label
-                                        htmlFor="commit-push"
-                                        className="cursor-pointer tracking-normal normal-case">
+                                    <Label htmlFor="commit-push" className="cursor-pointer">
                                         Push
                                     </Label>
                                 </div>
@@ -534,9 +530,7 @@ export function CommitDialogBody({
                                 onCheckedChange={setCreatePr}
                                 disabled={!push || !canCreate}
                             />
-                            <Label
-                                htmlFor="commit-create-pr"
-                                className={`cursor-pointer tracking-normal normal-case ${!push ? "text-muted-foreground" : ""}`}>
+                            <Label htmlFor="commit-create-pr" className="cursor-pointer">
                                 {labels.create}
                             </Label>
                         </div>

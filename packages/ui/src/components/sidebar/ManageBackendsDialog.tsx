@@ -141,14 +141,12 @@ function BackendRow({ entry, isPrimary, onError }: BackendRowProps) {
                     onChange={(e) => setToken(e.target.value)}
                 />
                 <Button
-                    size="sm"
                     variant="secondary"
                     disabled={busy || !dirty}
                     onClick={() => void handleSave()}>
                     Save
                 </Button>
                 <Button
-                    size="sm"
                     variant="ghost"
                     className="text-destructive-text"
                     disabled={busy || isPrimary}
