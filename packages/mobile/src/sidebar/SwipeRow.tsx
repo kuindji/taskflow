@@ -18,6 +18,8 @@ function createSwipeController(group: SwipeGroup, onPhase: (phase: SwipePhase) =
     let enabled = false;
     let open = false;
     let start = 0;
+    /** How far the finger had gone when the row took the touch: `dx` starts again from there. */
+    let claimedAt = 0;
 
     function settle(next: boolean): void {
         open = next;
@@ -40,8 +42,10 @@ function createSwipeController(group: SwipeGroup, onPhase: (phase: SwipePhase) =
     }
 
     const { panHandlers } = PanResponder.create({
-        onMoveShouldSetPanResponder: (_event, { dx, dy }) =>
-            enabled && (claimsSwipe(dx, dy) || (open && claimsSwipe(-dx, dy))),
+        onMoveShouldSetPanResponder: (_event, { dx, dy }) => {
+            claimedAt = dx;
+            return enabled && (claimsSwipe(dx, dy) || (open && claimsSwipe(-dx, dy)));
+        },
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
             start = open ? -SWIPE_ACTION_WIDTH : 0;
@@ -52,8 +56,9 @@ function createSwipeController(group: SwipeGroup, onPhase: (phase: SwipePhase) =
             x.setValue(Math.min(0, Math.max(-SWIPE_ACTION_WIDTH, start + dx)));
         },
         onPanResponderRelease: (_event, { dx, vx }) =>
-            settle(enabled && settlesOpen(start + dx, vx)),
-        onPanResponderTerminate: (_event, { dx }) => settle(enabled && settlesOpen(start + dx, 0)),
+            settle(enabled && settlesOpen(start + claimedAt + dx, vx)),
+        onPanResponderTerminate: (_event, { dx }) =>
+            settle(enabled && settlesOpen(start + claimedAt + dx, 0)),
     });
 
     return {

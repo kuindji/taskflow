@@ -41,6 +41,35 @@ describe("close-session", () => {
         });
     });
 
+    test("closes a chat again that was restored before the first close's refresh ended", async () => {
+        const requests: string[] = [];
+        const transport: SdkTransport = {
+            sendRequest: async <TRes>(type: string) => {
+                requests.push(type);
+                return {} as TRes;
+            },
+            subscribeEvents: () => () => {},
+        };
+        const chat = { transport, sessionId: "s1", label: "Claude", interrupted: false };
+        let endRefresh: () => void = () => {};
+        const refreshing = new Promise<void>((resolve) => {
+            const first = executeCloseSession({
+                ...chat,
+                refreshTasks: () => {
+                    resolve();
+                    return new Promise((end) => {
+                        endRefresh = end;
+                    });
+                },
+            });
+            void first;
+        });
+        await refreshing;
+        expect(await executeCloseSession({ ...chat, refreshTasks: async () => {} })).toBe(true);
+        endRefresh();
+        expect(requests).toEqual([MSG.SESSION_CLOSE, MSG.SESSION_CLOSE]);
+    });
+
     test("deduplicates concurrent close requests and refreshes tasks on success", async () => {
         let resolveClose: () => void = () => {};
         const requests: { type: string; payload: unknown }[] = [];

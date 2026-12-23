@@ -32,13 +32,18 @@ export function closeSessionAlertCopy(
     return { title, message };
 }
 
-/** Sends `MSG.SESSION_CLOSE` once per session id, refreshes tasks, and reports completion or error. */
+/** Sends one `MSG.SESSION_CLOSE` at a time per session id, refreshes tasks, and reports completion or error. */
 export async function executeCloseSession(options: CloseSessionOptions): Promise<boolean> {
     const { transport, sessionId, refreshTasks, onClosed, onError } = options;
     if (closingSessionIds.has(sessionId)) return false;
     closingSessionIds.add(sessionId);
     try {
-        await transport.sendRequest(MSG.SESSION_CLOSE, { sessionId });
+        try {
+            await transport.sendRequest(MSG.SESSION_CLOSE, { sessionId });
+        } finally {
+            // Once closed, the chat can be restored with this id and closed again.
+            closingSessionIds.delete(sessionId);
+        }
         await refreshTasks(transport);
         onClosed?.();
         return true;
@@ -47,8 +52,6 @@ export async function executeCloseSession(options: CloseSessionOptions): Promise
         if (onError) onError(message);
         else Alert.alert("Couldn't close session", message);
         return false;
-    } finally {
-        closingSessionIds.delete(sessionId);
     }
 }
 

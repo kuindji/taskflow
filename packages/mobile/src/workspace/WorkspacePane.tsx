@@ -70,7 +70,7 @@ export function WorkspacePane(props: {
                         key={activePill.sessionId}
                         sessionId={activePill.sessionId}
                         focusRequestId={props.focusRequestId}
-                        obscured={props.obscured}
+                        obscured={props.obscured || (chats?.open === true && chats.mode === "over")}
                         topInset={paneHeaderHeight}
                         topInsetReady={paneHeaderHeight > 0}
                     />
