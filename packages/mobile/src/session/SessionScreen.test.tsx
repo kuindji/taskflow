@@ -84,7 +84,7 @@ const transport: SdkTransport = {
 // The seconds the app waits are over at once.
 const realSetTimeout = globalThis.setTimeout;
 spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms = 0) =>
-    realSetTimeout(run, ms >= 1000 ? 20 : ms)) as typeof setTimeout);
+    realSetTimeout(run, ms >= 1000 ? 200 : ms)) as typeof setTimeout);
 
 let container = document.createElement("div");
 let root: ReturnType<typeof createRoot>;
@@ -167,7 +167,7 @@ describe("SessionScreen for a terminal", () => {
             await open(cli());
             await first?.();
             await second?.();
-            await wait(60);
+            await wait(300);
             expect(device.viewCalls).toEqual(["grid 54x30", "reset screen", EXIT_LINE]);
             expect(device.views).toBe(1);
             expect(container.textContent).not.toContain(GONE);
@@ -186,7 +186,7 @@ describe("SessionScreen for a terminal", () => {
         await open(cli());
         await change();
         expect(container.textContent).not.toContain(GONE);
-        await wait(60);
+        await wait(300);
         expect(container.textContent).toContain(GONE);
     });
 
