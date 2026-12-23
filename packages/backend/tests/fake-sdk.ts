@@ -76,6 +76,9 @@ export class FakePtyManager {
     getGrid(): null {
         return null;
     }
+    getGridEvent(): null {
+        return null;
+    }
     has(id: string): boolean {
         return this.sessions.has(id);
     }
