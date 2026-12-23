@@ -57,6 +57,16 @@ test("a name that can't be saved is taken back, and the failure is reported", as
     expect(label()).toBe("Claude");
 });
 
+test("two names that can't be saved give way to the saved one, not to each other", async () => {
+    open("claude", "Claude");
+    server.stop();
+    const { renameTab } = useSessionStore.getState();
+    const renaming = [renameTab("task:t1", "s1", "One"), renameTab("task:t1", "s1", "Two")];
+    const results = await Promise.allSettled(renaming);
+    expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+    expect(useSessionStore.getState().tabsByWorkspace["task:t1"]?.[0]?.label).toBe("Claude");
+});
+
 test("confirming a shell's unchanged name only locks its title", async () => {
     open("shell", "zsh");
     await useSessionStore.getState().renameTab("task:t1", "s1", "zsh");

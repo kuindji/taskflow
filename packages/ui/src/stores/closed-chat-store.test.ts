@@ -13,7 +13,7 @@ import { closeConnection, openConnection } from "@/lib/connection-registry";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
 import { CLOSED_CHATS_OUTDATED, useClosedChatStore } from "./closed-chat-store";
 import { useProjectStore } from "./project-store";
-import { noteSessionBackend } from "./session-activity";
+import { forgetSession, noteSessionBackend } from "./session-activity";
 import { createSessionTab } from "./session-helpers";
 import { useSessionStore } from "./session-store";
 import { resetBackend } from "./store-reset";
@@ -404,6 +404,27 @@ describe("restore", () => {
         expect(open[KEY]).toEqual(["a"]);
     });
 
+    it("reopens the chat closed during its restore, not an older one", async () => {
+        history[KEY] = [chat("a"), chat("older")];
+        const cancelled = gate();
+        answers[MSG.CLOSED_CHAT_RESTORE] = async () => {
+            answers[MSG.CLOSED_CHAT_RESTORE] = undefined;
+            restoreOnBackend("a");
+            await cancelled.wait;
+            return new Error("Session launch was cancelled");
+        };
+        const restoring = store().restore(KEY, "a");
+        await until(() => open[KEY]?.includes("a") ?? false);
+        await useTaskStore.getState().fetchTasks(BACKEND);
+        await useSessionStore.getState().closeTab(KEY, "a");
+        const reopening = store().restoreLast(KEY);
+        await Bun.sleep(30);
+        cancelled.release();
+        await Promise.all([restoring, reopening]);
+        expect(restored()).toEqual(["a", "a"]);
+        expect(open[KEY]).toEqual(["a"]);
+    });
+
     it("does not activate a tab that opens after the restore failed", async () => {
         openChat("other");
         useSessionStore.getState().setActiveTab(KEY, "other");
@@ -461,6 +482,8 @@ describe("restore", () => {
         await until(() => history[KEY]?.length === 1);
         restoreOnBackend("a");
         await useTaskStore.getState().fetchTasks(BACKEND);
+        // As the close's SESSION_EXITED does.
+        forgetSession("a");
         projects.release();
         await closing;
         // Its terminal has to go first: the restored agent counts its output anew.

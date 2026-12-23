@@ -136,6 +136,9 @@ export function sessionBackend(sessionId: string): string | null {
     return null;
 }
 
+/** Renames without an answer yet, with the last name the machine is known to have. */
+const runningRenames = new Map<string, { savedLabel: string; count: number }>();
+
 /** Whether a task or project lists the session, by the records held here. */
 function isRecorded(sessionId: string): boolean {
     const owners = [...useTaskStore.getState().tasks, ...useProjectStore.getState().projects];
@@ -443,12 +446,13 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                 };
             });
         };
+        // Looked up now: nothing may know it once the session is gone.
+        const backendId = tab?.sessionId ? sessionBackend(tab.sessionId) : null;
         const closing = close().then(() => {
-            if (!tab?.sessionId || !isRecorded(tab.sessionId)) return;
+            if (!backendId || !tab?.sessionId || !isRecorded(tab.sessionId)) return;
             // Another client restored the chat meanwhile: it gets a new tab. This one had to
             // go, because its terminal can't follow the new process.
-            const backendId = sessionBackend(tab.sessionId);
-            if (backendId) void refetchRecords(backendId, { tasks: true, projects: true });
+            void refetchRecords(backendId, { tasks: true, projects: true });
         });
         if (tab?.sessionId) noteRunningClose(workspaceKey, tab.sessionId, closing);
         return closing;
@@ -717,19 +721,28 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
         const sessionBackendId = tab.sessionId ? sessionBackend(tab.sessionId) : null;
         if (sendsLabel && tab.sessionId && sessionBackendId) {
-            const payload = { sessionId: tab.sessionId, label: newLabel };
+            const { sessionId } = tab;
+            const renames = runningRenames.get(sessionId) ?? { savedLabel: tab.label, count: 0 };
+            runningRenames.set(sessionId, renames);
+            renames.count++;
+            const payload = { sessionId, label: newLabel };
             try {
                 await sendRequest(sessionBackendId, MSG.SESSION_RENAME, payload);
+                renames.savedLabel = newLabel;
             } catch (error) {
                 set((s) => ({
                     tabsByWorkspace: {
                         ...s.tabsByWorkspace,
                         [workspaceKey]: (s.tabsByWorkspace[workspaceKey] ?? []).map((t) =>
-                            t.id === tabId && t.label === newLabel ? { ...t, label: tab.label } : t,
+                            t.id === tabId && t.label === newLabel
+                                ? { ...t, label: renames.savedLabel }
+                                : t,
                         ),
                     },
                 }));
                 throw error;
+            } finally {
+                if (--renames.count === 0) runningRenames.delete(sessionId);
             }
         }
     },

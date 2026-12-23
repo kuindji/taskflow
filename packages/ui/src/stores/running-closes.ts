@@ -40,4 +40,9 @@ function watchForClose(sessionId: string): { closed: () => boolean; stop: () => 
     return { closed: () => watch.closed, stop: () => watches.delete(watch) };
 }
 
-export { noteRunningClose, runningClosesSettled, watchForClose };
+/** Whether a session that is watched now has been closed since. */
+function isClosedSinceWatched(sessionId: string): boolean {
+    return [...watches].some((watch) => watch.sessionId === sessionId && watch.closed);
+}
+
+export { isClosedSinceWatched, noteRunningClose, runningClosesSettled, watchForClose };

@@ -19,7 +19,7 @@ import { onBackendReady } from "@/lib/backend-ready";
 import { onEvent, sendRequest } from "@/lib/connection-registry";
 import { useProjectStore } from "./project-store";
 import { restoringChats } from "./restoring-chats";
-import { runningClosesSettled, watchForClose } from "./running-closes";
+import { isClosedSinceWatched, runningClosesSettled, watchForClose } from "./running-closes";
 import { activeWorkspaceKey, baseWorkspaceKey } from "./session-helpers";
 import { findSessionTab, useSessionStore } from "./session-store";
 import { registerBackendReset } from "./store-reset";
@@ -230,7 +230,15 @@ async function restoreNow(
 
 async function restoreNewest(workspaceKey: string): Promise<void> {
     await runningClosesSettled(workspaceKey);
-    const chats = await load(workspaceKey);
+    let chats = await load(workspaceKey);
+    // Closed again during its restore, a chat can be restored once that has ended.
+    const ending = chats.flatMap(({ id }) =>
+        isClosedSinceWatched(id) ? (runningRestores.get(id) ?? []) : [],
+    );
+    if (ending.length > 0) {
+        await Promise.allSettled(ending);
+        chats = await load(workspaceKey);
+    }
     const newest = chats.find((chat) => chat.restorable && !runningRestores.has(chat.id));
     if (!newest) return;
     const response = await useClosedChatStore.getState().restore(workspaceKey, newest.id);
