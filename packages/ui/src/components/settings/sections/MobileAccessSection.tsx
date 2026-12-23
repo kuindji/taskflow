@@ -27,6 +27,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { SettingInput } from "@/components/settings/SettingInput";
+import { PushKeyRow } from "./PushKeyRow";
 import { SettingRow } from "./SettingRow";
 
 export interface MobileAccessTransport {
@@ -407,6 +408,10 @@ export function MobileAccessSection({
                     </div>
                 )}
             </div>
+
+            {settings.enabled && backendId && (
+                <PushKeyRow backendId={backendId} transport={transport} />
+            )}
 
             {/* QR Pairing Modal */}
             <Dialog

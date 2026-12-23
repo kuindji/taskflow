@@ -58,6 +58,9 @@ function createFakeTransport(opts: {
                 devices = [];
                 return { revoked: count } as T;
             }
+            if (type === MSG.PUSH_KEY_STATUS) {
+                return { state: "none" } as T;
+            }
             throw new Error(`Unexpected request: ${type}`);
         },
         onEvent(type, handler) {
@@ -159,6 +162,8 @@ describe("MobileAccessSection", () => {
 
         expect(container.textContent).toContain("Enable Mobile Companion (Tailscale HTTPS)");
         expect(container.textContent).toContain("Mobile Companion is disabled.");
+        expect(container.textContent).not.toContain("Push key");
+        expect(fake.requests.some((r) => r.type === MSG.PUSH_KEY_STATUS)).toBe(false);
 
         // Toggle switch
         const switchBtn = container.querySelector<HTMLButtonElement>("#mobile-access-enabled");
@@ -246,6 +251,8 @@ describe("MobileAccessSection", () => {
         expect(container.textContent).toContain("Connected");
         expect(container.textContent).toContain("iPad Pro");
         expect(container.textContent).toContain("Offline");
+        expect(container.textContent).toContain("Push key");
+        expect(container.textContent).toContain("Choose .p8 file");
 
         // Click Pair Mobile Device
         const pairButton = [...container.querySelectorAll("button")].find((b) =>
