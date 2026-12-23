@@ -3,7 +3,7 @@ import { useMobileStore } from "@taskflow/mobile-core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, RefreshControl, StyleSheet, View } from "react-native";
 
-import { UnreachableNotice } from "../connection/UnreachableNotice";
+import { ConnectionNotices } from "../connection/ConnectionNotices";
 import { useConnection } from "../connection/useConnection";
 import { useSocketUp } from "../connection/useSocketUp";
 import type { SavedMachine } from "../lib/machines";
@@ -13,13 +13,12 @@ import type { WorkspaceSelection } from "../lib/workspace-selection";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
-import { Button } from "../ui/Button";
 import { AmbientGlow, GradientEdgeHeader } from "../ui/Chrome";
 import { EnsureDropdownHost } from "../ui/Dropdown";
 import type { DropdownOption } from "../ui/dropdown-context";
 import { GlassMenuButton } from "../ui/GlassMenuButton";
 import { PenIcon } from "../ui/PenIcon";
-import { RADIUS, SPACING, TAB_HEADER } from "../ui/tokens";
+import { SPACING, TAB_HEADER } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ProjectRow } from "./ProjectRow";
 import { StatusDot } from "./StatusDot";
@@ -74,7 +73,7 @@ export function SidebarScreen(props: {
     shown: boolean;
 }): ReactElement {
     const theme = useTheme();
-    const { state, controller, transport, refreshArchived, reloadData } = useConnection();
+    const { state, transport, refreshArchived, reloadData } = useConnection();
     const loading = useMobileStore((s) => s.loading);
     const initialLoaded = useMobileStore((s) => s.initialLoaded);
     const loadError = useMobileStore((s) => s.loadError);
@@ -123,12 +122,6 @@ export function SidebarScreen(props: {
         props.selection.selectedId,
         props.selection.expandedId,
     ]);
-
-    const handleRetryLoad = useCallback(() => {
-        if (!transport) return;
-        // Through the connection, so the machine's theme comes with the data.
-        reloadData().catch(() => {});
-    }, [transport, reloadData]);
 
     const rows = useMemo<SidebarItem[]>(() => {
         const foldedSet = new Set(props.selection.foldedProjects);
@@ -293,48 +286,6 @@ export function SidebarScreen(props: {
         [props],
     );
 
-    const listHeader =
-        isUnreachable || loadError ? (
-            <View>
-                {isUnreachable ? (
-                    <UnreachableNotice
-                        label={props.machine.label}
-                        retrying={state.retrying}
-                        onRetry={() => controller.retry()}
-                    />
-                ) : null}
-                {loadError ? (
-                    <View
-                        accessibilityRole="alert"
-                        style={[styles.loadErrorStrip, { backgroundColor: theme.destructiveTint }]}>
-                        <AppText
-                            weight="semibold"
-                            style={[
-                                styles.loadErrorTitle,
-                                { color: theme.destructiveTintForeground },
-                            ]}>
-                            Couldn't load everything from {props.machine.label}.
-                        </AppText>
-                        <AppText
-                            style={[
-                                styles.loadErrorMsg,
-                                { color: theme.destructiveTintForeground },
-                            ]}>
-                            {loadError}
-                        </AppText>
-                        <Button
-                            variant="subtle"
-                            size="sm"
-                            label="Try again"
-                            disabled={!transport}
-                            onPress={handleRetryLoad}
-                            style={styles.retryBtn}
-                        />
-                    </View>
-                ) : null}
-            </View>
-        ) : null;
-
     return (
         <EnsureDropdownHost style={[styles.screen, { backgroundColor: theme.background }]}>
             <SwipeGroupContext.Provider value={swipeGroup}>
@@ -347,7 +298,7 @@ export function SidebarScreen(props: {
                         keyExtractor={(item) => item.key}
                         renderItem={renderItem}
                         estimatedItemSize={64}
-                        ListHeaderComponent={listHeader}
+                        ListHeaderComponent={ConnectionNotices}
                         contentContainerStyle={{
                             paddingTop: headerHeight,
                             paddingBottom: tabBarClearance + SPACING.xl,
@@ -427,16 +378,6 @@ const styles = StyleSheet.create({
     },
     lineRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 3 },
     pressed: { opacity: 0.6 },
-    loadErrorStrip: {
-        marginHorizontal: SPACING.md,
-        marginBottom: 12,
-        padding: 14,
-        borderRadius: RADIUS.md,
-        gap: 4,
-    },
-    loadErrorTitle: { fontSize: TYPE.sm, lineHeight: 19 },
-    loadErrorMsg: { fontSize: TYPE.xs, lineHeight: 17 },
-    retryBtn: { marginTop: 6, alignSelf: "flex-start" },
     offline: { opacity: 0.45 },
     empty: {
         paddingHorizontal: SPACING.lg,

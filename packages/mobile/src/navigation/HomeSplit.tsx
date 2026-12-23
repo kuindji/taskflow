@@ -329,9 +329,9 @@ export function HomeSplit(props: {
         dispatch({ type: "select-tab", workspaceId, sessionId });
     }, []);
 
-    // An alert tap, or a screen this width shows as part of the pane: show its workspace (expanded
-    // on the iPhone, selected with its tab on two panes). The iPhone opens a session itself through
-    // `openSession`.
+    // An alert tap, a tap in the Attention tab on two panes, or a screen this width shows as part of
+    // the pane: show its workspace (expanded on the iPhone, selected with its tab on two panes). The
+    // iPhone opens a session itself through `openSession`.
     const targetVersion = useSyncExternalStore(workspaceTarget.subscribe, workspaceTarget.version);
     useEffect(() => {
         const target = workspaceTarget.take();
@@ -361,6 +361,8 @@ export function HomeSplit(props: {
         dispatch({ type: "select", workspaceId: workspace.id });
         if (target.chats) setChatsOpen(true);
         if (target.sessionId === null) return;
+        // A panel over the chat would hide it, and a hidden chat doesn't count as seen.
+        if (!target.chats && chatsMode === "over") setChatsOpen(false);
         dispatch({ type: "select-tab", workspaceId: workspace.id, sessionId: target.sessionId });
         setPaneFocus(
             target.requestId === null

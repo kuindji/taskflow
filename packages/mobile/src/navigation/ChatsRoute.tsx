@@ -32,6 +32,7 @@ export function ChatsRoute({ navigation, route }: RootScreenProps<"Chats">): Rea
             requestId: null,
             reveal: true,
             chats: true,
+            keepTab: true,
         });
         navigation.popToTop();
     }, [isPanel, isFocused, workspaceId, navigation]);
