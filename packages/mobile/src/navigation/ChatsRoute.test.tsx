@@ -22,6 +22,11 @@ await mock.module("../chats/ChatsScreen", () => ({
     },
 }));
 
+let listed = { initialLoaded: true, tasks: [{ id: "t1" }], projects: [{ id: "p1" }] };
+await mock.module("@taskflow/mobile-core", () => ({
+    useMobileStore: <T,>(select: (state: typeof listed) => T): T => select(listed),
+}));
+
 const { ChatsRoute } = await import("./ChatsRoute");
 
 const route: Props["route"] = {
@@ -40,10 +45,12 @@ afterEach(() => {
     workspaceTarget.clear();
     width = 500;
     focused = true;
+    listed = { initialLoaded: true, tasks: [{ id: "t1" }], projects: [{ id: "p1" }] };
 });
 
 function mountRoute(above: { key: string; name: string }[] = []) {
     let popped = 0;
+    let wentBack = 0;
     let dispatched = 0;
     focused = above.length === 0;
     const navigation = {
@@ -52,7 +59,9 @@ function mountRoute(above: { key: string; name: string }[] = []) {
         popToTop: () => {
             popped += 1;
         },
-        goBack: () => {},
+        goBack: () => {
+            wentBack += 1;
+        },
         dispatch: () => {
             dispatched += 1;
         },
@@ -64,6 +73,11 @@ function mountRoute(above: { key: string; name: string }[] = []) {
     return {
         popped: () => popped,
         dispatched: () => dispatched,
+        wentBack: () => wentBack,
+        update(next: typeof listed) {
+            listed = next;
+            render();
+        },
         resize(next: number) {
             width = next;
             render();
@@ -81,6 +95,27 @@ function mountRoute(above: { key: string; name: string }[] = []) {
 }
 
 describe("ChatsRoute", () => {
+    test("goes back when its task is archived or deleted elsewhere", () => {
+        const screen = mountRoute();
+        expect(screen.wentBack()).toBe(0);
+        screen.update({ initialLoaded: true, tasks: [], projects: [{ id: "p1" }] });
+        expect(screen.wentBack()).toBe(1);
+    });
+
+    test("stays while a new connection loads the tasks", () => {
+        const screen = mountRoute();
+        screen.update({ initialLoaded: false, tasks: [], projects: [] });
+        expect(screen.wentBack()).toBe(0);
+    });
+
+    test("goes back only once a screen on top of it has gone", () => {
+        const screen = mountRoute([PAIR]);
+        screen.update({ initialLoaded: true, tasks: [], projects: [{ id: "p1" }] });
+        expect(screen.wentBack()).toBe(0);
+        screen.focus(true);
+        expect(screen.wentBack()).toBe(1);
+    });
+
     test("becomes the panel beside its chat when the window widens", () => {
         const screen = mountRoute();
         screen.resize(900);

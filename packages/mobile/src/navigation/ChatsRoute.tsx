@@ -1,4 +1,5 @@
 import { useIsFocused } from "@react-navigation/native";
+import { useMobileStore } from "@taskflow/mobile-core";
 import { useEffect, useRef, type ReactElement } from "react";
 import { useWindowDimensions } from "react-native";
 
@@ -34,6 +35,17 @@ export function ChatsRoute({ navigation, route }: RootScreenProps<"Chats">): Rea
         });
         navigation.popToTop();
     }, [isPanel, isFocused, workspaceId, navigation]);
+    // Archived or deleted elsewhere: nothing in its history can be opened from here any more.
+    const isGone = useMobileStore((s) => {
+        // The lists are empty while a new connection loads them.
+        if (!s.initialLoaded) return false;
+        return "taskId" in owner
+            ? !s.tasks.some((task) => task.id === owner.taskId)
+            : !s.projects.some((project) => project.id === owner.projectId);
+    });
+    useEffect(() => {
+        if (isGone && isFocused && !isPanel) navigation.goBack();
+    }, [isGone, isFocused, isPanel, navigation]);
     return (
         <ChatsScreen
             owner={owner}
