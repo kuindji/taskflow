@@ -19,9 +19,9 @@ import { SdkSessionManager } from "../sdk-session-manager";
 import {
     SdkDefinitivePreDeliveryError,
     SdkSteerUnsupportedError,
-    type SdkDriverHandle,
     type SdkPromptImage,
 } from "../types";
+import { QueueFakeHandle } from "./queue-fake-handle";
 
 async function expectRejects(promise: Promise<unknown>, substr: string): Promise<void> {
     let caught: unknown;
@@ -32,48 +32,6 @@ async function expectRejects(promise: Promise<unknown>, substr: string): Promise
     }
     expect(caught).toBeInstanceOf(Error);
     expect((caught as Error).message).toContain(substr);
-}
-
-class QueueFakeHandle implements SdkDriverHandle {
-    imageInput = true;
-    activeSteering = false;
-    paused = false;
-    prompts: Array<{ text: string; images?: SdkPromptImage[] }> = [];
-    steers: Array<{ text: string; images?: SdkPromptImage[] }> = [];
-    sendImpl?: (text: string, images?: SdkPromptImage[]) => Promise<void>;
-    steerImpl?: (text: string, images?: SdkPromptImage[]) => Promise<void>;
-    interruptImpl?: (opts?: { force?: boolean }) => Promise<void>;
-    backgroundWork?: () => { commands: number; other: number };
-    validatePrompt?: (text: string, images?: SdkPromptImage[]) => void;
-
-    async sendPrompt(text: string, images?: SdkPromptImage[]): Promise<void> {
-        if (this.sendImpl) {
-            await this.sendImpl(text, images);
-            return;
-        }
-        this.prompts.push({ text, images });
-    }
-
-    async steerPrompt(text: string, images?: SdkPromptImage[]): Promise<void> {
-        if (this.steerImpl) {
-            await this.steerImpl(text, images);
-            return;
-        }
-        this.steers.push({ text, images });
-    }
-
-    steeringPaused(): boolean {
-        return this.paused;
-    }
-
-    async interrupt(opts?: { force?: boolean }): Promise<void> {
-        if (this.interruptImpl) {
-            await this.interruptImpl(opts);
-        }
-    }
-
-    async respondRequest(): Promise<void> {}
-    async close(): Promise<void> {}
 }
 
 describe("SdkSessionManager queued prompts and steering", () => {

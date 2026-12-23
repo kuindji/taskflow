@@ -82,6 +82,7 @@ import { KeyedQueue } from "./keyed-queue";
 import { isMissingFileError } from "./task-store-helpers";
 import { writeFileAtomic } from "./write-file-atomic";
 import { normalizeOwner, ownerFromKey, ownerIdOf, ownerKey, sameOwner } from "./session-owner";
+import { settleSecretRequests } from "./secrets/secret-request-state";
 import { buildShellPath } from "./shell-path";
 import { createInputReader } from "./terminal-input";
 import type { ClientContext } from "../ws/router";
@@ -3559,6 +3560,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         try {
             await addOwnedSessionRef(owner, session);
             await closedChats.returnTranscript(ref.id);
+            // Before the resume reads them.
+            await taskStore.appendSdkSessionEvents(
+                ownerIdOf(owner),
+                ref.id,
+                settleSecretRequests(
+                    await taskStore.readSdkSessionEvents(ownerIdOf(owner), ref.id),
+                ),
+            );
             // Another instance may have archived the task since, or the phone been unpaired.
             await assertOwnerTakesChats(owner);
             if (problem) await assertMobileChatAccess(callerCtx, session, owner, "restored");

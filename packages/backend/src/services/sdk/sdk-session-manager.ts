@@ -5,6 +5,7 @@ import {
     SDK_MAX_QUEUE_BYTES,
     SDK_MAX_QUEUED_PROMPTS,
     SDK_TRANSCRIPT_GENERATION,
+    isOpenSecretRequest,
     isSdkSlashCommandPrompt,
     pendingKindOf,
     summarizePendingKind,
@@ -18,8 +19,10 @@ import {
     type SdkItemDeltaField,
     type SdkPendingAttentionKind,
     type SdkPendingRequest,
+    type SdkPendingRequestsChangedEvent,
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
+    type SdkSecretRequestItem,
     type SdkSessionCommandsResponse,
     type SdkSessionConfig,
     type SdkSessionHistoryPageResponse,
@@ -40,6 +43,7 @@ import {
     type SdkTurnItem,
     type SdkTurnSummary,
     type SdkUsageTotals,
+    type SecretRequestDetails,
     type SessionOwnerRef,
     type SessionStatus,
     type WsEvent,
@@ -55,6 +59,11 @@ import type { KeyedQueue } from "../keyed-queue";
 import type { AttachmentClaimBudget } from "../media/attachments";
 import type { MintPrincipal } from "../media/media-access";
 import { ownerIdOf } from "../session-owner";
+import {
+    MAX_UNSETTLED_SECRET_REQUESTS,
+    isUnsettledSecretRequest,
+    secretRequestRecord,
+} from "../secrets/secret-request-state";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { MAX_DELTA_CHUNK_BYTES, splitUtf8Chunks, TextDeltaCoalescer } from "./delta-coalescer";
 import { parseStructuredSearchOutputText } from "./acp-protocol";
@@ -122,6 +131,8 @@ interface SdkSessionState {
     fileSearchAwaitingAppendNewline: Set<string>;
     unpersistedDeltas: Map<string, PendingPersistDelta>;
     pendingRequests: Map<string, SdkPendingRequest>;
+    /** Requests for a key that are open or whose answer is on its way, oldest first. */
+    unsettledSecretRequests: Map<string, SdkSecretRequestItem>;
     queuedPrompts: SdkQueuedPrompt[];
     queueHeld: boolean;
     queueRevision: number;
@@ -214,6 +225,8 @@ interface LiveSdkSession extends SdkSessionState {
     pendingQueueMutations: number;
     /** How many of those put the queue on hold. */
     pendingQueueHolds: number;
+    /** Changes of key requests that were asked for and aren't done; nothing is sent meanwhile. */
+    pendingSecretChanges: number;
     /** Cached claimed images by queued prompt id; falls back to disk resolution after resume. */
     promptImagesById: Map<string, SdkPromptImage[]>;
     /**
@@ -257,6 +270,15 @@ export interface SdkSessionManagerDeps {
     wakeGraceMs?: number;
     /** Called with each message of the user that a transcript records. */
     onUserMessage?: (sessionId: string, text: string) => void;
+    /** The service behind the `request_secret` tool. */
+    secretRequests?: {
+        /** A tool call of this chat is waiting for an answer right now. */
+        isWaiting(sessionId: string): boolean;
+        stopRequested(sessionId: string): void;
+        messageSent(sessionId: string): void;
+        closing(sessionId: string): void;
+        filesExist(files: Record<string, string>): Promise<boolean>;
+    };
     stopProcess?: StopProcess;
     coalesceWindowMs?: number;
     stopTimeoutMs?: number;
@@ -391,6 +413,7 @@ function createSessionState(sessionId: string, agentType: SdkAgentType): SdkSess
         fileSearchAwaitingAppendNewline: new Set(),
         unpersistedDeltas: new Map(),
         pendingRequests: new Map(),
+        unsettledSecretRequests: new Map(),
         queuedPrompts: [],
         queueHeld: false,
         queueRevision: 0,
@@ -1211,6 +1234,7 @@ export class SdkSessionManager {
             [...this.liveSessions.values()].some(
                 (session) =>
                     session.pendingQueueMutations > 0 ||
+                    session.pendingSecretChanges > 0 ||
                     session.dispatchingPrompt ||
                     session.steeringPromptCount > 0 ||
                     session.inFlightQueueOp !== null,
@@ -1264,7 +1288,11 @@ export class SdkSessionManager {
         let state: ChatActivity["state"] = null;
         if (!session.published || this.closingSessionIds.has(sessionId)) {
             state = "starting";
-        } else if (session.pendingRequests.size > 0) {
+        } else if (
+            session.pendingRequests.size > 0 ||
+            // Once its call has returned, an open card doesn't hold up a restart.
+            this.deps.secretRequests?.isWaiting(sessionId) === true
+        ) {
             state = "needs-you";
         } else if (
             turnActive ||
@@ -1317,7 +1345,7 @@ export class SdkSessionManager {
     getGlobalSessionStatus(sessionId: string): SessionStatus | null {
         const session = this.liveSessions.get(sessionId);
         if (!session) return "initializing";
-        if (session.pendingRequests.size > 0) return "attention";
+        if (this.openRequestsOf(session).count > 0) return "attention";
         if (session.activeTurnId !== null || session.status === "working") {
             return "working";
         }
@@ -1584,6 +1612,7 @@ export class SdkSessionManager {
             queueMutationChain: Promise.resolve(),
             pendingQueueMutations: 0,
             pendingQueueHolds: 0,
+            pendingSecretChanges: 0,
             promptImagesById: new Map(),
             unseenOutcomeId: null,
             backgroundWork: NO_BACKGROUND_WORK,
@@ -1743,6 +1772,10 @@ export class SdkSessionManager {
             ) {
                 item.status = "rejected";
             }
+        }
+        for (const request of session.unsettledSecretRequests.values()) {
+            // Nobody knows how far it got.
+            if (request.delivery === "sending") request.delivery = "unconfirmed";
         }
         session.activeTurnId = null;
         session.pendingRequests.clear();
@@ -2052,6 +2085,13 @@ export class SdkSessionManager {
                     session.items.push(copy);
                 }
                 session.itemsById.set(copy.id, copy);
+                if (copy.kind === "secret_request") {
+                    if (isUnsettledSecretRequest(copy)) {
+                        session.unsettledSecretRequests.set(copy.id, copy);
+                    } else {
+                        session.unsettledSecretRequests.delete(copy.id);
+                    }
+                }
                 if (copy.kind === "file_search") {
                     session.fileSearchFullOutputByItemId.delete(copy.id);
                     session.fileSearchAwaitingAppendNewline.delete(copy.id);
@@ -2357,25 +2397,14 @@ export class SdkSessionManager {
         // A closing session's requests were cancelled; teardown already cleared its status.
         if (session.closed || this.closingSessionIds.has(sessionId)) return;
         if (event.type === "request.opened") {
-            this.deps.broadcast({
-                type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-                payload: {
-                    sessionId,
-                    count: session.pendingRequests.size,
-                    kind: this.oldestPendingKind(session),
+            this.deps.broadcast(
+                this.pendingSummaryEvent(session, {
                     openedKind: pendingKindOf(event.request),
                     openedRequestId: event.request.requestId,
-                },
-            });
+                }),
+            );
         } else if (event.type === "request.resolved") {
-            this.deps.broadcast({
-                type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-                payload: {
-                    sessionId,
-                    count: session.pendingRequests.size,
-                    kind: this.oldestPendingKind(session),
-                },
-            });
+            this.deps.broadcast(this.pendingSummaryEvent(session));
         }
         if (
             event.type === "turn.started" ||
@@ -2432,15 +2461,16 @@ export class SdkSessionManager {
         };
     }
 
-    private pendingSummaryEvent(session: LiveSdkSession): WsEvent {
-        return {
-            type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-            payload: {
-                sessionId: session.sessionId,
-                count: session.pendingRequests.size,
-                kind: this.oldestPendingKind(session),
-            },
+    private pendingSummaryEvent(
+        session: LiveSdkSession,
+        opened?: Pick<SdkPendingRequestsChangedEvent, "openedKind" | "openedRequestId">,
+    ): WsEvent {
+        const payload: SdkPendingRequestsChangedEvent = {
+            sessionId: session.sessionId,
+            ...this.openRequestsOf(session),
+            ...opened,
         };
+        return { type: MSG.SDK_PENDING_REQUESTS_CHANGED, payload };
     }
 
     private setTrayStatus(sessionId: string, status: SessionStatus | null): void {
@@ -2976,6 +3006,7 @@ export class SdkSessionManager {
             this.liveSessions.get(session.sessionId) === session &&
             session.stoppingCount === 0 &&
             session.pendingQueueMutations === 0 &&
+            session.pendingSecretChanges === 0 &&
             !session.dispatchingPrompt &&
             session.steeringPromptCount === 0 &&
             session.inFlightQueueOp === null &&
@@ -3481,6 +3512,9 @@ export class SdkSessionManager {
         const budgetedConfig = session.config
             ? fitSessionConfigToBudget(session.config, Math.floor(SDK_MAX_SNAPSHOT_BYTES / 8))
             : undefined;
+        const openSecretRequests = [...session.unsettledSecretRequests.values()].filter(
+            isOpenSecretRequest,
+        );
         const baseSnapshot: SdkSessionSnapshot = {
             sessionId: session.sessionId,
             generation: cursor.generation,
@@ -3490,6 +3524,8 @@ export class SdkSessionManager {
             turns: turnsReversed,
             items: [],
             pendingRequests,
+            // Whole: their number and size are limited where they are made.
+            ...(openSecretRequests.length > 0 ? { openSecretRequests } : {}),
             hasMoreHistory: true,
             historyCursor: String(session.items.length),
             ...(session.usage ? { usage: { ...session.usage } } : {}),
@@ -3711,9 +3747,10 @@ export class SdkSessionManager {
             if (!session.published || session.closed || this.closingSessionIds.has(sessionId)) {
                 continue;
             }
-            if (session.pendingRequests.size === 0) continue;
+            const { count } = this.openRequestsOf(session);
+            if (count === 0) continue;
             if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
-            counts[sessionId] = session.pendingRequests.size;
+            counts[sessionId] = count;
         }
         return counts;
     }
@@ -3726,7 +3763,7 @@ export class SdkSessionManager {
             if (!session.published || session.closed || this.closingSessionIds.has(sessionId)) {
                 continue;
             }
-            const kind = this.oldestPendingKind(session);
+            const { kind } = this.openRequestsOf(session);
             if (!kind) continue;
             if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
             kinds[sessionId] = kind;
@@ -3734,9 +3771,28 @@ export class SdkSessionManager {
         return kinds;
     }
 
-    /** `undefined` (so absent on the wire) when nothing is pending. */
-    private oldestPendingKind(session: LiveSdkSession): SdkPendingAttentionKind | undefined {
-        return summarizePendingKind(session.pendingRequests.values()) ?? undefined;
+    /**
+     * What the owner has to do in this chat. A request for a key counts as a question: apps in
+     * use don't know another kind. `kind` is undefined (so absent on the wire) when there is
+     * nothing.
+     */
+    private openRequestsOf(session: LiveSdkSession): {
+        count: number;
+        kind: SdkPendingAttentionKind | undefined;
+    } {
+        const secrets = [...session.unsettledSecretRequests.values()].filter(isOpenSecretRequest);
+        const [oldestSecret] = secrets;
+        const [oldestRequest] = session.pendingRequests.values();
+        const secretIsOldest =
+            secrets.length > 0 &&
+            (session.pendingRequests.size === 0 ||
+                Date.parse(oldestSecret.createdAt) < Date.parse(oldestRequest.createdAt));
+        return {
+            count: session.pendingRequests.size + secrets.length,
+            kind: secretIsOldest
+                ? "question"
+                : (summarizePendingKind(session.pendingRequests.values()) ?? undefined),
+        };
     }
 
     getGlobalSessionStatuses(principal: WsPrincipal = "local"): Record<string, SessionStatus> {
@@ -3937,6 +3993,7 @@ export class SdkSessionManager {
                 }
                 throw err;
             }
+            if (session.activeTurnId !== null) this.deps.secretRequests?.messageSent(sessionId);
             this.scheduleQueueDrain(session);
             return {
                 success: true,
@@ -3997,6 +4054,8 @@ export class SdkSessionManager {
                 }
                 const steerOwnerSnapshot = this.deps.getLiveOrStartingOwner(sessionId);
                 session.steeringPromptCount += 1;
+                // Otherwise the message would wait behind a tool call that waits for a key.
+                this.deps.secretRequests?.messageSent(sessionId);
                 try {
                     await this.sendDirect(session, steerEntry, "last", () =>
                         steerPrompt.call(session.handle, text, images),
@@ -4876,6 +4935,7 @@ export class SdkSessionManager {
 
             try {
                 session.steeringPromptCount += 1;
+                this.deps.secretRequests?.messageSent(session.sessionId);
                 try {
                     await session.handle.steerPrompt(currentTarget.text, images);
                 } finally {
@@ -5125,6 +5185,7 @@ export class SdkSessionManager {
             if (opts?.turnId && session.activeTurnId !== opts.turnId) {
                 return;
             }
+            this.deps.secretRequests?.stopRequested(sessionId);
             if (opts?.force) {
                 if (session.handle.managesProcessTree) {
                     // Driver captures and stops the full process tree itself; await its
@@ -5265,6 +5326,152 @@ export class SdkSessionManager {
         await session.handle.respondRequest(payload);
     }
 
+    // --- Requests for a key ---
+
+    /** Adds a pending item to the running turn (or the last one). Rejects when the chat isn't live or has 5 unsettled. */
+    async openSecretRequest(
+        sessionId: string,
+        requestId: string,
+        details: SecretRequestDetails,
+    ): Promise<SdkSecretRequestItem> {
+        const session = this.requireMutableSession(sessionId);
+        const item = await this.writeSecretRequest(session, () => {
+            this.requireMutableSession(sessionId);
+            if (session.unsettledSecretRequests.size >= MAX_UNSETTLED_SECRET_REQUESTS) {
+                throw new Error(
+                    `This chat already has ${MAX_UNSETTLED_SECRET_REQUESTS} open requests. Wait until the owner has answered one.`,
+                );
+            }
+            return {
+                ...details,
+                id: requestId,
+                turnId: session.activeTurnId ?? session.turns.at(-1)?.turnId ?? "",
+                createdAt: new Date().toISOString(),
+                kind: "secret_request",
+                status: "pending",
+            };
+        });
+        if (!item) throw new Error(`Couldn't open the request in ${sessionId}`);
+        return item;
+    }
+
+    getSecretRequest(sessionId: string, requestId: string): SdkSecretRequestItem | null {
+        const session = this.liveSessions.get(sessionId);
+        return session ? this.secretRequestOf(session, requestId) : null;
+    }
+
+    private secretRequestOf(
+        session: SdkSessionState,
+        requestId: string,
+    ): SdkSecretRequestItem | null {
+        const item = session.itemsById.get(requestId);
+        return item?.kind === "secret_request" ? item : null;
+    }
+
+    /**
+     * The only way to change a request. `change` runs right before the write, with the newest
+     * item; null leaves it alone. Resolves with the changed item, or null.
+     */
+    async changeSecretRequest(
+        sessionId: string,
+        requestId: string,
+        change: (current: SdkSecretRequestItem) => SdkSecretRequestItem | null,
+        callerCtx?: ClientContext,
+    ): Promise<SdkSecretRequestItem | null> {
+        const session = this.requireMutableSession(sessionId);
+        return this.writeSecretRequest(session, () => {
+            this.requireMutableSession(sessionId);
+            this.assertMobileMutationSync(sessionId, callerCtx);
+            const current = this.secretRequestOf(session, requestId);
+            return current && change(current);
+        });
+    }
+
+    /**
+     * One change in the chat's queue: written first, shown second, so a crash can't leave a card
+     * that disagrees with its answer. `compute` runs right before the write and may throw.
+     */
+    private writeSecretRequest(
+        session: LiveSdkSession,
+        compute: () => SdkSecretRequestItem | null,
+    ): Promise<SdkSecretRequestItem | null> {
+        const { sessionId } = session;
+        session.pendingSecretChanges += 1;
+        return this.deps.sessionQueue
+            .run(sessionId, async () => {
+                if (
+                    session.closed ||
+                    session.ingestionClosed ||
+                    this.liveSessions.get(sessionId) !== session
+                ) {
+                    throw new Error(`SDK session is not running: ${sessionId}`);
+                }
+                const next = compute();
+                if (!next) return null;
+                try {
+                    await this.appendSecretRequest(session, next);
+                } catch (error) {
+                    const before = session.unsettledSecretRequests.get(next.id)?.delivery;
+                    // What became of an answer is a fact, and a Stop must count: they apply in
+                    // memory even so. After a crash the older record says nothing wrong.
+                    const applies =
+                        before === "sending" ||
+                        (before === "queued" && next.delivery === "unconfirmed");
+                    if (!applies) throw error;
+                    void this.deps.sessionQueue
+                        .run(sessionId, async () => {
+                            const newest = this.secretRequestOf(session, next.id);
+                            if (newest) await this.appendSecretRequest(session, newest);
+                        })
+                        .catch((retryError: unknown) => {
+                            console.error(
+                                `[sdk] Failed to save a key request of ${sessionId}:`,
+                                retryError,
+                            );
+                        });
+                }
+                this.showSecretRequest(session, next);
+                return next;
+            })
+            .finally(() => {
+                session.pendingSecretChanges -= 1;
+                if (session.pendingSecretChanges === 0) this.scheduleQueueDrain(session);
+            });
+    }
+
+    /** The caller holds the chat's queue. */
+    private async appendSecretRequest(
+        session: LiveSdkSession,
+        item: SdkSecretRequestItem,
+    ): Promise<void> {
+        const owner = this.deps.getLiveOrStartingOwner(session.sessionId);
+        if (!owner) throw new Error(`The chat has no owner: ${session.sessionId}`);
+        await this.deps.taskStore.appendSdkSessionEvents(ownerIdOf(owner), session.sessionId, [
+            secretRequestRecord(item),
+        ]);
+    }
+
+    private showSecretRequest(session: LiveSdkSession, item: SdkSecretRequestItem): void {
+        const before = session.unsettledSecretRequests.get(item.id);
+        const wasOpen = before !== undefined && isOpenSecretRequest(before);
+        const isOpen = isOpenSecretRequest(item);
+        const timestamp = new Date().toISOString();
+        const event: SdkStreamEvent = { type: "item.upsert", item };
+        session.coalescer.flush();
+        this.applyEventToState(session, event, timestamp, false);
+        this.emitLiveEvent(session, event, timestamp);
+        if (wasOpen === isOpen || session.closed || this.closingSessionIds.has(session.sessionId)) {
+            return;
+        }
+        this.deps.broadcast(
+            this.pendingSummaryEvent(
+                session,
+                isOpen ? { openedKind: "question", openedRequestId: item.id } : undefined,
+            ),
+        );
+        this.publishStatus(session);
+    }
+
     async setConfig(
         sessionId: string,
         payload: Omit<SdkSessionSetConfigPayload, "sessionId">,
@@ -5290,6 +5497,8 @@ export class SdkSessionManager {
         this.revokeAgentToken(sessionId);
         const session = this.liveSessions.get(sessionId);
         if (session) {
+            this.deps.secretRequests?.closing(sessionId);
+            this.cancelSecretRequests(session);
             this.cancelPendingRequests(session);
             this.enterClosing(session);
         }
@@ -5303,8 +5512,38 @@ export class SdkSessionManager {
         this.closingSessionIds.delete(sessionId);
     }
 
+    /**
+     * The owner closes the chat, and its cards with it. An answer that hasn't reached the agent
+     * stays as it is: a restore brings it back. The caller holds the chat's queue.
+     */
+    private cancelSecretRequests(session: LiveSdkSession): void {
+        const pending = [...session.unsettledSecretRequests.values()].filter(
+            (request) => request.status === "pending",
+        );
+        if (pending.length === 0) return;
+        for (const request of pending) {
+            const event: SdkStreamEvent = {
+                type: "item.upsert",
+                item: { ...request, status: "cancelled" },
+            };
+            const timestamp = new Date().toISOString();
+            this.applyEventToState(session, event, timestamp, false);
+            this.enqueuePersistRecord(session, event, timestamp);
+            this.emitLiveEvent(session, event, timestamp);
+        }
+        this.announceNoRequests(session);
+    }
+
+    private announceNoRequests(session: LiveSdkSession): void {
+        this.deps.broadcast({
+            type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+            payload: { sessionId: session.sessionId, count: 0 },
+        });
+    }
+
+    /** Requests for a key stay open on disk, but nobody can answer them in a stopped chat. */
     private cancelPendingRequests(session: LiveSdkSession): void {
-        if (session.pendingRequests.size === 0) return;
+        if (this.openRequestsOf(session).count === 0) return;
         const openIds = [...session.pendingRequests.keys()];
         for (const requestId of openIds) {
             session.pendingRequests.delete(requestId);
@@ -5314,10 +5553,7 @@ export class SdkSessionManager {
                 decision: "deny",
             });
         }
-        this.deps.broadcast({
-            type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-            payload: { sessionId: session.sessionId, count: 0 },
-        });
+        this.announceNoRequests(session);
     }
 
     /**
