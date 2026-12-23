@@ -1,4 +1,4 @@
-import { useMobileStore } from "@taskflow/mobile-core";
+import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
 import {
     makeSdkSessionKey,
     useSdkSessionStore,
@@ -10,7 +10,7 @@ import { StyleSheet, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
 import { useSocketStatus } from "../connection/useSocketStatus";
-import { findSessionContext } from "../lib/session-lookup";
+import { useSessionContext } from "../lib/use-session-context";
 import { useIsRestoring } from "../chats/restore-chat";
 import { resolveSessionView, sessionErrorText, shouldReloadTranscript } from "../lib/session-view";
 import { isChatCurrent } from "../lib/session-visit";
@@ -195,17 +195,12 @@ export function SessionScreen(props: {
     const topInsetReady = props.topInsetReady ?? true;
     const { backendId, transport, state } = useConnection();
     const initialLoaded = useMobileStore((s) => s.initialLoaded);
-    const projects = useMobileStore((s) => s.projects);
-    const tasks = useMobileStore((s) => s.tasks);
     const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
     const sessionKey = backendId ? makeSdkSessionKey(backendId, sessionId) : null;
     const sdk = useSdkSessionStore((s) => (sessionKey ? s.sessions[sessionKey] : undefined));
 
-    const context = useMemo(
-        () => findSessionContext(projects, tasks, sessionId),
-        [projects, tasks, sessionId],
-    );
+    const context = useSessionContext(sessionId);
     const ref = context?.ref;
     const view = resolveSessionView(ref, status, sdk);
     const synced = useSessionUi(sessionKey ?? "", (ui) => ui.synced);
@@ -322,6 +317,7 @@ export function SessionScreen(props: {
             sessionId,
             label: ref?.label ?? "",
             interrupted: ref?.state === "interrupted",
+            restorable: context !== null && closedChatOwner(context.owner) !== null,
             refreshTasks,
             onConfirm,
             onClosed: props.onGone,

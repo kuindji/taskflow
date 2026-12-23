@@ -1,7 +1,8 @@
+import type { MobileSessionOwner } from "@taskflow/mobile-core";
 import type { SdkAgentType } from "@taskflow/shared";
 
 export interface LaunchRequest {
-    owner: { taskId: string } | { projectId: string };
+    owner: MobileSessionOwner;
     agentType: SdkAgentType;
 }
 

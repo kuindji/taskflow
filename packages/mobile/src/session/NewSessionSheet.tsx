@@ -35,7 +35,7 @@ export interface InitialFailedLaunch {
     readonly error: string;
 }
 
-/** Page sheet that starts an SDK session in a task or project workspace. */
+/** Page sheet that starts an SDK session in a task, project or master workspace. */
 export function NewSessionSheet(props: {
     /** The workspace to start in; the sheet is open while it is set. */
     workspace: WorkspaceModel | null;
@@ -179,7 +179,11 @@ export function NewSessionSheet(props: {
                     showsVerticalScrollIndicator={false}>
                     <View style={[styles.workspaceBanner, { backgroundColor: theme.card }]}>
                         <View style={[styles.bannerIconWell, { backgroundColor: theme.secondary }]}>
-                            <PenIcon name="git-branch" color={theme.accent} size={16} />
+                            <PenIcon
+                                name={props.workspace?.kind === "master" ? "monitor" : "git-branch"}
+                                color={theme.accent}
+                                size={16}
+                            />
                         </View>
                         <View style={styles.bannerCopy}>
                             <AppText

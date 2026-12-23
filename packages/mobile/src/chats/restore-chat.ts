@@ -36,16 +36,16 @@ export async function restoreChat(options: {
     if (useRestoring.getState().ids.has(sessionId)) return false;
     setRestoring(sessionId, true);
     try {
-        const { projects, tasks, refreshTasks } = useMobileStore.getState();
+        const lists = useMobileStore.getState();
         // As when it closes, which this device may have missed. Not for a chat another device
         // has restored meanwhile: it may be open here.
-        if (!findSessionContext(projects, tasks, sessionId)) {
+        if (!findSessionContext(lists, sessionId)) {
             useSdkSessionStore.getState().forgetSession(backendId, sessionId);
             forgetSessionState(makeSdkSessionKey(backendId, sessionId));
         }
         const { outcome } = await restoreClosedChat(transport, sessionId);
         if (outcome === "not-restorable") return false;
-        await refreshTasks(transport);
+        await lists.refreshTasks(transport);
         return true;
     } finally {
         setRestoring(sessionId, false);

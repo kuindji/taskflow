@@ -22,7 +22,7 @@ export type SelectionAction =
     | { type: "toggle-fold"; projectId: string }
     | { type: "unfold"; projectId: string }
     | { type: "sync-layout"; to: "compact" | "split"; sections: readonly ProjectSection[] }
-    | { type: "prune"; sections: ProjectSection[] };
+    | { type: "prune"; sections: ProjectSection[]; master: WorkspaceModel | null };
 
 export function reduceSelection(
     state: WorkspaceSelection,
@@ -112,6 +112,12 @@ export function reduceSelection(
         case "prune": {
             const projectIds = new Set<string>();
             const workspaceSessions = new Map<string, Set<string>>();
+            if (action.master) {
+                workspaceSessions.set(
+                    action.master.id,
+                    new Set(action.master.pills.map((p) => p.sessionId)),
+                );
+            }
             for (const section of action.sections) {
                 projectIds.add(section.projectId);
                 workspaceSessions.set(

@@ -1,5 +1,5 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { useMobileStore } from "@taskflow/mobile-core";
+import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, RefreshControl, StyleSheet, View } from "react-native";
 
@@ -8,7 +8,15 @@ import { useConnection } from "../connection/useConnection";
 import { useSocketUp } from "../connection/useSocketUp";
 import type { SavedMachine } from "../lib/machines";
 import { createSwipeGroup } from "../lib/swipe-row";
-import type { PillModel, PillStatus, ProjectSection, WorkspaceModel } from "../lib/sidebar-model";
+import {
+    MASTER_WORKSPACE_ID,
+    PROJECT_WORKSPACE_PREFIX,
+    type PillModel,
+    type PillStatus,
+    type ProjectSection,
+    workspaceOwner,
+    type WorkspaceModel,
+} from "../lib/sidebar-model";
 import type { WorkspaceSelection } from "../lib/workspace-selection";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
@@ -38,7 +46,8 @@ type SidebarItem =
           selected: boolean;
       }
     | {
-          kind: "task";
+          /** A task, or the master workspace. */
+          kind: "workspace";
           key: string;
           workspace: WorkspaceModel;
           expanded: boolean;
@@ -53,6 +62,8 @@ type SidebarItem =
 export function SidebarScreen(props: {
     machine: SavedMachine;
     sections: readonly ProjectSection[];
+    /** Listed first; null when it isn't. */
+    master: WorkspaceModel | null;
     selection: WorkspaceSelection;
     mode: "compact" | "split";
     revealRequest?: { workspaceId: string; seq: number } | null;
@@ -106,7 +117,11 @@ export function SidebarScreen(props: {
                     props.mode === "split"
                         ? props.selection.selectedId
                         : props.selection.expandedId;
-                if (openId && !openId.startsWith("project:")) {
+                const isTask =
+                    openId !== null &&
+                    openId !== MASTER_WORKSPACE_ID &&
+                    !openId.startsWith(PROJECT_WORKSPACE_PREFIX);
+                if (isTask) {
                     await refreshArchived();
                 }
             }
@@ -133,6 +148,17 @@ export function SidebarScreen(props: {
     const rows = useMemo<SidebarItem[]>(() => {
         const foldedSet = new Set(props.selection.foldedProjects);
         const list: SidebarItem[] = [];
+        const addWorkspace = (workspace: WorkspaceModel) => {
+            const { id } = workspace;
+            list.push({
+                kind: "workspace",
+                key: id,
+                workspace,
+                expanded: props.mode === "compact" && props.selection.expandedId === id,
+                selected: props.mode === "split" && props.selection.selectedId === id,
+            });
+        };
+        if (props.master) addWorkspace(props.master);
         for (const section of props.sections) {
             const folded = foldedSet.has(section.projectId);
             const wsId = section.workspace.id;
@@ -145,23 +171,22 @@ export function SidebarScreen(props: {
                 selected: props.mode === "split" && props.selection.selectedId === wsId,
             });
             if (!folded) {
-                for (const task of section.tasks) {
-                    list.push({
-                        kind: "task",
-                        key: task.id,
-                        workspace: task,
-                        expanded:
-                            props.mode === "compact" && props.selection.expandedId === task.id,
-                        selected: props.mode === "split" && props.selection.selectedId === task.id,
-                    });
-                }
+                section.tasks.forEach(addWorkspace);
             }
         }
-        if (list.length === 0 && initialLoaded && !loading && !loadError) {
+        if (props.sections.length === 0 && initialLoaded && !loading && !loadError) {
             list.push({ kind: "empty", key: "empty" });
         }
         return list;
-    }, [props.sections, props.selection, props.mode, initialLoaded, loading, loadError]);
+    }, [
+        props.sections,
+        props.master,
+        props.selection,
+        props.mode,
+        initialLoaded,
+        loading,
+        loadError,
+    ]);
 
     const revealRequest = props.revealRequest;
     const onRevealHandled = props.onRevealHandled;
@@ -223,7 +248,8 @@ export function SidebarScreen(props: {
                     </View>
                 );
             }
-            if (item.kind === "task") {
+            if (item.kind === "workspace") {
+                const hasChats = closedChatOwner(workspaceOwner(item.workspace)) !== null;
                 return (
                     <View style={isUnreachable ? styles.offline : undefined}>
                         <TaskCard
@@ -233,7 +259,9 @@ export function SidebarScreen(props: {
                             onPress={() => props.onPressWorkspace(item.workspace)}
                             onOpenSession={(pill) => props.onOpenSession(item.workspace, pill)}
                             onNewSession={() => props.onNewSession(item.workspace)}
-                            onChats={onChats && (() => onChats(item.workspace))}
+                            onChats={
+                                onChats && hasChats ? () => onChats(item.workspace) : undefined
+                            }
                         />
                     </View>
                 );

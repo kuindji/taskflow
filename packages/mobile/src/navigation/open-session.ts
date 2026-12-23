@@ -56,8 +56,7 @@ export function leaveClosedSession(
     routeKey: string,
     sessionId: string,
 ): void {
-    const { projects, tasks } = useMobileStore.getState();
-    if (findSessionContext(projects, tasks, sessionId)) return;
+    if (findSessionContext(useMobileStore.getState(), sessionId)) return;
     const state = navigation.getState();
     if (!state) return;
     const routes = keepRoutes(state.routes.filter((route) => route.key !== routeKey));
