@@ -2484,7 +2484,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 manager.beginStopping();
                 if (order === "the failed send") {
                     reply.reject(new Error("process gone"));
-                    await send;
+                    await Bun.sleep(1);
                 }
                 // What the lifecycle does when an agent exits during a shutdown.
                 manager.handleNaturalExit(id);

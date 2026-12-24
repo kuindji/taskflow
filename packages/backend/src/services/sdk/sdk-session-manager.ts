@@ -4466,8 +4466,9 @@ export class SdkSessionManager {
         send: DirectSend,
         kept: Promise<boolean>,
     ): Promise<boolean> {
-        // A stop that hasn't begun yet will keep the message.
-        if (!session.stopPromise) return send.takenByStop ? kept : true;
+        // On a shutdown, every chat is stopped. A chat that only closes loses its draft anyway,
+        // and closing can be given up before the stop.
+        if (!session.stopPromise) return send.takenByStop || this.stopping ? kept : true;
         const ended = session.stopPromise.then(
             () => false,
             () => false,
@@ -6415,29 +6416,37 @@ export class SdkSessionManager {
         session.directSends.clear();
         const entriesAt = (position: DirectSend["position"]) =>
             sends.filter((send) => send.position === position).map((send) => send.entry);
-        const isKept = await this.commitQueueChange(
-            session,
-            (cur) => ({
-                queuedPrompts: [...entriesAt("first"), ...cur.queuedPrompts, ...entriesAt("last")],
-                queueHeld: sends.length > 0 || cur.queueHeld,
-            }),
-            {
-                bypassAdmissionCap: true,
-                commitInMemoryOnPersistFailure: true,
-                wantsHold: sends.length > 0,
-                setDispatchingQueuePromptId: null,
-                lastKnownOwner: owner,
-            },
-        ).then(
-            () => true,
-            (err: unknown) => {
-                console.error(
-                    `[sdk] Failed to save the queue of ${session.sessionId} while closing it:`,
-                    err,
-                );
-                return false;
-            },
-        );
+        const save = () =>
+            this.commitQueueChange(
+                session,
+                (cur) => ({
+                    queuedPrompts: [
+                        ...entriesAt("first"),
+                        ...cur.queuedPrompts,
+                        ...entriesAt("last"),
+                    ],
+                    queueHeld: sends.length > 0 || cur.queueHeld,
+                }),
+                {
+                    bypassAdmissionCap: true,
+                    wantsHold: sends.length > 0,
+                    setDispatchingQueuePromptId: null,
+                    lastKnownOwner: owner,
+                },
+            );
+        // Tried twice here, not in the background: the senders must hear how it ended.
+        const isKept = await save()
+            .catch(save)
+            .then(
+                () => true,
+                (err: unknown) => {
+                    console.error(
+                        `[sdk] Failed to save the queue of ${session.sessionId} while closing it:`,
+                        err,
+                    );
+                    return false;
+                },
+            );
         for (const send of sends) send.cutOff(isKept);
     }
 

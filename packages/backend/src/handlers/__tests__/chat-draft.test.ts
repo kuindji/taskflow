@@ -363,6 +363,44 @@ describe("unsent texts", () => {
             });
         }
 
+        test("a send that failed before the stop began counts as sent only once it is saved", async () => {
+            const { store, sdkManager, lifecycle } = harness;
+            const { handle } = harness.driver.last();
+            const answer = deferred();
+            handle.promptGate = answer.promise;
+            const draft = await save("Fix login");
+            const failure = prompt("Fix login", { draft: sourceOf(draft) }).catch(String);
+            await until(() => handle.prompts.length === 1);
+            sdkManager.beginStopping();
+            answer.reject(new Error("process gone"));
+            await Bun.sleep(1);
+            store.appendSdkSessionEvents = () => Promise.reject(new Error("disk full"));
+            await lifecycle.prepareForShutdown();
+            expect(await failure).toContain("Couldn't confirm");
+            expect(await textNow()).toEqual(["Fix login"]);
+        });
+
+        test("a message that a stop saves at the second try is only in the queue", async () => {
+            const { store, lifecycle } = harness;
+            const { handle } = harness.driver.last();
+            const answer = deferred();
+            handle.promptGate = answer.promise;
+            const draft = await save("Fix login");
+            const failure = prompt("Fix login", { draft: sourceOf(draft) }).catch(String);
+            await until(() => handle.prompts.length === 1);
+            const append = store.appendSdkSessionEvents.bind(store);
+            store.appendSdkSessionEvents = () => {
+                store.appendSdkSessionEvents = append;
+                return Promise.reject(new Error("busy"));
+            };
+            await lifecycle.prepareForShutdown();
+            expect(await failure).toContain("Couldn't confirm");
+            answer.resolve();
+            expect(await textNow()).toEqual([""]);
+            const records = await store.readSdkSessionEvents(taskId, sessionId);
+            expect(records.join("\n")).toContain(MESSAGE_ID);
+        });
+
         test("a draft that can't be emptied doesn't fail the send", async () => {
             const draft = await save("Fix login");
             const dir = join(harness.tempDir, "chat-drafts");
