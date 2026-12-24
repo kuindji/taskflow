@@ -57,7 +57,8 @@ interface AgentJobs {
     nodes: ReadonlyMap<number, ProcessNode>;
 }
 
-const AGENT_CLIS = new Set(Object.values(AGENT_CLI_COMMANDS));
+/** Kimi titles itself "kimi-code". */
+const AGENT_CLIS = new Set([...Object.values(AGENT_CLI_COMMANDS), "kimi-code"]);
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 const OUTPUT_FILTERS = new Set(["tee", "cat", "tail", "head", "grep", "ugrep", "sed", "awk"]);
 /** Package runners and wrappers, which only start what they are given. */
@@ -86,6 +87,24 @@ const SERVER_SUBCOMMANDS = new Set([
     "watch",
     "runserver",
     "storybook",
+]);
+/** Work whatever their arguments say: in `pytest server` the word names tests, not a command. */
+const TEST_RUNNERS = new Set([
+    "pytest",
+    "py.test",
+    "unittest",
+    "nose2",
+    "tox",
+    "jest",
+    "vitest",
+    "mocha",
+    "ava",
+    "tap",
+    "playwright",
+    "cypress",
+    "karma",
+    "rspec",
+    "phpunit",
 ]);
 const DAEMON_CLASSES = [
     "org.gradle.launcher.daemon.bootstrap.GradleDaemon",
@@ -133,7 +152,7 @@ const isFile = (argument: string) => argument.includes("/") || /\.\w+$/.test(arg
 function subcommandOf(node: ProcessNode): string | undefined {
     const [program = "", ...rest] = node.words;
     if (rest[0] === "-m") return rest[2];
-    if (/^(?:node|ruby|python)/.test(program)) return rest[1];
+    if (/^(?:node|ruby|python)[\d.]*$/.test(program)) return rest[1];
     if (program !== "bun" && program !== "deno") return rest[0];
     const args = rest[0] === "run" ? rest.slice(1) : rest;
     return args[0] && isFile(args[0]) ? args[1] : args[0];
@@ -161,6 +180,7 @@ function isLauncher(node: ProcessNode): boolean {
     if (SHELLS.has(program)) return isCommandShell(node);
     if (LAUNCHERS.has(program)) return true;
     const [, first, second] = node.words;
+    if (TEST_RUNNERS.has(first === "-m" ? (second ?? "") : program)) return false;
     if (RUN_LAUNCHERS.has(program) && first === "run") return true;
     if (program === "bun") {
         if (first === "x") return true;
@@ -293,9 +313,18 @@ function commandRootOf(node: ProcessNode): ProcessNode | undefined {
     return root?.parent === agent ? root : undefined;
 }
 
-/** Whether a command only keeps its servers running. Anything unclear is work. */
-function onlyServes(root: ProcessNode, listening: ReadonlySet<ProcessNode>): boolean {
-    return [root, ...descendants(root)].every((node) => {
+/**
+ * Whether a command only keeps its servers running. Anything unclear is work. `nodes` also gives
+ * the processes that lost their parent and are still in the command's group.
+ */
+function onlyServes(
+    root: ProcessNode,
+    nodes: Iterable<ProcessNode>,
+    listening: ReadonlySet<ProcessNode>,
+): boolean {
+    const command = new Set([root, ...descendants(root)]);
+    for (const node of nodes) if (node.pgid === root.pgid) command.add(node);
+    return [...command].every((node) => {
         if (ancestors(node).some((above) => listening.has(above))) return true;
         if (isAgentCli(node)) return false;
         if (listening.has(node) || isOutputFilter(node)) return true;
@@ -303,19 +332,20 @@ function onlyServes(root: ProcessNode, listening: ReadonlySet<ProcessNode>): boo
     });
 }
 
-/** The highest launcher that runs nothing but this server. */
+/** The highest launcher that runs nothing but this server, below the agent's own shell. */
 function stopTargetOf(server: ProcessNode): ProcessNode {
     const root = commandRootOf(server);
     let target = server;
     for (const above of ancestors(server)) {
+        const isAgentShell =
+            isCommandShell(above) &&
+            (above === root || (above.parent !== undefined && isAgentCli(above.parent)));
         const isEligible =
             above.mark?.sessionId === server.mark?.sessionId &&
             above.children.length === 1 &&
-            above !== root &&
             above.pgid !== server.agent?.pgid &&
             isLauncher(above) &&
-            // A nested agent's shell.
-            !(above.parent && isAgentCli(above.parent));
+            !isAgentShell;
         if (!isEligible) break;
         target = above;
     }
@@ -370,7 +400,11 @@ function findServers(
         const sessionId = node.mark?.sessionId;
         const root = commandRootOf(node);
         if (!sessionId || !root || commands.has(root)) continue;
-        if (node.agent?.mark?.sessionId !== sessionId || !onlyServes(root, listening)) continue;
+        if (
+            node.agent?.mark?.sessionId !== sessionId ||
+            !onlyServes(root, nodes.values(), listening)
+        )
+            continue;
         commands.set(root, {
             sessionId,
             rootPid: root.pid,

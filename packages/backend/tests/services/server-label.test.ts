@@ -68,6 +68,22 @@ describe("describeCommand", () => {
         expect(describeCommand(["/x/tool --key sk-1", "serve"], "/p")).toBe("tool serve");
     });
 
+    it("cuts a whole command given as one argument", () => {
+        const shown = (argument: string) => describeCommand(["ttyd", argument], "/p");
+        expect(shown("mysql --password=sk-1 app")).toBe("ttyd mysql");
+        expect(shown("EXEC:tool -p sk-1")).toBe("ttyd EXEC:tool");
+        expect(shown("env TOKEN=sk-1 tool")).toBe("ttyd env");
+        expect(shown("curl https://u:p@h.example")).toBe("ttyd curl");
+    });
+
+    it("skips the value of an interpreter's option", () => {
+        for (const option of ["--define", "-d", "--conditions", "--config", "--title"]) {
+            expect(describeCommand(["bun", option, "K:sk-1", "run", "src/x.ts"], "/p")).toBe(
+                "bun run src/x.ts",
+            );
+        }
+    });
+
     it("hides the password of an address without a scheme", () => {
         const shown = (address: string) => describeCommand(["tool", address], "/p");
         expect(shown("user:pass@db.local/app")).toBe("tool db.local/app");
@@ -100,7 +116,11 @@ describe("plainArguments", () => {
         ],
         [
             ["node", "/p/src/server.js", "dev"],
-            ["node", "server.js", "dev"],
+            ["node", "/p/src/server.js", "dev"],
+        ],
+        [
+            ["pytest", "/p/tests/server"],
+            ["pytest", "/p/tests/server"],
         ],
         [
             ["/bin/bash", "run-tests.sh"],

@@ -355,6 +355,15 @@ describe("findServers", () => {
             "python3 -m pytest",
             "bun run src/start.ts",
             "bun run start.ts",
+            "/x/bin/python3 /x/bin/pytest server",
+            "python3 -m pytest server",
+            "node /p/node_modules/.bin/jest server",
+            "node /p/node_modules/.bin/vitest watch",
+            "node-tap run server",
+            "/x/bin/check /p/tests/server",
+            "node /p/run-e2e.js /p/apps/server",
+            "bun /p/scripts/dev",
+            "bun run /p/scripts/e2e",
         ]) {
             it(runner, () => {
                 const found = scanChat(
@@ -382,6 +391,28 @@ describe("findServers", () => {
         expect(pids(found)).toEqual([34]);
         expect(stops(found)).toEqual([31]);
         expect(found.serverCommands).toEqual([command(30, 34)]);
+    });
+
+    it("takes work that lost its parent inside the command for work", () => {
+        const found = scanChat(
+            [zsh(30), [31, 30, 30, "node server.js", "s1"], [32, 1, 30, "node work.js", "s1"]],
+            { 31: [3000] },
+        );
+        expect(pids(found)).toEqual([31]);
+        expect(found.serverCommands).toEqual([]);
+    });
+
+    // A shell given one simple command replaces itself with it.
+    it("stops a launcher that is the whole command", () => {
+        const found = scanChat(
+            [
+                [30, 20, 30, "node /p/node_modules/.bin/nodemon srv.js", "s1"],
+                [31, 30, 30, "node srv.js", "s1"],
+            ],
+            { 31: [3000] },
+        );
+        expect(stops(found)).toEqual([30]);
+        expect(found.serverCommands).toEqual([command(30, 31)]);
     });
 
     describe("a nested agent", () => {
@@ -413,18 +444,23 @@ describe("findServers", () => {
             expect(found.serverCommands).toEqual([]);
         });
 
-        it("is known by its package too", () => {
-            const found = scanChat(
-                [
-                    zsh(30),
-                    [31, 30, 30, "node /x/node_modules/@openai/codex/bin/codex.js exec", "s1"],
-                    zsh(32, 31),
-                    [33, 32, 32, "node server.js", "s1"],
-                ],
-                { 33: [3000] },
-            );
-            expect(stops(found)).toEqual([33]);
-        });
+        for (const [name, cli] of [
+            ["its package", "node /x/node_modules/@openai/codex/bin/codex.js exec"],
+            ["the title Kimi gives itself", ["kimi-code", ""]],
+        ] satisfies Array<[string, string | string[]]>) {
+            it(`is known by ${name} too`, () => {
+                const found = scanChat(
+                    [
+                        zsh(30),
+                        [31, 30, 30, cli, "s1"],
+                        zsh(32, 31),
+                        [33, 32, 32, "node server.js", "s1"],
+                    ],
+                    { 33: [3000] },
+                );
+                expect(stops(found)).toEqual([33]);
+            });
+        }
 
         it("started as a server is listed, and its chat still waits", () => {
             const found = scanChat([zsh(30), [31, 30, 30, "opencode serve", "s1"]], {

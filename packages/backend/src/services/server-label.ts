@@ -19,7 +19,17 @@ const OPTIONS_WITH_VALUE = new Set([
     "-F",
     "-W",
     "-X",
+    "-c",
+    "--config",
+    "--conditions",
+    "-d",
+    "--define",
+    "--title",
+    "--inspect-port",
 ]);
+
+/** Where options, assignments or addresses begin in a text that holds a whole command. */
+const COMMAND_DETAILS = /\s+(?=-|[\w.-]+=|\S*:\/\/)/;
 
 const isOption = (argument: string) => argument.startsWith("-");
 const isAssignment = (argument: string) => /^[\w.-]+=/.test(argument);
@@ -39,7 +49,7 @@ function isCodeOption(program: string, option: string): boolean {
 
 function programName(path: string): string {
     // A title can hold everything the program was given.
-    const [bare] = path.split(/\s+(?=-|[\w.-]+=|\S*:\/\/)/);
+    const [bare] = path.split(COMMAND_DETAILS);
     const name = basename(bare)
         .replace(/^-/, "")
         .replace(/\.exe$/i, "");
@@ -53,8 +63,11 @@ function toolName(script: string): string | undefined {
     return basename(dirname(script)) === "bin" ? basename(script) : undefined;
 }
 
-/** The program and its arguments up to the first option or `NAME=value`, paths as given. */
-function leadingArguments(argv: string[]): string[] {
+/**
+ * The program's name and its arguments up to the first option or `NAME=value`, as given. They can
+ * hold an address with a password: only `describeCommand` is fit to be shown.
+ */
+function plainArguments(argv: string[]): string[] {
     const [path, ...rest] = splitTitle(argv);
     const program = path ? programName(path) : "";
     if (!program) return [];
@@ -109,8 +122,9 @@ function shortenAddress(address: string): string {
 }
 
 function shortenArgument(argument: string, folder: string | undefined): string {
-    if (argument.includes("://")) return shortenAddress(argument);
-    const [bare] = argument.split(/[?#]/);
+    const [text] = argument.split(COMMAND_DETAILS);
+    if (text.includes("://")) return shortenAddress(text);
+    const [bare] = text.split(/[?#]/);
     if (bare.startsWith("/")) return shortenPath(bare, folder);
     // `user:password@host`, but not a package such as `npm:vite@5`.
     return /^(?:npm|jsr):/.test(bare) ? bare : bare.replace(/^[^@]*:.*@/, "");
@@ -127,16 +141,9 @@ function pathInside(path: string, folder: string): string | undefined {
     return rest === ".." || rest.startsWith("../") ? undefined : rest;
 }
 
-/** The program's name and its leading plain arguments, absolute paths as file names. */
-function plainArguments(argv: string[]): string[] {
-    return leadingArguments(argv).map((word, index) =>
-        index === 0 ? word : shortenArgument(word, undefined),
-    );
-}
-
 /** What the list calls a server. Shows no options, code or address details: they can hold keys. */
 function describeCommand(argv: string[], cwd: string | undefined): string {
-    const text = leadingArguments(argv)
+    const text = plainArguments(argv)
         .map((word, index) => (index === 0 ? word : shortenArgument(word, cwd)))
         .join(" ")
         .replace(/\s+/g, " ")

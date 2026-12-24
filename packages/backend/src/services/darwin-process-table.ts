@@ -74,6 +74,9 @@ function readRecords(query: number, argument: number): DataView[] {
 const startSec = (record: DataView) => Number(record.getBigInt64(START_SEC_OFFSET, true));
 const pidOf = (record: DataView) => record.getInt32(PID_OFFSET, true);
 
+/** The kernel's own strings for a process. Some of the first ones are gone once it has started. */
+const KERNEL_STRING = /^(?:executable_path|pfz|stack_guard|malloc_entropy|ptr_munge)=/;
+
 const decoder = new TextDecoder();
 /** One buffer for every read: a scan asks about hundreds of processes. */
 let launchBuffer: Uint8Array | null = null;
@@ -87,7 +90,8 @@ function readLaunch(pid: number): ProcessLaunch | null {
     const bytes = launchBuffer.subarray(0, Number(length[0]));
     if (bytes.byteLength < Int32Array.BYTES_PER_ELEMENT) return null;
 
-    // An int32 argument count, the executable's path, padding, the arguments, the environment.
+    // An int32 argument count, the executable's path, padding, the arguments, the environment,
+    // the kernel's strings.
     const argumentCount = new DataView(bytes.buffer).getInt32(0, true);
     let offset = Int32Array.BYTES_PER_ELEMENT;
     const readString = () => {
@@ -104,6 +108,8 @@ function readLaunch(pid: number): ProcessLaunch | null {
     const env: string[] = [];
     while (offset < bytes.length) {
         const entry = readString();
+        // These follow an empty environment too.
+        if (KERNEL_STRING.test(entry)) break;
         if (entry) env.push(entry);
     }
     return { argv, env };

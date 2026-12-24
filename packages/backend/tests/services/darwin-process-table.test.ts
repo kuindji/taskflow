@@ -12,6 +12,16 @@ async function stop(child: Child): Promise<void> {
     await child.exited;
 }
 
+/** The kernel doesn't answer while a process replaces itself, as `/bin/sh` does at its start. */
+async function launchOf(child: Child, program: string) {
+    for (let tries = 0; tries < 300; tries += 1) {
+        const launch = darwinProcessTable.launch(child.pid);
+        if (launch?.argv[0] === program) return launch;
+        await Bun.sleep(10);
+    }
+    throw new Error(`${program} didn't start`);
+}
+
 const idleScript = [process.execPath, "-e", "setInterval(() => {}, 1000)"];
 
 describe.if(process.platform === "darwin")("launch", () => {
@@ -21,10 +31,10 @@ describe.if(process.platform === "darwin")("launch", () => {
             EMPTY: "",
         });
         try {
-            const launch = darwinProcessTable.launch(child.pid);
-            expect(launch?.argv).toEqual([...idleScript, "", "two words"]);
-            expect(launch?.env).toContain("TASKFLOW_SESSION_ID=s-1");
-            expect(launch?.env).toContain("EMPTY=");
+            const launch = await launchOf(child, process.execPath);
+            expect(launch.argv).toEqual([...idleScript, "", "two words"]);
+            expect(launch.env).toContain("TASKFLOW_SESSION_ID=s-1");
+            expect(launch.env).toContain("EMPTY=");
         } finally {
             await stop(child);
         }
@@ -33,9 +43,9 @@ describe.if(process.platform === "darwin")("launch", () => {
     it("an assignment in the arguments is not environment", async () => {
         const child = start([...idleScript, "TASKFLOW_SESSION_ID=fake"], { OTHER: "1" });
         try {
-            const launch = darwinProcessTable.launch(child.pid);
-            expect(launch?.argv.at(-1)).toBe("TASKFLOW_SESSION_ID=fake");
-            expect(launch?.env.some((entry) => entry.startsWith("TASKFLOW_SESSION_ID="))).toBe(
+            const launch = await launchOf(child, process.execPath);
+            expect(launch.argv.at(-1)).toBe("TASKFLOW_SESSION_ID=fake");
+            expect(launch.env.some((entry) => entry.startsWith("TASKFLOW_SESSION_ID="))).toBe(
                 false,
             );
         } finally {
@@ -46,9 +56,20 @@ describe.if(process.platform === "darwin")("launch", () => {
     it("Apple's shells show arguments and no environment", async () => {
         const child = start(["/bin/sh", "-c", "sleep 30; true"], { TASKFLOW_SESSION_ID: "s-1" });
         try {
-            const launch = darwinProcessTable.launch(child.pid);
-            expect(launch?.argv[0]).toBe("/bin/sh");
-            expect(launch?.env).toEqual([]);
+            const launch = await launchOf(child, "/bin/sh");
+            expect(launch.argv).toEqual(["/bin/sh", "-c", "sleep 30; true"]);
+            expect(launch.env).toEqual([]);
+        } finally {
+            await stop(child);
+        }
+    });
+
+    it("an empty environment is empty, without the kernel's own strings", async () => {
+        const child = start(["/usr/bin/env", "-i", ...idleScript]);
+        try {
+            const launch = await launchOf(child, process.execPath);
+            expect(launch.argv).toEqual(idleScript);
+            expect(launch.env).toEqual([]);
         } finally {
             await stop(child);
         }

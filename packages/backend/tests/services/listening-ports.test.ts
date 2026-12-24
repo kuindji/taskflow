@@ -16,6 +16,9 @@ function fakeRun(stdout: string, exitCode = 0) {
     return { run, commands };
 }
 
+/** On a busy machine lsof itself can take longer than a command may. */
+const REAL_LSOF = { retry: 3, timeout: 15_000 };
+
 const failingRun: CommandRunner = () => Promise.reject(new Error("timed out"));
 
 describe("readListeningPorts", () => {
@@ -82,15 +85,19 @@ describe("readListeningPorts", () => {
         expect(commands).toEqual([]);
     });
 
-    it.if(process.platform === "darwin")("finds a real server", async () => {
-        const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
-        try {
-            const ports = await readListeningPorts([process.pid]);
-            expect(ports.get(process.pid)).toContain(Number(server.port));
-        } finally {
-            await server.stop(true);
-        }
-    });
+    it.if(process.platform === "darwin")(
+        "finds a real server",
+        async () => {
+            const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+            try {
+                const ports = await readListeningPorts([process.pid]);
+                expect(ports.get(process.pid)).toContain(Number(server.port));
+            } finally {
+                await server.stop(true);
+            }
+        },
+        REAL_LSOF,
+    );
 });
 
 describe("readWorkingDirs", () => {
@@ -124,9 +131,13 @@ describe("readWorkingDirs", () => {
         expect(commands).toEqual([]);
     });
 
-    it.if(process.platform === "darwin")("finds this process's own folder", async () => {
-        expect(await readWorkingDirs([process.pid])).toEqual(
-            new Map([[process.pid, process.cwd()]]),
-        );
-    });
+    it.if(process.platform === "darwin")(
+        "finds this process's own folder",
+        async () => {
+            expect(await readWorkingDirs([process.pid])).toEqual(
+                new Map([[process.pid, process.cwd()]]),
+            );
+        },
+        REAL_LSOF,
+    );
 });
