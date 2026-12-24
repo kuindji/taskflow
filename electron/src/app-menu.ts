@@ -19,6 +19,8 @@ let compactSidebarChecked = false;
 let fileExplorerChecked = false;
 let taskInfoChecked = false;
 let wordWrapChecked = true;
+/** Off until the window says that it works on a single machine. */
+let broadcastEnabled = false;
 let deps: AppMenuDeps;
 
 function initAppMenu(d: AppMenuDeps): void {
@@ -79,6 +81,15 @@ function setWordWrapChecked(value: boolean): void {
     }
 }
 
+function setBroadcastEnabled(value: boolean): void {
+    broadcastEnabled = value;
+    const menu = Menu.getApplicationMenu();
+    const item = menu?.getMenuItemById("broadcast");
+    if (item) {
+        item.enabled = value;
+    }
+}
+
 function sendToMainWindow(channel: string): void {
     const win = deps.getMainWindow();
     if (win && !win.isDestroyed()) {
@@ -124,6 +135,14 @@ function buildAppMenu(): void {
                     label: "Schedules",
                     click: () => {
                         sendToMainWindow("open-schedules");
+                    },
+                },
+                {
+                    id: "broadcast",
+                    label: "Broadcast…",
+                    enabled: broadcastEnabled,
+                    click: () => {
+                        sendToMainWindow("open-broadcast");
                     },
                 },
                 { type: "separator" },
@@ -346,4 +365,5 @@ export {
     setFileExplorerChecked,
     setTaskInfoChecked,
     setWordWrapChecked,
+    setBroadcastEnabled,
 };

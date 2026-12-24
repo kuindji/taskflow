@@ -191,6 +191,16 @@ contextBridge.exposeInMainWorld("taskflow", {
             ipcRenderer.removeListener("toggle-task-info", listener);
         };
     },
+    onOpenBroadcast: (callback: () => void) => {
+        const listener = () => callback();
+        ipcRenderer.on("open-broadcast", listener);
+        return () => {
+            ipcRenderer.removeListener("open-broadcast", listener);
+        };
+    },
+    sendBroadcastState: (enabled: boolean) => {
+        ipcRenderer.send("broadcast-state-changed", enabled);
+    },
     sendTaskInfoState: (open: boolean) => {
         ipcRenderer.send("task-info-state-changed", open);
     },

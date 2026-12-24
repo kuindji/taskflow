@@ -31,6 +31,7 @@ interface IpcHandlersDeps {
     setCompactSidebarChecked: (value: boolean) => void;
     setFileExplorerChecked: (value: boolean) => void;
     setTaskInfoChecked: (value: boolean) => void;
+    setBroadcastEnabled: (value: boolean) => void;
     setWordWrapChecked: (value: boolean) => void;
     setConfirmBeforeExit: (value: boolean) => void;
     updateController: UpdateController;
@@ -272,6 +273,10 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
 
     ipcMain.on("task-info-state-changed", (_event, open: boolean) => {
         deps.setTaskInfoChecked(open);
+    });
+
+    ipcMain.on("broadcast-state-changed", (_event, enabled: boolean) => {
+        deps.setBroadcastEnabled(enabled);
     });
 
     ipcMain.on("word-wrap-state-changed", (_event, enabled: boolean) => {

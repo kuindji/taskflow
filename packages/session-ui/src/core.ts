@@ -27,6 +27,8 @@ export {
     type SlashMenuRow,
 } from "./commands/slash-menu";
 
+export { useBroadcast } from "./broadcast/use-broadcast";
+
 export { splitMarkdownBlocks } from "./markdown/markdownStreamBlocks";
 
 export {

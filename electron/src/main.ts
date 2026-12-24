@@ -56,6 +56,7 @@ import {
     setCompactSidebarChecked,
     setFileExplorerChecked,
     setTaskInfoChecked,
+    setBroadcastEnabled,
     setWordWrapChecked,
 } from "./app-menu";
 import {
@@ -370,6 +371,7 @@ registerIpcHandlers({
     setCompactSidebarChecked,
     setFileExplorerChecked,
     setTaskInfoChecked,
+    setBroadcastEnabled,
     setWordWrapChecked,
     setConfirmBeforeExit: (value) => {
         confirmBeforeExit = value;

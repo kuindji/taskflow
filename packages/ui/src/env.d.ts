@@ -54,6 +54,7 @@ interface TaskflowBridge {
     onOpenAppearance(callback: () => void): () => void;
     onOpenFlows(callback: () => void): () => void;
     onOpenSchedules(callback: () => void): () => void;
+    onOpenBroadcast(callback: () => void): () => void;
     onToggleArchive(callback: () => void): () => void;
     sendArchiveState(showArchive: boolean): void;
     onToggleArchivedProjects(callback: () => void): () => void;
@@ -64,6 +65,7 @@ interface TaskflowBridge {
     sendFileExplorerState(open: boolean): void;
     onToggleTaskInfo(callback: () => void): () => void;
     sendTaskInfoState(open: boolean): void;
+    sendBroadcastState(enabled: boolean): void;
     onToggleSearchPanel(callback: () => void): () => void;
     onToggleMarkdownInput(callback: () => void): () => void;
     onToggleSplit(callback: () => void): () => void;
