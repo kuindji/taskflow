@@ -25,5 +25,5 @@ The owner first creates the key: developer.apple.com → Certificates, Identifie
 ### Task 7.3: Hand over
 
 - [x] Update the handoff, TaskTray (status In review, never Done) and the Taskflow log.
-- [ ] When the owner asks for the TestFlight upload: before exporting, `codesign -d --entitlements -` on the app inside the archive must show `aps-environment` for `com.bearingkind.taskflow`. Add that check to `testflight.ts`, so an upload without it fails.
+- [x] When the owner asks for the TestFlight upload: before exporting, `codesign -d --entitlements -` on the app inside the archive must show `aps-environment` for `com.bearingkind.taskflow`. Add that check to `testflight.ts`, so an upload without it fails.
 - [ ] Leave to the owner: merge, version bump, TestFlight upload, and entering the key in their real Taskflow. The TestFlight build uses the production service, so its first real notification is their check.
