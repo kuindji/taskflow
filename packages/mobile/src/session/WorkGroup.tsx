@@ -1,4 +1,3 @@
-import { mixColors } from "@taskflow/shared";
 import {
     galleryAt,
     messageMediaItems,
@@ -16,11 +15,9 @@ import {
     workGroupMediaKey,
     type FeedRow,
 } from "../lib/feed-rows";
-import type { MobileTheme } from "../lib/theme-build";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { PenIcon } from "../ui/PenIcon";
-import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ChatImage } from "./media/ChatImage";
 import { MessageMediaContext } from "./media/MessageMediaContext";
@@ -31,6 +28,8 @@ import { PendingImageFrame, WorkItemRow } from "./WorkItemRow";
 /** Viewed-image cells are at most this wide (the desktop strip's 10rem). */
 const VIEWED_MAX = 160;
 const VIEWED_GAP = 8;
+/** Brings the 28 pt line to a 44 pt target. */
+const TOGGLE_HIT_SLOP = { top: 8, bottom: 8 };
 
 function ViewedCell(props: {
     path: string;
@@ -77,46 +76,10 @@ function ViewedImagesGrid(props: {
     );
 }
 
-interface WorkChip {
-    readonly key: string;
-    readonly label: string;
-    readonly color: string;
-    readonly fill: string;
-}
-
-function buildWorkChips(
-    counts: Extract<FeedRow, { kind: "work" }>["counts"],
-    theme: MobileTheme,
-): WorkChip[] {
-    const chips: WorkChip[] = [];
-    const add = (key: string, count: number, singular: string, plural: string, color: string) => {
-        if (count <= 0) return;
-        chips.push({
-            key,
-            label: `${count} ${count === 1 ? singular : plural}`,
-            color,
-            fill: mixColors(color, theme.card, 0.14),
-        });
-    };
-    add("reads", counts.reads, "read", "reads", theme.ansiCyan);
-    add("edits", counts.edits, "edit", "edits", theme.ansiGreen);
-    add("commands", counts.commands, "cmd", "cmds", theme.ansiYellow);
-    add("searches", counts.searches, "search", "searches", theme.ansiBlue);
-    add("tools", counts.tools, "tool", "tools", theme.ansiMagenta);
-    if (counts.todos > 0) {
-        chips.push({
-            key: "todos",
-            label: `${counts.todos} ${counts.todos === 1 ? "checklist" : "checklists"}`,
-            color: theme.secondaryMutedForeground,
-            fill: theme.secondary,
-        });
-    }
-    return chips;
-}
-
 /**
- * A collapsed row with the live status ("Thinking…", "Running command") and category chips. It opens
- * only when the owner taps it; a group with no steps yet (only thinking) has nothing to open.
+ * One quiet line between the messages: the live status ("Thinking…", "Running command"), then what
+ * was done ("3 reads · 1 command"). It opens only when the owner taps it; a group with no steps yet
+ * (only thinking) has nothing to open.
  */
 export const WorkGroup = memo(
     function WorkGroup(props: { row: Extract<FeedRow, { kind: "work" }> }): ReactElement {
@@ -141,57 +104,42 @@ export const WorkGroup = memo(
             }),
             [media, openViewer],
         );
-        const hasSteps = row.count > 0;
+        const count = row.itemIds.length;
+        const hasSteps = count > 0;
         const open = hasSteps && (manual ?? false);
-        const chips = useMemo(() => buildWorkChips(row.counts, theme), [row.counts, theme]);
         return (
             <MessageMediaContext.Provider value={groupMedia}>
-                <View style={[styles.wrap, { backgroundColor: theme.card }]}>
+                <View style={styles.wrap}>
                     <Pressable
                         accessibilityRole="button"
                         accessibilityState={{ expanded: open, disabled: !hasSteps }}
                         accessibilityLabel={
                             hasSteps
-                                ? `Work log, ${row.count} ${row.count === 1 ? "step" : "steps"}`
-                                : row.preview
+                                ? `Work log, ${count} ${count === 1 ? "step" : "steps"}`
+                                : row.label
                         }
                         disabled={!hasSteps}
+                        hitSlop={TOGGLE_HIT_SLOP}
                         onPress={() => sessionUi.setWorkOpen(sessionKey, row.id, !open)}
-                        style={styles.toggle}>
-                        <View style={styles.toggleHead}>
+                        style={({ pressed }) => [styles.toggle, pressed && styles.pressed]}>
+                        <View style={styles.marker}>
                             {hasSteps ? (
                                 <PenIcon
                                     name="chevron"
-                                    color={theme.accent}
-                                    size={13}
+                                    color={theme.mutedForeground}
+                                    size={10}
                                     turn={open ? "down" : undefined}
                                 />
                             ) : null}
-                            <AppText
-                                weight="medium"
-                                numberOfLines={1}
-                                style={[styles.preview, { color: theme.cardForeground }]}>
-                                {row.preview}
-                            </AppText>
                         </View>
-                        {chips.length > 0 ? (
-                            <View style={[styles.chips, hasSteps && styles.chipsIndented]}>
-                                {chips.map((chip) => (
-                                    <View
-                                        key={chip.key}
-                                        style={[styles.chip, { backgroundColor: chip.fill }]}>
-                                        <AppText
-                                            weight="medium"
-                                            style={[styles.chipText, { color: chip.color }]}>
-                                            {chip.label}
-                                        </AppText>
-                                    </View>
-                                ))}
-                            </View>
-                        ) : null}
+                        <AppText
+                            numberOfLines={1}
+                            style={[styles.label, { color: theme.mutedForeground }]}>
+                            {row.label}
+                        </AppText>
                     </Pressable>
                     {open ? (
-                        <View style={[styles.items, { borderTopColor: theme.hairline }]}>
+                        <View style={[styles.items, { borderLeftColor: theme.hairline }]}>
                             {row.itemIds.map((id) => (
                                 <WorkItemRow key={id} itemId={id} />
                             ))}
@@ -239,43 +187,14 @@ export const ToolImagesGroup = memo(function ToolImagesGroup(props: {
 });
 
 const styles = StyleSheet.create({
-    wrap: {
-        marginHorizontal: 16,
-        marginVertical: 4,
-        paddingHorizontal: 14,
-        borderRadius: RADIUS.md,
-    },
-    toggle: {
-        minHeight: 44,
-        justifyContent: "center",
-        paddingVertical: 10,
-        gap: 6,
-    },
-    toggleHead: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-    },
-    preview: { flex: 1, minWidth: 0, fontSize: TYPE.caption, lineHeight: 18 },
-    chips: {
-        flexDirection: "row",
-        flexWrap: "wrap",
-        gap: 6,
-    },
-    chipsIndented: {
-        paddingLeft: 21,
-    },
-    chip: {
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-        borderRadius: RADIUS.pill,
-    },
-    chipText: {
-        fontSize: 11,
-        lineHeight: 15,
-    },
-    items: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 4, paddingBottom: 6 },
-    viewed: { gap: VIEWED_GAP, paddingBottom: 8 },
+    // The label starts where the muted narration's text does (`AssistantText`).
+    wrap: { marginLeft: 18, marginRight: 16 },
+    toggle: { flexDirection: "row", alignItems: "center", minHeight: 28 },
+    pressed: { opacity: 0.6 },
+    marker: { width: 14 },
+    label: { flex: 1, minWidth: 0, fontSize: TYPE.xs, lineHeight: 16 },
+    items: { borderLeftWidth: 2, paddingLeft: 12, paddingBottom: 4 },
+    viewed: { gap: VIEWED_GAP, paddingLeft: 14, paddingVertical: 4 },
     viewedRow: { flexDirection: "row", gap: VIEWED_GAP },
     toolImages: {
         flexDirection: "row",

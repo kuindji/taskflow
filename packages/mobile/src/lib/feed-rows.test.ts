@@ -79,7 +79,7 @@ const question: SdkPendingRequest = {
 };
 
 describe("buildFeedRows", () => {
-    test("maps assistant, work group with category counts, assistant", () => {
+    test("maps assistant, finished work group with its counts, assistant", () => {
         const read: SdkTurnItem = {
             ...base,
             id: "r1",
@@ -141,18 +141,13 @@ describe("buildFeedRows", () => {
         const liveAfterTool = buildFeedRows(liveWithTool, true, SUPPORTED)[0];
         expect(liveAfterTool?.kind === "assistant" && liveAfterTool.intermediate).toBe(true);
         const work = rows[1];
-        expect(work?.kind === "work" && work.count).toBe(6);
-        expect(work?.kind === "work" && work.counts).toEqual({
-            reads: 1,
-            edits: 1,
-            commands: 1,
-            searches: 1,
-            tools: 1,
-            todos: 1,
-        });
+        expect(work?.kind === "work" && work.itemIds).toHaveLength(6);
+        expect(work?.kind === "work" && work.label).toBe(
+            "1 read · 1 search · 1 edit · 1 command · 1 tool · 1 checklist",
+        );
         if (work?.kind !== "work") throw new Error("expected a work row");
-        expect(sameWorkRow(work, { ...work, counts: { ...work.counts } })).toBe(true);
-        expect(sameWorkRow(work, { ...work, counts: { ...work.counts, reads: 2 } })).toBe(false);
+        expect(sameWorkRow(work, { ...work, itemIds: [...work.itemIds] })).toBe(true);
+        expect(sameWorkRow(work, { ...work, label: "2 reads" })).toBe(false);
     });
     test("work groups list no reasoning; a running one reads as its live step", () => {
         const thinking: SdkTurnItem = {
@@ -166,8 +161,7 @@ describe("buildFeedRows", () => {
         expect(rows).toHaveLength(1);
         const work = rows[0];
         expect(work?.kind === "work" && work.itemIds).toEqual(["c1"]);
-        expect(work?.kind === "work" && work.count).toBe(1);
-        expect(work?.kind === "work" && work.preview).toBe("Thinking…");
+        expect(work?.kind === "work" && work.label).toBe("Thinking…");
     });
     test("a group of finished reasoning only is left out", () => {
         const thought: SdkTurnItem = {

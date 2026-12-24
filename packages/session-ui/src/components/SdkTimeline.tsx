@@ -26,6 +26,7 @@ import {
     isToolItem,
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
+    workGroupCountLabels,
 } from "../timeline/segments";
 import { secretAnswerRow, secretRequestOutcome } from "../requests/secret-requests";
 import { WorkLogBlock, WorkLogButton, WorkLogList } from "./WorkLog";
@@ -264,10 +265,6 @@ const WorkGroupOutputsOnly = memo(function WorkGroupOutputsOnly({
     );
 });
 
-function countLabel(count: number, one: string, many = `${one}s`): string | null {
-    return count === 0 ? null : `${count} ${count === 1 ? one : many}`;
-}
-
 const WorkLogGroupRow = memo(function WorkLogGroupRow({
     sessionKey,
     itemIds,
@@ -302,12 +299,7 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                 active: summary.active,
                 preview: summary.preview,
                 stepCount: summary.stepIds.length,
-                readCount: summary.counts.reads,
-                editCount: summary.counts.edits,
-                commandCount: summary.counts.commands,
-                searchCount: summary.counts.searches,
-                toolCount: summary.counts.tools,
-                todoCount: summary.counts.todos,
+                ...summary.counts,
             };
         }),
     );
@@ -350,14 +342,7 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
     // What it does now while it runs, what it did once it is done.
     const details = isActivelyRunning
         ? [stepCount === 0 ? "" : groupSummary.preview].filter(Boolean)
-        : [
-              countLabel(groupSummary.readCount, "read"),
-              countLabel(groupSummary.searchCount, "search", "searches"),
-              countLabel(groupSummary.editCount, "edit"),
-              countLabel(groupSummary.commandCount, "command"),
-              countLabel(groupSummary.toolCount, "tool"),
-              countLabel(groupSummary.todoCount, "checklist"),
-          ].flatMap((label) => label ?? []);
+        : workGroupCountLabels(groupSummary);
 
     return (
         <WorkLogBlock layout="standalone">

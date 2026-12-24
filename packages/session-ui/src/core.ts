@@ -38,6 +38,7 @@ export {
     isWorkLogKind,
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
+    workGroupCountLabels,
     type TimelineSegment,
 } from "./timeline/segments";
 
