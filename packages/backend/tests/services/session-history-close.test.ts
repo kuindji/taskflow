@@ -14,8 +14,10 @@ import type { FlowStore } from "../../src/services/flow-store";
 import type { GitService } from "../../src/services/git-service";
 import { createMediaStore } from "../../src/services/media/media-store";
 import type { PtyManager } from "../../src/services/pty-manager";
+import { deferred } from "../deferred";
 import { expectRejects } from "../expect-rejects";
 import { createSdkSessionHarness } from "../fake-sdk";
+import { until } from "../until";
 
 const TURN = '{"seq":1,"event":{"type":"turn.started","turnId":"1"}}\n';
 const AT = "2026-12-20T10:00:00.000Z";
@@ -533,6 +535,159 @@ describe("closing a chat into history", () => {
         expect(await sessionsOf()).toEqual(["s1"]);
         expect(harness.closedChats.all()).toEqual([]);
         expect(await exists(logPath(taskId, "s1"))).toBe(true);
+    });
+
+    describe("the unsent text", () => {
+        let saveCount = 0;
+        /** The answer's status. */
+        async function saveDraft(sessionId: string): Promise<string> {
+            saveCount += 1;
+            const { status } = await harness.chatDrafts.save({
+                sessionId,
+                deviceId: "mac",
+                saveId: `save-${saveCount}`,
+                base: null,
+                text: "Fix login",
+                editedAgoMs: 0,
+            });
+            return status;
+        }
+        const draftIds = () =>
+            harness.chatDrafts
+                .list()
+                .drafts.map(({ sessionId }) => sessionId)
+                .sort();
+        const currentTask = async () => {
+            const task = await harness.store.getTask(taskId);
+            if (!task) throw new Error("no task");
+            return task;
+        };
+
+        it("goes with a chat that is closed, live or interrupted, with a turn or without", async () => {
+            const live = await startSdkChat();
+            const { sessionId: unused } = await harness.lifecycle.createSessionWithMeta({
+                owner: { taskId },
+                type: "claude",
+                mode: "sdk",
+            });
+            await addRef(await currentTask());
+            for (const id of [live, unused, "s1"]) {
+                expect(await saveDraft(id)).toBe("saved");
+                await harness.lifecycle.closeClientSession(id);
+                expect(draftIds()).toEqual([]);
+                expect(await saveDraft(id)).toBe("gone");
+            }
+        });
+
+        it("goes when the agent exits by itself", async () => {
+            const id = await startSdkChat();
+            await saveDraft(id);
+            harness.driver.last().callbacks.onExit(1);
+            await until(() => draftIds().length === 0);
+        });
+
+        it("goes when the chat was taken off the list before", async () => {
+            const id = await startSdkChat();
+            await saveDraft(id);
+            await harness.store.updateTask(taskId, () => ({ sessions: [] }));
+            await harness.lifecycle.closeClientSession(id);
+            expect(draftIds()).toEqual([]);
+        });
+
+        it("doesn't hold up a close while a save is looking for the chat", async () => {
+            await addRef(await currentTask());
+            const { store, lifecycle } = harness;
+            const looking = deferred();
+            const listProjects = store.listProjects.bind(store);
+            const reached = deferred();
+            store.listProjects = async (unreadable) => {
+                // Only the look-up of the save names a set.
+                if (unreadable) {
+                    reached.resolve();
+                    await looking.promise;
+                }
+                return listProjects(unreadable);
+            };
+            const saving = saveDraft("s1");
+            await reached.promise;
+            const closing = lifecycle.closeClientSession("s1");
+            await until(async () => (await sessionsOf()).length === 0);
+            looking.resolve();
+            await closing;
+            await saving;
+            expect(draftIds()).toEqual([]);
+        });
+
+        it("stays when the chat can't be closed", async () => {
+            await addRef(await currentTask());
+            await saveDraft("s1");
+            harness.closedChats.put = () => Promise.reject(new Error("disk full"));
+            await expectRejects(harness.lifecycle.closeClientSession("s1"), "disk full");
+            expect(draftIds()).toEqual(["s1"]);
+        });
+
+        it("a failed clean-up doesn't fail the close", async () => {
+            const id = await startSdkChat();
+            harness.chatDrafts.forget = () => Promise.reject(new Error("disk full"));
+            await harness.lifecycle.closeClientSession(id);
+            expect(await sessionsOf()).toEqual([]);
+        });
+
+        it("stays over a shutdown", async () => {
+            const id = await startSdkChat();
+            await saveDraft(id);
+            await harness.lifecycle.prepareForShutdown();
+            expect(draftIds()).toEqual([id]);
+        });
+
+        it("goes with an archived or deleted owner, for running and interrupted chats", async () => {
+            const { lifecycle, store } = harness;
+            const removals = [
+                () =>
+                    lifecycle.withTaskCascadeRemoval(taskId, () => store.archiveTask(taskId), {
+                        chats: "keep",
+                    }),
+                () =>
+                    lifecycle.withTaskCascadeRemoval(taskId, () => store.deleteTask(taskId), {
+                        chats: "delete",
+                    }),
+                () => lifecycle.withProjectRemoval(projectId, () => store.removeProject(projectId)),
+            ];
+            for (const remove of removals) {
+                taskId = (await store.createTask({ projectId, title: "T", description: "" })).id;
+                const live = await startSdkChat();
+                await addRef(await currentTask());
+                expect(await saveDraft(live)).toBe("saved");
+                expect(await saveDraft("s1")).toBe("saved");
+                await remove();
+                expect(draftIds()).toEqual([]);
+                await harness.closedChats.remove("s1");
+            }
+        });
+
+        it("stays when its owner is still there after the deletion", async () => {
+            await addRef(await currentTask());
+            await saveDraft("s1");
+            // As when another instance brings the task back meanwhile.
+            await harness.lifecycle.withTaskCascadeRemoval(taskId, async () => {}, {
+                chats: "delete",
+            });
+            expect(draftIds()).toEqual(["s1"]);
+        });
+
+        it("stays when deleting its owner fails", async () => {
+            await addRef(await currentTask());
+            await saveDraft("s1");
+            await expectRejects(
+                harness.lifecycle.withTaskCascadeRemoval(
+                    taskId,
+                    () => Promise.reject(new Error("disk full")),
+                    { chats: "delete" },
+                ),
+                "disk full",
+            );
+            expect(draftIds()).toEqual(["s1"]);
+        });
     });
 
     describe("archiving and deleting", () => {

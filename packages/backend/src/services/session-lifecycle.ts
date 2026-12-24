@@ -41,6 +41,7 @@ import {
     type TerminalHistoryEntry,
 } from "./terminal-history";
 import type { TaskStore } from "./task-store";
+import type { ChatDraftService } from "./chat-draft-service";
 import type { ClosedChatEntry, ClosedChatStore } from "./closed-chat-store";
 import type { ChatNamer } from "./chat-namer";
 import { belongsInHistory, closedChatEntry } from "./closed-chat-policy";
@@ -276,6 +277,8 @@ interface SessionLifecycleDeps {
     taskStore: TaskStore;
     /** The history of closed chats. Absent in tests that don't need one. */
     closedChats?: ClosedChatStore;
+    /** The unsent texts. Absent in tests that don't need them. */
+    chatDrafts?: Pick<ChatDraftService, "forget">;
     settingsStore: SettingsStore;
     broadcast: (event: WsEvent, opts?: BroadcastOptions) => void;
     getPort: () => number;
@@ -1305,6 +1308,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /**
+     * Delete the unsent text of a chat that isn't open. The caller may hold the session's
+     * queue. A failure is only logged: the next start sweeps what is left.
+     */
+    async function forgetDraft(sessionId: string): Promise<void> {
+        await deps.chatDrafts?.forget(sessionId).catch((error: unknown) => {
+            console.error(`[session] Failed to delete the unsent text of ${sessionId}:`, error);
+        });
+    }
+
+    /**
      * Take a session that ended out of its owner: a chat goes into history, the
      * rest is deleted. The caller holds the session's queue and no owner lock.
      * Harmless when the session was retired before. When the chat can't be stored
@@ -1317,6 +1330,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     ): Promise<void> {
         const located = await locateToRetire(sessionId, knownOwner);
         if (!located) {
+            await forgetDraft(sessionId);
             const entry = closedChats?.get(sessionId);
             const owner = entry?.owner ?? knownOwner;
             if (!owner) return;
@@ -1351,6 +1365,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             !(await belongsInHistory(ref, owner, { store: closedChats, taskStore }).catch(keepOpen))
         ) {
             await removeRef();
+            await forgetDraft(sessionId);
             await taskStore.deleteSessionHistory(ownerIdOf(owner), sessionId);
             await closedChats?.remove(sessionId);
             await broadcastOwner(owner);
@@ -1388,6 +1403,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         } catch (error) {
             await keepOpen(error);
         }
+        await forgetDraft(sessionId);
         await discardOutputLog(owner, sessionId);
         await broadcastOwner(owner);
         broadcastClosedChats(owner, sessionId);
@@ -3728,6 +3744,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             ...(problem && { restoreError: problem }),
         };
         let reservation: ResumeReservation | undefined;
+        // Once the chat is listed, a new text can be typed.
+        await forgetDraft(ref.id);
         try {
             await addOwnedSessionRef(owner, session);
             await closedChats.returnTranscript(ref.id);
@@ -3777,6 +3795,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             await store.cancelReturn(ref.id);
             const located = await locateSessionRef(ref.id);
             if (located) await removeLocatedRef(located);
+            // The chat was open for a moment, so a text can have been typed.
+            await forgetDraft(ref.id);
         } catch (error) {
             console.error(`[closed-chats] Failed to undo the restore of ${ref.id}:`, error);
             await broadcastOwner(owner).catch(() => undefined);
@@ -4020,6 +4040,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             if (opts.beforeLocks) {
                 await opts.beforeLocks();
             }
+            const deletedChats: Array<{ owner: SessionOwner; ids: string[] }> = [];
             const deletedIds = new Set<string>();
             for (const owner of closedChats ? deletedKeys.map(ownerFromKey) : []) {
                 if ((await taskStore.ownerRecordState(owner)) !== "absent") {
@@ -4048,8 +4069,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 if (opts.chats === "delete" && added.length > 0) {
                     await closedChats?.markOwnersDeleted(added);
                 }
+                for (const owner of deletedKeys.map(ownerFromKey)) {
+                    const ids = (await listOwnedSessionRefs(owner)).map(({ id }) => id);
+                    if (ids.length > 0) deletedChats.push({ owner, ids });
+                }
                 return work();
             });
+            for (const { owner, ids } of deletedChats) {
+                if ((await taskStore.ownerRecordState(owner)) !== "absent") continue;
+                for (const id of ids) await forgetDraft(id);
+            }
             // Outside the locks, because it waits for the sessions' queues. An owner that
             // is still there, unarchived meanwhile, keeps its history.
             await deleteEntries(

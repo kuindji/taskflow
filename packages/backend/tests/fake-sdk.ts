@@ -275,12 +275,24 @@ export async function createSdkSessionHarness(
         : undefined;
     const usedPtyManager = opts.ptyManager ?? (ptyManager as unknown as PtyManager);
     const terminalViewers = createPtyViewers(usedPtyManager, (ev) => broadcasts.push(ev));
+    const chatDrafts = createChatDraftService({
+        dir: join(tempDir, "chat-drafts"),
+        chatState: (id) => lifecycle.chatDraftState(id),
+        publish: chatDraftPublisher({
+            // Once per draft, as one desktop client hears it.
+            broadcast: (ev, { audience } = {}) => {
+                if (audience === "local") broadcasts.push(ev);
+            },
+            isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
+        }),
+    });
     const lifecycle = createSessionLifecycle({
         apiToken: "master-token-secret",
         ptyManager: usedPtyManager,
         terminalViewers,
         taskStore: store,
         closedChats: opts.history ? closedChats : undefined,
+        chatDrafts,
         settingsStore,
         broadcast: (ev) => broadcasts.push(ev),
         getPort: () => 4567,
@@ -316,17 +328,6 @@ export async function createSdkSessionHarness(
         onUserMessage: (id, text) => chatNamer?.noteMessage(id, text),
     });
     lifecycle.setSdkSessionManager(sdkManager);
-    const chatDrafts = createChatDraftService({
-        dir: join(tempDir, "chat-drafts"),
-        chatState: (id) => lifecycle.chatDraftState(id),
-        publish: chatDraftPublisher({
-            // Once per draft, as one desktop client hears it.
-            broadcast: (ev, { audience } = {}) => {
-                if (audience === "local") broadcasts.push(ev);
-            },
-            isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
-        }),
-    });
     await chatDrafts.init();
     registerChatDraftHandlers({ router, chatDrafts, sessionLifecycle: lifecycle });
     registerSessionHandlers({

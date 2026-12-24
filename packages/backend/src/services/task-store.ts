@@ -237,6 +237,8 @@ export class TaskStore {
     private taskMutations = new Map<string, Promise<void>>();
     private sessionLogMutations = new Map<string, Promise<void>>();
     private masterSessions: SessionRef[] = [];
+    /** Its file was torn at some point, so chats may be missing from the list. */
+    private masterSessionsUnreadable = false;
     private projectsMutation: Promise<unknown> = Promise.resolve();
     private masterSessionsMutation: Promise<unknown> = Promise.resolve();
 
@@ -254,12 +256,17 @@ export class TaskStore {
         await mkdir(this.config.sessionLogsDir, { recursive: true });
         await mkdir(this.config.taskLogsDir, { recursive: true });
         await mkdir(dirname(this.masterSessionsFile), { recursive: true });
+        await this.readMasterSessions();
+    }
+
+    private async readMasterSessions(): Promise<void> {
         try {
             this.masterSessions = JSON.parse(
                 await readFile(this.masterSessionsFile, "utf-8"),
             ) as SessionRef[];
         } catch (error) {
-            if (!isMissingFileError(error) && !isJsonParseError(error)) throw error;
+            if (isJsonParseError(error)) this.masterSessionsUnreadable = true;
+            else if (!isMissingFileError(error)) throw error;
             this.masterSessions = [];
         }
     }
@@ -402,15 +409,7 @@ export class TaskStore {
             if (!isMissingFileError(error)) throw error;
             files = [];
         }
-        // Noted by the reads themselves: another instance may finish its write
-        // between a first look at a file and a second.
-        const unreadable = new Set<string>();
-        // The active tasks twice: a task that another instance archives or unarchives
-        // meanwhile is written to its new folder first, so one of the reads has it.
-        const tasks = await this.listTasks(undefined, unreadable);
-        const archived = await this.listArchived(unreadable);
-        tasks.push(...(await this.listTasks(undefined, unreadable)));
-        const projects = await this.listProjects(unreadable);
+        const { tasks, archived, projects, unreadable } = await this.listAllOwners();
         if (unreadable.has(this.config.projectsFile)) return 0;
         const referenced = new Set<string>();
         for (const owner of [...tasks, ...archived, ...projects]) {
@@ -444,6 +443,28 @@ export class TaskStore {
             }),
         );
         return orphans.length;
+    }
+
+    /** Every record that lists sessions, except Master's. A task can be in it twice. */
+    private async listAllOwners() {
+        // Noted by the reads themselves: another instance may finish its write
+        // between a first look at a file and a second.
+        const unreadable = new Set<string>();
+        // The active tasks twice: a task that another instance archives or unarchives
+        // meanwhile is written to its new folder first, so one of the reads has it.
+        const tasks = await this.listTasks(undefined, unreadable);
+        const archived = await this.listArchived(unreadable);
+        tasks.push(...(await this.listTasks(undefined, unreadable)));
+        const projects = await this.listProjects(unreadable);
+        return { tasks, archived, projects, unreadable };
+    }
+
+    /** The ids of all sessions that some owner lists; null when a file can't be read. */
+    async knownSessionIds(): Promise<Set<string> | null> {
+        const { tasks, archived, projects, unreadable } = await this.listAllOwners();
+        if (unreadable.size > 0 || this.masterSessionsUnreadable) return null;
+        const owners = [...tasks, ...archived, ...projects, { sessions: this.masterSessions }];
+        return new Set(owners.flatMap(({ sessions }) => sessions.map(({ id }) => id)));
     }
 
     async cleanupAllSessionLogs(): Promise<void> {
@@ -484,14 +505,7 @@ export class TaskStore {
         const run = this.masterSessionsMutation.then(async () => {
             const release = await acquireFileMutationLock(this.masterSessionsFile);
             try {
-                try {
-                    this.masterSessions = JSON.parse(
-                        await readFile(this.masterSessionsFile, "utf-8"),
-                    ) as SessionRef[];
-                } catch (error) {
-                    if (!isMissingFileError(error) && !isJsonParseError(error)) throw error;
-                    this.masterSessions = [];
-                }
+                await this.readMasterSessions();
                 return await mutation();
             } finally {
                 await release();

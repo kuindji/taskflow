@@ -220,6 +220,40 @@ describe("restoring a chat from history", () => {
             ).toEqual([{ taskId }]);
         });
 
+        it("starts without the unsent text it had when it was closed", async () => {
+            const { lifecycle, chatDrafts } = harness;
+            await addEntry();
+            // As left by a clean-up that failed.
+            await writeFile(
+                join(harness.tempDir, "chat-drafts", "s1.json"),
+                JSON.stringify({
+                    sessionId: "s1",
+                    draftId: "d1",
+                    revision: 1,
+                    text: "Old text",
+                    tooLong: false,
+                    emptiedAt: 0,
+                    editedAt: AT,
+                    editedBy: "mac",
+                    left: true,
+                    devices: {},
+                }),
+            );
+            await chatDrafts.init();
+            expect(chatDrafts.list().drafts).toHaveLength(1);
+
+            const forget = chatDrafts.forget.bind(chatDrafts);
+            const isListedAtForget: boolean[] = [];
+            chatDrafts.forget = async (id) => {
+                isListedAtForget.push((await openRef(id)) !== undefined);
+                await forget(id);
+            };
+            await lifecycle.restoreClosedChat("s1");
+            // Later it could take a text that was typed after the restore.
+            expect(isListedAtForget).toEqual([false]);
+            expect(chatDrafts.list().drafts).toEqual([]);
+        });
+
         it("brings a queued message back without sending it", async () => {
             const { lifecycle, sdkManager, driver } = harness;
             const { sessionId } = await lifecycle.createSessionWithMeta({
@@ -449,17 +483,29 @@ describe("restoring a chat from history", () => {
         });
 
         it("stays in history when another instance archives the task during the move", async () => {
-            const { lifecycle, store, driver } = harness;
+            const { lifecycle, store, driver, chatDrafts } = harness;
             await addEntry();
             const attach = store.attachSdkTranscript.bind(store);
+            let typed: unknown;
             store.attachSdkTranscript = async (...args) => {
                 await attach(...args);
+                typed = await chatDrafts.save({
+                    sessionId: "s1",
+                    deviceId: "mac",
+                    saveId: "save-1",
+                    base: null,
+                    text: "Fix login",
+                    editedAgoMs: 0,
+                });
                 await store.archiveTask(taskId);
             };
             await expectRejects(lifecycle.restoreClosedChat("s1"), "This task is archived");
             await expectOnlyInHistory();
             expect((await store.getArchived(taskId))?.sessions).toEqual([]);
             expect(driver.instances).toHaveLength(0);
+            // Typed while the chat was on the open list for a moment.
+            expect(typed).toMatchObject({ status: "saved" });
+            expect(chatDrafts.list().drafts).toEqual([]);
         });
 
         it("makes expiry and Delete wait, and then find nothing", async () => {

@@ -446,12 +446,22 @@ async function main() {
             builtinActionRunner,
             track: (work) => dataDirGate.track(work, "Naming a chat"),
         });
+        const chatDrafts = createChatDraftService({
+            dir: config.chatDraftsDir,
+            chatState: (sessionId) => sessionLifecycle.chatDraftState(sessionId),
+            publish: chatDraftPublisher({
+                broadcast: server.broadcast,
+                isSessionMobileEligible: (sessionId) =>
+                    sessionLifecycle.isSessionMobileEligible(sessionId),
+            }),
+        });
         const sessionLifecycle = createSessionLifecycle({
             apiToken,
             ptyManager,
             terminalViewers,
             taskStore: store,
             closedChats,
+            chatDrafts,
             settingsStore,
             broadcast: server.broadcast,
             getPort: () => serverPort,
@@ -466,16 +476,14 @@ async function main() {
             track: trackSessionWork,
         });
         mobileRefs.sessionLifecycle = sessionLifecycle;
-        const chatDrafts = createChatDraftService({
-            dir: config.chatDraftsDir,
-            chatState: (sessionId) => sessionLifecycle.chatDraftState(sessionId),
-            publish: chatDraftPublisher({
-                broadcast: server.broadcast,
-                isSessionMobileEligible: (sessionId) =>
-                    sessionLifecycle.isSessionMobileEligible(sessionId),
-            }),
-        });
         await chatDrafts.init();
+        // Of chats that were deleted or closed while this instance wasn't running.
+        await store
+            .knownSessionIds()
+            .then((known) => chatDrafts.sweep(known))
+            .catch((error: unknown) => {
+                console.error("Failed to remove the unsent texts of closed chats:", error);
+            });
         const claudeSdkStore = createClaudeSdkStore({
             dir: config.claudeSdkDir,
             instanceId: config.instanceId,

@@ -29,6 +29,7 @@ const DATA_ITEMS = [
     "sessions",
     "sdk-media",
     "closed-chats",
+    "chat-drafts",
     "themes",
     "flows",
     "flow-runs",

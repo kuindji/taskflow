@@ -20,15 +20,19 @@ describe("TaskStore", () => {
     let store: TaskStore;
     let tempDir: string;
 
-    beforeEach(async () => {
-        tempDir = await mkdtemp(join(tmpdir(), "taskflow-test-"));
-        store = new TaskStore({
+    const newStore = () =>
+        new TaskStore({
             projectsFile: join(tempDir, "projects.json"),
             tasksDir: join(tempDir, "tasks"),
             archiveDir: join(tempDir, "archive"),
             sessionLogsDir: join(tempDir, "session-logs"),
             taskLogsDir: join(tempDir, "task-logs"),
+            masterSessionsFile: join(tempDir, "master.json"),
         });
+
+    beforeEach(async () => {
+        tempDir = await mkdtemp(join(tmpdir(), "taskflow-test-"));
+        store = newStore();
         await store.init();
     });
 
@@ -796,6 +800,40 @@ describe("TaskStore", () => {
 
             expect((await store.getSessionHistory(a.id, "s1")).data).toBe("renamed early\r\n");
             expect(await store.sweepOrphanSessionLogs()).toBe(0);
+        });
+
+        describe("knownSessionIds", () => {
+            beforeEach(async () => {
+                const { a, b } = await twoTasks();
+                await store.updateTask(a.id, { sessions: [ref("active")] });
+                await store.updateTask(b.id, { sessions: [ref("archived")] });
+                await store.archiveTask(b.id);
+                await store.updateProject(a.projectId, () => ({ sessions: [ref("in-project")] }));
+                await store.addMasterSession(ref("in-master"));
+            });
+
+            it("names the sessions of every owner", async () => {
+                expect([...((await store.knownSessionIds()) ?? [])].sort()).toEqual([
+                    "active",
+                    "archived",
+                    "in-master",
+                    "in-project",
+                ]);
+            });
+
+            for (const file of [
+                "projects.json",
+                join("tasks", "torn.json"),
+                join("archive", "torn.json"),
+                "master.json",
+            ]) {
+                it(`says nothing when ${file} can't be parsed`, async () => {
+                    await writeFile(join(tempDir, file), '[{"id": "to');
+                    const restarted = newStore();
+                    await restarted.init();
+                    expect(await restarted.knownSessionIds()).toBeNull();
+                });
+            }
         });
 
         it("leaves other instances' refs alone", async () => {
