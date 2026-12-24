@@ -1,6 +1,6 @@
 # Handoff: unsent answers
 
-**Next step:** Section 5. How to work: [chain.md](chain.md).
+**Status:** all five sections are done, on `main` and not pushed. The owner tries it next; pushing, the version bump and TestFlight wait for them. What to try: the end of the Section 5 log.
 
 Read the plan index, then only your section, then the parts of the spec it covers. Go by names, not line numbers.
 
@@ -123,3 +123,55 @@ Known limits:
 - One such case goes against the spec's table: the phone types on, the Mac's edit arrives, and the Mac sends it before the phone's joined text is saved (about a second). The phone then keeps the sent beginning too ("Fix login and logout" instead of "and logout"), because the first merge replaces `confirmedText`. A fix would remember the own confirmed beginning in the record (`draft-merge.ts`).
 - While an entry can't be read, later changes of that chat aren't stored until the next connection.
 - If the app goes to the background within 500 ms after a chat was closed, the leaving may not be reported. The one-minute rule lists the chat.
+
+### Section 5 (2026-12-24)
+
+Commits: `e09d8ef7` (Step 0), `8f63bea6`, `2a72ca07` and `6310830c` (found by eye in Step 1), `95126ee5` (test data for Step 0's new field).
+
+**Step 0.** The stored draft has a new field, `textRevision`: the revision that last changed the text. A message that takes nothing out of the draft doesn't raise it, so the sender's save still counts as what was sent. Draft files written before this commit are set aside as unreadable; only sandboxes have such files.
+
+**Step 1.** One sandboxed backend with real Claude chats, desktop in headless Chrome, iPhone simulator, then the iPad simulator. Every line holds:
+
+| Line | Seen |
+|---|---|
+| Typed on desktop, not switched | after 60 s on both, with pencil and time, badge 2 to 3 |
+| Finished and sent on the phone | text was in the input; the row went at the first letter; both inputs empty after Send |
+| Other way round, Home right after typing | listed on desktop within 3 s; sent there, the phone's input was empty on return |
+| Typing again, switching tabs | the row goes, then is back at once |
+| Phone offline, both edit | both texts on both, the phone's own first |
+| Phone offline, sent from desktop | the phone's input is empty after the reconnect |
+| Phone app killed after Send | twice: with the answer cut off by a proxy, and at the moment the message arrived. Not listed, input empty, message there once |
+| Backend stopped and started | listed on both; text with Copy and Clear; in both inputs after Resume |
+| Closed and restored | no text, no row |
+| Finished turn with an unsent answer | "your turn", then "unsent answer" after opening and leaving |
+| iPad | list and chat side by side behave the same; picking another chat lists the first; turning both ways keeps text and focus, and the chat isn't listed for it |
+| iPhone turned | to landscape: the chat moves beside the list, keeps its text and isn't listed. Back to portrait the app shows the list, as it did before this work, so the chat counts as left and is listed |
+
+Found and fixed on the way:
+
+- A text from another device moved the caret to the end on both apps, so the owner went on typing in the other text. `caretAfterMerge` in `draft-merge.ts` is the rule for both.
+- The phone's input kept the height of the text before, because React Native measures a text that isn't typed one change too late. A `maxHeight` that changes by a hundredth of a point makes it measure again.
+- Desktop put the caret before the text when a chat with an unsent answer was opened.
+- The pencil is wider than the dot and moved its row 3 points to the right on the phone.
+
+**Step 2.** Both apps against the backend of `3f08581f`: typing, tab switch, relaunch and sending work, no error, no row. A text typed there is saved and listed once the backend is a new one. The UI of `3f08581f` against the new backend: typing and sending work; a different message leaves the phone's draft alone, the same text empties it.
+
+**Step 3.** 649 test files (all but the TUI), one process each, twice: before the final review and after its fixes (only `85054cdb` came later; the draft tests were run again for it). Typecheck, lint and `build:ui` are clean. No test is left failing. With a load of 150 to 380 from other work, four files failed in the first run and seven in the second. One was real, `session-history-restore`: its test data lacked the new field (`95126ee5`). The others are backend tests with time limits (`acp-driver`, `cli-probe`, `pty-manager`, `restart`, `index`, `file-watcher`, `wiki-index`, `terminal-queries`, `sdk-session-queue`); each passed when it was run again, most of them only once the load was below 70.
+
+Not from this work, not fixed: with the keyboard open on the iPad, the first tap on an Attention row only closes the keyboard.
+
+Test notes:
+
+- A changed UI file reloads the desktop page in the browser, and the sync then waits for a reconnect again. Put a small TCP proxy between page and backend and restart that, not the backend.
+- A click on the desktop page is lost while "Connecting to backend…" covers it, for up to 8 seconds after a restart.
+
+**Step 4.** Final review by a fresh Opus agent, two rounds, with random runs on the real service and two engines. Round one: one important finding and three small ones, all confirmed and fixed in `448d52b8`, `78267106` and `1cd34e20`. The important one was the app's half of Step 0: another device's message that took nothing out of the draft brought back words just deleted here. Round two: nothing of weight; its one small finding is fixed in the commit after them, with the change the reviewer had already tried, so there was no third round. In 50,000 random sequences no typed text was lost, nothing looped, and all sides ended with the same text.
+
+Known limit, hardly reachable: after a failed write, a crash and a send before the first list, the sender's older text can stay as a draft.
+
+What the owner can try, after installing the build:
+
+1. Type in a chat on the Mac and walk away: after a minute it is in Attention on both, with a pencil.
+2. Finish that text on the phone and send it.
+3. Type on the phone, go Home, and finish on the Mac.
+4. Quit and reopen Taskflow with an unsent text: the chat is listed, and its text shows above Resume.
