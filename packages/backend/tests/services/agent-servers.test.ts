@@ -115,6 +115,35 @@ describe("findServers", () => {
         expect(found.serverCommands).toEqual([command(30, 31)]);
     });
 
+    it("finds a server whose launcher cleared the environment, as Turborepo does", () => {
+        const found = scanChat(
+            [
+                zsh(30),
+                [31, 30, 30, "node /p/node_modules/.bin/turbo dev", "s1"],
+                [32, 31, 32, "npm run dev", NO_SESSION],
+                [33, 32, 32, "node server.js", NO_SESSION],
+            ],
+            { 33: [3000] },
+        );
+        expect(found.servers).toMatchObject([
+            { pid: 33, mark: { sessionId: "s1" }, stop: { pid: 31 } },
+        ]);
+        expect(found.serverCommands).toEqual([command(30, 33)]);
+    });
+
+    it("gives an unmarked process to the nearest session above it", () => {
+        const found = scanChat(
+            [
+                zsh(30),
+                [31, 30, 30, "/x/taskflow-backend", "s1"],
+                [32, 31, 32, "claude --verbose", "s2"],
+                [33, 32, 33, "node server.js", NO_SESSION],
+            ],
+            { 33: [3000] },
+        );
+        expect(found.servers.map((server) => server.mark)).toEqual([{ sessionId: "s2" }]);
+    });
+
     it("gives a hidden environment under an unmarked parent to nobody", () => {
         const found = scan(
             [

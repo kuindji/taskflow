@@ -42,7 +42,7 @@ Agents had to register each server they started. That costs context in every ses
 ### Whose process is it
 
 - A process belongs to the session in its own `TASKFLOW_SESSION_ID`.
-- If its environment is empty, it belongs to the session of its nearest ancestor whose environment is not empty. If that one has no marker, it belongs to nobody.
+- Without that marker it belongs to the session of its nearest ancestor that has one: Apple's binaries hide their environment, and tools such as Turborepo clear it (owner's decision, 2026-12-24). The search ends at the agent, so a backend's own marker never counts. With no marker above it, it belongs to nobody.
 - The owner shown is the session's current owner (a chat can move to another task). Once the session has ended, the task and project IDs in the environment are used, when this backend still has that task or project. A master workspace session has neither ID; its owner is the one last seen for that session, or the one in the closed chats. A server whose owner can't be found this way belongs to another Taskflow instance and is left out.
 
 ### What counts as a server

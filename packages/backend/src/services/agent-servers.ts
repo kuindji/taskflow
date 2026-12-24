@@ -38,8 +38,6 @@ interface ProcessNode {
     argv: string[];
     /** The program's name and its plain arguments. */
     words: string[];
-    /** Whether the environment could be read; Apple's own binaries hide it. */
-    showsEnv: boolean;
     parent?: ProcessNode;
     children: ProcessNode[];
     mark?: SessionMark;
@@ -268,7 +266,6 @@ function buildTree(
             startedSec,
             argv,
             words: plainArguments(argv),
-            showsEnv: env.length > 0,
             children: [],
             ...(mark ? { mark } : {}),
         });
@@ -287,9 +284,8 @@ function buildTree(
         for (const node of [agent, ...descendants(agent)]) node.agent = agent;
     }
     for (const node of nodes.values()) {
-        if (node.showsEnv) continue;
-        const mark = ancestors(node).find((above) => above.showsEnv)?.mark;
-        if (mark) node.mark = mark;
+        // Apple's own binaries hide their environment, and tools such as Turborepo clear it.
+        node.mark ??= ancestors(node).find((above) => above.mark)?.mark;
     }
     return nodes;
 }
