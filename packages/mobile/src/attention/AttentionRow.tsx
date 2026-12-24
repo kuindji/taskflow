@@ -11,7 +11,8 @@ import { agentPenIconName } from "../ui/pen-icon-names";
 import { SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 
-/** Readable, and still about as wide as the dot in the other rows. */
+const DOT = 8;
+/** Readable, and only a little wider than the dot in the other rows. */
 const UNSENT_ICON = 11;
 
 /** A chat that waits on the owner: its name and time, where it is, and why. */
@@ -34,9 +35,11 @@ export function AttentionRow(props: {
             <View style={styles.lead}>
                 {attention.reason === "unsent" ? (
                     // The chat's own status doesn't change.
-                    <PenIcon name="edit" color={theme.cardMutedForeground} size={UNSENT_ICON} />
+                    <View style={styles.unsent}>
+                        <PenIcon name="edit" color={theme.cardMutedForeground} size={UNSENT_ICON} />
+                    </View>
                 ) : (
-                    <StatusDot status={pill.status} />
+                    <StatusDot status={pill.status} size={DOT} />
                 )}
                 <PenIcon
                     name={agentPenIconName(pill.type)}
@@ -82,6 +85,8 @@ const styles = StyleSheet.create({
     pressed: { opacity: 0.6 },
     // As high as the name's line, so both are centred on it.
     lead: { flexDirection: "row", alignItems: "center", gap: 7, height: 20 },
+    // Takes the dot's place, so the icons and names of all rows line up.
+    unsent: { width: DOT, alignItems: "center" },
     texts: { flex: 1, minWidth: 0, gap: 2 },
     nameRow: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
     name: { flex: 1, minWidth: 0, fontSize: TYPE.second, lineHeight: 20 },
