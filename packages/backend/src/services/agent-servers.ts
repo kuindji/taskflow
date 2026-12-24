@@ -38,6 +38,8 @@ interface ProcessNode {
     argv: string[];
     /** The program's name and its plain arguments. */
     words: string[];
+    /** Whether the environment could be read; Apple's own binaries hide it. */
+    showsEnv: boolean;
     parent?: ProcessNode;
     children: ProcessNode[];
     mark?: SessionMark;
@@ -249,6 +251,18 @@ function isPartOfAgent(node: ProcessNode, agentGroups: ReadonlySet<number>): boo
     return ancestors(node).some((above) => above.pgid === node.pgid && isAgentCli(above));
 }
 
+/**
+ * The mark of the nearest process that has one: Apple's own binaries hide their environment, and
+ * tools such as Turborepo clear it. What an agent itself starts without it is an MCP server.
+ */
+function inheritedMark(node: ProcessNode): SessionMark | undefined {
+    for (const one of [node, ...ancestors(node)]) {
+        if (one.mark) return one.mark;
+        const { parent } = one;
+        if (one.showsEnv && parent && (parent === one.agent || isAgentCli(parent))) return;
+    }
+}
+
 function buildTree(
     rows: ProcessRow[],
     launch: (pid: number) => ProcessLaunch | null,
@@ -266,6 +280,7 @@ function buildTree(
             startedSec,
             argv,
             words: plainArguments(argv),
+            showsEnv: env.length > 0,
             children: [],
             ...(mark ? { mark } : {}),
         });
@@ -284,8 +299,8 @@ function buildTree(
         for (const node of [agent, ...descendants(agent)]) node.agent = agent;
     }
     for (const node of nodes.values()) {
-        // Apple's own binaries hide their environment, and tools such as Turborepo clear it.
-        node.mark ??= ancestors(node).find((above) => above.mark)?.mark;
+        const mark = inheritedMark(node);
+        if (mark) node.mark = mark;
     }
     return nodes;
 }

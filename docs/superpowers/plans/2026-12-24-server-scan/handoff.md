@@ -4,9 +4,7 @@ Keep this short: it is the only state carried between sessions.
 
 ## Next step
 
-None: all sections are done, and the final review found no blocker. The chain stopped here for one decision of the owner:
-
-**Tools that clear the environment, such as Turborepo.** `turbo dev` removes `TASKFLOW_SESSION_ID` from what it starts. By the spec's rule ("if that one has no marker, it belongs to nobody") the server isn't listed, its chat stays on "Waiting", and a restart waits for it. The reviewer tried it with turbo 2.11.17; the missing row was confirmed in the code. Suggested rule: a process without a marker takes the one of its nearest marked ancestor, also when its environment can be read. A nested Taskflow's agents set their own marker, so they stay apart. It is a small change in `buildTree` (`agent-servers.ts`) plus a test and the spec's line.
+None: all sections are done. The owner should push and install when ready.
 
 ## Status
 
@@ -15,7 +13,7 @@ None: all sections are done, and the final review found no blocker. The chain st
 | 1 | Reading and judging processes | done, reviewed twice | 9dc6151a, b72a44ba, 150e3b30, 5efdc977, 3a473e36, 8028e8b6, 26b4d548 |
 | 2 | Removing registration | done, reviewed once (minors only) | f54ff747, a1aa0ddb, 6fc87171 |
 | 3 | Service, wiring and popover | done, reviewed once (minors only) | 16127ff1, 5262d477 |
-| 4 | Check on real agents | done; final review: 1 major (owner's decision above), 3 minor (2 fixed) | d95744eb, 84c17c1c |
+| 4 | Check on real agents | done; final review: 1 major (fixed on the owner's decision), 3 minor (2 fixed); fixes reviewed once more | d95744eb, 84c17c1c, 0f4191bf, and the commit of this note |
 
 Base commit for the final review: `d3e77a0b19f96ffe9bf3dfce2fa4e459f02c5b4c`. Other work lands on `main` in between, so review the commits listed above, not the plain range.
 
@@ -58,6 +56,7 @@ Section 4:
 - A `nohup … &` server doesn't outlive its command in Codex and Antigravity: they end it themselves. Their servers were checked as a running command instead.
 - Codex installed with npm runs below a `node` wrapper, so its servers were missing from "N dev servers will stop" in the restart dialog. Fixed (d95744eb).
 - From the final review, fixed in 84c17c1c: a forced restart during a slow scan told a chat that only left a server to continue, and a dev backend started by an agent listed itself.
+- The ownership rule changed on the owner's decision (2026-12-24): a process without a marker takes its nearest marked ancestor's, because Turborepo clears the environment. Checked with real turbo 2.11.17. What an agent CLI starts itself without the marker stays out: Codex starts its MCP servers so. That part was tested with made-up process trees only.
 
 ## What Section 4 checked
 

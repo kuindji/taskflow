@@ -137,11 +137,33 @@ describe("findServers", () => {
                 zsh(30),
                 [31, 30, 30, "/x/taskflow-backend", "s1"],
                 [32, 31, 32, "claude --verbose", "s2"],
-                [33, 32, 33, "node server.js", NO_SESSION],
+                zsh(33, 32),
+                [34, 33, 33, "node server.js", NO_SESSION],
             ],
-            { 33: [3000] },
+            { 34: [3000] },
         );
         expect(found.servers.map((server) => server.mark)).toEqual([{ sessionId: "s2" }]);
+    });
+
+    it("leaves out an MCP server that its agent started without the marker, as Codex does", () => {
+        const codex: Line[] = [
+            [20, BACKEND, 20, "node /Users/me/.bun/bin/codex app-server", "s1"],
+            [21, 20, 20, "/x/codex-darwin-arm64/bin/codex app-server", "s1"],
+        ];
+        const mcp: Line[] = [
+            [31, 21, 31, "uv run dashboard", NO_SESSION],
+            [32, 31, 31, "python3 dashboard.py", NO_SESSION],
+            [33, 32, 31, "/usr/bin/python3 -m http.server", HIDDEN],
+        ];
+        for (const lines of [
+            [backend, ...codex, ...mcp],
+            // In a chat's command, below its own agent.
+            [backend, agent, zsh(30), [21, 30, 30, "codex exec", "s1"] satisfies Line, ...mcp],
+        ]) {
+            const found = scan(lines, { 31: [8000], 32: [8001], 33: [8002] });
+            expect(found.servers).toEqual([]);
+            expect(found.serverCommands).toEqual([]);
+        }
     });
 
     it("gives a hidden environment under an unmarked parent to nobody", () => {
