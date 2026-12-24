@@ -16,9 +16,18 @@ export {
     type SdkConnectionState,
     type SdkSessionState,
     type SdkSessionStoreState,
+    type SdkSentMessage,
     type SdkStoredDrafts,
     type SdkSubscribeOptions,
 } from "./store/sdk-session-store";
+
+export {
+    outcomeOf,
+    useArrivedDraft,
+    useDraftNeedsOlderPage,
+    useOlderPages,
+    useQueueKnown,
+} from "./store/lost-answer";
 
 export {
     applySlashPick,

@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { MSG, WS_CLOSE_SERVICE_RESTART, WS_CLOSE_UNAUTHORIZED } from "@taskflow/shared";
+import {
+    MSG,
+    RequestRefusedError,
+    WS_CLOSE_SERVICE_RESTART,
+    WS_CLOSE_UNAUTHORIZED,
+} from "@taskflow/shared";
 import type { LifecycleSignal, LifecycleSource } from "./lifecycle";
 import {
     HANDSHAKE_TIMEOUT_MS,
@@ -327,6 +332,20 @@ describe("MobileClient", () => {
         expect(sockets[0].closedWith?.code).toBe(4000);
         expect(client.getStatus()).toBe("reconnecting");
         expect(scheduler.pendingDelays).toContain(1000);
+    });
+
+    test("a refused request is told apart from one that lost its answer", async () => {
+        const { client, sockets } = setup();
+        client.connect();
+        sockets[0].emitOpen();
+        const outcome = client.sendRequest("prompt", {}).catch((error: unknown) => error);
+        const { correlationId } = JSON.parse(sockets[0].sent.at(-1) ?? "") as {
+            correlationId: string;
+        };
+        sockets[0].emitMessage({ correlationId, type: "prompt", error: "busy" });
+        const error = await outcome;
+        expect(error).toBeInstanceOf(RequestRefusedError);
+        expect(String(error)).toContain("busy");
     });
 
     test("a request can bring its own time limit", async () => {

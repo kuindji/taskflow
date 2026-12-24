@@ -92,7 +92,7 @@ export interface SdkQueuedEditDraft {
 }
 
 /** The last message sent from the chat's draft, until the backend confirmed it. */
-interface SdkSubmittedDraft extends SdkSentMessage {
+export interface SdkSubmittedDraft extends SdkSentMessage {
     clientMessageId: string;
     /** `unknown`: the connection broke or the app closed before the answer. */
     answer: "open" | "failed" | "unknown";
@@ -1452,14 +1452,24 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         commandsBySession: {},
 
         beginSubmit(key, sent) {
-            const clientMessageId = makeClientMessageId();
+            const last = get().submittedBySession[key];
+            // Sent again after a lost answer: the first one may have arrived, and must be found.
+            const retried =
+                last?.answer === "unknown" &&
+                last.text === sent.text &&
+                last.attachmentIds.join() === sent.attachmentIds.join()
+                    ? last
+                    : null;
+            const clientMessageId = retried?.clientMessageId ?? makeClientMessageId();
             set((state) => ({
                 submittedBySession: {
                     ...state.submittedBySession,
                     [key]: {
                         ...sent,
                         clientMessageId,
-                        afterItemId: state.sessions[key]?.itemOrder.at(-1) ?? null,
+                        afterItemId: retried
+                            ? retried.afterItemId
+                            : (state.sessions[key]?.itemOrder.at(-1) ?? null),
                         answer: "open",
                     },
                 },

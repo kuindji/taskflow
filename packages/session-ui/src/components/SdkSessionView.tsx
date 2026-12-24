@@ -10,8 +10,6 @@ import {
 } from "react";
 import {
     DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
-    RequestRefusedError,
-    SDK_TRANSCRIPT_GENERATION,
     type SdkAgentType,
     type SdkApprovalDecision,
     type SdkItemDeltaField,
@@ -20,20 +18,27 @@ import {
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
     type SdkSecretRequestItem,
-    type SdkUserMessageItem,
     type SecretRequestReply,
     formatBackgroundWork,
     formatSdkContextUsage,
 } from "@taskflow/shared";
 import {
-    draftAfterSent,
     makeSdkSessionKey,
     useSdkSessionStore,
     type SdkOptimisticQueuedPrompt,
-    type SdkSessionState,
     type SdkSubmitOutcome,
     type SdkSentMessage,
 } from "../store/sdk-session-store";
+import {
+    isOnOlderPage,
+    isSaidAfter,
+    isSameMessage,
+    outcomeOf,
+    useArrivedDraft,
+    useDraftNeedsOlderPage,
+    useOlderPages,
+    useQueueKnown,
+} from "../store/lost-answer";
 import { SdkMediaProvider } from "../media/MediaContext";
 import { openExternalUrl } from "../media/open-external-url";
 import {
@@ -73,65 +78,6 @@ const EMPTY_OPTIMISTIC_QUEUED: SdkOptimisticQueuedPrompt[] = [];
 function isMacPlatform(): boolean {
     if (typeof navigator === "undefined") return false;
     return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
-}
-
-function outcomeOf(error: unknown): SdkSubmitOutcome {
-    return error instanceof RequestRefusedError ? "failed" : "unknown";
-}
-
-type MessageContent = Pick<SdkSentMessage, "text" | "attachmentIds">;
-
-/** Whether these are the text and images that were sent. A transcript cuts a long text. */
-function isSameMessage(
-    {
-        text,
-        textTruncated,
-        attachments = [],
-    }: Pick<SdkUserMessageItem, "text" | "textTruncated" | "attachments">,
-    sent: MessageContent,
-): boolean {
-    const isSameText = textTruncated
-        ? text !== "" && sent.text.startsWith(text)
-        : text === sent.text;
-    return (
-        isSameText &&
-        attachments.length === sent.attachmentIds.length &&
-        sent.attachmentIds.every((id) => attachments.some((a) => a.id === id))
-    );
-}
-
-/**
- * Whether the chat shows this message as the owner's, after what was last there when it was sent.
- * A cut text that could as well be `unedited` doesn't tell which of the two went out.
- */
-function isSaidAfter(
-    session: SdkSessionState | undefined,
-    sent: SdkSentMessage,
-    unedited?: MessageContent,
-): boolean {
-    if (!session) return false;
-    const { afterItemId } = sent;
-    const { itemOrder, itemsById, hasMoreHistory } = session;
-    const after = afterItemId ? itemOrder.indexOf(afterItemId) : -1;
-    // Not on these pages: everything here is newer. In no page at all: nobody knows what is newer.
-    if (afterItemId && after === -1 && !hasMoreHistory) return false;
-    const newer = itemOrder.slice(after + 1);
-    return newer.some((id) => {
-        const item = itemsById[id];
-        if (item?.kind !== "user_message" || !isSameMessage(item, sent)) return false;
-        return !(item.textTruncated && unedited && isSameMessage(item, unedited));
-    });
-}
-
-/** Whether this message, if it arrived, may be on a page that isn't loaded yet. */
-function isOnOlderPage(session: SdkSessionState, sent: SdkSentMessage): boolean {
-    const { afterItemId } = sent;
-    return (
-        session.hasMoreHistory &&
-        // Without one, it was the chat's first message.
-        !(afterItemId && afterItemId in session.itemsById) &&
-        !isSaidAfter(session, sent)
-    );
 }
 
 export interface SdkSessionViewProps {
@@ -252,24 +198,14 @@ export const SdkSessionView = memo(function SdkSessionView({
     );
 
     // Until the chat is live, its queue isn't known: a transcript has none.
-    const queueKnown = useSdkSessionStore((state) => {
-        const session = state.sessions[sessionKey];
-        return (
-            !readOnly &&
-            session?.connectionState === "ready" &&
-            session.syncing !== true &&
-            session.generation !== SDK_TRANSCRIPT_GENERATION
-        );
-    });
+    const queueKnown = useQueueKnown(sessionKey) && !readOnly;
 
     // A message whose answer was lost may have arrived so long ago that its page isn't loaded.
     const submitted = useSdkSessionStore((state) => state.submittedBySession[sessionKey]);
-    const snapshotEpoch = useSdkSessionStore((state) => state.sessions[sessionKey]?.snapshotEpoch);
-    const historyCursor = useSdkSessionStore((state) => state.sessions[sessionKey]?.historyCursor);
-    const needsOlderPage = useSdkSessionStore((state) => {
+    const draftNeedsOlderPage = useDraftNeedsOlderPage(sessionKey, queueKnown);
+    const saveNeedsOlderPage = useSdkSessionStore((state) => {
         const session = state.sessions[sessionKey];
         if (!session || !queueKnown || session.historyFailed) return false;
-        if (submitted?.answer === "unknown" && isOnOlderPage(session, submitted)) return true;
         const lostSave = queuedEdit?.saved;
         return (
             lostSave?.open === false &&
@@ -277,14 +213,8 @@ export const SdkSessionView = memo(function SdkSessionView({
             isOnOlderPage(session, lostSave)
         );
     });
-    useEffect(() => {
-        if (!needsOlderPage) return;
-        useSdkSessionStore
-            .getState()
-            .loadOlderHistory(sessionKey, transport, sessionId)
-            // The store knows that it failed.
-            .catch(() => {});
-    }, [needsOlderPage, historyCursor, snapshotEpoch, sessionKey, transport, sessionId]);
+    const needsOlderPage = draftNeedsOlderPage || saveNeedsOlderPage;
+    useOlderPages(needsOlderPage, sessionKey, sessionId, transport);
 
     // If the queued message being edited starts or is removed externally, exit edit mode
     // without touching the user's normal draft, and offer to copy any unsaved edits.
@@ -354,24 +284,11 @@ export const SdkSessionView = memo(function SdkSessionView({
         }
     }, [queuedEdit, queuedPrompts, queueKnown, needsOlderPage, composerImages, sessionKey]);
 
-    // A message whose answer was lost may have arrived: as a draft it would go out twice. One
-    // that a restart cut off is in the queue.
-    const submittedArrived = useSdkSessionStore((state) => {
-        const session = state.sessions[sessionKey];
-        if (!session || !submitted || submitted.answer === "open") return false;
-        const { clientMessageId, answer } = submitted;
-        if (session.queuedPrompts.some((p) => p.clientMessageId === clientMessageId)) return true;
-        return answer === "unknown" && isSaidAfter(session, submitted);
-    });
-    useEffect(() => {
-        if (!submitted || !submittedArrived || !queueKnown) return;
-        const { clientMessageId, imageIds } = submitted;
-        const store = useSdkSessionStore.getState();
-        composerImages?.remove(imageIds);
-        const rest = draftAfterSent(store.draftsBySession[sessionKey] ?? "", submitted);
-        if (rest !== null) store.setDraft(sessionKey, rest);
-        store.endSubmit(sessionKey, clientMessageId, "taken");
-    }, [submitted, submittedArrived, queueKnown, composerImages, sessionKey]);
+    const forgetSentImages = useCallback(
+        ({ imageIds }: SdkSentMessage) => composerImages?.remove(imageIds),
+        [composerImages],
+    );
+    useArrivedDraft(sessionKey, queueKnown, forgetSentImages);
     const hasPlanApproval =
         !readOnly &&
         pendingRequests.some((req) => req.kind === "approval" && req.requestKind === "plan");
