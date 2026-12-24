@@ -73,7 +73,6 @@ import type { FlowStore } from "../services/flow-store";
 import type { FlowRunner } from "../services/flow-runner";
 import type { SchedulerService } from "../services/scheduler-service";
 import type { NotificationStore } from "../services/notification-store";
-import type { DevServerService } from "../services/dev-server-service";
 import type { BrowserTabService } from "../services/browser-tab-service";
 import type { CdpGateway } from "../services/cdp/cdp-gateway";
 import type { ScheduleStore } from "../services/schedule-store";
@@ -497,7 +496,6 @@ async function createHarness(opts?: {
         schedulerService: {} as SchedulerService,
         trayStateTracker: tray,
         notificationStore: {} as NotificationStore,
-        devServerService: { list: () => [] } as unknown as DevServerService,
         browserTabService,
         cdpGateway: {} as CdpGateway,
         cdpKeyFor: (tabId) => cdpKey(MASTER_TOKEN, tabId),

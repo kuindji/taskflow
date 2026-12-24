@@ -34,8 +34,6 @@ import { createServer } from "../../../ws/server";
 import { parseUiOrigins } from "../../../ws/auth";
 import { SettingsStore } from "../../settings-store";
 import type { BrowserTabService } from "../../browser-tab-service";
-import { DevServerStore } from "../../dev-server-store";
-import { createDevServerService } from "../../dev-server-service";
 import { expectRejects } from "../../../../tests/expect-rejects";
 import { FakeSdkHandle } from "../../../../tests/fake-sdk";
 
@@ -432,19 +430,6 @@ describe("SdkSessionManager", () => {
             schedulerService: {} as never,
             trayStateTracker: tray,
             notificationStore: {} as never,
-            devServerService: {
-                list: async () => [],
-                add: async () => ({
-                    id: "d1",
-                    pid: 123,
-                    label: "web",
-                    projectId: project.id,
-                    createdAt: "",
-                }),
-                remove: async () => false,
-                removeByPid: async () => false,
-                stop: async () => ({ ok: true as const }),
-            } as never,
             browserTabService: {
                 list: async () => [],
                 closeForOwner: async () => {},
@@ -2116,7 +2101,7 @@ describe("SdkSessionManager", () => {
         ).toBeLessThan(5_000);
     });
 
-    test("sdk-agent manages another owner's dev servers, and its own registrations name its session", async () => {
+    test("sdk-agent reads and logs to another owner's task, and its entries name its own session", async () => {
         const project = await store.addProject({ name: "proj", path: projectPath });
         const taskA = await store.createTask({
             projectId: project.id,
@@ -2129,64 +2114,16 @@ describe("SdkSessionManager", () => {
             description: "",
         });
 
-        const devServerStore = new DevServerStore(join(tempDir, "dev-servers.json"));
-        const devServerService = createDevServerService({
-            store: devServerStore,
-            broadcast: () => {},
-        });
-        await devServerService.add({
-            pid: 9999,
-            label: "Task A server",
-            projectId: project.id,
-            taskId: taskA.id,
-            sessionId: "sess-a",
-        });
-
         const apiRouter = new ApiRouter();
-        registerApiRoutes({
+        registerTaskRoutes({
             apiRouter,
             taskStore: store,
-            ptyManager: {
-                has: () => false,
-                close: () => {},
-                getSnapshot: async () => ({}),
-            } as never,
+            ptyManager: { close: () => {} } as never,
             broadcast: () => {},
-            settingsStore: new SettingsStore(join(tempDir, "settings.json")),
-            flowStore: {} as never,
-            flowRunner: {} as never,
             gitService: {} as never,
-            agents: [],
-            sessionLifecycle: {
-                createSession: async () => "",
-                resumeSession: async (id) => id,
-                moveSession: async () => {},
-                renameSession: async () => false,
-                isSdkSession: async () => false,
-                closeClientSession: async () => {},
-                getSessionOwner: async () => null,
-                getLiveOrStartingOwner: (id) => owners.get(id) ?? null,
-            },
-            schedulerService: {} as never,
-            trayStateTracker: tray,
-            notificationStore: {} as never,
-            devServerService,
-            browserTabService: { closeForOwner: async () => {} } as unknown as BrowserTabService,
-            cdpGateway: {
-                open: () => {},
-                message: () => {},
-                close: () => {},
-                versionJson: async () => ({}),
-                listJson: async () => [],
-            },
-            cdpKeyFor: () => "cdp-key",
-            scheduleStore: {} as never,
-            shells: [],
-            systemShellPath: null,
-            runtimes: [],
-            editors: [],
-            generateScheduleName: async () => "sched",
-            remoteAgentService: {} as never,
+            browserTabService: { closeForOwner: async () => {} },
+            flowStore: { getFlowRunsForOwner: async () => [] } as never,
+            flowRunner: { failFlowByIds: async () => {} } as never,
         });
 
         const server = createServer(
@@ -2199,7 +2136,7 @@ describe("SdkSessionManager", () => {
                 allowedOrigins: parseUiOrigins(undefined),
                 verifyAgentToken: (t) => manager.verifyAgentToken(t),
             },
-            { instanceId: "main", backendUid: "uid-dev" },
+            { instanceId: "main", backendUid: "uid-cross" },
         );
         const started = await server.start();
         try {
@@ -2209,33 +2146,30 @@ describe("SdkSessionManager", () => {
                 agentType: "claude",
                 handle: new FakeHandle(),
             });
-            const tokenB = manager.mintAgentToken("sess-b");
             const headersB = {
-                Authorization: `Bearer ${tokenB}`,
+                Authorization: `Bearer ${manager.mintAgentToken("sess-b")}`,
                 "Content-Type": "application/json",
             };
 
-            const url = `http://127.0.0.1:${started.port}/api/dev-servers`;
-            const all = await fetch(`${url}?all=1`, { headers: headersB });
-            expect(((await all.json()) as { devServers: unknown[] }).devServers).toHaveLength(1);
+            const url = `http://127.0.0.1:${started.port}/api/tasks/${taskA.id}`;
+            const read = await fetch(url, { headers: headersB });
+            expect(read.status).toBe(200);
+            expect(((await read.json()) as { task: { id: string } }).task.id).toBe(taskA.id);
 
-            const removed = await fetch(`${url}?pid=9999`, { method: "DELETE", headers: headersB });
-            expect(removed.status).toBe(200);
-
-            const added = await fetch(url, {
+            const logged = await fetch(`${url}/log`, {
                 method: "POST",
-                headers: {
-                    ...headersB,
-                    "x-taskflow-project-id": project.id,
-                    "x-taskflow-task-id": taskB.id,
-                    "x-taskflow-session-id": "someone-else",
-                },
-                body: JSON.stringify({ pid: 9998, label: "Task B server" }),
+                headers: { ...headersB, "x-taskflow-session-id": "someone-else" },
+                body: JSON.stringify({
+                    type: "info",
+                    message: "from B",
+                    sessionId: "someone-else",
+                }),
             });
-            expect(added.status).toBe(201);
-            const servers = await devServerService.list();
-            expect(servers).toHaveLength(1);
-            expect(servers[0]).toMatchObject({ taskId: taskB.id, sessionId: "sess-b" });
+            expect(logged.status).toBe(201);
+            const log = await store.getTaskLog(taskA.id);
+            expect(log.map((entry) => [entry.message, entry.sessionId])).toEqual([
+                ["from B", "sess-b"],
+            ]);
         } finally {
             started.stop();
         }
@@ -2649,17 +2583,15 @@ describe("SdkSessionManager", () => {
         );
         expect(detail5mb.totalBytes).toBe(5 * 1024 * 1024);
 
-        // 7) DevServerStore runs assertAuthorized inside the queued mutation
-        const dsStore = new DevServerStore(join(tempDir, "dev-servers-reval.json"));
+        // 7) TaskStore runs assertAuthorized inside the queued mutation
         let authorized = true;
-        const firstWrite = dsStore.add({
-            pid: 1111,
-            label: "first",
-            projectId: "p1",
-            taskId: "t1",
-        });
-        const secondWrite = dsStore.add(
-            { pid: 2222, label: "second", projectId: "p1", taskId: "t1" },
+        const firstWrite = store.appendTaskLog("t-reval", "s1", "info", "first");
+        const secondWrite = store.appendTaskLog(
+            "t-reval",
+            "s1",
+            "info",
+            "second",
+            undefined,
             () => {
                 if (!authorized) throw new Error("revoked in queue");
             },
@@ -2668,7 +2600,9 @@ describe("SdkSessionManager", () => {
         authorized = false;
         await firstWrite;
         await expectRejects(secondWrite, "revoked in queue");
-        expect((await dsStore.list()).map((d) => d.pid)).toEqual([1111]);
+        expect((await store.getTaskLog("t-reval")).map((entry) => entry.message)).toEqual([
+            "first",
+        ]);
 
         // 8) Oversized 5 MiB streamed item.delta splits into <= 1 MiB persisted records and restores in full
         owners.set("s-5mb-delta", { taskId: "t1" });

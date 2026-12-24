@@ -445,7 +445,7 @@ const routeCases = [
     { group: "CLI help", method: "GET", path: "/api/cli-help" },
     { group: "tray state", method: "GET", path: "/api/tray-state" },
     { group: "notification", method: "GET", path: "/api/notifications" },
-    { group: "dev server", method: "GET", path: "/api/dev-servers" },
+    { group: "system", method: "GET", path: "/api/system/info" },
     { group: "attribute", method: "GET", path: "/api/tasks/t1/attributes" },
     { group: "file", method: "GET", path: "/api/file/raw?path=/etc/hosts" },
     { group: "browser tabs", method: "POST", path: "/api/browser/tabs" },

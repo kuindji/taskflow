@@ -894,13 +894,6 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             schedulerService: {} as never,
             trayStateTracker: tray,
             notificationStore: {} as never,
-            devServerService: {
-                list: async () => [],
-                add: async () => ({}),
-                remove: async () => false,
-                removeByPid: async () => false,
-                stop: async () => ({ ok: true }),
-            } as never,
             browserTabService: { closeForOwner: async () => {} } as never,
             cdpGateway: {
                 open: () => {},
@@ -1840,13 +1833,6 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             schedulerService: {} as never,
             trayStateTracker: tray,
             notificationStore: {} as never,
-            devServerService: {
-                list: async () => [],
-                add: async () => ({}),
-                remove: async () => false,
-                removeByPid: async () => false,
-                stop: async () => ({ ok: true }),
-            } as never,
             browserTabService: { closeForOwner: async () => {} } as never,
             cdpGateway: {
                 open: () => {},

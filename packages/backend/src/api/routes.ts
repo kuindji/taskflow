@@ -9,7 +9,6 @@ import type { ChangeTracker } from "../services/change-tracker";
 import type { OwnerRemovalOptions } from "../services/session-lifecycle";
 import type { TrayStateTracker } from "../services/tray-state-tracker";
 import type { NotificationStore } from "../services/notification-store";
-import type { DevServerService } from "../services/dev-server-service";
 import type { BrowserTabService } from "../services/browser-tab-service";
 import type { SimTabService } from "../services/sim/sim-tab-service";
 import type { CdpGateway } from "../services/cdp/cdp-gateway";
@@ -32,7 +31,6 @@ import { registerScheduleRoutes } from "./routes/schedule-routes";
 import { registerSettingsRoutes } from "./routes/settings-routes";
 import { registerRestartRoutes } from "./routes/restart-routes";
 import { registerNotificationRoutes } from "./routes/notification-routes";
-import { registerDevServerRoutes } from "./routes/dev-server-routes";
 import { registerBrowserRoutes } from "./routes/browser-routes";
 import { registerSimRoutes } from "./routes/sim-routes";
 import { registerAttributeRoutes } from "./routes/attribute-routes";
@@ -67,7 +65,6 @@ interface ApiRouteDeps {
     schedulerService: SchedulerService;
     trayStateTracker: TrayStateTracker;
     notificationStore: NotificationStore;
-    devServerService: DevServerService;
     browserTabService: BrowserTabService;
     simTabService?: SimTabService;
     cdpGateway: CdpGateway;
@@ -117,7 +114,6 @@ function registerApiRoutes(deps: ApiRouteDeps): void {
         });
     }
     registerNotificationRoutes(deps);
-    registerDevServerRoutes(deps);
     registerBrowserRoutes(deps);
     if (deps.simTabService) {
         registerSimRoutes({ apiRouter: deps.apiRouter, simTabService: deps.simTabService });

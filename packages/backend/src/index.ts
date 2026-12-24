@@ -1062,7 +1062,6 @@ async function main() {
             schedulerService,
             trayStateTracker,
             notificationStore,
-            devServerService,
             browserTabService,
             simTabService,
             scheduleStore,
