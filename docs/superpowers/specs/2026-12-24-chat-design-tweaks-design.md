@@ -85,7 +85,7 @@ Both layers, the sizes, radii, text and buttons stay as they are on `main`. Chan
 - Typed text, selections and errors survive collapsing. A failed answer keeps its request open with the error visible.
 - Plan approvals that are shown in the chat stay there.
 
-**Spacing.** 14px above, below and to the right of the last row (field and buttons), also while the last option is hovered. With options, the custom answer field starts at the option names' left edge. Without options it starts at the question's.
+**Spacing.** 14px above, below and to the right of the last row (field and buttons), also while the last option is hovered. With options, the text in the custom answer field lines up with the option names, so the field itself starts 11px further left. Without options the field starts at the question's left edge.
 
 ## 5. Motion
 

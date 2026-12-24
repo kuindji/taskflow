@@ -14,8 +14,8 @@ import {
     RequestFormFooter,
 } from "./request-form";
 
-/** From the text's left edge to the option names': a mark and the gap after it. */
-const OPTION_INDENT = "pl-[25px]";
+/** Puts a field's text under the option names: a mark and its gap, less the field's own padding. */
+const FIELD_INDENT = "pl-3.5";
 
 export interface SdkPendingUserInputCardProps {
     request: SdkPendingUserInputRequest;
@@ -173,7 +173,7 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
                             ) : null}
 
                             {question !== lastQuestion && showsFreeText(question) ? (
-                                <div className={cn("mt-3.5", options.length > 0 && OPTION_INDENT)}>
+                                <div className={cn("mt-3.5", options.length > 0 && FIELD_INDENT)}>
                                     {freeTextField(question)}
                                 </div>
                             ) : null}
@@ -184,7 +184,7 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
 
             <RequestFormFooter
                 error={error}
-                className={cn((lastQuestion?.options ?? []).length > 0 && OPTION_INDENT)}>
+                className={cn((lastQuestion?.options ?? []).length > 0 && FIELD_INDENT)}>
                 {lastQuestion && showsFreeText(lastQuestion) ? freeTextField(lastQuestion) : null}
                 <button
                     type="submit"
