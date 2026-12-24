@@ -16,6 +16,7 @@ let backendProcess: ChildProcess | null = null;
 let backendPort: number | null = null;
 let backendToken: string | null = null;
 let backendPortFile: string | null = null;
+const MAX_STDERR_CHARS = 64 * 1024;
 let backendStderrBuffer = "";
 
 function delay(ms: number): Promise<void> {
@@ -152,7 +153,8 @@ async function startBackend(
     backendProcess.stderr?.on("data", (data: Buffer) => {
         const text = data.toString().trim();
         console.error("[backend error]", text);
-        backendStderrBuffer += text + "\n";
+        // Only for the message about a failed start: its end says why.
+        backendStderrBuffer = `${backendStderrBuffer}${text}\n`.slice(-MAX_STDERR_CHARS);
     });
 
     return Promise.race([
