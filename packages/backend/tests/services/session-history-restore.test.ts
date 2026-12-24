@@ -236,6 +236,7 @@ describe("restoring a chat from history", () => {
                     editedAt: AT,
                     editedBy: "mac",
                     left: true,
+                    textRevision: 1,
                     devices: {},
                 }),
             );
