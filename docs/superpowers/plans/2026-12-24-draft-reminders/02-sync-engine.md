@@ -53,22 +53,24 @@ const next = { draftId: remote.draftId, revision: remote.revision, confirmedText
 if (record.draftId !== null && record.draftId !== remote.draftId) return adopt(remote.text);
 if (remote.revision < record.revision && source === "answer") {
     // The backend lost a write. This device's text is the newer one.
-    return { text, record: { ...next, editedAt: record.editedAt } };
+    return keep(text);
 }
 if (remote.revision <= record.revision) return { text, record };
 if (!isUnsaved(text, record)) return adopt(remote.text);
+// The backend never had a text that is too long, so no other device can have sent or cleared it.
+const confirmed = record.confirmedText.length > CHAT_DRAFT_MAX_LENGTH ? "" : record.confirmedText;
 // Another device sent the first part of what both had.
-if (remote.emptiedAt > record.revision && remote.text !== "" && text.startsWith(record.confirmedText) && record.confirmedText.endsWith(remote.text)) {
-    return { text: remote.text + text.slice(record.confirmedText.length), record: { ...next, editedAt: record.editedAt } };
+if (remote.emptiedAt > record.revision && remote.text !== "" && text.startsWith(confirmed) && confirmed.endsWith(remote.text)) {
+    return keep(remote.text + text.slice(confirmed.length));
 }
 const own =
-    remote.emptiedAt > record.revision && record.confirmedText !== "" && text.startsWith(record.confirmedText)
-        ? text.slice(record.confirmedText.length).trimStart()
+    remote.emptiedAt > record.revision && confirmed !== "" && text.startsWith(confirmed)
+        ? text.slice(confirmed.length).trimStart()
         : text;
-return { text: join(own, remote.text), record: { ...next, editedAt: record.editedAt } };
+return keep(join(own, remote.text));
 ```
 
-`adopt(t)` is `{ text: t, record: { ...next, editedAt: null } }`. `join(own, other)`: the other if one is empty; the longer one if either starts with the other; else `` `${own}\n\n${other}` ``. `isUnsaved`: `text !== record.confirmedText`, and always true when `text.length > CHAT_DRAFT_MAX_LENGTH`, so a long text is never replaced. `settleSentDraft` uses `join(text, remote.text)` and a record based on `remote`.
+`adopt(t)` is `{ text: t, record: { ...next, editedAt: null } }`. `keep(t)` is `{ text: t, record: { ...next, editedAt: record.editedAt } }`, but when `t` is over the limit and `remote.tooLong`, its `confirmedText` is `t`: the backend knows already that the text is too long. Otherwise two devices that both hold a long text would answer each other's saves forever. `join(own, other)`: the other if one is empty; the longer one if either starts with the other; else `` `${own}\n\n${other}` ``. `isUnsaved`: `text !== record.confirmedText`, and always true when `text.length > CHAT_DRAFT_MAX_LENGTH`, so a long text is never replaced. `settleSentDraft` uses `join(text, remote.text)` and a record based on `remote`.
 
 - [ ] **Step 1: Write failing tests.** Build remotes with a small helper; assert text and record. One test per line:
   - nothing unsaved: the remote text and an emptied remote are adopted
@@ -83,8 +85,9 @@ return { text: join(own, remote.text), record: { ...next, editedAt: record.edite
   - confirmed "Fix login and logout", local with " quickly" added, remote "and logout" after a send: "and logout quickly"
   - another `draftId`: the remote text, also over an unsaved local one
   - a stored draft without a record (`NEW_DRAFT_RECORD`) against an emptied remote: the local text stays
-  - a local text of 100,001 characters is never replaced
+  - a local text of 100,001 characters is never replaced: not by another text, and not when it is confirmed (`tooLong`) and another device sent or cleared something since, with and without words added to it
   - `settleSentDraft("", remote with "and logout")` gives "and logout"; `settleSentDraft("hello again", emptied remote)` keeps "hello again" with `confirmedText: ""`
+  - a local text of 100,001 characters and a `tooLong` remote of another device: the text stays, and `confirmedText` is that text
 - [ ] **Step 2:** `bun test packages/session-ui/src/store/draft-merge.test.ts`. Expected: module not found.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** The command passes.
@@ -178,6 +181,7 @@ export function setDraftSourceProvider(
   - a chat in `unreadable` keeps its confirmed text and saves it
   - `gone` empties the text; a connection error keeps it and saves after the reconnect
   - `left` in each of its four cases
+  - two devices that both hold a text over the limit: an event of the other one's `tooLong` save is followed by no save
   - the length limit: one `tooLong` save while typing on, and a save with the text again when it is shorter
 - [ ] **Step 2:** `bun test packages/session-ui/src/store/draft-sync.test.ts`. Expected: fails.
 - [ ] **Step 3:** Implement.
