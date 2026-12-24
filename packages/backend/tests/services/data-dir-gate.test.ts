@@ -141,5 +141,7 @@ it("opens at once when the close is aborted", async () => {
 
 it("lets a usage limits read through: it can outlast the wait for running requests", () => {
     expect(isUngatedMessage(MSG.USAGE_LIMITS_GET)).toBe(true);
+    expect(isUngatedMessage(MSG.DEV_SERVER_LIST)).toBe(true);
+    expect(isUngatedMessage(MSG.DEV_SERVER_STOP)).toBe(false);
     expect(isUngatedMessage(MSG.TASK_LIST)).toBe(false);
 });

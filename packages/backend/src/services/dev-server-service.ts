@@ -256,14 +256,20 @@ function createServerOwnerLookup(deps: ServerOwnerLookupDeps) {
 
     return async (mark: SessionMark): Promise<ServerOwner | null> => {
         const { sessionId, taskId, projectId } = mark;
+        const find = async (owner: SessionOwnerRef) =>
+            owner.master ? { roots: [] } : locate(owner);
         const isMarked = Boolean(taskId || projectId);
-        let owner = await deps.getSessionOwner(sessionId);
-        if (owner && !isMarked) lastSeen.set(sessionId, owner);
-        owner ??= isMarked
+        const current = await deps.getSessionOwner(sessionId);
+        // Nothing is found when the task's file can't be read for a moment.
+        const found = current && (await find(current));
+        if (found) {
+            if (!isMarked) lastSeen.set(sessionId, current);
+            return found;
+        }
+        const last = isMarked
             ? { taskId, projectId }
             : (lastSeen.get(sessionId) ?? deps.getClosedChatOwner(sessionId));
-        if (!owner) return null;
-        return owner.master ? { roots: [] } : locate(owner);
+        return last && find(last);
     };
 }
 

@@ -490,6 +490,22 @@ describe("createServerOwnerLookup", () => {
         expect(await lookUp({ sessionId: "s1" })).toEqual(inTask);
     });
 
+    it("goes by the process's marks when a live session's task can't be read", async () => {
+        live.set("s1", { taskId: "torn" });
+        expect(await lookUp({ sessionId: "s1", taskId: "torn", projectId: "p1" })).toEqual(
+            inProject,
+        );
+    });
+
+    it("doesn't remember an owner that couldn't be read", async () => {
+        live.set("s1", { taskId: "t1", projectId: "p1" });
+        await lookUp({ sessionId: "s1" });
+        live.set("s1", { taskId: "torn" });
+        expect(await lookUp({ sessionId: "s1" })).toEqual(inTask);
+        live.clear();
+        expect(await lookUp({ sessionId: "s1" })).toEqual(inTask);
+    });
+
     it("doesn't hide a failure", async () => {
         const failing = createServerOwnerLookup({
             getSessionOwner: async () => null,

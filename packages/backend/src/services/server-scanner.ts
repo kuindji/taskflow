@@ -77,8 +77,6 @@ function createServerScanner(deps: ServerScannerDeps = {}): ServerScanner {
             const jobs = findAgentJobs(table(), launch, backendPid);
             const pids = jobs.candidates.map(({ pid }) => pid);
             const ports = pids.length > 0 ? await readPorts(pids) : new Map<number, number[]>();
-            const found = findServers(jobs, ports);
-
             const time = now();
             const seen = new Map<string, number>();
             let settlesInMs: number | null = null;
@@ -91,14 +89,21 @@ function createServerScanner(deps: ServerScannerDeps = {}): ServerScanner {
                 return false;
             };
 
-            const servers: FoundServer[] = [];
-            for (const server of found.servers) {
-                const key = processKey(server.pid, server.startedSec);
-                const settled = server.ports.filter((port) => isSettled(`${key}:${port}`));
-                if (settled.length > 0) servers.push({ ...server, ports: settled });
+            // By the process that holds the port: which one stands for the server can change.
+            const settledPorts = new Map<number, number[]>();
+            for (const { pid, startedSec } of jobs.candidates) {
+                const key = processKey(pid, startedSec);
+                const settled = (ports.get(pid) ?? []).filter((port) =>
+                    isSettled(`${key}:${port}`),
+                );
+                if (settled.length > 0) settledPorts.set(pid, settled);
             }
+            const { servers } = findServers(jobs, settledPorts);
+
+            // A command is judged by everything that listens now, and settles by itself.
+            const found = findServers(jobs, ports).serverCommands;
             const serverCommands = new Map<string, number[]>();
-            for (const { sessionId, rootPid, rootStartedSec, serverPid } of found.serverCommands) {
+            for (const { sessionId, rootPid, rootStartedSec, serverPid } of found) {
                 if (!isSettled(`command ${processKey(rootPid, rootStartedSec)}`)) continue;
                 serverCommands.set(sessionId, [
                     ...(serverCommands.get(sessionId) ?? []),

@@ -142,6 +142,27 @@ describe("createServerScanner", () => {
         expect((await scan()).servers[0].ports).toEqual([8086, 9000]);
     });
 
+    it("keeps a port listed when the process above starts and stops listening", async () => {
+        startServer();
+        processes.set(32, { ppid: SERVER, pgid: SHELL, command: ["next-server"] });
+        listening = new Map([[32, [3000]]]);
+        const { scan } = scanner();
+        await scan();
+        now = 15_000;
+        expect((await scan()).servers).toMatchObject([{ pid: 32, ports: [3000] }]);
+        now = 20_000;
+        listening.set(SERVER, [9229]);
+        expect(await scan()).toMatchObject({
+            servers: [{ pid: 32, ports: [3000] }],
+            settlesInMs: 15_000,
+        });
+        now = 35_000;
+        expect((await scan()).servers).toMatchObject([{ pid: SERVER, ports: [3000, 9229] }]);
+        now = 36_000;
+        listening.delete(SERVER);
+        expect((await scan()).servers).toMatchObject([{ pid: 32, ports: [3000] }]);
+    });
+
     it("counts a command only after 15 seconds without other work in it", async () => {
         startServer();
         const { scan } = scanner();
