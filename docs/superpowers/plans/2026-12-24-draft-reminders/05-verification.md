@@ -2,6 +2,7 @@
 
 One sandboxed backend, desktop in headless Chrome and one iPhone simulator, as described in the [attention screen handoff](../2026-12-23-attention-screen/handoff.md). Then the iPad simulator for its own lines. Never the owner's real data, never bring an app to the front, one simulator at a time, shut down afterwards.
 
+- [ ] **Step 0: Two sends at almost the same moment** (found by the review of Section 2, in `chat-draft-service.ts`). The Mac's save "w101" makes revision 1; the Mac types on and sends "w101 w103", naming that save. Just before, a message from the phone is taken: it takes nothing out of the draft but raises the revision to 2. `isSentFrom` then fails, "w101" stays and is listed, although it was sent. Write the failing test first. Possible fix: compare with the revision that last changed the text.
 - [ ] **Step 1: Both apps together.** Each line must hold; write what you saw into the handoff.
   - Type on desktop, don't switch: after a minute the row is on both, with the pencil and the time.
   - Open the chat on the phone: the text is in the input. Finish and send it there: the input is empty and the row gone on both.

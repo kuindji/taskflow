@@ -1,6 +1,6 @@
 # Handoff: unsent answers
 
-**Next step:** Section 2. How to work: [chain.md](chain.md).
+**Next step:** Section 3. How to work: [chain.md](chain.md).
 
 Read the plan index, then only your section, then the parts of the spec it covers. Go by names, not line numbers.
 
@@ -49,3 +49,29 @@ Deviations from the plan:
 - `stop()` repeats failed writes. Known limit: a crash after a failed write, with no later one, loses that change.
 - A restore that is undone also deletes the draft.
 - `sweep` does nothing while any file that lists chats can't be read.
+
+### Section 2 (2026-12-24)
+
+Commits: `87dcfd7d` (2.1), `ef1732b9` (2.2), `404e5a1c` and `f393b3a3` (fixes after two review rounds by Opus; the last fix is the one the reviewer had tried in a copy, so there was no third round). Tests of `session-ui` and `mobile/src/lib`, typecheck and lint are clean. `ChatList.test.tsx` fails when all mobile tests run in one process and passes on its own.
+
+What Sections 3 and 4 need to know:
+
+- `createDraftSync` and `DraftSync` come from `@taskflow/session-ui/core`. `DraftSyncRecord`, `SdkSubmittedDraft` and `parseSdkSessionKey` aren't exported there yet: add what you use.
+- `disconnected` must be called when the connection is lost: it stops the repeats and tells the engine that open saves are lost. `connected` does it for the connection before.
+- The engine takes a chat whose `draftSyncBySession` entry goes as evicted. Only `evictSessions` may remove one.
+- Eviction drops the record too. `evictKeepingDrafts` has to pass `syncs` to `restoreDrafts`, or the text is saved again as one from before the sync (`left: true`, no base).
+- On `gone` and when another device empties the text, the engine sets the draft to "" through `applyRemoteDraft`, which raises `draftRevisionsBySession`.
+- A sent text is taken out by the app before or right after `endSubmit(…, "taken")`; the engine looks at it in a zero-delay task.
+- `onArrived` runs before the text is taken out and before `endSubmit`. It must not change the draft itself.
+- `left` may be called at any time, also without a connection or without a text.
+
+Deviations from the plan:
+
+- A list or a save that fails on a live connection (a timeout) is followed by a new list after 10 seconds. The plan waited for the next connection.
+- A text that a merge put below this device's own goes when the other device sends, clears or changes it before the merged text is saved.
+- "The owner left" is sent again when its save was stale, refused or lost, unless the owner typed on.
+- A long text that a list doesn't show any more stays on its device.
+
+Open, in the backend (Section 1): see Step 0 of Section 5.
+
+Known limit: Send pressed again with more words before it is known whether the first message arrived, and the second one fails: the first words stay in the input. The store holds one `submitted` message per chat, as before.

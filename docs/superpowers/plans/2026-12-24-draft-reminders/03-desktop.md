@@ -16,6 +16,7 @@
 - A change to an empty text is written at once, and `submitted` is removed from storage only in or after the write that no longer has the sent text. Otherwise a crash in between brings a part of it back.
 - Texts under the old `taskflow.draft.` prefix are read as `sync: null` and removed once the new entry is written.
 - `evictKeepingDrafts` keeps `draftSyncBySession` too.
+- `draftOwner` in `draft-writes.ts` does the same as `parseSdkSessionKey` in `sdk-session-store.ts`: export that one from `core.ts` and use it instead.
 - The device id is a random id in `localStorage` under `taskflow.draft-device`.
 - `startDraftSync` runs after `startDraftPersistence`, whose restore is synchronous. `onBackendReady` calls `connected`, a lost connection `disconnected`, and `CHAT_DRAFT_CHANGED` `changed`.
 - `onArrived` takes the sent images out of the stored draft images, also when the chat isn't open; reuse what `forgetSentImages` in `SdkSessionView` does.
