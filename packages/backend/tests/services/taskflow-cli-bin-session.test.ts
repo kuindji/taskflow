@@ -46,7 +46,7 @@ function startServer(owner: unknown, moveStatus = 200) {
     return requests;
 }
 
-interface RecordedDevServerRequest {
+interface RecordedRequest {
     method: string;
     path: string; // pathname + search
     body: string;
@@ -56,8 +56,8 @@ interface RecordedDevServerRequest {
     session: string | null;
 }
 
-function startDevServerApi(status = 200, payload: unknown = { id: "d1" }) {
-    const requests: RecordedDevServerRequest[] = [];
+function startFakeApi(status = 200, payload: unknown = { id: "d1" }) {
+    const requests: RecordedRequest[] = [];
     server = Bun.serve({
         port: 0,
         async fetch(req) {
@@ -192,7 +192,7 @@ describe("taskflow-cli binary: session owner", () => {
 describe("taskflow-cli binary: agent run", () => {
     it("prints a notice about a coming restart", async () => {
         const reply = { sessionId: "s2", notice: "Taskflow is about to restart." };
-        startDevServerApi(201, reply);
+        startFakeApi(201, reply);
         const result = await runBin(["agent", "run", "claude"], { TASKFLOW_PROJECT_ID: "p1" });
         expect(result.status).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual(reply);
@@ -306,7 +306,7 @@ describe("taskflow-cli binary: agent run", () => {
     const owner = { TASKFLOW_PROJECT_ID: "p1", TASKFLOW_TASK_ID: "t1" };
 
     async function runAgent(args: string[]) {
-        const requests = startDevServerApi(201, { sessionId: "s2" });
+        const requests = startFakeApi(201, { sessionId: "s2" });
         const result = await runBin(["agent", "run", ...args], owner);
         return { result, body: JSON.parse(requests.at(-1)?.body ?? "{}") as unknown };
     }
@@ -316,7 +316,7 @@ describe("taskflow-cli binary: agent run", () => {
         ["action", "run", "a1"],
     ]) {
         it(`names the session it runs in (${args[0]} run)`, async () => {
-            const requests = startDevServerApi(201, { sessionId: "s2" });
+            const requests = startFakeApi(201, { sessionId: "s2" });
             const result = await runBin(args, { ...owner, TASKFLOW_SESSION_ID: "s1" });
             expect(result.status).toBe(0);
             expect(requests.map(({ method, session }) => ({ method, session }))).toEqual([
@@ -357,145 +357,6 @@ describe("taskflow-cli binary: agent run", () => {
     });
 });
 
-describe("taskflow-cli binary: devserver", () => {
-    const owner = {
-        TASKFLOW_PROJECT_ID: "p1",
-        TASKFLOW_TASK_ID: "t1",
-        TASKFLOW_SESSION_ID: "s1",
-    };
-
-    it("registers a dev server with the caller's owner headers", async () => {
-        const requests = startDevServerApi(201);
-        const result = await runBin(
-            ["devserver", "add", "--pid", "04821", "--label", 'UI "dev" :5173'],
-            owner,
-        );
-
-        expect(result.status).toBe(0);
-        expect(result.stdout).toContain('"id":"d1"');
-        expect(requests).toEqual([
-            {
-                method: "POST",
-                path: "/api/dev-servers",
-                body: '{"pid":4821,"label":"UI \\"dev\\" :5173"}',
-                project: "p1",
-                task: "t1",
-                session: "s1",
-                authorization: null,
-            },
-        ]);
-    });
-
-    it("refuses add without a numeric --pid and a --label, before any request", async () => {
-        const requests = startDevServerApi();
-        for (const args of [
-            ["--label", "x"],
-            ["--pid", "1"],
-            ["--pid", "abc", "--label", "x"],
-            ["--pid", "1", "--label", ""],
-            ["--pid", "1", "--label", "x", "stray"],
-            ["--pid", "1", "--label", "x", "--port", "3000"],
-            ["--pid", "1", "--label", "x", "-x"],
-            ["--pid", "1", "--label", "x", "--"],
-            ["--", "--pid", "1", "--label", "x"],
-        ]) {
-            const result = await runBin(["devserver", "add", ...args], owner);
-            expect(result.status).toBe(1);
-            expect(result.stderr).toContain("Usage: taskflow-cli devserver add");
-        }
-        expect(requests).toEqual([]);
-    });
-
-    it("takes `--` as a flag's value, not as end-of-flags", async () => {
-        const requests = startDevServerApi(201);
-        const result = await runBin(["devserver", "add", "--pid", "1", "--label", "--"], owner);
-
-        expect(result.status).toBe(0);
-        expect(requests.map((r) => r.body)).toEqual(['{"pid":1,"label":"--"}']);
-    });
-
-    it("refuses add, list and remove without project context", async () => {
-        const requests = startDevServerApi();
-        for (const args of [
-            ["add", "--pid", "1", "--label", "x"],
-            ["list"],
-            ["remove", "d1"],
-            ["remove", "--pid", "1"],
-        ]) {
-            const result = await runBin(["devserver", ...args], {});
-            expect(result.status).toBe(1);
-            expect(result.stderr).toContain("TASKFLOW_PROJECT_ID is not set");
-        }
-        expect(requests).toEqual([]);
-    });
-
-    it("surfaces the backend's validation error", async () => {
-        startDevServerApi(400, { error: "Field 'label' must be at most 80 characters" });
-        const result = await runBin(["devserver", "add", "--pid", "1", "--label", "x"], owner);
-
-        expect(result.status).toBe(1);
-        expect(result.stderr).toContain("Field 'label' must be at most 80 characters");
-    });
-
-    it("lists the caller's dev servers, or all of them with --all", async () => {
-        const requests = startDevServerApi(200, { devServers: [] });
-
-        expect((await runBin(["devserver", "list"], owner)).status).toBe(0);
-        expect((await runBin(["devserver", "list", "--all"], {})).status).toBe(0);
-        // Like the sh script, --all still sends whatever context is set.
-        expect((await runBin(["devserver", "list", "--all"], owner)).status).toBe(0);
-        for (const args of [["--mine"], ["-x"], ["--"]]) {
-            expect((await runBin(["devserver", "list", ...args], owner)).status).toBe(1);
-        }
-
-        expect(requests.map((r) => [r.method, r.path, r.project])).toEqual([
-            ["GET", "/api/dev-servers", "p1"],
-            ["GET", "/api/dev-servers?all=1", null],
-            ["GET", "/api/dev-servers?all=1", "p1"],
-        ]);
-    });
-
-    it("removes by id or by pid", async () => {
-        const requests = startDevServerApi(200, { success: true });
-
-        expect((await runBin(["devserver", "remove", "d1"], owner)).status).toBe(0);
-        expect((await runBin(["devserver", "remove", "--pid", "007"], owner)).status).toBe(0);
-
-        expect(requests.map((r) => [r.method, r.path, r.project])).toEqual([
-            ["DELETE", "/api/dev-servers/d1", "p1"],
-            ["DELETE", "/api/dev-servers?pid=7", "p1"],
-        ]);
-    });
-
-    it("refuses remove without exactly one of <id> or --pid", async () => {
-        const requests = startDevServerApi();
-        for (const args of [
-            [],
-            ["d1", "d2"],
-            ["d1", "--pid", "5"],
-            ["--pid", "5", "--pid", "6"],
-            ["--pid", "x"],
-            ["--all"],
-            ["-x"],
-            ["--", "d1"],
-            ["d1", "--"],
-        ]) {
-            const result = await runBin(["devserver", "remove", ...args], owner);
-            expect(result.status).toBe(1);
-            expect(result.stderr).toContain("Usage: taskflow-cli devserver remove");
-        }
-        expect(requests).toEqual([]);
-    });
-
-    it("prints usage for an unknown subcommand", async () => {
-        startDevServerApi();
-        const result = await runBin(["devserver", "stop", "d1"], owner);
-
-        expect(result.status).toBe(1);
-        expect(result.stderr).toContain("Usage: taskflow-cli devserver <add|list|remove>");
-    });
-});
-
 describe("taskflow-cli binary: browser", () => {
     const owner = {
         TASKFLOW_TASK_ID: "task-1",
@@ -505,7 +366,7 @@ describe("taskflow-cli binary: browser", () => {
 
     it("browser open posts url and label to /api/browser/tabs with context headers", async () => {
         const response = { tab: { id: "b1" }, endpoint: "http://localhost:1234/cdp/b1" };
-        const requests = startDevServerApi(201, response);
+        const requests = startFakeApi(201, response);
         const result = await runBin(
             ["browser", "open", "https://example.com/docs", "--label", 'Docs "guide"'],
             owner,
@@ -527,7 +388,7 @@ describe("taskflow-cli binary: browser", () => {
 
     for (const scope of ["project", "master"]) {
         it(`browser open --${scope} sends scope ${scope}`, async () => {
-            const requests = startDevServerApi();
+            const requests = startFakeApi();
             const result = await runBin(
                 ["browser", "open", "https://example.com", `--${scope}`],
                 owner,
@@ -540,7 +401,7 @@ describe("taskflow-cli binary: browser", () => {
     }
 
     it("browser <url> (old form) posts like open", async () => {
-        const requests = startDevServerApi();
+        const requests = startFakeApi();
         const result = await runBin(
             ["browser", "https://example.com", "--label", "Docs", "--project"],
             owner,
@@ -577,7 +438,7 @@ describe("taskflow-cli binary: browser", () => {
         ],
     ] as const) {
         it(name, async () => {
-            const requests = startDevServerApi(200, { success: true });
+            const requests = startFakeApi(200, { success: true });
             const result = await runBin([...args], owner);
             expect(result.status).toBe(0);
             expect(JSON.parse(result.stdout)).toEqual({ success: true });
@@ -605,7 +466,7 @@ describe("taskflow-cli binary: browser", () => {
         ],
     ] as const) {
         it(name, async () => {
-            const requests = startDevServerApi();
+            const requests = startFakeApi();
             const result = await runBin([...args], owner);
             expect(result.status).toBe(1);
             expect(result.stderr).toContain(
@@ -618,7 +479,7 @@ describe("taskflow-cli binary: browser", () => {
     it("browser open on a 503 exits 1 and the output carries the exact unavailable message", async () => {
         const message =
             "Browser not available on this machine: the Taskflow desktop app must be running here";
-        startDevServerApi(503, { error: message });
+        startFakeApi(503, { error: message });
         const result = await runBin(["browser", "open", "https://example.com"], owner);
         expect(result.status).toBe(1);
         expect(result.stderr).toContain(
@@ -631,8 +492,8 @@ describe("taskflow-cli binary: authentication", () => {
     const token = "T".repeat(43);
 
     it("api() sends Authorization: Bearer <TASKFLOW_API_TOKEN>", async () => {
-        const requests = startDevServerApi(200, { devServers: [] });
-        const result = await runBin(["devserver", "list", "--all"], { TASKFLOW_API_TOKEN: token });
+        const requests = startFakeApi(200, []);
+        const result = await runBin(["agent", "list"], { TASKFLOW_API_TOKEN: token });
         expect(result.status).toBe(0);
         expect(requests.map((request) => request.authorization)).toEqual([`Bearer ${token}`]);
     });
@@ -662,7 +523,7 @@ describe("taskflow-cli binary: flow and action definitions", () => {
     const flow = { id: "f1", name: "Ship", actions: [{ id: "e1", actionId: "a1" }] };
 
     it("reads one flow or action through its own route", async () => {
-        const requests = startDevServerApi(200, flow);
+        const requests = startFakeApi(200, flow);
         const flowResult = await runBin(["flow", "get", "f1"], {});
         expect(flowResult.status).toBe(0);
         expect(JSON.parse(flowResult.stdout)).toEqual(flow);
@@ -675,7 +536,7 @@ describe("taskflow-cli binary: flow and action definitions", () => {
     });
 
     it("patches only the changed fields", async () => {
-        const requests = startDevServerApi(200, flow);
+        const requests = startFakeApi(200, flow);
         const prompt = "Build & test src/main.ts";
         const actionResult = await runBin(
             ["action", "update", "a1", "--prompt", prompt, "--no-standalone"],
@@ -693,7 +554,7 @@ describe("taskflow-cli binary: flow and action definitions", () => {
     });
 
     it("fails for an unknown id with the backend's message", async () => {
-        startDevServerApi(404, { error: "Flow not found: nope" });
+        startFakeApi(404, { error: "Flow not found: nope" });
         const result = await runBin(["flow", "get", "nope"], {});
         expect(result.status).toBe(1);
         expect(result.stderr).toContain("Flow not found: nope");
@@ -702,7 +563,7 @@ describe("taskflow-cli binary: flow and action definitions", () => {
 
 describe("taskflow-cli binary: project paths", () => {
     it("sends relative project paths resolved against the caller's directory", async () => {
-        const requests = startDevServerApi(200, { id: "p1" });
+        const requests = startFakeApi(200, { id: "p1" });
         expect((await runBin(["project", "add", ".", "--name", "Here"], {})).status).toBe(0);
         expect((await runBin(["project", "update", "p1", "--path", "sub"], {})).status).toBe(0);
         expect(requests.map((r) => JSON.parse(r.body) as unknown)).toEqual([
@@ -714,7 +575,7 @@ describe("taskflow-cli binary: project paths", () => {
 
 describe("taskflow-cli binary: project move", () => {
     it("sends the target to the move route", async () => {
-        const requests = startDevServerApi(200, { projects: [] });
+        const requests = startFakeApi(200, { projects: [] });
         for (const flags of [
             ["--to", "2"],
             ["--before", "p2"],

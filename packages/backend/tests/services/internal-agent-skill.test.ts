@@ -59,16 +59,15 @@ describe("internal agent skill", () => {
         expect(withFlow).toContain("scoped to a flow step");
     });
 
-    it("tells every agent to register the dev servers it starts", () => {
-        const paragraph =
-            'When you start a dev server or another long-running process the user is meant to open or use (dev or preview servers, Storybook, local API servers), register it as soon as it\'s running: `taskflow-cli devserver add --pid <pid> --label "<what> :<port>"`. If you stop a server you registered, run `taskflow-cli devserver remove --pid <pid>`.';
-        for (const prompt of [
+    it("says nothing about dev servers in the prompt or the CLI help", () => {
+        for (const text of [
             buildSystemPrompt(false),
             buildSystemPrompt(true),
             buildSystemPrompt(false, true),
             buildSystemPrompt(false, false, false),
+            getResolvedCliHelp(),
         ]) {
-            expect(prompt).toContain(paragraph);
+            expect(text).not.toMatch(/devserver|dev server/i);
         }
     });
 
@@ -83,7 +82,7 @@ describe("internal agent skill", () => {
         ]) {
             expect(prompt).toContain(nudge);
             expect(prompt.indexOf(nudge)).toBeGreaterThan(
-                prompt.indexOf("When you start a dev server"),
+                prompt.indexOf("Schedule is a recurring cli process"),
             );
         }
     });
@@ -123,13 +122,6 @@ describe("internal agent skill", () => {
         expect(path("A")).toBe(path("A"));
         expect(path("A")).not.toBe(path("B"));
         expect(path("A", true)).not.toBe(path("A", false));
-    });
-
-    it("serves the devserver commands in the CLI help", () => {
-        const help = getResolvedCliHelp();
-        expect(help).toContain('taskflow-cli devserver add --pid <pid> --label "<label>"');
-        expect(help).toContain("taskflow-cli devserver remove --pid <pid>");
-        expect(help).not.toContain("@taskflow-cli-devserver-commands.md");
     });
 
     it("configures Codex to load the Taskflow internal skill", () => {
@@ -699,20 +691,6 @@ describe("buildAgentLaunchSpec native resume", () => {
 });
 
 describe("internal agent skill files", () => {
-    it("writes the devserver doc and references it by path, not inlined", async () => {
-        const baseDir = await mkdtemp(join(tmpdir(), "taskflow-skill-test-"));
-        tempDirs.push(baseDir);
-
-        const skillPath = await ensureInternalAgentSkillFile(baseDir);
-        const skillDir = dirname(skillPath);
-        const docPath = join(skillDir, "taskflow-cli-devserver-commands.md");
-
-        expect(await readFile(docPath, "utf8")).toContain("taskflow-cli devserver list --all");
-        const skill = await readFile(skillPath, "utf8");
-        expect(skill).toContain(docPath);
-        expect(skill).not.toContain("taskflow-cli devserver add");
-    });
-
     it("writes the browser doc with connectOverCDP guidance", async () => {
         const baseDir = await mkdtemp(join(tmpdir(), "taskflow-skill-test-"));
         tempDirs.push(baseDir);

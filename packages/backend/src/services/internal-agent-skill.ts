@@ -15,7 +15,6 @@ import flowContextCommandsMd from "./taskflow-cli-flow-context-commands.md" with
 import agentCommandsMd from "./taskflow-cli-agent-commands.md" with { type: "text" };
 import scheduleCommandsMd from "./taskflow-cli-schedule-commands.md" with { type: "text" };
 import sessionCommandsMd from "./taskflow-cli-session-commands.md" with { type: "text" };
-import devserverCommandsMd from "./taskflow-cli-devserver-commands.md" with { type: "text" };
 import browserCommandsMd from "./taskflow-cli-browser-commands.md" with { type: "text" };
 import simCommandsMd from "./taskflow-cli-sim-commands.md" with { type: "text" };
 import otherCommandsMd from "./taskflow-cli-other-commands.md" with { type: "text" };
@@ -41,7 +40,6 @@ const COMMAND_FILES: Record<string, string> = {
     "taskflow-cli-agent-commands.md": agentCommandsMd,
     "taskflow-cli-schedule-commands.md": scheduleCommandsMd,
     "taskflow-cli-session-commands.md": sessionCommandsMd,
-    "taskflow-cli-devserver-commands.md": devserverCommandsMd,
     "taskflow-cli-browser-commands.md": browserCommandsMd,
     "taskflow-cli-sim-commands.md": simCommandsMd,
     "taskflow-cli-other-commands.md": otherCommandsMd,
@@ -63,9 +61,7 @@ Task is self explanatory. Tasks can be executed in worktrees.
 Action is a prefedined prompt with various agent settings.
 Flow is a set of Actions executed one after another.
 Session is a cli process running an agent.
-Schedule is a recurring cli process running an agent.
-
-When you start a dev server or another long-running process the user is meant to open or use (dev or preview servers, Storybook, local API servers), register it as soon as it's running: \`taskflow-cli devserver add --pid <pid> --label "<what> :<port>"\`. If you stop a server you registered, run \`taskflow-cli devserver remove --pid <pid>\`.`;
+Schedule is a recurring cli process running an agent.`;
 
 const PROMPT_BROWSER = `
 
