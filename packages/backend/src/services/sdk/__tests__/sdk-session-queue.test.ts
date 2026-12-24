@@ -17,7 +17,7 @@ import { TrayStateTracker } from "../../tray-state-tracker";
 import { KeyedQueue } from "../../keyed-queue";
 import type { ClientContext } from "../../../ws/router";
 import { createMobileBroadcastFilter, createMobileWsGuard } from "../../../ws/mobile-policy";
-import { SdkSessionManager } from "../sdk-session-manager";
+import { SdkSessionManager, SendCutOffError } from "../sdk-session-manager";
 import {
     SdkDefinitivePreDeliveryError,
     SdkSteerUnsupportedError,
@@ -1637,12 +1637,12 @@ describe("SdkSessionManager queued prompts and steering", () => {
             throw new Error("Codex exited mid-steer");
         };
 
-        await expectRejects(
-            manager.sendPrompt("s-exit-steer", "steered right as codex crashed", undefined, {
+        const failure = await manager
+            .sendPrompt("s-exit-steer", "steered right as codex crashed", undefined, {
                 mode: "steer",
-            }),
-            "Couldn't confirm",
-        );
+            })
+            .catch((err: unknown) => err);
+        expect(failure).toBeInstanceOf(SendCutOffError);
         await queue.drain();
 
         const records = await taskStore.readSdkSessionEvents("task-1", "s-exit-steer");
@@ -2456,9 +2456,8 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 await Bun.sleep(1);
                 await manager.sendPrompt("c-1", "after it", undefined, { mode: "queue" });
                 await manager.stopSession("c-1");
-                if (outcome === "rejects") {
-                    expect(String(await send)).toContain("Couldn't confirm");
-                }
+                expect(await send).toBeInstanceOf(SendCutOffError);
+                expect(String(await send)).toContain("Couldn't confirm");
 
                 const resumed = await resumeFromDisk("c-1");
                 await settle();

@@ -40,6 +40,8 @@ function buildDataPaths(dataDir: string, instanceId: string) {
         sessionLogsDir: join(dataDir, "session-logs", instanceId),
         /** Shared by all instances; each keeps its chats in a folder of its own. */
         closedChatsRoot: join(dataDir, "closed-chats"),
+        /** Unsent chat texts. */
+        chatDraftsDir: join(dataDir, "chat-drafts", instanceId),
     };
 }
 

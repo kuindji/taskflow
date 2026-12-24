@@ -16,6 +16,8 @@ import { SdkSessionManager } from "../src/services/sdk/sdk-session-manager";
 import type { PtyManager } from "../src/services/pty-manager";
 import { createPtyViewers } from "../src/services/terminal-viewers";
 import { registerSessionHandlers } from "../src/handlers/session";
+import { chatDraftPublisher, registerChatDraftHandlers } from "../src/handlers/chat-draft";
+import { createChatDraftService } from "../src/services/chat-draft-service";
 import { createBroadcastService } from "../src/services/broadcast-service";
 import { TestRouter } from "./test-router";
 import type {
@@ -314,6 +316,19 @@ export async function createSdkSessionHarness(
         onUserMessage: (id, text) => chatNamer?.noteMessage(id, text),
     });
     lifecycle.setSdkSessionManager(sdkManager);
+    const chatDrafts = createChatDraftService({
+        dir: join(tempDir, "chat-drafts"),
+        chatState: (id) => lifecycle.chatDraftState(id),
+        publish: chatDraftPublisher({
+            // Once per draft, as one desktop client hears it.
+            broadcast: (ev, { audience } = {}) => {
+                if (audience === "local") broadcasts.push(ev);
+            },
+            isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
+        }),
+    });
+    await chatDrafts.init();
+    registerChatDraftHandlers({ router, chatDrafts, sessionLifecycle: lifecycle });
     registerSessionHandlers({
         systemShellPath: null,
         router,
@@ -322,6 +337,7 @@ export async function createSdkSessionHarness(
         taskStore: store,
         sessionLifecycle: lifecycle,
         sdkSessionManager: sdkManager,
+        chatDrafts,
         broadcastService: createBroadcastService({
             chats: sdkManager,
             listResuming: () => [],
@@ -347,6 +363,7 @@ export async function createSdkSessionHarness(
         router,
         sdkManager,
         lifecycle,
+        chatDrafts,
         /** Every chat that was to get a name has it. */
         async namingSettled() {
             while (namingWork.size > 0) await Promise.all(namingWork);

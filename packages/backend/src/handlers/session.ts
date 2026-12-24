@@ -44,7 +44,9 @@ import { assertTerminalGrid } from "../services/terminal-grid";
 import { viewerClientOf, type TerminalViewers } from "../services/terminal-viewers";
 import type { TaskStore } from "../services/task-store";
 import type { createSessionLifecycle } from "../services/session-lifecycle";
-import type { SdkSessionManager } from "../services/sdk/sdk-session-manager";
+import { SendCutOffError, type SdkSessionManager } from "../services/sdk/sdk-session-manager";
+import type { ChatDraftService } from "../services/chat-draft-service";
+import { parseChatDraftSource } from "./chat-draft";
 import { filterMasterSessions } from "../services/instance-filter";
 import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/launch-dedupe";
 import { config } from "../config";
@@ -67,6 +69,7 @@ interface SessionHandlerDeps {
     systemShellPath: string | null;
     secretRequests?: Pick<SecretRequestService, "answer">;
     broadcastService?: BroadcastService;
+    chatDrafts?: Pick<ChatDraftService, "messageTaken">;
 }
 
 /** At most this many ids per discard request. */
@@ -162,6 +165,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         systemShellPath,
         secretRequests,
         broadcastService,
+        chatDrafts,
     } = deps;
     const sessionLaunches = createLaunchDedupe<{ sessionId: string; mode: SessionMode }>({
         ttlMs: 10 * 60_000,
@@ -445,7 +449,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
     const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
     router.register(MSG.SDK_SESSION_PROMPT, async (payload, ctx) => {
-        const { sessionId, text, attachments, mode, clientMessageId } =
+        const { sessionId, text, attachments, mode, clientMessageId, draft } =
             payload as SdkSessionPromptPayload;
         if (typeof text !== "string") {
             throw new Error('Field "text" must be a string');
@@ -470,11 +474,37 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         ) {
             throw new Error('Field "clientMessageId" must be 8-64 URL-safe characters');
         }
-        return requireSdkManager().sendPrompt(sessionId, text, ctx, {
-            attachments,
-            mode,
-            clientMessageId,
-        });
+        const source = draft === undefined ? null : parseChatDraftSource(draft);
+        const manager = requireSdkManager();
+        // Here and not in `sendPrompt`: a broadcast or an agent's message never empties a draft.
+        const noteTaken = async () => {
+            try {
+                await chatDrafts?.messageTaken(sessionId, {
+                    text,
+                    clientMessageId: clientMessageId ?? null,
+                    source,
+                });
+            } catch (error) {
+                console.error(`[session] Failed to empty the draft of ${sessionId}:`, error);
+            }
+        };
+        try {
+            const answer = await manager.sendPrompt(sessionId, text, ctx, {
+                attachments,
+                mode,
+                clientMessageId,
+            });
+            // Before the answer, so the sender knows by then what is left of its draft.
+            await noteTaken();
+            return answer;
+        } catch (error) {
+            const isKept =
+                error instanceof SendCutOffError ||
+                (clientMessageId !== undefined &&
+                    manager.hasQueuedMessage(sessionId, clientMessageId));
+            if (isKept) await noteTaken();
+            throw error;
+        }
     });
 
     router.register(

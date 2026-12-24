@@ -3,7 +3,7 @@ import { MSG, type TerminalOutputEvent, type WsEvent } from "@taskflow/shared";
 export interface BroadcastOptions {
     dropOnBackpressure?: boolean;
     /** Deliver only to this kind of client; the default is everyone the usual filters allow. */
-    audience?: "mobile";
+    audience?: "local" | "mobile";
 }
 
 const BACKPRESSURE_THRESHOLD = 1_048_576;

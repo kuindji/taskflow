@@ -9,6 +9,9 @@ import { join } from "path";
 import {
     backendBanner,
     MSG,
+    type ChatDraft,
+    type ChatDraftListResponse,
+    type ChatDraftSaveResponse,
     WS_CLOSE_SERVICE_RESTART,
     WS_CLOSE_UNAUTHORIZED,
     type ClosedChatListResponse,
@@ -52,6 +55,8 @@ import { createClosedChatStore, type ClosedChatStore } from "../services/closed-
 import { registerClosedChatHandlers } from "../handlers/closed-chat";
 import { createPtyViewers, type TerminalViewers } from "../services/terminal-viewers";
 import { registerSessionHandlers } from "../handlers/session";
+import { chatDraftPublisher, registerChatDraftHandlers } from "../handlers/chat-draft";
+import { createChatDraftService } from "../services/chat-draft-service";
 import { registerTaskHandlers } from "../handlers/task";
 import { registerProjectHandlers } from "../handlers/project";
 import { registerMobileHandlers } from "../handlers/mobile";
@@ -436,7 +441,18 @@ async function createHarness(opts?: {
         sessionLifecycle: lifecycle,
         terminalViewers,
     });
+    const chatDrafts = createChatDraftService({
+        dir: join(tempDir, "chat-drafts"),
+        chatState: (id) => lifecycle.chatDraftState(id),
+        publish: chatDraftPublisher({
+            broadcast: server.broadcast,
+            isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
+        }),
+    });
+    await chatDrafts.init();
+    registerChatDraftHandlers({ router, chatDrafts, sessionLifecycle: lifecycle });
     registerSessionHandlers({
+        chatDrafts,
         router,
         ptyManager: usedPtyManager,
         terminalViewers,
@@ -2939,5 +2955,160 @@ describe("Mobile access to closed chats", () => {
             await expectRejects(router.handle(type, payload, ctx), /revoked/);
         }
         expect(closedChats.all()).toHaveLength(3);
+    });
+});
+
+describe("Unsent texts on a phone", () => {
+    let h: TestHarness | null = null;
+
+    afterEach(async () => {
+        await h?.cleanup();
+        h = null;
+    });
+
+    async function setUp() {
+        h = await createHarness({ servePort: 443 });
+        const { store, projectId, projectPath, tempDir } = h;
+        const { id: taskId } = await store.createTask({ projectId, title: "T", description: "" });
+        const { token } = await h.pairDevice();
+        const [mac, otherMac, phone] = [
+            await h.openLocalWs(),
+            await h.openLocalWs(),
+            await h.openMobileWs(token),
+        ];
+        const createChat = async () =>
+            (
+                await mac.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+                    taskId,
+                    type: "claude",
+                    mode: "sdk",
+                })
+            ).sessionId;
+        const addInterrupted = async (id: string, owner: "master" | "archived") => {
+            const ref: SessionRef = {
+                id,
+                type: "claude",
+                mode: "sdk",
+                label: id,
+                createdAt: "2026-12-24T10:00:00.000Z",
+                instance: config.instanceId,
+                state: "interrupted",
+                cwd: projectPath,
+                nativeSessionId: `native-${id}`,
+            };
+            if (owner === "master") return store.addMasterSession(ref);
+            // Still among the active tasks, as while another instance archives it.
+            const task = await store.getTask(taskId);
+            const file = join(tempDir, "tasks", `${taskId}.json`);
+            await writeFile(file, JSON.stringify({ ...task, sessions: [ref], status: "archived" }));
+        };
+        return { ...h, taskId, mac, otherMac, phone, createChat, addInterrupted };
+    }
+
+    type Socket = Awaited<ReturnType<typeof setUp>>["mac"];
+
+    const save = (socket: Socket, sessionId: string, text: string, base: ChatDraft | null = null) =>
+        socket.request<ChatDraftSaveResponse>(MSG.CHAT_DRAFT_SAVE, {
+            sessionId,
+            deviceId: "device-1",
+            saveId: crypto.randomUUID(),
+            base: base && { draftId: base.draftId, revision: base.revision },
+            text,
+            editedAgoMs: 0,
+        });
+    const list = (socket: Socket) => socket.request<ChatDraftListResponse>(MSG.CHAT_DRAFT_LIST);
+    const heardBy = ({ events }: Socket) =>
+        events
+            .filter(({ type }) => type === MSG.CHAT_DRAFT_CHANGED)
+            .map(({ payload }) => (payload as ChatDraft).text);
+
+    test("a save reaches the phone and every desktop client, once each", async () => {
+        const { mac, otherMac, phone, createChat } = await setUp();
+        const sessionId = await createChat();
+        const saved = await save(mac, sessionId, "Fix login");
+        expect(saved).toMatchObject({ status: "saved", draft: { sessionId, text: "Fix login" } });
+        const { drafts } = await list(phone);
+        expect(drafts.map(({ text }) => text)).toEqual(["Fix login"]);
+        await save(phone, sessionId, "Fix login and logout", drafts[0]);
+        await list(otherMac);
+        await list(phone);
+        for (const socket of [mac, otherMac, phone]) {
+            expect(heardBy(socket)).toEqual(["Fix login", "Fix login and logout"]);
+        }
+    });
+
+    test("leaving on the phone lists the text", async () => {
+        const { phone, createChat } = await setUp();
+        const sessionId = await createChat();
+        const saved = await save(phone, sessionId, "Fix login");
+        if (saved.status === "gone") throw new Error("gone");
+        const { draftId } = saved.draft;
+        await phone.request(MSG.CHAT_DRAFT_LEAVE, { sessionId, deviceId: "device-1", draftId });
+        expect((await list(phone)).drafts[0].listed).toBe(true);
+    });
+
+    test("a chat that the phone may not open stays unknown to it", async () => {
+        const { mac, phone, addInterrupted } = await setUp();
+        await addInterrupted("hidden", "archived");
+        const saved = await save(mac, "hidden", "secret");
+        if (saved.status === "gone") throw new Error("gone");
+        const { draftId } = saved.draft;
+        expect(await list(phone)).toEqual({ drafts: [], unreadable: [] });
+        expect(heardBy(phone)).toEqual([]);
+        await expectRejects(save(phone, "hidden", "mine", saved.draft), /not accessible/);
+        await expectRejects(
+            phone.request(MSG.CHAT_DRAFT_LEAVE, {
+                sessionId: "hidden",
+                deviceId: "device-1",
+                draftId,
+            }),
+            /not accessible/,
+        );
+        const [draft] = (await list(mac)).drafts;
+        expect(draft).toMatchObject({ text: "secret", revision: 1, listed: false });
+    });
+
+    test("an interrupted chat's text reaches the phone", async () => {
+        const { mac, phone, addInterrupted } = await setUp();
+        await addInterrupted("old", "master");
+        await save(mac, "old", "Fix login");
+        expect((await list(phone)).drafts.map(({ text }) => text)).toEqual(["Fix login"]);
+        expect(heardBy(phone)).toEqual(["Fix login"]);
+    });
+
+    test("a closed chat takes no text from the phone", async () => {
+        const { mac, phone, createChat } = await setUp();
+        const sessionId = await createChat();
+        await mac.request(MSG.SESSION_CLOSE, { sessionId });
+        expect(await save(phone, sessionId, "late")).toEqual({ status: "gone" });
+        await expectRejects(phone.request(MSG.CHAT_DRAFT_SAVE, {}), /"sessionId" is required/);
+    });
+
+    test("a list has what changed while its chats were checked", async () => {
+        const { mac, phone, createChat, store } = await setUp();
+        const first = await createChat();
+        const second = await createChat();
+        const saved = await save(mac, first, "old");
+        if (saved.status === "gone") throw new Error("gone");
+
+        const reached = deferredSignal();
+        const go = deferredSignal();
+        const getTask = store.getTask.bind(store);
+        let isFirstLook = true;
+        store.getTask = async (id) => {
+            if (isFirstLook) {
+                isFirstLook = false;
+                reached.resolve();
+                await go.promise;
+            }
+            return getTask(id);
+        };
+        const listing = list(phone);
+        await reached.promise;
+        await save(mac, first, "new", saved.draft);
+        await save(mac, second, "another");
+        go.resolve();
+        const { drafts } = await listing;
+        expect(drafts.map(({ text }) => text).sort()).toEqual(["another", "new"]);
     });
 });

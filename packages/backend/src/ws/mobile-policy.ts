@@ -44,6 +44,8 @@ const MOBILE_ALLOWED_READ_WS_TYPES = new Set<string>([
     // Added without a new MOBILE_PROTOCOL_VERSION: that would make the phone refuse every older
     // machine, and a phone that is refused this list simply shows no actions.
     MSG.FLOW_ACTIONS_LIST,
+    // The handler leaves out the chats a phone may not open.
+    MSG.CHAT_DRAFT_LIST,
 ]);
 
 /** For sessions of either kind. */
@@ -102,6 +104,9 @@ const MOBILE_ALLOWED_GLOBAL_BROADCASTS = new Set<string>([
     MSG.GIT_CHANGE_STATS,
     MSG.CLOSED_CHATS_CHANGED,
     MSG.SETTINGS_UPDATED,
+    // Its sender has checked that a phone may open the chat. The filter for sessions knows only
+    // live ones and would hide an interrupted chat's unsent text.
+    MSG.CHAT_DRAFT_CHANGED,
 ]);
 
 const MOBILE_SESSION_SCOPED_BROADCASTS = new Set<string>([
@@ -314,6 +319,12 @@ export function createMobileWsGuard(
         if (type === MSG.CLOSED_CHAT_RESTORE || type === MSG.CLOSED_CHAT_DELETE) {
             // Which chats a phone may touch is checked in the session's queue, where it
             // can't change any more.
+            assertSessionId(asRecord(payload));
+            return;
+        }
+
+        if (type === MSG.CHAT_DRAFT_SAVE || type === MSG.CHAT_DRAFT_LEAVE) {
+            // The handler checks the chat, because it answers for a closed one, too.
             assertSessionId(asRecord(payload));
             return;
         }

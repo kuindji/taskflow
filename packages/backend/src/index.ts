@@ -60,6 +60,8 @@ import { registerProjectHandlers } from "./handlers/project";
 import { registerTaskHandlers } from "./handlers/task";
 import { registerAttributeHandlers } from "./handlers/attribute";
 import { registerClosedChatHandlers } from "./handlers/closed-chat";
+import { chatDraftPublisher, registerChatDraftHandlers } from "./handlers/chat-draft";
+import { createChatDraftService } from "./services/chat-draft-service";
 import { registerSessionHandlers } from "./handlers/session";
 import { createBroadcastService } from "./services/broadcast-service";
 import { createPtyViewers, type TerminalViewers } from "./services/terminal-viewers";
@@ -464,6 +466,16 @@ async function main() {
             track: trackSessionWork,
         });
         mobileRefs.sessionLifecycle = sessionLifecycle;
+        const chatDrafts = createChatDraftService({
+            dir: config.chatDraftsDir,
+            chatState: (sessionId) => sessionLifecycle.chatDraftState(sessionId),
+            publish: chatDraftPublisher({
+                broadcast: server.broadcast,
+                isSessionMobileEligible: (sessionId) =>
+                    sessionLifecycle.isSessionMobileEligible(sessionId),
+            }),
+        });
+        await chatDrafts.init();
         const claudeSdkStore = createClaudeSdkStore({
             dir: config.claudeSdkDir,
             instanceId: config.instanceId,
@@ -834,7 +846,9 @@ async function main() {
             readVersion(agents.find(({ type }) => type === "claude")?.version ?? ""),
         );
         settingsStore.onUpdated(({ claude }) => claudeSdkStore.setUseBuiltIn(claude.useBuiltInSdk));
+        registerChatDraftHandlers({ router, chatDrafts, sessionLifecycle });
         registerSessionHandlers({
+            chatDrafts,
             router,
             ptyManager,
             terminalViewers,
@@ -1252,6 +1266,8 @@ async function main() {
             } catch (error) {
                 console.error("Failed to persist interrupted sessions during shutdown:", error);
             }
+            // A send that the stop cut off has emptied its draft by now, or is about to.
+            await chatDrafts.stop();
             await Promise.race([
                 restartCoordinator.onSessionsStopped().catch((error: unknown) => {
                     console.error("Failed to update the list of chats to resume:", error);

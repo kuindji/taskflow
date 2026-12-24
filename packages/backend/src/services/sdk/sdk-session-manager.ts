@@ -172,6 +172,8 @@ interface DirectSend {
     position: "first" | "last";
     /** A stop put the message in the queue as `uncertain`. */
     keptInQueue: boolean;
+    /** Ends the wait for a driver that may never answer. */
+    cutOff: () => void;
 }
 
 /** A late answer the driver was given, until the agent shows that it has it. */
@@ -364,8 +366,8 @@ class MobileAuthorizationError extends Error {
     }
 }
 
-/** A stop cut off a direct send; `keepCutOffSends` keeps the message. */
-class SendCutOffError extends Error {
+/** The chat ended during a direct send, and the message is kept in its queue. */
+export class SendCutOffError extends Error {
     constructor(cause: unknown) {
         super(unconfirmedDeliveryMessage("message", cause), { cause });
         this.name = "SendCutOffError";
@@ -1265,6 +1267,12 @@ export class SdkSessionManager {
             this.startingSessionIds.has(sessionId) ||
             this.closingSessionIds.has(sessionId)
         );
+    }
+
+    /** Whether this message of a client waits in the chat's queue. */
+    hasQueuedMessage(sessionId: string, clientMessageId: string): boolean {
+        const prompts = this.liveSessions.get(sessionId)?.queuedPrompts ?? [];
+        return prompts.some((prompt) => prompt.clientMessageId === clientMessageId);
     }
 
     isLive(sessionId: string): boolean {
@@ -4338,15 +4346,17 @@ export class SdkSessionManager {
                                 ],
                                 queueHeld: true,
                             };
-                            await this.deps.sessionQueue
+                            const isKept = await this.deps.sessionQueue
                                 .run(sessionId, async () => {
                                     await this.deps.taskStore.appendSdkSessionEvents(
                                         ownerIdOf(fallbackOwner),
                                         sessionId,
                                         [JSON.stringify(fallbackRecord)],
                                     );
+                                    return true;
                                 })
-                                .catch(() => undefined);
+                                .catch(() => false);
+                            if (isKept) throw new SendCutOffError(err);
                         }
                     }
                     throw new Error(unconfirmedDeliveryMessage("steered message", err), {
@@ -4408,10 +4418,16 @@ export class SdkSessionManager {
         position: DirectSend["position"],
         call: () => Promise<void>,
     ): Promise<void> {
-        const send: DirectSend = { entry, position, keptInQueue: false };
+        const stopped = Promise.withResolvers<never>();
+        const send: DirectSend = {
+            entry,
+            position,
+            keptInQueue: false,
+            cutOff: () => stopped.reject(new Error("The chat was stopped")),
+        };
         session.directSends.add(send);
         try {
-            await call();
+            await Promise.race([call(), stopped.promise]);
         } catch (err) {
             const stopping =
                 this.stopping ||
@@ -6360,7 +6376,10 @@ export class SdkSessionManager {
     ): Promise<void> {
         const sends = [...session.directSends];
         if (sends.length === 0 && !sendNotIssued) return;
-        for (const send of sends) send.keptInQueue = true;
+        for (const send of sends) {
+            send.keptInQueue = true;
+            send.cutOff();
+        }
         session.directSends.clear();
         const entriesAt = (position: DirectSend["position"]) =>
             sends.filter((send) => send.position === position).map((send) => send.entry);

@@ -3219,6 +3219,37 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return isOwnerActiveForMobile(liveOwner ?? found.owner);
     }
 
+    /**
+     * Whether a chat can have an unsent text. "unknown" while it closes, and when a file that
+     * may have it can't be read. Never waits for the session's queue: closing a chat holds it
+     * and waits for the draft.
+     */
+    async function chatDraftState(sessionId: string): Promise<"open" | "closed" | "unknown"> {
+        if (sdkSessionManager?.isClosing(sessionId)) return "unknown";
+        const isPublished = publishedLiveGenerations.has(sessionId);
+        if (isPublished && sdkSessionManager?.isLive(sessionId)) {
+            return sdkSessionManager.isInternal(sessionId) ? "closed" : "open";
+        }
+        const unreadable = new Set<string>();
+        // Twice: a chat that moves meanwhile can be missed once, but it joins its new owner
+        // before it leaves the old one.
+        for (let pass = 0; pass < 2; pass += 1) {
+            const owners = [
+                ...(await taskStore.listTasks(undefined, unreadable)),
+                ...(await taskStore.listProjects(unreadable)),
+                { sessions: taskStore.getMasterSessions() },
+            ];
+            const ref = owners
+                .flatMap(({ sessions }) => sessions)
+                .find((session) => session.id === sessionId);
+            if (!ref) continue;
+            const isOpenChat =
+                ref.mode === "sdk" && !ref.internal && ref.instance === config.instanceId;
+            return isOpenChat ? "open" : "closed";
+        }
+        return unreadable.size > 0 ? "unknown" : "closed";
+    }
+
     /** Whether a phone may use this terminal session, running or saved. */
     async function isTerminalMobileEligible(sessionId: string): Promise<boolean> {
         if (sdkSessionManager?.has(sessionId)) return false;
@@ -4778,6 +4809,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         countLiveSessionsByAgent,
         isSdkSession,
         isSessionMobileEligible,
+        chatDraftState,
         isTerminalMobileEligible,
         assertLiveTerminalForMobile,
         getMediaSessionContext,

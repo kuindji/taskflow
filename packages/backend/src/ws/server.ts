@@ -159,7 +159,7 @@ export function createServer(
     );
     const broadcaster = createTerminalBroadcaster(clients, (client, event, opts) => {
         if (client.data.kind !== "app") return false;
-        if (opts?.audience === "mobile" && client.data.principal !== "mobile") return false;
+        if (opts?.audience && opts.audience !== client.data.principal) return false;
         if (client.data.principal === "mobile") {
             const mobileId = client.data.mobileSessionId;
             if (
