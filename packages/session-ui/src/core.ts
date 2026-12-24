@@ -62,6 +62,8 @@ export {
     type QuestionDraft,
 } from "./requests/user-input-answers";
 
+export { byCreatedAt } from "./requests/request-panel";
+
 export {
     SECRET_ACCESS_LABEL,
     SECRET_ACCESS_NOTE,

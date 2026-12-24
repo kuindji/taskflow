@@ -4,7 +4,6 @@ import {
     type SdkHtmlRender,
     type SdkImageAttachment,
     type SdkPendingApprovalRequest,
-    type SdkPendingRequest,
     type SdkPendingUserInputRequest,
     type SdkSecretRequestItem,
     type SdkTurnItem,
@@ -12,6 +11,7 @@ import {
 } from "@taskflow/shared";
 import {
     buildTimelineSegments,
+    byCreatedAt,
     collectWorkGroupMedia,
     collectWorkGroupRenders,
     findIntermediateAssistantIds,
@@ -97,13 +97,6 @@ export type FeedRow =
     | { kind: "secret"; id: string; request: SdkSecretRequestItem }
     | { kind: "secret-row"; id: string; label: string; text: string }
     | QueuedRow;
-
-function byCreatedAt(
-    a: SdkPendingRequest | SdkSecretRequestItem,
-    b: SdkPendingRequest | SdkSecretRequestItem,
-): number {
-    return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
-}
 
 /** Store state → the rows the chat feed draws, in order. Row ids are stable across renders. */
 export function buildFeedRows(

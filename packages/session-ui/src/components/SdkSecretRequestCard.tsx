@@ -17,15 +17,18 @@ import {
     type SecretDraft,
 } from "../requests/secret-requests";
 import { cn } from "../utils/cn";
-import { KeyIcon, StrokeIcon } from "./KeyIcon";
-
-const BUTTON_CLASS =
-    "focus-visible:ring-ring inline-flex min-h-[44px] items-center justify-center rounded-lg px-4 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50";
-const PRIMARY_BUTTON_CLASS = `${BUTTON_CLASS} bg-accent text-accent-foreground hover:bg-accent/90`;
-const SECONDARY_BUTTON_CLASS = `${BUTTON_CLASS} border-border bg-secondary/60 text-foreground hover:bg-secondary border`;
+import { StrokeIcon } from "./KeyIcon";
+import {
+    REQUEST_FIELD,
+    REQUEST_MAIN_BUTTON,
+    REQUEST_SECOND_BUTTON,
+    REQUEST_SIDES,
+    RequestFormFooter,
+} from "./request-form";
 
 interface SdkSecretRequestCardProps {
     request: SdkSecretRequestItem;
+    disabled?: boolean;
     /** Rejects when the answer wasn't taken; the card then says why. */
     onAnswer: (requestId: string, reply: SecretRequestReply) => Promise<void>;
     onOpenUrl: (url: string) => void;
@@ -34,6 +37,7 @@ interface SdkSecretRequestCardProps {
 /** An agent's request for a key, or an answer to one that may not have arrived. */
 export const SdkSecretRequestCard = memo(function SdkSecretRequestCard({
     request,
+    disabled = false,
     onAnswer,
     onOpenUrl,
 }: SdkSecretRequestCardProps) {
@@ -44,6 +48,7 @@ export const SdkSecretRequestCard = memo(function SdkSecretRequestCard({
     // Enter and a click can both submit before a render.
     const inFlight = useRef(false);
 
+    const isDisabled = disabled || sending;
     const isUnconfirmed = request.status !== "pending";
     const inputs = secretRequestInputs(request);
     const isSingle = request.fields === undefined;
@@ -52,7 +57,7 @@ export const SdkSecretRequestCard = memo(function SdkSecretRequestCard({
     const inputId = (index: number) => `${formId}-${index}`;
 
     const send = async (reply: SecretRequestReply) => {
-        if (inFlight.current) return;
+        if (inFlight.current || disabled) return;
         inFlight.current = true;
         setSending(true);
         setError(null);
@@ -77,7 +82,7 @@ export const SdkSecretRequestCard = memo(function SdkSecretRequestCard({
             input={input}
             showLabel={!isSingle}
             value={typedSecret(draft, input.key)}
-            disabled={sending}
+            disabled={isDisabled}
             describedBy={error !== null ? errorId : undefined}
             onChange={(value) => setDraft((current) => ({ ...current, [input.key]: value }))}
         />
@@ -91,72 +96,41 @@ export const SdkSecretRequestCard = memo(function SdkSecretRequestCard({
                 event.preventDefault();
                 if (isUnconfirmed) void send({ type: "resend" });
                 else if (saveReply) void send(saveReply);
-            }}
-            className="shrink-0 rounded-xl border border-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_34%,var(--border))] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_6%,var(--card))] p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <div className="flex min-w-0 items-center gap-2">
-                    <KeyIcon className="size-4 shrink-0 text-[var(--ansi-cyan,var(--accent))]" />
-                    {isSingle && !isUnconfirmed ? (
-                        <label
-                            htmlFor={inputId(0)}
-                            className="text-foreground min-w-0 text-sm font-medium break-words">
-                            {request.label}
-                        </label>
-                    ) : (
-                        <span className="text-foreground min-w-0 text-sm font-medium break-words">
-                            {request.label}
+            }}>
+            <div className={cn("pt-px", REQUEST_SIDES)}>
+                {isUnconfirmed ? (
+                    <p className="text-foreground m-0 text-[13px]">{SECRET_UNCONFIRMED_TEXT}</p>
+                ) : (
+                    <>
+                        <Reason request={request} onOpenUrl={onOpenUrl} />
+                        <span
+                            title={SECRET_ACCESS_NOTE}
+                            className="text-muted-foreground mt-0.5 inline-block cursor-help text-xs">
+                            {SECRET_ACCESS_LABEL}
                         </span>
-                    )}
-                </div>
-                {isUnconfirmed ? null : (
-                    <span
-                        title={SECRET_ACCESS_NOTE}
-                        className="text-muted-foreground shrink-0 cursor-help text-xs">
-                        {SECRET_ACCESS_LABEL}
-                    </span>
+                    </>
+                )}
+                {isSingle || isUnconfirmed ? null : (
+                    <div className="mt-3 flex flex-col gap-2.5">{fields}</div>
                 )}
             </div>
 
-            {isUnconfirmed ? (
-                <p className="text-foreground/85 mt-1.5 mb-0 text-sm">{SECRET_UNCONFIRMED_TEXT}</p>
-            ) : (
-                <Reason request={request} onOpenUrl={onOpenUrl} />
-            )}
-
-            {isSingle || isUnconfirmed ? null : (
-                <div className="mt-3 flex flex-col gap-2.5">{fields}</div>
-            )}
-
-            {/* Above the buttons: below them it could be out of view. */}
-            {error !== null ? (
-                <p
-                    id={errorId}
-                    role="alert"
-                    className="text-destructive mt-2 mb-0 text-xs break-words">
-                    {error}
-                </p>
-            ) : null}
-
-            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-                {isSingle && !isUnconfirmed ? (
-                    <div className="min-w-48 flex-1">{fields}</div>
-                ) : null}
-                <div className="flex items-center gap-2">
-                    <button
-                        type="button"
-                        disabled={sending}
-                        onClick={() => void send({ type: isUnconfirmed ? "dismiss" : "decline" })}
-                        className={SECONDARY_BUTTON_CLASS}>
-                        {isUnconfirmed ? "Dismiss" : "Decline"}
-                    </button>
-                    <button
-                        type="submit"
-                        disabled={sending || (!isUnconfirmed && !saveReply)}
-                        className={PRIMARY_BUTTON_CLASS}>
-                        {isUnconfirmed ? "Send again" : "Save"}
-                    </button>
-                </div>
-            </div>
+            <RequestFormFooter error={error} errorId={errorId}>
+                {isSingle && !isUnconfirmed ? <div className="min-w-0 flex-1">{fields}</div> : null}
+                <button
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => void send({ type: isUnconfirmed ? "dismiss" : "decline" })}
+                    className={REQUEST_SECOND_BUTTON}>
+                    {isUnconfirmed ? "Dismiss" : "Decline"}
+                </button>
+                <button
+                    type="submit"
+                    disabled={isDisabled || (!isUnconfirmed && !saveReply)}
+                    className={REQUEST_MAIN_BUTTON}>
+                    {isUnconfirmed ? "Send again" : "Save"}
+                </button>
+            </RequestFormFooter>
         </form>
     );
 });
@@ -170,7 +144,7 @@ function Reason({
 }) {
     const { before, link, after } = secretRequestReasonParts(request);
     return (
-        <p className="text-foreground/85 mt-1.5 mb-0 text-sm leading-relaxed break-words whitespace-pre-line select-text">
+        <p className="text-foreground m-0 text-[13px] leading-5 break-words whitespace-pre-line select-text">
             {before}
             {link ? (
                 <a
@@ -236,12 +210,10 @@ function SecretField({
             placeholder={input.placeholder}
             value={value}
             disabled={disabled}
+            aria-label={showLabel ? undefined : input.label}
             aria-describedby={describedBy}
             onChange={(event) => onChange(event.target.value)}
-            className={cn(
-                "border-border bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring min-h-[44px] w-full rounded-lg border px-3 py-2 text-base focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50 sm:text-sm",
-                input.secret && "pr-11",
-            )}
+            className={cn(REQUEST_FIELD, input.secret && "pr-9")}
         />
     );
     if (input.secret) {
@@ -256,7 +228,7 @@ function SecretField({
                     // Keeps the focus, and the caret, in the input.
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={toggleRevealed}
-                    className="text-muted-foreground hover:text-foreground focus-visible:ring-ring absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset disabled:opacity-50">
+                    className="text-muted-foreground hover:text-foreground focus-visible:ring-ring absolute inset-y-0 right-0 inline-flex w-9 items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset disabled:opacity-50">
                     <EyeIcon crossed={revealed} />
                 </button>
             </div>

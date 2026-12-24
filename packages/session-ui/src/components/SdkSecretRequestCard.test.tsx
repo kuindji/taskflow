@@ -94,7 +94,6 @@ const FIELDS = [
 describe("SdkSecretRequestCard", () => {
     test("says what is asked for, why, and that it stays out of the chat", () => {
         const { container } = mount(request());
-        expect(container.textContent).toContain("OPENAI_API_KEY");
         expect(container.textContent).toContain(
             "Needed to run the transcription test. Get it at platform.openai.com",
         );
@@ -117,11 +116,9 @@ describe("SdkSecretRequestCard", () => {
         expect(cancelled).toBe(true);
     });
 
-    test("a single value is masked, labelled by the title and kept from password managers", () => {
-        const { container, input } = mount(request());
-        const label = container.querySelector("label");
-        expect(label?.textContent).toBe("OPENAI_API_KEY");
-        expect(label?.htmlFor).toBe(input().id);
+    test("a single value is masked, named after the key and kept from password managers", () => {
+        const { input } = mount(request());
+        expect(input().getAttribute("aria-label")).toBe("OPENAI_API_KEY");
         expect(input().type).toBe("password");
         expect(input().placeholder).toBe("Paste the secret");
         expect(input().getAttribute("autocomplete")).toBe("off");
@@ -226,7 +223,6 @@ describe("SdkSecretRequestCard", () => {
         const { container, inputs, click, replies } = mount(
             request({ status: "saved", delivery: "unconfirmed" }),
         );
-        expect(container.textContent).toContain("OPENAI_API_KEY");
         expect(container.textContent).toContain("This may not have reached the agent.");
         expect(inputs()).toEqual([]);
         await click("Send again");

@@ -2065,7 +2065,9 @@ describe("SdkSessionView key requests", () => {
     }
 
     test("what is typed stays in its card while the chat goes on and another card opens", async () => {
-        const { card, input, send } = await mountView({ openSecretRequests: [secretRequest("a")] });
+        const { container, card, input, send } = await mountView({
+            openSecretRequests: [secretRequest("a")],
+        });
         const field = input("a");
         typeInto(field, "made-up-value");
         field.focus();
@@ -2103,12 +2105,9 @@ describe("SdkSessionView key requests", () => {
         expect(field.value).toBe("made-up-value");
         expect(document.activeElement).toBe(field);
         expect(input("b").value).toBe("");
-        const dock = card("a")?.parentElement;
-        expect(Array.from(dock?.children ?? [], (el) => el.getAttribute("aria-label"))).toEqual([
-            "Run it",
-            "Key request: KEY_a",
-            "Key request: KEY_b",
-        ]);
+        const headers = container.querySelectorAll<HTMLElement>("[data-request-header]");
+        expect(Array.from(headers, (el) => el.dataset.requestHeader)).toEqual(["a", "req-1", "b"]);
+        expect(card("b")?.closest("[inert]")).not.toBeNull();
     });
 
     test("Save sends the answer for its request and nothing else, and the settled card goes", async () => {
@@ -2136,6 +2135,10 @@ describe("SdkSessionView key requests", () => {
             type: "item.upsert",
             item: secretRequest("a", { status: "saved", delivery: "sending" }),
         });
+        expect(card("a")?.closest("[inert]")).not.toBeNull();
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 320));
+        });
         expect(card("a")).toBeNull();
     });
 
@@ -2154,9 +2157,10 @@ describe("SdkSessionView key requests", () => {
             await Promise.resolve();
         });
         await flushMicrotasks();
-        const alerts = Array.from(container.querySelectorAll("[role='alert']"));
-        expect(alerts.map((el) => el.textContent)).toEqual(["This request was already answered."]);
-        expect(card("a")?.contains(alerts[0] ?? null)).toBe(true);
+        expect(card("a")?.querySelector("[role='alert']")?.textContent).toBe(
+            "This request was already answered.",
+        );
+        expect(container.querySelectorAll("[role='alert']")).toHaveLength(1);
     });
 
     test("nothing typed or said about a pending card is left once its answer is unconfirmed", async () => {

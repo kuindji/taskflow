@@ -86,8 +86,8 @@ describe("SdkPendingApprovalCard", () => {
         expect(allowOnceBtn).toBeDefined();
         expect(denyBtn).toBeDefined();
         expect(moreBtn).toBeTruthy();
-        expect(allowOnceBtn?.className).toContain("min-h-[44px]");
-        expect(denyBtn?.className).toContain("min-h-[44px]");
+        expect(allowOnceBtn?.className.split(" ")).toContain("h-8");
+        expect(denyBtn?.className.split(" ")).toContain("h-8");
 
         act(() => {
             openRadixMenu(moreBtn);

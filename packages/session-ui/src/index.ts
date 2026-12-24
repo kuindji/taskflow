@@ -25,14 +25,6 @@ export {
     type SdkToolItem,
 } from "./components/SdkToolCallCard";
 export {
-    SdkPendingApprovalCard,
-    type SdkPendingApprovalCardProps,
-} from "./components/SdkPendingApprovalCard";
-export {
-    SdkPendingUserInputCard,
-    type SdkPendingUserInputCardProps,
-} from "./components/SdkPendingUserInputCard";
-export {
     SdkProposedPlanCard,
     type SdkProposedPlanCardProps,
 } from "./components/SdkProposedPlanCard";

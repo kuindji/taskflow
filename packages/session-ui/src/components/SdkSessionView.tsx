@@ -18,6 +18,7 @@ import {
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
     type SdkSecretRequestItem,
+    type SdkSessionRespondRequestPayload,
     type SecretRequestReply,
     formatBackgroundWork,
     formatSdkContextUsage,
@@ -59,17 +60,15 @@ import {
     type SdkComposerSendOptions,
     type SdkConfigPatch,
 } from "./SdkComposer";
-import { SdkPendingApprovalCard } from "./SdkPendingApprovalCard";
-import { SdkPendingUserInputCard } from "./SdkPendingUserInputCard";
 import { SdkQueuedPrompts } from "./SdkQueuedPrompts";
-import { SdkSecretRequestCard } from "./SdkSecretRequestCard";
+import { SdkRequestPanel } from "./SdkRequestPanel";
 import { SdkTimeline } from "./SdkTimeline";
 import {
     deserializePlanItemRefs,
     matchPlanApprovalsToItems,
     serializePlanItemRefs,
 } from "./plan-approval-link";
-import { secretCardKey } from "../requests/secret-requests";
+import { byCreatedAt, type PanelRequest } from "../requests/request-panel";
 import { isSessionRunning } from "../timeline/turn-key";
 import { cn } from "../utils/cn";
 
@@ -79,6 +78,10 @@ const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
 const EMPTY_SECRET_REQUESTS: SdkSecretRequestItem[] = [];
 const EMPTY_QUEUED_PROMPTS: SdkQueuedPrompt[] = [];
 const EMPTY_OPTIMISTIC_QUEUED: SdkOptimisticQueuedPrompt[] = [];
+
+function approvalAnswer(requestId: string, decision: SdkApprovalDecision, feedback?: string) {
+    return { requestId, decision, ...(feedback !== undefined ? { feedback } : {}) };
+}
 
 function isMacPlatform(): boolean {
     if (typeof navigator === "undefined") return false;
@@ -154,12 +157,17 @@ export const SdkSessionView = memo(function SdkSessionView({
     const [actionError, setActionError] = useState<string | null>(null);
     const [lostEditNotice, setLostEditNotice] = useState<string | null>(null);
     const [respondingIds, setRespondingIds] = useState<ReadonlySet<string>>(() => new Set());
+    /** Failed answers in the request panel, by request id; each stays until that one is sent again. */
+    const [responseErrors, setResponseErrors] = useState<ReadonlyMap<string, { message: string }>>(
+        () => new Map(),
+    );
 
     if (prevSessionKey !== sessionKey) {
         setPrevSessionKey(sessionKey);
         setActionError(null);
         setLostEditNotice(null);
         setRespondingIds(new Set());
+        setResponseErrors(new Map());
     }
 
     useEffect(() => {
@@ -335,12 +343,13 @@ export const SdkSessionView = memo(function SdkSessionView({
         return ids;
     }, [linkedPlanApprovals]);
 
-    const dockRequests = useMemo(
+    const panelRequests = useMemo<PanelRequest[]>(
         () =>
-            readOnly
-                ? EMPTY_PENDING_REQUESTS
-                : pendingRequests.filter((req) => !claimedPlanRequestIds.has(req.requestId)),
-        [readOnly, pendingRequests, claimedPlanRequestIds],
+            [
+                ...pendingRequests.filter((req) => !claimedPlanRequestIds.has(req.requestId)),
+                ...openSecretRequests,
+            ].sort(byCreatedAt),
+        [pendingRequests, claimedPlanRequestIds, openSecretRequests],
     );
 
     const handleRetry = useCallback(() => {
@@ -583,64 +592,66 @@ export const SdkSessionView = memo(function SdkSessionView({
         [sessionKey, transport, sessionId],
     );
 
+    /** `showError` gets why the answer didn't go through, or null when it is sent. */
+    const respond = useCallback(
+        async (
+            answer: Omit<SdkSessionRespondRequestPayload, "sessionId">,
+            showError: (message: string | null) => void,
+        ) => {
+            const targetKey = sessionKey;
+            const { requestId } = answer;
+            showError(null);
+            setRespondingIds((prev) => new Set(prev).add(requestId));
+            try {
+                await useSdkSessionStore
+                    .getState()
+                    .respondRequest(transport, { sessionId, ...answer });
+            } catch (err) {
+                if (activeSessionKeyRef.current === targetKey) {
+                    showError(err instanceof Error ? err.message : String(err));
+                }
+            } finally {
+                if (activeSessionKeyRef.current === targetKey) {
+                    setRespondingIds((prev) => {
+                        const next = new Set(prev);
+                        next.delete(requestId);
+                        return next;
+                    });
+                }
+            }
+        },
+        [sessionKey, transport, sessionId],
+    );
+    const respondInPanel = useCallback(
+        (answer: Omit<SdkSessionRespondRequestPayload, "sessionId">) =>
+            respond(answer, (message) =>
+                setResponseErrors((prev) => {
+                    const next = new Map(prev);
+                    if (message === null) next.delete(answer.requestId);
+                    else next.set(answer.requestId, { message });
+                    return next;
+                }),
+            ),
+        [respond],
+    );
+
+    const handleRespondPlanApproval = useCallback(
+        (requestId: string, decision: SdkApprovalDecision, feedback?: string) =>
+            respond(approvalAnswer(requestId, decision, feedback), setActionError),
+        [respond],
+    );
     const handleRespondApproval = useCallback(
-        async (requestId: string, decision: SdkApprovalDecision, feedback?: string) => {
-            const targetKey = sessionKey;
-            setActionError(null);
-            setRespondingIds((prev) => new Set(prev).add(requestId));
-            try {
-                await useSdkSessionStore.getState().respondRequest(transport, {
-                    sessionId,
-                    requestId,
-                    decision,
-                    ...(feedback !== undefined ? { feedback } : {}),
-                });
-            } catch (err) {
-                if (activeSessionKeyRef.current === targetKey) {
-                    setActionError(err instanceof Error ? err.message : String(err));
-                }
-            } finally {
-                if (activeSessionKeyRef.current === targetKey) {
-                    setRespondingIds((prev) => {
-                        const next = new Set(prev);
-                        next.delete(requestId);
-                        return next;
-                    });
-                }
-            }
-        },
-        [sessionKey, transport, sessionId],
+        (requestId: string, decision: SdkApprovalDecision, feedback?: string) =>
+            respondInPanel(approvalAnswer(requestId, decision, feedback)),
+        [respondInPanel],
     );
-
     const handleRespondUserInput = useCallback(
-        async (requestId: string, answers: Record<string, string | string[]>) => {
-            const targetKey = sessionKey;
-            setActionError(null);
-            setRespondingIds((prev) => new Set(prev).add(requestId));
-            try {
-                await useSdkSessionStore.getState().respondRequest(transport, {
-                    sessionId,
-                    requestId,
-                    answers,
-                });
-            } catch (err) {
-                if (activeSessionKeyRef.current === targetKey) {
-                    setActionError(err instanceof Error ? err.message : String(err));
-                }
-            } finally {
-                if (activeSessionKeyRef.current === targetKey) {
-                    setRespondingIds((prev) => {
-                        const next = new Set(prev);
-                        next.delete(requestId);
-                        return next;
-                    });
-                }
-            }
-        },
-        [sessionKey, transport, sessionId],
+        (requestId: string, answers: Record<string, string | string[]>) =>
+            respondInPanel({ requestId, answers }),
+        [respondInPanel],
     );
 
-    // Its card shows a failure itself, next to what was typed.
+    // Its form shows a failure itself, next to what was typed.
     const handleAnswerSecret = useCallback(
         (requestId: string, reply: SecretRequestReply) =>
             useSdkSessionStore
@@ -816,7 +827,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                     onOpenFile={callbacks?.onOpenFile}
                     onOpenDiff={callbacks?.onOpenDiff}
                     onLoadDetail={handleLoadDetail}
-                    onRespondPlanApproval={readOnly ? undefined : handleRespondApproval}
+                    onRespondPlanApproval={readOnly ? undefined : handleRespondPlanApproval}
                     footer={timelineFooter}
                 />
 
@@ -898,95 +909,76 @@ export const SdkSessionView = memo(function SdkSessionView({
                         </div>
                     ) : null}
 
-                    {dockRequests.length > 0 || openSecretRequests.length > 0 ? (
-                        <div
-                            data-testid="sdk-pending-requests-dock"
-                            className="flex max-h-[60vh] min-h-0 flex-col overflow-y-auto overscroll-contain rounded-xl">
-                            <div className="flex min-h-0 flex-col gap-2">
-                                {dockRequests.map((req) =>
-                                    req.kind === "approval" ? (
-                                        <SdkPendingApprovalCard
-                                            key={req.requestId}
-                                            request={req}
-                                            isResponding={respondingIds.has(req.requestId)}
-                                            onRespond={handleRespondApproval}
-                                        />
-                                    ) : (
-                                        <SdkPendingUserInputCard
-                                            key={req.requestId}
-                                            request={req}
-                                            isResponding={respondingIds.has(req.requestId)}
-                                            onSubmit={handleRespondUserInput}
-                                        />
-                                    ),
-                                )}
-                                {openSecretRequests.map((request) => (
-                                    <SdkSecretRequestCard
-                                        key={secretCardKey(request)}
-                                        request={request}
-                                        onAnswer={handleAnswerSecret}
-                                        onOpenUrl={handleOpenUrl}
-                                    />
-                                ))}
-                            </div>
-                        </div>
-                    ) : null}
-
                     {readOnly ? null : (
-                        <SdkComposer
-                            key={`composer:${sessionKey}`}
-                            isRunning={isRunning}
-                            activeTurnId={snapshotMeta?.activeTurnId}
-                            disabled={isClosed}
-                            submitting={
-                                needsOlderPage ||
-                                (queuedEdit ? queuedEdit.saved?.open : submitted?.answer === "open")
-                            }
-                            config={snapshotMeta?.config}
-                            contextLabel={formatSdkContextUsage(snapshotMeta?.usage)}
-                            configOptions={configOptions}
-                            modelsLoading={modelsLoading}
-                            modelsError={modelsError}
-                            onRetryModels={onRetryModels}
-                            onOptionsOpenChange={onOptionsOpenChange}
-                            forceStopDelayMs={forceStopDelayMs}
-                            interruptOnEscape={interruptOnEscape}
-                            optionsIcon={composerOptionsIcon}
-                            imageInput={snapshotMeta?.imageInput === true}
-                            attachmentTarget={attachmentTarget}
-                            imageStore={composerImages}
-                            filePathText={callbacks?.filePathText}
-                            onHeldPaths={handleHeldPaths}
-                            onInputChange={onComposerInputChange}
-                            waitingLabel={formatBackgroundWork(snapshotMeta?.backgroundWork)}
-                            notice={composerNotice}
-                            commands={commands}
-                            onCommandsNeeded={handleCommandsNeeded}
-                            placeholder={
-                                isClosed
-                                    ? "Session closed"
-                                    : queuedEdit
-                                      ? "Edit queued message…"
-                                      : "Message the agent…"
-                            }
-                            value={queuedEdit ? queuedEdit.text : draft}
-                            onValueChange={handleComposerValueChange}
-                            clearDraftOnSend={false}
-                            followUpBehavior={followUpBehavior}
-                            canSteer={canSteer}
-                            queueHeld={queueHeld}
-                            hasQueuedPrompts={queuedPrompts.length > 0}
-                            editingQueued={editingComposerProp}
-                            onRemoveEditingAttachment={handleRemoveEditingAttachment}
-                            onCancelEditingQueued={handleCancelQueuedEdit}
-                            onResumeQueue={handleResumeQueue}
-                            onPromoteFirstQueued={handlePromoteFirstQueued}
-                            onSendPrompt={handleSendPrompt}
-                            onInterrupt={handleInterrupt}
-                            onSetConfig={handleSetConfig}
-                            notifications={composerNotifications}
-                            className="shrink-0"
-                        />
+                        // One block, so that the panel comes out of the input box.
+                        <div className="pointer-events-none! flex min-h-0 flex-col *:pointer-events-auto">
+                            <SdkRequestPanel
+                                key={`requests:${sessionKey}`}
+                                requests={panelRequests}
+                                respondingIds={respondingIds}
+                                responseErrors={responseErrors}
+                                onRespondApproval={handleRespondApproval}
+                                onSubmitUserInput={handleRespondUserInput}
+                                onAnswerSecret={handleAnswerSecret}
+                                onOpenUrl={handleOpenUrl}
+                            />
+                            <SdkComposer
+                                key={`composer:${sessionKey}`}
+                                isRunning={isRunning}
+                                activeTurnId={snapshotMeta?.activeTurnId}
+                                disabled={isClosed}
+                                submitting={
+                                    needsOlderPage ||
+                                    (queuedEdit
+                                        ? queuedEdit.saved?.open
+                                        : submitted?.answer === "open")
+                                }
+                                config={snapshotMeta?.config}
+                                contextLabel={formatSdkContextUsage(snapshotMeta?.usage)}
+                                configOptions={configOptions}
+                                modelsLoading={modelsLoading}
+                                modelsError={modelsError}
+                                onRetryModels={onRetryModels}
+                                onOptionsOpenChange={onOptionsOpenChange}
+                                forceStopDelayMs={forceStopDelayMs}
+                                interruptOnEscape={interruptOnEscape}
+                                optionsIcon={composerOptionsIcon}
+                                imageInput={snapshotMeta?.imageInput === true}
+                                attachmentTarget={attachmentTarget}
+                                imageStore={composerImages}
+                                filePathText={callbacks?.filePathText}
+                                onHeldPaths={handleHeldPaths}
+                                onInputChange={onComposerInputChange}
+                                waitingLabel={formatBackgroundWork(snapshotMeta?.backgroundWork)}
+                                notice={composerNotice}
+                                commands={commands}
+                                onCommandsNeeded={handleCommandsNeeded}
+                                placeholder={
+                                    isClosed
+                                        ? "Session closed"
+                                        : queuedEdit
+                                          ? "Edit queued message…"
+                                          : "Message the agent…"
+                                }
+                                value={queuedEdit ? queuedEdit.text : draft}
+                                onValueChange={handleComposerValueChange}
+                                clearDraftOnSend={false}
+                                followUpBehavior={followUpBehavior}
+                                canSteer={canSteer}
+                                queueHeld={queueHeld}
+                                hasQueuedPrompts={queuedPrompts.length > 0}
+                                editingQueued={editingComposerProp}
+                                onRemoveEditingAttachment={handleRemoveEditingAttachment}
+                                onCancelEditingQueued={handleCancelQueuedEdit}
+                                onResumeQueue={handleResumeQueue}
+                                onPromoteFirstQueued={handlePromoteFirstQueued}
+                                onSendPrompt={handleSendPrompt}
+                                onInterrupt={handleInterrupt}
+                                onSetConfig={handleSetConfig}
+                                notifications={composerNotifications}
+                                className="shrink-0"
+                            />
+                        </div>
                     )}
                 </div>
             </div>

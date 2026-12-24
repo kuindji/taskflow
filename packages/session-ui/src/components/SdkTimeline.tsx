@@ -37,6 +37,7 @@ import {
     serializePlanItemRefs,
 } from "./plan-approval-link";
 import { cn } from "../utils/cn";
+import { Reveal, revealTiming } from "../utils/Reveal";
 import { ChatImage } from "../media/ChatImage";
 import { ChatThumbnail, PendingThumbnail } from "../media/ChatThumbnail";
 import { collageCellFrame } from "../media/lone-image-frame";
@@ -436,8 +437,12 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                         ) : (
                             <span
                                 aria-hidden="true"
-                                className="text-muted-foreground/70 text-[10px]">
-                                {expanded ? "▾" : "▸"}
+                                className={cn(
+                                    "text-muted-foreground/70 inline-block text-[10px] transition-transform",
+                                    revealTiming(expanded),
+                                    expanded && "rotate-90",
+                                )}>
+                                ▸
                             </span>
                         )
                     }
@@ -447,7 +452,7 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                         </span>
                     }
                 />
-                {expanded ? (
+                <Reveal open={expanded}>
                     <div className="border-border/60 ml-3.5 border-l pl-2">
                         <WorkLogList>
                             {itemIds.map((itemId) => (
@@ -464,7 +469,7 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                             ))}
                         </WorkLogList>
                     </div>
-                ) : null}
+                </Reveal>
             </div>
             <ViewedImagesStrip viewed={groupMedia.viewed} />
             {groupRenders.length > 0 ? (
