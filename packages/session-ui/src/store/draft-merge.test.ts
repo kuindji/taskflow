@@ -284,6 +284,20 @@ describe("settleSentDraft", () => {
     });
 });
 
+describe("a new revision with the same text", () => {
+    test("leaves what this device deleted or rewrote", () => {
+        const known = confirmed("Fix the login", 1, { editedAt: 5 });
+        for (const own of ["Fix logout", "Fix the", "", "Fix the login now"]) {
+            // Another device's message took nothing out of the draft.
+            const merged = mergeRemoteDraft(own, known, remote("Fix the login", 2), ME, "event");
+            expect(merged).toEqual({
+                text: own,
+                record: confirmed("Fix the login", 2, { editedAt: 5 }),
+            });
+        }
+    });
+});
+
 describe("caretAfterMerge", () => {
     const at = (before: string, after: string, caret = before.length) =>
         caretAfterMerge(before, after, caret);
