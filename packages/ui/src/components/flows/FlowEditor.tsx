@@ -422,7 +422,11 @@ function FlowEditor({
                         <ConfirmDeleteDialog
                             open={confirmDelete}
                             onOpenChange={setConfirmDelete}
-                            onConfirm={onDelete}
+                            onConfirm={() => {
+                                // A refusal is shown in the editor, behind this question.
+                                setConfirmDelete(false);
+                                onDelete();
+                            }}
                             title="Delete this flow?"
                         />
                     </>

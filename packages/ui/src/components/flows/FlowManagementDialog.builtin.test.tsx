@@ -15,12 +15,18 @@ const builtinActions = Object.values(BUILTIN_ACTION_DEFAULTS).map(
 );
 const flowState = {
     flows: [],
-    actions: [],
+    actions: [{ id: "a1", name: "Review", sessionType: "claude", backendId: "primary" }],
     builtinActions,
     fetchFlows: async () => {},
     fetchActions: async () => {},
     fetchBuiltinActions: async (backendId: string) => {
         fetched.push(backendId);
+    },
+    saveAction: async () => {
+        throw new Error("connection lost");
+    },
+    deleteAction: async () => {
+        throw new Error('it is used by: schedule "Nightly"');
     },
     saveBuiltinAction: async () => {},
     resetBuiltinAction: async () => {},
@@ -73,7 +79,15 @@ await mock.module("@/components/ui/select", () => ({
 }));
 
 await mock.module("./FlowEditor", () => ({ FlowEditor: () => <div>flow editor</div> }));
-await mock.module("./ActionEditor", () => ({ ActionEditor: () => <div>action editor</div> }));
+await mock.module("./ActionEditor", () => ({
+    ActionEditor: (props: { onSave: (action: { id: string }) => void; onDelete?: () => void }) => (
+        <div>
+            action editor
+            <button onClick={() => props.onSave({ id: "a1" })}>save it</button>
+            <button onClick={props.onDelete}>delete it</button>
+        </div>
+    ),
+}));
 await mock.module("./BuiltinActionEditor", () => ({
     BuiltinActionEditor: ({ action }: { action: BuiltinActionDefinition }) => (
         <div>{`builtin editor: ${action.id}`}</div>
@@ -126,6 +140,20 @@ beforeEach(() => {
     fetched.length = 0;
 });
 afterAll(unmount);
+
+test("a refused delete or a failed save says why and keeps the editor open", async () => {
+    await mount();
+    act(() => buttonWithText("Review").click());
+    const alert = () => document.body.querySelector("[role=alert]")?.textContent;
+    expect(alert()).toBeUndefined();
+    await act(async () => buttonWithText("delete it").click());
+    expect(alert()).toBe('it is used by: schedule "Nightly"');
+    await act(async () => buttonWithText("save it").click());
+    expect(alert()).toBe("connection lost");
+    expect(document.body.textContent).toContain("action editor");
+    act(() => buttonWithText("Review").click());
+    expect(alert()).toBeUndefined();
+});
 
 test("fetches built-ins on open and keeps them out of All", async () => {
     await mount();

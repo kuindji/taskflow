@@ -148,3 +148,27 @@ test("an inline flow step saves its mode, and one from before the setting is CLI
     act(() => button("Save Flow").click());
     expect(savedFlows[0]?.actions).toMatchObject([{ inline: { sessionMode: "sdk" } }]);
 });
+
+test("confirming a delete closes the question, so that a refusal can be seen", async () => {
+    let deletes = 0;
+    await act(async () =>
+        root.render(
+            <ActionEditor
+                action={old}
+                backendId="primary"
+                onSave={() => {}}
+                onCancel={() => {}}
+                onDelete={() => (deletes += 1)}
+            />,
+        ),
+    );
+    await act(async () => button("Delete Action").click());
+    const question = () => document.body.querySelector("[role=alertdialog]");
+    const confirm = [...(question()?.querySelectorAll("button") ?? [])].find(
+        (b) => b.textContent === "Delete",
+    );
+    if (!confirm) throw new Error("no question");
+    await act(async () => confirm.click());
+    expect(deletes).toBe(1);
+    expect(question()).toBeNull();
+});
