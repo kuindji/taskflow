@@ -18,6 +18,8 @@ const disk = new Map<string, string>();
 /** Every value that was ever written. */
 let writes: string[] = [];
 let full = false;
+/** Listing or deleting several entries fails. */
+let failing: "list" | "delete" | null = null;
 /** The entries that can't be read. */
 let unreadable: string[] = [];
 let clock = 1_000 * DAY;
@@ -26,7 +28,10 @@ let storage: DraftStorage;
 const stops: (() => void)[] = [];
 
 const backend: DraftStorageBackend = {
-    getAllKeys: async () => [...disk.keys()],
+    getAllKeys: async () => {
+        if (failing === "list") throw new Error("not listed");
+        return [...disk.keys()];
+    },
     getItem: async (name) => {
         if (unreadable.includes(name)) throw new Error("unreadable");
         return disk.get(name) ?? null;
@@ -37,7 +42,10 @@ const backend: DraftStorageBackend = {
         writes.push(value);
     },
     removeItem: async (name) => void disk.delete(name),
-    multiRemove: async (names) => names.forEach((name) => disk.delete(name)),
+    multiRemove: async (names) => {
+        if (failing === "delete") throw new Error("not deleted");
+        names.forEach((name) => disk.delete(name));
+    },
 };
 
 const chats = () => useSdkSessionStore.getState();
@@ -96,6 +104,7 @@ beforeEach(() => {
     disk.clear();
     writes = [];
     full = false;
+    failing = null;
     unreadable = [];
     timers = [];
     storage = newStorage();
@@ -302,6 +311,78 @@ describe("draft storage", () => {
             "a long unsaved text",
         );
         expect(disk.has("taskflow.draft.m-2.s1")).toBe(true);
+    });
+
+    test("an outdated entry that can't be deleted doesn't stop the others", async () => {
+        disk.set("taskflow.draft.m-2.old", "not json");
+        disk.set(NAME, JSON.stringify({ text: "hello", sync: null, at: clock }));
+        failing = "delete";
+        await connect("m-1", FIRST);
+        expect(chats().draftsBySession[KEY]).toBe("hello");
+        chats().setDraft(KEY, "");
+        await storage.flush();
+        expect(stored()).toBeNull();
+    });
+
+    test("a text that couldn't be written, then read, doesn't come back once it is cleared", async () => {
+        const stop = await connect("m-1", FIRST);
+        chats().setDraft(KEY, "old");
+        await storage.flush();
+        full = true;
+        chats().setDraft(KEY, "newer");
+        await storage.flush();
+        stop();
+        chats().clearBackend(FIRST);
+        await settle();
+        unreadable = [NAME];
+        await connect("m-1", SECOND);
+        const key = makeSdkSessionKey(SECOND, "s1");
+        expect(chats().draftsBySession[key]).toBe("newer");
+        full = false;
+        chats().setDraft(key, "");
+        await storage.flush();
+        chats().clearBackend(SECOND);
+        unreadable = [];
+        await connect("m-1", FIRST);
+        expect(chats().draftsBySession[KEY]).toBeUndefined();
+        expect(stored()).toBeNull();
+    });
+
+    test("a text whose write is repeated during a restore is restored", async () => {
+        const stop = await connect("m-1", FIRST);
+        chats().setDraft(KEY, "old");
+        await storage.flush();
+        full = true;
+        chats().setDraft(KEY, "newer");
+        await storage.flush();
+        stop();
+        chats().clearBackend(FIRST);
+        await settle();
+        full = false;
+        const connected = connect("m-1", SECOND);
+        void storage.flush();
+        await connected;
+        const key = makeSdkSessionKey(SECOND, "s1");
+        expect(chats().draftsBySession[key]).toBe("newer");
+        // What is on the disk by now is known too.
+        chats().setDraft(key, "old");
+        await storage.flush();
+        expect(stored()?.text).toBe("old");
+    });
+
+    test("a removed machine's text that couldn't be written isn't written later", async () => {
+        const stop = await connect("m-1", FIRST);
+        full = true;
+        chats().setDraft(KEY, "for nobody");
+        await storage.flush();
+        stop();
+        chats().clearBackend(FIRST);
+        await settle();
+        failing = "list";
+        await storage.forgetMachine("m-1").catch(() => {});
+        full = false;
+        await storage.flush();
+        expect(stored()).toBeNull();
     });
 
     test("an entry of 31 days or an unreadable one is deleted, one of 29 days is restored", async () => {
