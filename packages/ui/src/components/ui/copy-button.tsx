@@ -10,6 +10,8 @@ interface CopyButtonProps {
     variant?: ComponentProps<typeof Button>["variant"];
     size?: ComponentProps<typeof Button>["size"];
     className?: string;
+    /** Shows the action as text instead of an icon with a tooltip. */
+    showLabel?: boolean;
 }
 
 function CopyButton({
@@ -19,6 +21,7 @@ function CopyButton({
     variant = "ghost",
     size = "icon-xs",
     className,
+    showLabel = false,
 }: CopyButtonProps) {
     const [copied, setCopied] = useState(false);
     const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -36,10 +39,16 @@ function CopyButton({
             size={size}
             onClick={handleCopy}
             aria-label={copied ? "Copied" : tooltip}
-            tooltip={copied ? "Copied!" : tooltip}
+            tooltip={showLabel ? undefined : copied ? "Copied!" : tooltip}
             tooltipSide={tooltipSide}
             className={className}>
-            {copied ? (
+            {showLabel ? (
+                copied ? (
+                    "Copied"
+                ) : (
+                    tooltip
+                )
+            ) : copied ? (
                 <PenIcon name="check" className="h-3 w-3" />
             ) : (
                 <PenIcon name="copy" className="h-3 w-3" />

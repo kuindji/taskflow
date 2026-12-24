@@ -1,10 +1,21 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+    afterAll,
+    afterEach,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    spyOn,
+    test,
+} from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
     MEDIA_LIMITS,
     MSG,
     PROTOCOL_VERSION,
+    type ChatDraftSavePayload,
+    type ChatDraftSaveResponse,
     type RestartView,
     type SdkQueuedPrompt,
     type SdkSessionHistoryPagePayload,
@@ -15,9 +26,11 @@ import {
     type SdkSessionSnapshot,
 } from "@taskflow/shared";
 import { queuedEditImageScope, useSdkSessionStore } from "@taskflow/session-ui";
+import { notifyBackendReady } from "@/lib/backend-ready";
 import { closeConnection } from "@/lib/connection-registry";
 import { composerImages } from "@/lib/draft-images";
 import { startDraftPersistence } from "@/lib/draft-persistence";
+import { startDraftSync } from "@/lib/draft-sync";
 import { flushDrafts } from "@/lib/draft-writes";
 import { createFakeImageDb } from "@/lib/fake-image-db";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
@@ -45,6 +58,7 @@ const servers = new Map<string, TestServer>();
 /** What each subscribe is answered with. */
 let snapshotOf: () => SdkSessionSnapshot | Promise<SdkSessionSnapshot> = () => snapshot();
 let sendAnswer: () => unknown = () => ({ success: true });
+let draftRevision = 0;
 let saveAnswer: () => unknown = () => ({ success: true });
 /** The older pages by cursor; without one, loading fails. */
 let olderPages: Record<
@@ -85,6 +99,25 @@ function said(id: string, text: string, images: string[] = []) {
     return { id, turnId: "t", createdAt: "", kind: "user_message" as const, text, attachments };
 }
 
+function saved({ sessionId, saveId, deviceId, text }: ChatDraftSavePayload): ChatDraftSaveResponse {
+    draftRevision += 1;
+    return {
+        status: "saved",
+        draft: {
+            sessionId,
+            draftId: "d1",
+            revision: draftRevision,
+            text,
+            tooLong: false,
+            emptiedAt: 0,
+            editedAt: "2026-12-24T10:00:00.000Z",
+            editedBy: deviceId,
+            listed: false,
+            devices: { [deviceId]: { saveId, revision: draftRevision, messageId: null } },
+        },
+    };
+}
+
 function startMachine(id: string): void {
     let uploads = 0;
     const server = startTestServer(id, async (type, payload) => {
@@ -102,6 +135,8 @@ function startMachine(id: string): void {
         if (type === MSG.SDK_SESSION_SUBSCRIBE) {
             return { kind: "snapshot", snapshot: await snapshotOf() };
         }
+        if (type === MSG.CHAT_DRAFT_LIST) return { drafts: [], unreadable: [] };
+        if (type === MSG.CHAT_DRAFT_SAVE) return saved(payload as ChatDraftSavePayload);
         if (type === MSG.SDK_SESSION_PROMPT) return sendAnswer();
         if (type === MSG.SDK_SESSION_QUEUE_EDIT) return saveAnswer();
         if (type === MSG.SDK_SESSION_HISTORY_PAGE) {
@@ -146,7 +181,7 @@ async function attach(id: string): Promise<void> {
     });
 }
 
-async function open(id: string): Promise<void> {
+async function open(id: string, shownTab = tab, key = ""): Promise<void> {
     act(() => root?.unmount());
     document.body.innerHTML = "";
     const container = document.createElement("div");
@@ -157,7 +192,8 @@ async function open(id: string): Promise<void> {
     await act(async () => {
         root?.render(
             <SdkSessionPane
-                tab={tab}
+                key={key}
+                tab={shownTab}
                 sessionId="s1"
                 workspaceKey={`project:p-${id}`}
                 workingDir="/repo"
@@ -198,6 +234,7 @@ function forgetChats(): void {
         draftRevisionsBySession: {},
         queuedEditsBySession: {},
         submittedBySession: {},
+        draftSyncBySession: {},
     });
 }
 
@@ -1024,4 +1061,124 @@ test("only a local chat says that a restart is near", async () => {
     await open("local");
     act(() => useRestartStore.setState({ view: { ...waitingView, phase: "idle" } }));
     expect(document.body.textContent).not.toContain(HINT);
+});
+
+describe("leaving a chat", () => {
+    let stopSync: () => void = () => {};
+    const requests = (type: string) =>
+        (servers.get("local")?.received ?? []).filter((request) => request.type === type);
+    const saves = () =>
+        requests(MSG.CHAT_DRAFT_SAVE).map(({ payload }) => payload as ChatDraftSavePayload);
+
+    beforeEach(async () => {
+        draftRevision = 0;
+        stopSync = startDraftSync();
+        notifyBackendReady("local");
+        await open("local");
+    });
+
+    afterEach(() => stopSync());
+
+    test("switching to another tab saves the text at once and tells that the owner left", async () => {
+        act(() => chats().setDraft("local:s1", "half an answer"));
+        await wait();
+        expect(saves()).toEqual([]);
+        await close();
+        await wait();
+        expect(saves()).toMatchObject([{ sessionId: "s1", text: "half an answer", left: true }]);
+    });
+
+    test("a text that is saved already is only reported as left", async () => {
+        act(() => chats().setDraft("local:s1", "half an answer"));
+        await wait(900);
+        expect(saves()).toHaveLength(1);
+        expect(requests(MSG.CHAT_DRAFT_LEAVE)).toEqual([]);
+        await close();
+        await wait();
+        expect(saves()).toHaveLength(1);
+        expect(requests(MSG.CHAT_DRAFT_LEAVE).map(({ payload }) => payload)).toMatchObject([
+            { sessionId: "s1", draftId: "d1" },
+        ]);
+    });
+
+    test("a tab moved to the other side, a lost focus and a reconnect aren't leaving", async () => {
+        act(() => chats().setDraft("local:s1", "half an answer"));
+        const pane = (key: string) => (
+            <SdkSessionPane
+                key={key}
+                tab={tab}
+                sessionId="s1"
+                workspaceKey="project:p-local"
+                workingDir="/repo"
+                onClose={() => {}}
+            />
+        );
+        await act(async () => root?.render(pane("other side")));
+        window.dispatchEvent(new Event("blur"));
+        await wait();
+        expect(saves()).toEqual([]);
+
+        servers.get("local")?.drop();
+        for (let i = 0; i < 60 && saves().length === 0; i++) await wait(50);
+        expect(saves()).toMatchObject([{ text: "half an answer" }]);
+        expect(saves()[0].left).toBeUndefined();
+        expect(requests(MSG.CHAT_DRAFT_LEAVE)).toEqual([]);
+    });
+
+    test("closing the window reports every shown chat at once", async () => {
+        act(() => chats().setDraft("local:s1", "half an answer"));
+        act(() => {
+            window.dispatchEvent(new Event("pagehide"));
+        });
+        // Stored with the save that is on its way: there is no later moment.
+        expect(localStorage.getItem("taskflow.draft-synced.local:s1")).toContain('"saveId":"save_');
+        await wait();
+        expect(saves()).toMatchObject([{ text: "half an answer", left: true }]);
+    });
+});
+
+describe("the unsent text of an interrupted chat", () => {
+    const interrupted: Tab = { ...tab, sessionState: "interrupted", resumeAvailable: true };
+    const banner = () => document.querySelector('[data-testid="sdk-interrupted-banner"]');
+    const block = () => banner()?.querySelector<HTMLElement>("[data-unsent-text]") ?? null;
+    const findButton = (label: string) =>
+        [...(banner()?.querySelectorAll("button") ?? [])].find(
+            ({ textContent }) => textContent === label,
+        );
+
+    test("shows it above the buttons; Copy copies it and Clear empties the draft", async () => {
+        chats().setDraft("local:s1", "first line\nsecond line");
+        await open("local", interrupted);
+        expect(block()?.textContent).toContain("Unsent answer");
+        expect(block()?.textContent).toContain("first line\nsecond line");
+        const resume = findButton("Resume Session");
+        if (!resume) throw new Error("no Resume");
+        const order = block()?.compareDocumentPosition(resume) ?? 0;
+        expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+        const copy = spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+        try {
+            await act(async () => findButton("Copy")?.click());
+            expect(copy).toHaveBeenCalledWith("first line\nsecond line");
+        } finally {
+            copy.mockRestore();
+        }
+
+        await act(async () => findButton("Clear")?.click());
+        expect(block()).toBeNull();
+        expect(chats().draftsBySession["local:s1"] ?? "").toBe("");
+        expect(findButton("Resume Session")).toBeDefined();
+    });
+
+    test("a blank text shows nothing, nor does a live chat", async () => {
+        chats().setDraft("local:s1", " \n ");
+        await open("local", interrupted);
+        expect(banner()).not.toBeNull();
+        expect(block()).toBeNull();
+
+        chats().setDraft("local:s1", "in the input");
+        await open("local");
+        expect(document.querySelector("[data-unsent-text]")).toBeNull();
+        expect(input().value).toBe("in the input");
+    });
 });

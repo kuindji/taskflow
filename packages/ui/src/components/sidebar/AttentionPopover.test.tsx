@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Project, SessionRef, Task } from "@taskflow/shared";
+import { useSdkSessionStore } from "@taskflow/session-ui/core";
 import type { Scoped } from "@/lib/backend-scope";
 import { setPrimary } from "@/lib/connection-registry";
 import { overlayRects } from "@/lib/overlay-registry";
@@ -43,6 +44,7 @@ afterEach(() => {
             pendingRequestsBySession: {},
             sdkOutcomes: {},
         });
+        useSdkSessionStore.setState({ unsentSinceBySession: {} });
     });
 });
 
@@ -230,4 +232,23 @@ test("Master chats of both panes are listed", async () => {
     await click(rows()[1]);
     expect(useUIStore.getState().masterWorkspaceActive).toBe(true);
     expect(useSessionStore.getState().activeTabByWorkspace["master:right"]).toBe("m-2");
+});
+
+test("a chat with an unsent answer has a pencil in place of the dot, and goes once it is sent", async () => {
+    seed();
+    const { setUnsentSince } = useSdkSessionStore.getState();
+    act(() => setUnsentSince("local:s-idle", minutesAgo(3)));
+    await render();
+    expect(button()?.textContent).toBe("2");
+    await click(button());
+    const [ask, unsent] = rows();
+    expect(unsent.textContent).toBe("Idle chat3mTaskflow / Auth cleanupunsent answer");
+    expect(unsent.firstElementChild?.tagName.toLowerCase()).toBe("svg");
+    expect(unsent.querySelector(".rounded-full")).toBeNull();
+    expect(ask.firstElementChild?.tagName.toLowerCase()).toBe("span");
+    expect(ask.querySelector(".rounded-full")).not.toBeNull();
+
+    act(() => setUnsentSince("local:s-idle", null));
+    expect(rows()).toHaveLength(1);
+    expect(button()?.textContent).toBe("1");
 });

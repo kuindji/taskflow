@@ -27,6 +27,7 @@ import { useUIStore } from "@/stores/ui-store";
 import { useIsLocalBackend } from "@/hooks/useIsLocalBackend";
 import { sendRequest } from "@/lib/connection-registry";
 import { composerImages } from "@/lib/draft-images";
+import { draftChatShown } from "@/lib/draft-sync";
 import { desktopSdkTransport } from "@/lib/sdk-transport";
 import { openFileInApp } from "@/lib/open-file";
 import { isAbsolutePath, resolveFrom, type PathFlavour } from "@/lib/path-flavour";
@@ -39,6 +40,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { openSingletonTab } from "./open-singleton-tab";
+import { UnsentText } from "./UnsentText";
 
 const COMPOSER_OPTIONS_ICON = <PenIcon name="settings" className="h-4 w-4" />;
 const RESTART_NOTICE = "Taskflow is about to restart. Messages will be sent afterwards.";
@@ -230,10 +232,16 @@ function SdkSessionPane({
         return registerRenderedSdkSession(backendId, sessionId);
     }, [backendId, sessionId, interrupted, conversationShowing]);
 
+    // Not by the connection: a chat that is only reconnecting hasn't been left.
+    useEffect(() => {
+        if (backendId) return draftChatShown(backendId, sessionId);
+    }, [backendId, sessionId]);
+
     const banner = interrupted ? (
         <InterruptedSessionBanner
             tab={tab}
             sessionId={sessionId}
+            sessionKey={sessionKey}
             resuming={tab.sessionState === "resuming"}
             onClose={onClose}
         />
@@ -281,6 +289,7 @@ function SdkSessionPane({
 interface InterruptedSessionBannerProps {
     tab: Tab;
     sessionId: string;
+    sessionKey: string | null;
     resuming: boolean;
     onClose: () => void;
 }
@@ -288,6 +297,7 @@ interface InterruptedSessionBannerProps {
 function InterruptedSessionBanner({
     tab,
     sessionId,
+    sessionKey,
     resuming,
     onClose,
 }: InterruptedSessionBannerProps) {
@@ -331,6 +341,7 @@ function InterruptedSessionBanner({
                     </p>
                 )}
             </div>
+            {sessionKey && <UnsentText sessionKey={sessionKey} />}
             <div className="flex shrink-0 gap-2">
                 {canResume && (
                     <Button size="sm" onClick={handleResume} disabled={resuming}>

@@ -11,6 +11,7 @@ import {
     type Task,
     type UnseenOutcome,
 } from "@taskflow/shared";
+import { makeSdkSessionKey } from "@taskflow/session-ui/core";
 import type { Scoped } from "@/lib/backend-scope";
 import type { MachineState } from "@/stores/backend-store";
 import { normalizeSessionLabel, type PendingRequests, type Tab } from "@/stores/session-helpers";
@@ -37,6 +38,8 @@ interface AttentionSources {
     sessionStatus: Partial<Record<string, SessionStatus>>;
     pending: Record<string, PendingRequests>;
     outcomes: Record<string, UnseenOutcome>;
+    /** ISO time of each listed unsent answer, by `makeSdkSessionKey`. */
+    unsentSince: Record<string, string>;
 }
 
 /** The SDK chats of live machines that wait on the owner, in the order they are shown. */
@@ -50,6 +53,7 @@ export function buildAttentionRows({
     sessionStatus,
     pending,
     outcomes,
+    unsentSince,
 }: AttentionSources): AttentionRow[] {
     const rows: AttentionRow[] = [];
 
@@ -66,7 +70,7 @@ export function buildAttentionRows({
             pendingKind: requests?.kind ?? null,
             pendingSince: requests?.since ?? null,
             outcome: outcomes[id],
-            unsentSince: null,
+            unsentSince: unsentSince[makeSdkSessionKey(workspace.backendId, id)] ?? null,
         });
         if (!attention) return;
         rows.push({

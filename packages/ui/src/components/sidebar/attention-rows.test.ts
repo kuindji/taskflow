@@ -83,6 +83,7 @@ function build(changes: Partial<Input>) {
         sessionStatus: {},
         pending: {},
         outcomes: {},
+        unsentSince: {},
         ...changes,
     });
 }
@@ -237,4 +238,49 @@ test("archived tasks and tasks without a loaded project give no rows", () => {
         ...finished({ a: null, b: null }),
     });
     expect(rows).toEqual([]);
+});
+
+test("unsent answers come last, newest first, also in interrupted chats", () => {
+    const rows = build({
+        projects: [
+            project("p1", [
+                chat("idle"),
+                chat("stopped", { state: "interrupted" }),
+                chat("stopped-empty", { state: "interrupted" }),
+                chat("done"),
+                chat("cli", { mode: "cli" }),
+            ]),
+        ],
+        tasks: [task("t1", [chat("in-task")])],
+        masterTabs: [createSessionTab(chat("in-master", { state: "interrupted" }))],
+        ...finished({ done: "2026-12-23T08:00:00.000Z" }),
+        unsentSince: {
+            "local:idle": "2026-12-23T10:00:00.000Z",
+            "local:stopped": "2026-12-23T11:00:00.000Z",
+            // Also finished a turn: that decides.
+            "local:done": "2026-12-23T12:00:00.000Z",
+            "local:cli": "2026-12-23T12:00:00.000Z",
+            "local:in-task": "2026-12-23T09:00:00.000Z",
+            "local:in-master": "2026-12-23T08:30:00.000Z",
+        },
+    });
+    expect(rows.map((row) => [row.sessionId, row.attention.reason, row.attention.since])).toEqual([
+        ["done", "finished", "2026-12-23T08:00:00.000Z"],
+        ["stopped", "unsent", "2026-12-23T11:00:00.000Z"],
+        ["idle", "unsent", "2026-12-23T10:00:00.000Z"],
+        ["in-task", "unsent", "2026-12-23T09:00:00.000Z"],
+        ["in-master", "unsent", "2026-12-23T08:30:00.000Z"],
+    ]);
+});
+
+test("an unsent answer counts only for the machine it is on, and only while that is live", () => {
+    const sources: Partial<Input> = {
+        projects: [
+            project("p1", [chat("same")]),
+            project("p2", [chat("same")], { backendId: "laptop" }),
+        ],
+        unsentSince: { "laptop:same": "2026-12-23T10:00:00.000Z" },
+    };
+    expect(build(sources).map((row) => row.backendId)).toEqual(["laptop"]);
+    expect(build({ ...sources, liveIds: ["local"] })).toEqual([]);
 });

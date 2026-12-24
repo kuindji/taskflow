@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { attentionReasonText, shortElapsed } from "@taskflow/shared";
+import { useSdkSessionStore } from "@taskflow/session-ui/core";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -24,6 +25,7 @@ function useAttentionRows(): AttentionRow[] {
     const sessionStatus = useSessionStore((s) => s.sessionStatus);
     const pending = useSessionStore((s) => s.pendingRequestsBySession);
     const outcomes = useSessionStore((s) => s.sdkOutcomes);
+    const unsentSince = useSdkSessionStore((s) => s.unsentSinceBySession);
     const machines = useBackendStore((s) => s.machines);
     const primaryId = useBackendStore((s) => s.primaryId);
     const liveIds = useLiveBackendIds();
@@ -39,6 +41,7 @@ function useAttentionRows(): AttentionRow[] {
                 sessionStatus,
                 pending,
                 outcomes,
+                unsentSince,
             }),
         [
             projects,
@@ -51,6 +54,7 @@ function useAttentionRows(): AttentionRow[] {
             sessionStatus,
             pending,
             outcomes,
+            unsentSince,
         ],
     );
 }
@@ -67,7 +71,7 @@ function AttentionList({ rows, onOpened }: { rows: AttentionRow[]; onOpened: () 
             {rows.map((row) => {
                 const { reason, since } = row.attention;
                 const { icon: AgentIcon, colorClass } = AGENT_META[row.type];
-                const finished = reason === "finished";
+                const isRequest = reason !== "finished" && reason !== "unsent";
                 return (
                     <button
                         key={`${row.backendId}:${row.sessionId}`}
@@ -78,7 +82,18 @@ function AttentionList({ rows, onOpened }: { rows: AttentionRow[]; onOpened: () 
                             onOpened();
                         }}
                         className="hover:bg-muted focus-visible:ring-ring flex w-full items-start gap-2 px-3 py-2 text-left outline-none [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset">
-                        <StatusDot status={finished ? "attention" : "input"} className="mt-1.5" />
+                        {reason === "unsent" ? (
+                            // The chat's own status doesn't change.
+                            <PenIcon
+                                name="edit"
+                                className="text-ansi-comment mt-1.5 h-2 w-2 shrink-0"
+                            />
+                        ) : (
+                            <StatusDot
+                                status={isRequest ? "input" : "attention"}
+                                className="mt-1.5"
+                            />
+                        )}
                         <span className="min-w-0 flex-1">
                             <span className="flex items-center gap-1.5">
                                 <span className={cn("shrink-0", colorClass)}>
@@ -101,7 +116,7 @@ function AttentionList({ rows, onOpened }: { rows: AttentionRow[]; onOpened: () 
                             <span
                                 className={cn(
                                     "mt-0.5 block text-xs",
-                                    finished ? "text-ansi-comment" : "text-warning",
+                                    isRequest ? "text-warning" : "text-ansi-comment",
                                 )}>
                                 {attentionReasonText(reason)}
                             </span>
