@@ -548,6 +548,14 @@ describe("a message is taken", () => {
         }
     });
 
+    test("from a revision that the backend lost: another device's text stays", async () => {
+        const service = await start();
+        const known = await save(service, "mine");
+        await save(service, "theirs", { deviceId: "phone" });
+        await service.messageTaken("chat", sent("mine", { ...known, revision: 4 }));
+        expect(current(service)).toMatchObject({ text: "theirs", emptiedAt: 0 });
+    });
+
     test("another device's message in between took a part: the rest isn't what was sent", async () => {
         const service = await start();
         const known = await save(service, "Fix login and logout");

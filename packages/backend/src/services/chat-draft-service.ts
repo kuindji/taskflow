@@ -120,7 +120,9 @@ function withDevice(
 function isSentFrom(draft: StoredDraft, { deviceId, base, saveId }: ChatDraftSource): boolean {
     // The sender never had that text.
     if (draft.tooLong && draft.editedBy !== deviceId) return false;
-    if (base?.draftId === draft.draftId && base.revision >= draft.textRevision) return true;
+    // A newer base than the draft: the backend lost a write.
+    const isKnownBase = base?.draftId === draft.draftId && base.revision <= draft.revision;
+    if (isKnownBase && base.revision >= draft.textRevision) return true;
     const device = deviceOf(draft, deviceId);
     return saveId !== null && device.saveId === saveId && device.revision >= draft.textRevision;
 }
