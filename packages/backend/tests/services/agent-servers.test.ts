@@ -554,6 +554,32 @@ describe("findServers", () => {
         expect(found.serverCommands).toEqual([command(30, 31)]);
     });
 
+    describe("with an agent that npm installed", () => {
+        // `node …/bin/codex` starts the real program in its own group.
+        const launchedBy = (cli: string) =>
+            scan(
+                [
+                    backend,
+                    [20, BACKEND, 20, "node /Users/me/.bun/bin/codex app-server", "s1"],
+                    [21, 20, 20, cli, "s1"],
+                    [31, 21, 31, "python3 -m http.server 3000", "s1"],
+                ],
+                { 31: [3000] },
+            );
+
+        it("finds the command below the real program", () => {
+            const found = launchedBy("/x/codex-darwin-arm64/bin/codex app-server");
+            expect(pids(found)).toEqual([31]);
+            expect(found.serverCommands).toEqual([command(31, 31)]);
+        });
+
+        it("doesn't take the command of another agent's CLI in the group for the chat's own", () => {
+            const found = launchedBy("/x/bin/claude mcp serve");
+            expect(pids(found)).toEqual([31]);
+            expect(found.serverCommands).toEqual([]);
+        });
+    });
+
     it("needs a command of its own below the agent", () => {
         // A shell in the agent's own group holds the command: nothing says where it begins.
         const found = scanChat(

@@ -316,7 +316,14 @@ function commandRootOf(node: ProcessNode): ProcessNode | undefined {
     const { agent } = node;
     if (!agent) return undefined;
     const root = [node, ...ancestors(node)].filter((one) => one.pgid !== agent.pgid).at(-1);
-    return root?.parent === agent ? root : undefined;
+    const starter = root?.parent;
+    // Installed with npm, an agent is a script that starts the real program.
+    const isAgent =
+        starter === agent ||
+        (starter?.parent === agent &&
+            isAgentCli(starter) &&
+            programOf(starter) === programOf(agent));
+    return isAgent ? root : undefined;
 }
 
 /**
