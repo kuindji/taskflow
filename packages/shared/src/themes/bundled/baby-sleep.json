@@ -44,6 +44,11 @@
         "--chart-1": "#ff9638",
         "--sidebar-accent": "#ff9638",
         "--sidebar-accent-foreground": "#211309",
-        "--sidebar-ring": "#ff9638"
+        "--sidebar-ring": "#ff9638",
+        "--message-fill": "color-mix(in srgb, var(--foreground) 9%, var(--card))",
+        "--message-border": "transparent",
+        "--row-selected": "color-mix(in srgb, var(--foreground) 10%, transparent)",
+        "--row-hover": "color-mix(in srgb, var(--foreground) 5%, transparent)",
+        "--row-ring": "color-mix(in srgb, var(--foreground) 14%, transparent)"
     }
 }

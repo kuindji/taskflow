@@ -3,6 +3,7 @@ import { Portal } from "radix-ui";
 import { Popper } from "radix-ui/internal";
 import { slashOptionId, type SlashMenuRow } from "../commands/slash-menu";
 import { cn } from "../utils/cn";
+import { SELECTED_ROW } from "../utils/selected-row";
 
 interface SdkSlashMenuProps {
     /** The menu sits above this element, as wide as it. */
@@ -67,8 +68,7 @@ export function SdkSlashMenu({
                 onClick={() => onPick(name)}
                 className={cn(
                     "text-foreground flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-xs",
-                    active &&
-                        "ring-accent/35 bg-[color-mix(in_srgb,var(--accent)_16%,var(--card))] ring-1 ring-inset",
+                    active && SELECTED_ROW,
                 )}>
                 <span className="max-w-1/2 shrink-0 truncate font-medium">/{name}</span>
                 {argumentHint ? (

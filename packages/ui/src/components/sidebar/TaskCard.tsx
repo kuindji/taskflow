@@ -51,11 +51,11 @@ const contextMenuComponents: MenuComponents = {
 };
 
 const taskCardVariants = cva(
-    "px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors duration-300 hover:bg-accent/5",
+    "px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors duration-300 hover:bg-[var(--row-hover,color-mix(in_oklab,var(--accent)_5%,transparent))]",
     {
         variants: {
             active: {
-                true: "bg-accent/15 hover:bg-accent/15 text-foreground",
+                true: "bg-[var(--row-selected,color-mix(in_oklab,var(--accent)_15%,transparent))] hover:bg-[var(--row-selected,color-mix(in_oklab,var(--accent)_15%,transparent))] text-foreground",
                 false: "text-secondary-foreground",
             },
         },
@@ -156,7 +156,9 @@ export function TaskCard({
         () =>
             cn(
                 taskCardVariants({ active: isActive }),
-                contextMenuOpen && !isActive && "bg-accent/[0.08] text-foreground",
+                contextMenuOpen &&
+                    !isActive &&
+                    "bg-[var(--row-hover,color-mix(in_oklab,var(--accent)_8%,transparent))] text-foreground",
                 className,
             ),
         [isActive, contextMenuOpen, className],

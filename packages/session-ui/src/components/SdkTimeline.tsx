@@ -532,7 +532,7 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
                         <UserMessageMedia attachments={item.attachments} gallery={gallery} />
                     ) : null}
                     {hasText ? (
-                        <div className="text-foreground max-w-[85%] rounded-2xl rounded-br-[5px] border border-[color-mix(in_srgb,var(--accent)_30%,var(--border))] bg-[color-mix(in_srgb,var(--accent)_13%,var(--card))] px-3.5 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap shadow-xs select-text">
+                        <div className="text-foreground max-w-[85%] rounded-2xl rounded-br-[5px] border border-[color:var(--message-border,color-mix(in_srgb,var(--accent)_30%,var(--border)))] bg-[var(--message-fill,color-mix(in_srgb,var(--accent)_13%,var(--card)))] px-3.5 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap shadow-xs select-text">
                             <div>{item.text}</div>
                             {item.textTruncated && onLoadDetail ? (
                                 <button

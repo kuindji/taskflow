@@ -43,7 +43,18 @@ export interface ThemeRecord {
     source: ThemeSource;
 }
 
-export interface CssVariables {
+/** Tints with no default: a theme that leaves them out keeps the colour of each use. */
+export interface OptionalCssVariables {
+    /** The owner's own messages in a chat. */
+    "--message-fill"?: string;
+    "--message-border"?: string;
+    /** Rows of lists and trees, and chosen options. */
+    "--row-selected"?: string;
+    "--row-hover"?: string;
+    "--row-ring"?: string;
+}
+
+export interface CssVariables extends OptionalCssVariables {
     "--background": string;
     "--foreground": string;
     "--card": string;

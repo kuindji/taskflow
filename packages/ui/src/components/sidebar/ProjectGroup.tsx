@@ -184,11 +184,9 @@ export function ProjectGroup({
                 "rounded-lg transition-colors duration-300 [-webkit-app-region:no-drag]",
                 (isActive || contextMenuOpen) && !locationInvalid
                     ? isActive
-                        ? "bg-accent/15"
-                        : "bg-accent/8"
-                    : open
-                      ? "hover:bg-accent/5"
-                      : "hover:bg-accent/5",
+                        ? "bg-[var(--row-selected,color-mix(in_oklab,var(--accent)_15%,transparent))]"
+                        : "bg-[var(--row-hover,color-mix(in_oklab,var(--accent)_8%,transparent))]"
+                    : "hover:bg-[var(--row-hover,color-mix(in_oklab,var(--accent)_5%,transparent))]",
                 isSessionDropTarget && "ring-accent ring-2",
             )}>
             <div className="flex items-center">

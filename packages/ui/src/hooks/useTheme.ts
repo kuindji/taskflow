@@ -22,6 +22,11 @@ function useTheme(): void {
 
         // Update Monaco theme
         updateMonacoTheme(resolved);
+
+        // The next theme may not set all of these.
+        return () => {
+            for (const key of Object.keys(variables)) root.style.removeProperty(key);
+        };
     }, [resolved]);
 }
 

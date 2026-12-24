@@ -12,6 +12,9 @@ import { FileContextMenu } from "./FileContextMenu";
 type GitStatusVariant =
     "new" | "untracked" | "modified" | "deleted" | "renamed" | "ignored" | "clean";
 
+const FOCUSED_ROW =
+    "bg-[var(--row-selected,color-mix(in_oklab,var(--accent)_20%,transparent))] ring-1 ring-[color:var(--row-ring,color-mix(in_oklab,var(--accent)_40%,transparent))]";
+
 const fileNodeVariants = cva("text-sm cursor-pointer", {
     variants: {
         gitStatus: {
@@ -95,7 +98,7 @@ function FileTree({
         () =>
             cn(
                 "flex w-max min-w-full cursor-pointer items-center gap-1.5 px-3 py-1 text-sm font-medium select-none",
-                "text-foreground/90 hover:bg-accent/10 hover:text-foreground",
+                "text-foreground/90 hover:bg-[var(--row-hover,color-mix(in_oklab,var(--accent)_10%,transparent))] hover:text-foreground",
                 open && "text-foreground",
             ),
         [open],
@@ -167,7 +170,7 @@ function FileTree({
                     className={cn(
                         fileClasses,
                         "flex w-max min-w-full items-center gap-1.5",
-                        (isFocused || isContextMenuActive) && "bg-accent/20 ring-accent/40 ring-1",
+                        (isFocused || isContextMenuActive) && FOCUSED_ROW,
                     )}
                     style={{ paddingLeft: rowPaddingLeft }}>
                     <span aria-hidden="true" className="h-4 w-4 shrink-0" />
@@ -192,7 +195,7 @@ function FileTree({
                     onClick={() => setFocusedPath(node.path)}
                     className={cn(
                         directoryClasses,
-                        (isFocused || isContextMenuActive) && "bg-accent/20 ring-accent/40 ring-1",
+                        (isFocused || isContextMenuActive) && FOCUSED_ROW,
                         isDragOver && "bg-accent/30 ring-accent/60 ring-1",
                     )}
                     style={{ paddingLeft: rowPaddingLeft }}>

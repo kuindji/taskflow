@@ -55,6 +55,7 @@ import { useSessionMedia } from "../media/media-context";
 import { localMediaItem, type MediaItem } from "../media/media-items";
 import { AnimatedHeight, EASE_OUT } from "../utils/AnimatedHeight";
 import { cn } from "../utils/cn";
+import { SELECTED_ROW } from "../utils/selected-row";
 import { FORCE_STOP_AFTER_MS } from "../timeline/segments";
 import { turnKeyFor } from "../timeline/turn-key";
 import { SdkSlashMenu } from "./SdkSlashMenu";
@@ -217,7 +218,7 @@ function SegmentedChoices({
                             ? "text-muted-foreground hover:text-foreground"
                             : opt.value === "plan"
                               ? "bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,var(--card))] font-semibold text-[var(--ansi-magenta,var(--accent))]"
-                              : "text-foreground ring-accent/35 bg-[color-mix(in_srgb,var(--accent)_16%,var(--card))] font-semibold ring-1 ring-inset",
+                              : ["text-foreground font-semibold", SELECTED_ROW],
                     )}>
                     {opt.label}
                 </RadioGroup.Item>
@@ -968,9 +969,9 @@ export const SdkComposer = memo(function SdkComposer({
                         roundedExpanded ? "rounded-[18px]" : "rounded-[22px]",
                         planActive
                             ? "border-[color-mix(in_srgb,var(--composer-tone)_65%,var(--border))] bg-[color-mix(in_srgb,var(--composer-tone)_7%,color-mix(in_srgb,var(--card)_93%,var(--foreground)))] shadow-[0_6px_22px_rgba(0,0,0,0.18),0_0_0_2px_color-mix(in_srgb,var(--composer-tone)_14%,transparent)] focus-within:border-[var(--composer-tone)] focus-within:shadow-[0_8px_24px_rgba(0,0,0,0.22),0_0_0_3px_color-mix(in_srgb,var(--composer-tone)_20%,transparent)]"
-                            : "border-border/90 bg-[color-mix(in_srgb,var(--card)_93%,var(--foreground))] shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_6%,transparent),0_6px_22px_rgba(0,0,0,0.18)] focus-within:border-[color-mix(in_srgb,var(--composer-tone)_75%,var(--border))] focus-within:shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_7%,transparent),0_8px_26px_rgba(0,0,0,0.22),0_0_0_3px_color-mix(in_srgb,var(--composer-tone)_16%,transparent)]",
+                            : "border-[color-mix(in_srgb,var(--card)_88%,var(--foreground))] bg-[color-mix(in_srgb,var(--card)_93%,var(--foreground))] shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_6%,transparent),0_6px_22px_rgba(0,0,0,0.18)] focus-within:border-[color-mix(in_srgb,var(--card)_79%,var(--foreground))] focus-within:shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_7%,transparent),0_8px_26px_rgba(0,0,0,0.22)]",
                         isDragOver &&
-                            "border-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_24%,transparent)]",
+                            "border-accent focus-within:border-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_24%,transparent)] focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_24%,transparent)]",
                     )}>
                     <AnimatedHeight>
                         {editingQueued ? (
@@ -1062,7 +1063,7 @@ export const SdkComposer = memo(function SdkComposer({
                                             "focus-visible:ring-ring inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50",
                                             planActive
                                                 ? "border border-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_40%,transparent)] bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,var(--card))] px-2.5 text-[var(--ansi-magenta,var(--accent))]"
-                                                : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground min-w-8 px-1.5",
+                                                : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground -ml-[5px] min-w-8 px-1.5",
                                         )}>
                                         {optionsIcon ?? <span aria-hidden>Options</span>}
                                         {planActive ? <span>{permissionLabel}</span> : null}
@@ -1115,7 +1116,10 @@ export const SdkComposer = memo(function SdkComposer({
                                                                     className={cn(
                                                                         "focus-visible:ring-ring flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
                                                                         active
-                                                                            ? "text-foreground ring-accent/35 bg-[color-mix(in_srgb,var(--accent)_16%,var(--card))] font-semibold ring-1 ring-inset"
+                                                                            ? [
+                                                                                  "text-foreground font-semibold",
+                                                                                  SELECTED_ROW,
+                                                                              ]
                                                                             : "text-foreground hover:bg-secondary/70",
                                                                     )}>
                                                                     <span className="truncate">
@@ -1254,8 +1258,8 @@ export const SdkComposer = memo(function SdkComposer({
                                         showForceStop
                                             ? "bg-destructive text-destructive-foreground hover:bg-destructive/90 px-3"
                                             : stopButtonCompact
-                                              ? "size-8 border border-[color-mix(in_srgb,var(--composer-tone)_45%,transparent)] bg-[color-mix(in_srgb,var(--composer-tone)_14%,var(--card))] text-[var(--composer-tone)] hover:bg-[color-mix(in_srgb,var(--composer-tone)_22%,var(--card))]"
-                                              : "border border-[color-mix(in_srgb,var(--composer-tone)_45%,transparent)] bg-[color-mix(in_srgb,var(--composer-tone)_14%,var(--card))] px-3 text-[var(--composer-tone)]",
+                                              ? "size-8 border border-[color-mix(in_srgb,var(--foreground)_14%,var(--card))] bg-[color-mix(in_srgb,var(--foreground)_8%,var(--card))] text-[var(--composer-tone)] hover:bg-[color-mix(in_srgb,var(--foreground)_13%,var(--card))]"
+                                              : "border border-[color-mix(in_srgb,var(--foreground)_14%,var(--card))] bg-[color-mix(in_srgb,var(--foreground)_8%,var(--card))] px-3 text-[var(--composer-tone)]",
                                     )}>
                                     <svg
                                         aria-hidden="true"

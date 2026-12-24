@@ -2,6 +2,7 @@ import { describe, it, expect } from "bun:test";
 import { bundledThemes } from "../../src/themes";
 import { contrastRatio, isLightColor } from "../../src/themes/color-utils";
 import { deriveTheme } from "../../src/themes/derive";
+import { htmlRenderThemeFromCssVariables } from "../../src/utils/html-render/theme";
 import type { AnsiColors, ThemeSource } from "../../src/types/theme";
 
 const dracula: ThemeSource = {
@@ -243,5 +244,46 @@ describe("bundled BST and Journal themes", () => {
         expect(
             contrastRatio(resolved.css["--destructive-foreground"], resolved.css["--destructive"]),
         ).toBeGreaterThanOrEqual(4.5);
+    });
+});
+
+describe("tints only some themes set", () => {
+    const TINTS = [
+        "--message-fill",
+        "--message-border",
+        "--row-selected",
+        "--row-hover",
+        "--row-ring",
+    ] as const;
+
+    it("Baby Sleep sets neutral ones", () => {
+        const babySleep = bundledThemes.find((theme) => theme.source.name === "Baby Sleep");
+        if (!babySleep) throw new Error("Baby Sleep missing");
+        const { css } = deriveTheme(babySleep.source);
+        expect(TINTS.map((name) => css[name])).toEqual([
+            "color-mix(in srgb, var(--foreground) 9%, var(--card))",
+            "transparent",
+            "color-mix(in srgb, var(--foreground) 10%, transparent)",
+            "color-mix(in srgb, var(--foreground) 5%, transparent)",
+            "color-mix(in srgb, var(--foreground) 14%, transparent)",
+        ]);
+    });
+
+    it("no other bundled theme has them, so each use keeps its own colour", () => {
+        for (const { source } of bundledThemes) {
+            if (source.name === "Baby Sleep") continue;
+            const { css } = deriveTheme(source);
+            expect(TINTS.filter((name) => name in css)).toEqual([]);
+        }
+    });
+
+    it("pages in the chat don't get them", () => {
+        for (const { source } of bundledThemes) {
+            const { variables } = htmlRenderThemeFromCssVariables(
+                { ...deriveTheme(source).css },
+                "dark",
+            );
+            expect(TINTS.filter((name) => name in variables)).toEqual([]);
+        }
     });
 });

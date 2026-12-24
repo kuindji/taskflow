@@ -1,4 +1,10 @@
-import { ensureContrast, mixColors, parseCssColor, type CssVariables } from "@taskflow/shared";
+import {
+    ensureContrast,
+    mixColors,
+    parseCssColor,
+    type CssVariables,
+    type OptionalCssVariables,
+} from "@taskflow/shared";
 
 type UiColors = Record<"--destructive-text" | "--accent-button-foreground", string>;
 
@@ -16,7 +22,7 @@ const ACCENT_HOVER_MIX = 0.1;
  * theme's own colour is used as it is.
  */
 export function deriveUiColors(css: CssVariables): UiColors {
-    const readable = (...names: (keyof CssVariables)[]) =>
+    const readable = (...names: Exclude<keyof CssVariables, keyof OptionalCssVariables>[]) =>
         names.every((name) => parseCssColor(css[name]) !== null);
     const foreground = css["--foreground"];
     const accent = css["--accent"];
