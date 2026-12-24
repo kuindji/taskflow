@@ -32,6 +32,8 @@ import {
 const PAUSE_MS = 800;
 /** Typing without a pause is saved this often. */
 const MAX_WAIT_MS = 3000;
+/** After a request that failed although the connection is there. */
+const RETRY_MS = 10_000;
 
 export interface DraftSync {
     /** The connection is ready: loads the drafts, settles lost answers, sends what is unsaved. */
@@ -58,7 +60,7 @@ interface Machine {
     transport: SdkTransport;
     /** Whether it keeps drafts: known once it answered the first list, or refused it. */
     support: "unknown" | "yes" | "no";
-    openLists: number;
+    cancelRetry: (() => void) | null;
 }
 
 interface RemoteDraft {
@@ -76,6 +78,8 @@ interface Chat {
     firstEditAt: number | null;
     /** The save whose answer is awaited on this connection. */
     openSave: PendingSave | null;
+    /** The open save also tells that the owner left. */
+    isLeftInSave: boolean;
     /** The newest draft that came while the text had to stay as it was. */
     waiting: RemoteDraft | null;
     /** Tell the backend that the owner left, with the next save or on its own. */
@@ -136,6 +140,7 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
                 cancelPause: null,
                 firstEditAt: null,
                 openSave: null,
+                isLeftInSave: false,
                 waiting: null,
                 left: false,
                 cancelSendEnd: null,
@@ -268,6 +273,7 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
             ...(left && { left }),
         };
         chat.left = false;
+        chat.isLeftInSave = left;
         chat.firstEditAt = null;
         chat.heldBase = null;
         chat.openSave = pending;
@@ -284,6 +290,11 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
         );
     }
 
+    /** The backend may not have the open save, so it may not know either that the owner left. */
+    function keepLeft(chat: Chat): void {
+        if (chat.isLeftInSave && chat.firstEditAt === null) chat.left = true;
+    }
+
     function saveAnswered(chat: Chat, pending: PendingSave, response: ChatDraftSaveResponse): void {
         const { key } = chat;
         if (response.status === "gone") {
@@ -292,14 +303,19 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
             forgetText(key);
             return;
         }
-        if (response.status === "stale") notTaken(chat, pending);
+        if (response.status === "stale") {
+            keepLeft(chat);
+            notTaken(chat, pending);
+        }
         chat.waiting = newerOf(chat.waiting, { draft: response.draft, source: "answer" });
         advance(chat);
     }
 
     function saveFailed(chat: Chat, pending: PendingSave, error: unknown): void {
         const isSaved = chat.waiting?.draft.devices[deviceId]?.saveId === pending.saveId;
-        if (error instanceof RequestRefusedError && !isSaved) notTaken(chat, pending);
+        keepLeft(chat);
+        if (!(error instanceof RequestRefusedError)) retryLater(machineOf(chat.key));
+        else if (!isSaved) notTaken(chat, pending);
         advance(chat);
     }
 
@@ -327,21 +343,28 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
         if (machine) void loadList(machine);
     }
 
+    /** A list tells what became of the requests that failed. */
+    function retryLater(machine: Machine | undefined): void {
+        if (!machine || machines.get(machine.backendId) !== machine) return;
+        machine.cancelRetry ??= schedule(() => void loadList(machine), RETRY_MS);
+    }
+
     async function loadList(machine: Machine): Promise<void> {
         const { backendId, transport } = machine;
         listCount += 1;
         const number = listCount;
-        machine.openLists += 1;
+        machine.cancelRetry?.();
+        machine.cancelRetry = null;
         let response: ChatDraftListResponse;
         try {
             response = await transport.sendRequest<ChatDraftListResponse>(MSG.CHAT_DRAFT_LIST, {});
         } catch (error) {
             if (machine.support === "unknown" && error instanceof RequestRefusedError) {
                 machine.support = "no";
+            } else {
+                retryLater(machine);
             }
             return;
-        } finally {
-            machine.openLists -= 1;
         }
         if (machines.get(backendId) !== machine) return;
         machine.support = "yes";
@@ -418,18 +441,6 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
     function pauseEnded(chat: Chat): void {
         chat.cancelPause?.();
         chat.cancelPause = null;
-        const machine = machineOf(chat.key);
-        const isPendingLost = read(chat.key).record.pending !== null && !chat.openSave;
-        if (
-            machine &&
-            machine.support !== "no" &&
-            machine.openLists === 0 &&
-            (machine.support === "unknown" || chat.listAfter !== null || isPendingLost)
-        ) {
-            // The last one failed although the connection is there.
-            void loadList(machine);
-            return;
-        }
         advance(chat);
     }
 
@@ -513,9 +524,12 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
     }
 
     function disconnected(backendId: string): void {
+        machines.get(backendId)?.cancelRetry?.();
         machines.delete(backendId);
         for (const chat of chats.values()) {
-            if (isOf(backendId)(chat.key)) chat.openSave = null;
+            if (!chat.openSave || !isOf(backendId)(chat.key)) continue;
+            chat.openSave = null;
+            keepLeft(chat);
         }
     }
 
@@ -529,7 +543,12 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
     return {
         async connected(backendId, transport) {
             disconnected(backendId);
-            const machine: Machine = { backendId, transport, support: "unknown", openLists: 0 };
+            const machine: Machine = {
+                backendId,
+                transport,
+                support: "unknown",
+                cancelRetry: null,
+            };
             machines.set(backendId, machine);
             await loadList(machine);
         },
@@ -550,7 +569,7 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
         stop() {
             unsubscribe();
             setDraftSourceProvider(null);
-            machines.clear();
+            for (const backendId of [...machines.keys()]) disconnected(backendId);
             for (const chat of [...chats.values()]) drop(chat);
         },
     };

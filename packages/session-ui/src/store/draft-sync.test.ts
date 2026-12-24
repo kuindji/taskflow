@@ -530,14 +530,86 @@ describe("after a lost connection", () => {
         });
     });
 
-    test("a list that failed is asked for again at the next pause", async () => {
+    test("a list that timed out is asked for again, although nobody types", async () => {
         const connected = sync.connected(BACKEND, transport);
+        type("a");
+        sync.left(KEY);
         await answer(MSG.CHAT_DRAFT_LIST, new Error("timed out"));
         await connected;
-        type("a");
-        await pass(800);
+        await pass(9_999);
+        expect(count(MSG.CHAT_DRAFT_LIST)).toBe(1);
+        await pass(1);
         await answer(MSG.CHAT_DRAFT_LIST, list([]));
-        expect(lastSave()).toMatchObject({ text: "a" });
+        expect(lastSave()).toMatchObject({ text: "a", left: true });
+        await acceptSave(1);
+        await pass(60_000);
+        expect(count(MSG.CHAT_DRAFT_LIST)).toBe(2);
+    });
+
+    test("a save that timed out is repeated on the same connection", async () => {
+        await connectWith("a", 1);
+        type("ab");
+        await pass(800);
+        const { saveId } = lastSave();
+        await answerSave(new Error("timed out"));
+        await pass(10_000);
+        await answer(MSG.CHAT_DRAFT_LIST, list([draftOf("a", 1)]));
+        expect(saves()).toHaveLength(2);
+        expect(lastSave()).toMatchObject({ saveId, text: "ab" });
+    });
+
+    test("a list whose answer decides about a send is asked for again", async () => {
+        await connectWith("hello", 1);
+        await endSend(send(), "unknown");
+        await pass(0);
+        await answer(MSG.CHAT_DRAFT_LIST, new Error("timed out"));
+        type("hello you");
+        await pass(10_000);
+        expect(saves()).toEqual([]);
+        await answer(MSG.CHAT_DRAFT_LIST, list([draftOf("hello", 1)]));
+        expect(lastSave()).toMatchObject({ text: "hello you" });
+    });
+
+    test("nothing is asked for again once the connection is gone", async () => {
+        const connected = sync.connected(BACKEND, transport);
+        await answer(MSG.CHAT_DRAFT_LIST, new Error("closed"));
+        await connected;
+        sync.disconnected(BACKEND);
+        await pass(60_000);
+        expect(sent).toHaveLength(1);
+    });
+
+    test("a refused save is tried again after a reconnect", async () => {
+        await connectWith("a", 1);
+        type("ab");
+        await pass(800);
+        await answerSave(new RequestRefusedError("not now"));
+        sync.disconnected(BACKEND);
+        await connect([draftOf("a", 1)]);
+        expect(saves()).toHaveLength(2);
+        expect(lastSave()).toMatchObject({ text: "ab" });
+    });
+
+    test("a save's answer that comes after the chat was dropped changes nothing", async () => {
+        await connectWith("a", 1);
+        type("ab");
+        await pass(800);
+        store().forgetSession(BACKEND, "s1");
+        await acceptSave(2);
+        expect(record()).toBeUndefined();
+        expect(text()).toBe("");
+    });
+
+    test("a stored record doesn't replace what is known since", () => {
+        const known: DraftSyncRecord = { ...NEW_DRAFT_RECORD, draftId: "d1", revision: 5 };
+        store().setDraftSync(KEY, known);
+        store().restoreDrafts({
+            drafts: {},
+            queuedEdits: {},
+            submitted: {},
+            syncs: { [KEY]: { ...known, revision: 2 } },
+        });
+        expect(record()).toEqual(known);
     });
 });
 
@@ -653,6 +725,56 @@ describe("sending", () => {
         await answer(MSG.CHAT_DRAFT_LIST, list([settled]));
         await pass(5000);
         expect(saves()).toEqual([]);
+    });
+
+    test("an event that doesn't show the message settles nothing", async () => {
+        await connectWith("hello", 1);
+        const message = send();
+        await endSend(message, "taken");
+        await pass(0);
+        sync.changed(BACKEND, draftOf("hello you", 2, { editedBy: "mac" }));
+        expect(text()).toBe("");
+        await pass(5000);
+        expect(saves()).toEqual([]);
+        sync.changed(
+            BACKEND,
+            draftOf("you", 3, { emptiedAt: 3, ...mine({ messageId: message.id }) }),
+        );
+        expect(text()).toBe("you");
+    });
+
+    test("a taken message the backend couldn't note doesn't stop the saving", async () => {
+        await connectWith("hello", 1);
+        const message = send();
+        await endSend(message, "taken");
+        await pass(0);
+        await answer(MSG.CHAT_DRAFT_LIST, list([draftOf("hello", 1)]));
+        await pass(800);
+        expect(lastSave()).toMatchObject({ text: "" });
+        await acceptSave(2);
+        type("next");
+        await pass(800);
+        expect(lastSave()).toMatchObject({ text: "next" });
+    });
+
+    test("of the drafts that come during a send the newest counts", async () => {
+        await connectWith("hello", 1);
+        const message = send();
+        sync.changed(BACKEND, draftOf("hello you two", 3, { editedBy: "mac" }));
+        sync.changed(BACKEND, draftOf("hello you", 2, { editedBy: "mac" }));
+        await endSend(message, "failed");
+        await pass(0);
+        expect(text()).toBe("hello you two");
+    });
+
+    test("a new draft that comes during a send replaces one from before the closing", async () => {
+        await connectWith("hello", 5);
+        const message = send();
+        sync.changed(BACKEND, draftOf("hello you", 6, { editedBy: "mac" }));
+        sync.changed(BACKEND, draftOf("new", 1, { draftId: "d2", editedBy: "mac" }));
+        await endSend(message, "failed");
+        await pass(0);
+        expect(text()).toBe("new");
     });
 
     test("another device's words stay when the message only took its own out", async () => {
@@ -870,6 +992,35 @@ describe("leaving the chat", () => {
         sync.left(KEY);
         await pass(10_000);
         expect(sent).toHaveLength(1);
+    });
+
+    test("is told again when the save wasn't based on the newest draft", async () => {
+        await connectWith("a", 1);
+        type("ab");
+        sync.left(KEY);
+        await answerSave({ status: "stale", draft: draftOf("ac", 2, { editedBy: "mac" }) });
+        expect(lastSave()).toMatchObject({ text: "ab\n\nac", left: true });
+    });
+
+    test("is told again when the save was lost with the connection", async () => {
+        await connectWith("a", 1);
+        type("ab");
+        sync.left(KEY);
+        sync.disconnected(BACKEND);
+        await connect([draftOf("a", 1)]);
+        expect(saves()).toHaveLength(2);
+        expect(lastSave()).toMatchObject({ text: "ab", left: true });
+    });
+
+    test("isn't told again when the owner typed on meanwhile", async () => {
+        await connectWith("a", 1);
+        type("ab");
+        sync.left(KEY);
+        type("abc");
+        await answerSave({ status: "stale", draft: draftOf("ac", 2, { editedBy: "mac" }) });
+        await pass(800);
+        expect(saves()).toHaveLength(2);
+        expect(lastSave().left).toBeUndefined();
     });
 
     test("a new edit cancels a leave that wasn't sent", async () => {

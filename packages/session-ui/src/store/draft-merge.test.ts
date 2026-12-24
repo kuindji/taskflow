@@ -99,6 +99,41 @@ describe("mergeRemoteDraft", () => {
         expect(merged).toEqual({ text: "xyz\n\nabc", record: confirmed("abc", 2) });
     });
 
+    test("keeps the own text when it begins with the other device's", () => {
+        const merged = mergeRemoteDraft(
+            "hello you",
+            confirmed("", 1),
+            remote("hello", 2),
+            ME,
+            "event",
+        );
+        expect(merged).toEqual({ text: "hello you", record: confirmed("hello", 2) });
+    });
+
+    test.each([
+        ["", "from phone"],
+        ["typed since", "from phone\n\ntyped since"],
+    ])(
+        "the other device's text that was put below goes once it sent it (%p left)",
+        (left, text) => {
+            const both = mergeRemoteDraft(
+                "from phone",
+                confirmed("", 1),
+                remote("from mac", 2),
+                ME,
+                "event",
+            );
+            const merged = mergeRemoteDraft(
+                both.text,
+                both.record,
+                remote(left, 3, { emptiedAt: 3 }),
+                ME,
+                "event",
+            );
+            expect(merged).toEqual({ text, record: confirmed(left, 3) });
+        },
+    );
+
     test("an own save coming back doesn't bring deleted words back", () => {
         const record = confirmed("hello", 1, {
             pending: {

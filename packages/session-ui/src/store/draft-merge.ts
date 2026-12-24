@@ -37,11 +37,14 @@ export function isUnsaved(text: string, record: DraftSyncRecord): boolean {
     return text !== record.confirmedText || isTooLong(text);
 }
 
+/** Between this device's text and the other one's, when both wrote something else. */
+const SEPARATOR = "\n\n";
+
 /** The own text goes first, so the cursor stays where it is. */
 function join(own: string, other: string): string {
     if (own.startsWith(other)) return own;
     if (other.startsWith(own)) return other;
-    return `${own}\n\n${other}`;
+    return own + SEPARATOR + other;
 }
 
 function recordOf(remote: ChatDraft): DraftSyncRecord {
@@ -98,11 +101,16 @@ export function mergeRemoteDraft(
 
     // The backend never had a text that is too long, so no other device can have sent or cleared it.
     const confirmed = isTooLong(record.confirmedText) ? "" : record.confirmedText;
-    if (remote.emptiedAt > record.revision && text.startsWith(confirmed)) {
-        const added = text.slice(confirmed.length);
-        // Another device sent the first part of what both had.
-        if (remote.text !== "" && confirmed.endsWith(remote.text)) return keep(remote.text + added);
-        if (confirmed !== "") return keep(join(added.trimStart(), remote.text));
+    if (remote.emptiedAt > record.revision && confirmed !== "") {
+        if (text.startsWith(confirmed)) {
+            const added = text.slice(confirmed.length);
+            // Another device sent the first part of what both had.
+            const isRest = remote.text !== "" && confirmed.endsWith(remote.text);
+            return keep(isRest ? remote.text + added : join(added.trimStart(), remote.text));
+        }
+        // `join` put it below this device's text, and that isn't saved yet.
+        const joined = SEPARATOR + confirmed;
+        if (text.endsWith(joined)) return keep(join(text.slice(0, -joined.length), remote.text));
     }
     return keep(join(text, remote.text));
 }
