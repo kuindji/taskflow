@@ -99,7 +99,8 @@ export function mergeRemoteDraft(
     if (remote.revision <= record.revision) return { text, record };
     if (!isUnsaved(text, record)) return adopt();
     // Another device's message took nothing out of the draft: only this device changed the text.
-    if (!remote.tooLong && remote.text === record.confirmedText) return keep(text);
+    const isSameText = !remote.tooLong && remote.text === record.confirmedText;
+    if (isSameText && remote.emptiedAt <= record.revision) return keep(text);
 
     // The backend never had a text that is too long, so no other device can have sent or cleared it.
     const confirmed = isTooLong(record.confirmedText) ? "" : record.confirmedText;

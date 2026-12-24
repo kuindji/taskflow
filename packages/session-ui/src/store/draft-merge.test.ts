@@ -298,6 +298,14 @@ describe("a new revision with the same text", () => {
     });
 });
 
+test("the same text typed again after a send is another device's new one", () => {
+    const again = remote("continue", 3, { emptiedAt: 2 });
+    const merge = (own: string) =>
+        mergeRemoteDraft(own, confirmed("continue", 1), again, ME, "answer").text;
+    expect(merge("")).toBe("continue");
+    expect(merge("go on")).toBe("go on\n\ncontinue");
+});
+
 describe("caretAfterMerge", () => {
     const at = (before: string, after: string, caret = before.length) =>
         caretAfterMerge(before, after, caret);
