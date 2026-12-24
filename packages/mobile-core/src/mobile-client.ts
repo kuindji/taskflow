@@ -1,5 +1,6 @@
 import {
     MSG,
+    RequestRefusedError,
     WS_CLOSE_UNAUTHORIZED,
     type WsEvent,
     type WsRequest,
@@ -570,7 +571,7 @@ export class MobileClient implements SdkTransport {
             pending.cancelTimeout();
             const response = parsed as WsResponse;
             if (typeof response.error === "string" && response.error.length > 0) {
-                pending.reject(new Error(response.error));
+                pending.reject(new RequestRefusedError(response.error));
             } else {
                 pending.resolve(response.payload);
             }

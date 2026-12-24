@@ -1,4 +1,4 @@
-import { BackendUnauthorizedError } from "@taskflow/shared";
+import { BackendUnauthorizedError, MSG } from "@taskflow/shared";
 import { Connection } from "./connection";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
@@ -235,6 +235,23 @@ test("a 4401 close does not reconnect", async () => {
         expect(statuses).not.toContain(true);
     } finally {
         off();
+    }
+});
+
+test("git commands that run hooks get longer than other requests", async () => {
+    const server = startTestServer();
+    await openConnection("a", server.origin);
+    const clock = spyOn(globalThis, "setTimeout");
+    try {
+        const pending = [MSG.GIT_COMMIT, MSG.GIT_PUSH, MSG.GIT_GENERATE_COMMIT_MSG, "never"].map(
+            (type) => sendRequest("a", type).catch(() => null),
+        );
+        const delays = clock.mock.calls.map(([, delay]) => delay ?? 0);
+        closeConnection("a", "detach");
+        await Promise.all(pending);
+        expect(delays.slice(0, 4)).toEqual([600_000, 600_000, 150_000, 30_000]);
+    } finally {
+        clock.mockRestore();
     }
 });
 

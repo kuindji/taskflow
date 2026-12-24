@@ -1,4 +1,5 @@
 import { realFolder } from "../utils/real-folder";
+import { withChosenConfig, type SdkConfigChoice } from "./sdk/chosen-config";
 import { ConflictError, ForbiddenError } from "./errors";
 import type { RecoveredFlowStep } from "./flow-runner";
 import type { HtmlRenderService } from "./html-render/html-render-service";
@@ -4603,6 +4604,20 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         broadcastClosedChats(owner);
     }
 
+    /** Keep options chosen in a live chat for its next resume. */
+    function rememberChosenConfig(sessionId: string, choice: SdkConfigChoice): Promise<void> {
+        return sessionQueue.run(sessionId, async () => {
+            const chat = await findChat(sessionId);
+            if (!chat || !isAgentType(chat.ref.type)) return;
+            const { type } = chat.ref;
+            const changed = withChosenConfig(type, chat.ref.agentOptions, choice);
+            if (Bun.deepEquals(changed, chat.ref.agentOptions)) return;
+            await patchChat(chat, (current) => ({
+                agentOptions: withChosenConfig(type, current.agentOptions, choice),
+            }));
+        });
+    }
+
     /** Store a generated name, unless the chat has another one by now or is gone. */
     function applyGeneratedLabel(sessionId: string, label: string): Promise<boolean> {
         return sessionQueue.run(sessionId, async () => {
@@ -4701,6 +4716,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         moveSession,
         renameSession,
         applyGeneratedLabel,
+        rememberChosenConfig,
         /** In the session's queue, so that a move never hides the chat. */
         findChat: (sessionId: string) => sessionQueue.run(sessionId, () => findChat(sessionId)),
         reportConversation,

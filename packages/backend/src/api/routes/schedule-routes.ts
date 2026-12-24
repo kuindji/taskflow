@@ -20,6 +20,15 @@ interface ScheduleRouteDeps {
 function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
     const { apiRouter, flowStore, scheduleStore, schedulerService, generateScheduleName } = deps;
 
+    function refusalWhenDisabled(): Response | null {
+        try {
+            schedulerService.assertEnabled();
+            return null;
+        } catch (err) {
+            return errorResponse(err instanceof Error ? err.message : "Schedules disabled", 409);
+        }
+    }
+
     apiRouter.register("GET", "/api/schedules", async (req) => {
         const url = new URL(req.url);
         const projectId = url.searchParams.get("projectId") ?? undefined;
@@ -29,11 +38,8 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
     });
 
     apiRouter.register("POST", "/api/schedules", async (req) => {
-        try {
-            schedulerService.assertEnabled();
-        } catch (err) {
-            return errorResponse(err instanceof Error ? err.message : "Schedules disabled", 409);
-        }
+        const refusal = refusalWhenDisabled();
+        if (refusal) return refusal;
         let body: Record<string, unknown>;
         try {
             body = (await req.json()) as Record<string, unknown>;
@@ -117,9 +123,10 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
     });
 
     apiRouter.register("PATCH", "/api/schedules/:id", async (req, params) => {
+        const refusal = refusalWhenDisabled();
+        if (refusal) return refusal;
         let body: Record<string, unknown>;
         try {
-            schedulerService.assertEnabled();
             body = (await req.json()) as Record<string, unknown>;
         } catch {
             return errorResponse("Invalid JSON body", 400);

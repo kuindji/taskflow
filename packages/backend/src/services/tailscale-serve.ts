@@ -20,6 +20,7 @@ const TAILSCALE_PROBE_TIMEOUT_MS = 2_500;
 const TAILSCALE_PROBE_ATTEMPTS = 5;
 const TAILSCALE_PROBE_RETRY_DELAY_MS = 1_000;
 const TAILSCALE_REPAIR_INTERVAL_MS = 30_000;
+const MAX_TIMED_OUT_CHECKS = 3;
 
 export type TailscaleCliResult =
     | { ok: true; stdout: string; stderr: string }
@@ -442,6 +443,8 @@ export class TailscaleServeService {
     private desiredLocalPort: number | null = null;
     private desiredServePort: number = DEFAULT_TAILSCALE_SERVE_PORT;
     private desiredEnabled = false;
+    /** Health checks in a row that got no answer in time. */
+    private timedOutChecks = 0;
     private shuttingDown = false;
     private status: MobileAccessStatus = {
         enabled: false,
@@ -574,7 +577,7 @@ export class TailscaleServeService {
 
     private async queryTailscaleStatus(): Promise<
         | { ok: true; magicDnsName: string }
-        | { ok: false; diagnostic: TailscaleDiagnostic; message: string }
+        | { ok: false; diagnostic: TailscaleDiagnostic; message: string; timedOut?: boolean }
     > {
         const res = await this.runCli(["status", "--json"], TAILSCALE_STATUS_TIMEOUT_MS);
         if (!res.ok) {
@@ -590,6 +593,7 @@ export class TailscaleServeService {
                     ok: false,
                     diagnostic: "unknown",
                     message: "Timed out querying Tailscale status.",
+                    timedOut: true,
                 };
             }
             const diag = mapStderrToPublicDiagnostic(res.stderr);
@@ -1061,6 +1065,12 @@ export class TailscaleServeService {
         return this.getStatus();
     }
 
+    /** A slow answer says that the machine is busy, not that phones can't reach it. */
+    private toleratesTimeout(): boolean {
+        this.timedOutChecks += 1;
+        return this.activeAuthority !== null && this.timedOutChecks < MAX_TIMED_OUT_CHECKS;
+    }
+
     private async runHealthCheckInternal(epoch: number): Promise<void> {
         if (this.isStaleEpoch(epoch) || this.desiredLocalPort === null) {
             return;
@@ -1071,6 +1081,7 @@ export class TailscaleServeService {
         const tsStatus = await this.queryTailscaleStatus();
         if (this.isStaleEpoch(epoch)) return;
         if (!tsStatus.ok) {
+            if (tsStatus.timedOut && this.toleratesTimeout()) return;
             this.clearActiveAuthority();
             if (tsStatus.diagnostic === "not-installed") {
                 this.stopRepairTimer();
@@ -1104,6 +1115,7 @@ export class TailscaleServeService {
         );
         if (this.isStaleEpoch(epoch)) return;
         if (!serveStatus.ok) {
+            if (serveStatus.kind === "timeout" && this.toleratesTimeout()) return;
             const diag: TailscaleDiagnostic =
                 serveStatus.kind === "not-installed"
                     ? "not-installed"
@@ -1127,6 +1139,7 @@ export class TailscaleServeService {
             return;
         }
 
+        this.timedOutChecks = 0;
         const record = await this.readOwnershipRecord();
         const holder = classifyServeRootHolder(
             serveStatus.stdout,

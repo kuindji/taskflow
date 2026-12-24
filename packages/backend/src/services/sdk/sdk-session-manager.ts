@@ -55,6 +55,7 @@ import {
     type ChatBusyState,
 } from "@taskflow/shared";
 import { ForbiddenError } from "../errors";
+import type { SdkConfigChoice } from "./chosen-config";
 import type { ClientContext, WsPrincipal } from "../../ws/router";
 import type { SendToClientOptions } from "../../ws/server";
 import type { TaskStore } from "../task-store";
@@ -306,6 +307,8 @@ export interface SdkSessionManagerDeps {
     wakeGraceMs?: number;
     /** Called with each message of the user that a transcript records. */
     onUserMessage?: (sessionId: string, text: string) => void;
+    /** Called when options of a live chat changed that its next resume should keep. */
+    onConfigChosen?: (sessionId: string, choice: SdkConfigChoice) => void;
     /** The service behind the `request_secret` tool. */
     secretRequests?: {
         /** A tool call of this chat is waiting for an answer right now. */
@@ -1975,7 +1978,9 @@ export class SdkSessionManager {
         this.flushUnpersistedDeltas(session, timestamp);
         const effectiveEvent = this.normalizeUpsertEvent(session, event);
         if (!effectiveEvent) return;
+        const modeBefore = session.config?.permissionMode;
         this.applyEventToState(session, effectiveEvent, timestamp, false);
+        if (effectiveEvent.type === "session.config") this.notePlanMode(session, modeBefore);
         this.trackOutcome(session, effectiveEvent);
         this.trackSecretAnswer(session, effectiveEvent);
         this.enqueuePersistRecord(session, effectiveEvent, timestamp);
@@ -5845,6 +5850,20 @@ export class SdkSessionManager {
             throw new Error(`Driver for ${session.agentType} does not support live config updates`);
         }
         await session.handle.setConfig(payload);
+        // Claude may settle on another mode than the one asked for.
+        const mode = session.agentType === "claude" ? session.config?.permissionMode : undefined;
+        this.deps.onConfigChosen?.(sessionId, {
+            ...payload,
+            ...(payload.permissionMode !== undefined && mode ? { permissionMode: mode } : {}),
+        });
+    }
+
+    /** Claude enters and leaves plan mode without the owner's `setConfig`, as when a plan is approved. */
+    private notePlanMode(session: LiveSdkSession, before: string | undefined): void {
+        const mode = session.config?.permissionMode;
+        if (session.agentType !== "claude" || !mode || !before || mode === before) return;
+        if (mode !== "plan" && before !== "plan") return;
+        this.deps.onConfigChosen?.(session.sessionId, { permissionMode: mode });
     }
 
     // --- Shutdown & teardown ---

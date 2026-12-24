@@ -80,6 +80,7 @@ const WAKE_GRACE_MS = 30;
 
 describe("SdkSessionManager", () => {
     let devServerCount: number;
+    let chosenConfigs: unknown[];
     let tempDir: string;
     let projectPath: string;
     let store: TaskStore;
@@ -115,6 +116,7 @@ describe("SdkSessionManager", () => {
         activeMobileSessions = new Set(["mob-1"]);
         stoppedPids = [];
         devServerCount = 0;
+        chosenConfigs = [];
         claimCalls = [];
         claimImpl = async (_sessionId, ids) =>
             ids.map((id) => ({
@@ -142,6 +144,7 @@ describe("SdkSessionManager", () => {
             coalesceWindowMs: 25,
             wakeGraceMs: WAKE_GRACE_MS,
             countDevServers: () => devServerCount,
+            onConfigChosen: (_sessionId, choice) => chosenConfigs.push(choice),
             claimAttachments: (sessionId, ids) => {
                 claimCalls.push({ sessionId, ids });
                 return claimImpl(sessionId, ids);
@@ -152,6 +155,30 @@ describe("SdkSessionManager", () => {
     afterEach(async () => {
         await manager.stopAllSessions();
         await rm(tempDir, { recursive: true, force: true });
+    });
+
+    test("reports options chosen in a chat, and a plan mode that Claude itself leaves", async () => {
+        owners.set("s1", { taskId: "t1" });
+        const handle = new FakeHandle();
+        const reg = manager.registerLiveSession({ sessionId: "s1", agentType: "claude", handle });
+        const configure = (permissionMode: string) =>
+            reg.onEvent({ type: "session.config", config: { permissionMode } });
+        configure("default");
+        expect(chosenConfigs).toEqual([]);
+
+        await manager.setConfig("s1", { model: "sonnet" });
+        expect(chosenConfigs).toEqual([{ model: "sonnet" }]);
+
+        configure("plan");
+        configure("acceptEdits");
+        expect(chosenConfigs.slice(1)).toEqual([
+            { permissionMode: "plan" },
+            { permissionMode: "acceptEdits" },
+        ]);
+
+        handle.setConfig = () => Promise.reject(new Error("refused"));
+        await expectRejects(manager.setConfig("s1", { model: "opus" }), /refused/);
+        expect(chosenConfigs).toHaveLength(3);
     });
 
     test("coalesces deltas, splits chunks <= 64 KiB, flushes before non-deltas, and forces snapshot on generation change", async () => {

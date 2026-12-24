@@ -185,3 +185,12 @@ it("HTTP POST stores the session mode it is given, or none", async () => {
     expect(await mode({ agentType: "shell", sessionMode: "sdk" })).toBeUndefined();
     expect((await create({ sessionMode: "bogus" })).status).toBe(400);
 });
+
+it("an update names the reason when this instance doesn't own the schedules", async () => {
+    service.assertEnabled = () => {
+        throw new Error("Schedules are owned by the production Taskflow instance");
+    };
+    const response = await patch({ name: "New" });
+    expect(response.status).toBe(409);
+    expect(await response.text()).toContain("owned by the production");
+});

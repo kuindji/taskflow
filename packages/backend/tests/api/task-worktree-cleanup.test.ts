@@ -19,6 +19,7 @@ describe("HTTP task worktree cleanup", () => {
     let hold: Promise<void> | undefined;
     let removeError: Error | undefined;
     let branchError: Error | undefined;
+    let changedFiles: string[];
     beforeEach(async () => {
         root = await realpath(await mkdtemp(join(tmpdir(), "taskflow-http-cleanup-")));
         store = new TaskStore({
@@ -37,9 +38,13 @@ describe("HTTP task worktree cleanup", () => {
         hold = undefined;
         removeError = undefined;
         branchError = undefined;
+        changedFiles = [];
         const gitService = {
             async isBranchMerged() {
                 return true;
+            },
+            async status() {
+                return { stagedFiles: [], unstagedFiles: changedFiles.map((path) => ({ path })) };
             },
             async removeWorktree(_repo: string, path: string) {
                 removed.push(path);
@@ -187,6 +192,28 @@ describe("HTTP task worktree cleanup", () => {
         expect(removed).toEqual([join(root, "linked")]);
         expect((await store.getTask(child.id))?.worktree.enabled).toBe(false);
         expect((await store.getArchived(archivedChild.id))?.worktree.enabled).toBe(false);
+    });
+    it("disabling a worktree refuses to throw away uncommitted files", async () => {
+        const record = await task();
+        await mkdir(join(root, "linked"));
+        changedFiles = ["draft.ts"];
+        const disable = () =>
+            router.handle(
+                new Request(`http://localhost/api/tasks/${record.id}/worktree`, {
+                    method: "PATCH",
+                    body: JSON.stringify({ enabled: false }),
+                }),
+            );
+        const response = await disable();
+        expect(response?.status).toBe(409);
+        expect(await response?.text()).toContain("uncommitted");
+        expect(removed).toEqual([]);
+        expect(branches).toEqual([]);
+        expect((await store.getTask(record.id))?.worktree.enabled).toBe(true);
+
+        changedFiles = [];
+        expect((await disable())?.status).toBe(200);
+        expect(removed).toEqual([join(root, "linked")]);
     });
     async function create(body: Record<string, unknown>): Promise<Response> {
         const response = await router.handle(

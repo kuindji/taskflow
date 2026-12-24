@@ -613,6 +613,62 @@ describe("TailscaleServeService", () => {
         expect(deactivated).toBe(1);
     });
 
+    test("a health check that times out disconnects the phones only when it keeps happening", async () => {
+        let serveJson = "null";
+        let slow: "status" | "serve" | null = null;
+        let calls = 0;
+        let deactivated = 0;
+        const fakeSchedule = createFakeScheduler();
+        const service = new TailscaleServeService({
+            ownershipFile,
+            identity: IDENTITY,
+            schedule: fakeSchedule.scheduler,
+            onDeactivated: () => {
+                deactivated += 1;
+            },
+            runCli: async (args, timeoutMs) => {
+                calls += 1;
+                if (args[0] === slow && args[1] !== "--bg") {
+                    return { ok: false, kind: "timeout", timeoutMs };
+                }
+                if (args[0] === "status") {
+                    return { ok: true, stdout: runningStatusJson(), stderr: "" };
+                }
+                if (args[1] === "status") return { ok: true, stdout: serveJson, stderr: "" };
+                if (args[1] === "--bg") {
+                    serveJson = serveStatusWebJson([
+                        { host: MAGIC_DNS, port: 443, proxy: args[3] },
+                    ]);
+                }
+                return { ok: true, stdout: "", stderr: "" };
+            },
+            probeHttp: async () => ({ ok: true, status: 200, body: backendBanner(IDENTITY) }),
+        });
+        await service.enable(4321, 443);
+        const check = async () => {
+            const expected = calls + (slow === "status" ? 1 : 2);
+            fakeSchedule.triggerInterval();
+            while (calls < expected) await Bun.sleep(1);
+            await Bun.sleep(1);
+        };
+
+        for (const command of ["status", "serve"] as const) {
+            slow = command;
+            await check();
+            await check();
+            expect(service.isActive()).toBe(true);
+            slow = null;
+            await check();
+        }
+        expect(deactivated).toBe(0);
+        expect(service.getStatus().state).toBe("active");
+
+        slow = "status";
+        for (let i = 0; i < 3; i += 1) await check();
+        expect(service.isActive()).toBe(false);
+        expect(deactivated).toBe(1);
+    });
+
     test("classifyServeRootHolder treats TCP forward, HTTP, and TerminateTLS as conflict, while allowing HTTPS web serve", () => {
         const record: TailscaleOwnershipRecord = {
             magicDnsName: MAGIC_DNS,

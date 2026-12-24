@@ -1,10 +1,16 @@
 import {
     applySlashPick,
     buildSlashMenu,
+    outcomeOf,
     sessionTurnKey,
     slashQuery,
+    useArrivedDraft,
+    useDraftNeedsOlderPage,
+    useOlderPages,
+    useQueueKnown,
     useSdkSessionStore,
     type AttachmentDraft,
+    type SdkSentMessage,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
 import { useMobileStore } from "@taskflow/mobile-core";
@@ -34,7 +40,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
 import { prepareComposerImage } from "../lib/composer-images";
-import { attachPhotos, canSendComposer, errorMessage, sendComposer } from "../lib/composer-state";
+import {
+    attachPhotos,
+    canSendComposer,
+    draftTypedSince,
+    errorMessage,
+    sendComposer,
+} from "../lib/composer-state";
 import { composerImageDeps } from "../native/composer-image-deps";
 import { localFileHolds } from "../native/local-file-holds-store";
 import { useKeyboardVisible } from "../native/use-keyboard-visible";
@@ -180,6 +192,30 @@ export function Composer(props: {
         session ? session.preparing : notPreparing,
     );
 
+    /** iOS can put sent text back into the same input, so the next message gets a new one. */
+    const resetInput = useCallback(() => {
+        const wasFocused = inputRef.current?.isFocused() ?? false;
+        const nextNonce = inputNonceRef.current + 1;
+        inputNonceRef.current = nextNonce;
+        inputRef.current?.clear();
+        setInputHeight(0);
+        setInputReset({ nonce: nextNonce, autoFocus: wasFocused });
+    }, []);
+
+    // A message whose answer was lost may have arrived: as a draft it would go out twice.
+    const queueKnown = useQueueKnown(sessionKey);
+    useOlderPages(useDraftNeedsOlderPage(sessionKey, queueKnown), sessionKey, sessionId, transport);
+    const forgetArrived = useCallback(
+        ({ attachmentIds, text }: SdkSentMessage) => {
+            session?.drafts.clear(attachmentIds);
+            sessionUi.setComposerError(sessionKey, null);
+            const live = useSdkSessionStore.getState().draftsBySession[sessionKey] ?? "";
+            if (text !== "" && live.trim() === text) resetInput();
+        },
+        [session, sessionKey, resetInput],
+    );
+    useArrivedDraft(sessionKey, queueKnown, forgetArrived);
+
     const canSend = canSendComposer({ text: draft, drafts, preparing, sending, closed });
     const followUpBehavior = useMobileStore(
         (s) => s.settings?.chat?.followUpBehavior ?? DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
@@ -218,7 +254,6 @@ export function Composer(props: {
         if (!canSend || sessionUi.isSending(sessionKey)) return;
         const store = useSdkSessionStore.getState();
         const liveText = store.draftsBySession[sessionKey] ?? "";
-        const revision = store.draftRevisionsBySession[sessionKey] ?? 0;
         const liveSession = store.sessions[sessionKey];
         const canSteerNow =
             turnKey !== null &&
@@ -244,29 +279,30 @@ export function Composer(props: {
                 readyIds: () => (session ? session.drafts.readyIds() : []),
                 submit: (ids) => (session ? session.drafts.submit(ids) : () => {}),
                 sendPrompt: async (text, ids) => {
-                    await store.sendPrompt(transport, sessionId, text, ids, {
-                        sessionKey,
-                        ...(mode ? { mode } : {}),
+                    const clientMessageId = store.beginSubmit(sessionKey, {
+                        text,
+                        imageIds: [],
+                        attachmentIds: ids,
                     });
+                    try {
+                        await store.sendPrompt(transport, sessionId, text, ids, {
+                            sessionKey,
+                            clientMessageId,
+                            ...(mode ? { mode } : {}),
+                        });
+                        store.endSubmit(sessionKey, clientMessageId, "taken");
+                    } catch (failure) {
+                        store.endSubmit(sessionKey, clientMessageId, outcomeOf(failure));
+                        throw failure;
+                    }
                 },
                 onSent: (ids) => {
-                    const currentStore = useSdkSessionStore.getState();
-                    const shouldClear =
-                        (currentStore.draftRevisionsBySession[sessionKey] ?? 0) === revision;
-                    currentStore.clearDraftIfRevision(sessionKey, revision);
                     session?.drafts.clear(ids);
-                    if (
-                        shouldClear &&
-                        liveText.length > 0 &&
-                        activeSessionKeyRef.current === sessionKey
-                    ) {
-                        const wasFocused = inputRef.current?.isFocused() ?? false;
-                        const nextNonce = inputNonceRef.current + 1;
-                        inputNonceRef.current = nextNonce;
-                        inputRef.current?.clear();
-                        setInputHeight(0);
-                        setInputReset({ nonce: nextNonce, autoFocus: wasFocused });
-                    }
+                    const { draftsBySession } = useSdkSessionStore.getState();
+                    const rest = draftTypedSince(draftsBySession[sessionKey] ?? "", liveText);
+                    if (rest === null) return;
+                    store.setDraft(sessionKey, rest);
+                    if (activeSessionKeyRef.current === sessionKey) resetInput();
                 },
             });
         } catch (failure) {

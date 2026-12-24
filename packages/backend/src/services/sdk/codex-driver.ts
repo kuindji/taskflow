@@ -11,11 +11,13 @@ import { resolveToolHtmlRender } from "../html-render/tool-render";
 import { MCP_CALL_LIMIT_MS } from "../mcp/json-rpc";
 import type { SdkHtmlRender } from "@taskflow/shared";
 import { CODEX_AUTO_COMPACT_CONFIG_KEY } from "../codex-options";
+import {
+    isCodexApprovalPolicy,
+    isCodexReasoningEffort,
+    isCodexSandboxMode,
+} from "../codex-option-guards";
 import { randomUUID } from "crypto";
 import {
-    CODEX_APPROVAL_POLICIES,
-    CODEX_REASONING_EFFORTS,
-    CODEX_SANDBOX_MODES,
     MEDIA_LIMITS,
     type CodexApprovalPolicy,
     type CodexLaunchOptions,
@@ -149,20 +151,32 @@ function asNumber(value: unknown): number | undefined {
     return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function isCodexApprovalPolicy(value: unknown): value is CodexApprovalPolicy {
-    return (
-        typeof value === "string" && (CODEX_APPROVAL_POLICIES as readonly string[]).includes(value)
-    );
+interface TrackedFileChange {
+    path: string;
+    operation: SdkFileChangeItem["operation"];
+    movePath?: string;
+    /** It names everything it touches, so its approval can be shown. */
+    valid: boolean;
 }
 
-function isCodexSandboxMode(value: unknown): value is CodexSandboxMode {
-    return typeof value === "string" && (CODEX_SANDBOX_MODES as readonly string[]).includes(value);
-}
-
-function isCodexReasoningEffort(value: unknown): value is CodexReasoningEffort {
-    return (
-        typeof value === "string" && (CODEX_REASONING_EFFORTS as readonly string[]).includes(value)
-    );
+function trackFileChange(change: Record<string, unknown>): TrackedFileChange {
+    const path = (asString(change.path) ?? "").trim();
+    const operation = mapPatchChangeOperation(change.kind);
+    const rawMovePath =
+        isRecord(change.kind) &&
+        change.kind.type === "update" &&
+        change.kind.move_path !== undefined &&
+        change.kind.move_path !== null
+            ? asString(change.kind.move_path)
+            : undefined;
+    const movePath = rawMovePath?.trim();
+    const isRename = operation === "rename" || rawMovePath !== undefined;
+    return {
+        path,
+        operation: isRename ? "rename" : operation,
+        ...(movePath ? { movePath } : {}),
+        valid: path.length > 0 && (!isRename || Boolean(movePath)),
+    };
 }
 
 /**
@@ -1131,15 +1145,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const dispatchAttachmentsByPath = new Map<string, SdkImageAttachment>();
         const itemCreatedAt = new Map<string, string>();
         const activeItemsById = new Map<string, SdkTurnItem>();
-        const fileChangesByItemId = new Map<
-            string,
-            Array<{
-                path: string;
-                operation: SdkFileChangeItem["operation"];
-                movePath?: string;
-                valid: boolean;
-            }>
-        >();
+        const fileChangesByItemId = new Map<string, TrackedFileChange[]>();
         const reasoningAccumulatedText = new Map<string, string>();
         const commandAccumulatedOutput = new Map<string, string>();
         const planAccumulatedMarkdown = new Map<string, string>();
@@ -2045,38 +2051,15 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         emitEvent({ type: "item.upsert", item });
                         return;
                     }
-                    const trackedChanges: Array<{
-                        path: string;
-                        operation: SdkFileChangeItem["operation"];
-                        movePath?: string;
-                        valid: boolean;
-                    }> = [];
+                    const trackedChanges: TrackedFileChange[] = [];
                     for (let idx = 0; idx < changes.length; idx += 1) {
                         const change = changes[idx];
                         const itemId = idx === 0 ? rawId : `${rawId}:${idx}`;
                         const path = asString(change.path) ?? "";
-                        const trimmedPath = path.trim();
                         const diff = asString(change.diff);
-                        const operation = mapPatchChangeOperation(change.kind);
-                        const rawMovePath =
-                            isRecord(change.kind) &&
-                            change.kind.type === "update" &&
-                            change.kind.move_path !== undefined &&
-                            change.kind.move_path !== null
-                                ? asString(change.kind.move_path)
-                                : undefined;
-                        const trimmedMovePath = rawMovePath?.trim();
-                        const isRename = operation === "rename" || rawMovePath !== undefined;
-                        const valid = isRename
-                            ? trimmedPath.length > 0 && Boolean(trimmedMovePath)
-                            : trimmedPath.length > 0;
-                        trackedChanges.push({
-                            path: trimmedPath,
-                            operation: isRename ? "rename" : operation,
-                            ...(trimmedMovePath ? { movePath: trimmedMovePath } : {}),
-                            valid,
-                        });
-                        const effectiveOp = isRename ? "rename" : operation;
+                        const trackedChange = trackFileChange(change);
+                        trackedChanges.push(trackedChange);
+                        const effectiveOp = trackedChange.operation;
                         const counts =
                             diff !== undefined ? countFileChangeLines(effectiveOp, diff) : null;
                         const item: SdkTurnItem = {
@@ -2607,14 +2590,34 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             }
         };
 
+        /** This process serves one chat, so any other thread in it is one of its subagents. */
+        const isSubagentThread = (params: Record<string, unknown>): boolean => {
+            const id = asString(params.threadId);
+            return Boolean(threadId && id && id !== threadId);
+        };
+
+        /** A file approval names only the item; what it changes comes with the item itself. */
+        const noteSubagentFileChange = (method: string, params: Record<string, unknown>): void => {
+            if (!isRecord(params.item) || params.item.type !== "fileChange") return;
+            const id = asString(params.item.id);
+            if (!id) return;
+            if (method === "item/completed") fileChangesByItemId.delete(id);
+            else if (method === "item/started" && Array.isArray(params.item.changes)) {
+                fileChangesByItemId.set(
+                    id,
+                    params.item.changes.filter(isRecord).map(trackFileChange),
+                );
+            }
+        };
+
         const handleNotification = (method: string, rawParams: unknown): void => {
             if (closing || closed) return;
             if (!isRecord(rawParams)) return;
             const params = onCommandTurn(rawParams);
 
-            const notifThreadId = asString(params.threadId);
-            if (threadId && notifThreadId && notifThreadId !== threadId) {
-                return;
+            if (isSubagentThread(params)) {
+                noteSubagentFileChange(method, params);
+                if (method !== "serverRequest/resolved") return;
             }
 
             switch (method) {
@@ -3053,16 +3056,12 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         ): void => {
             if (closing || closed) return;
             const params = isRecord(req.params) ? onCommandTurn(req.params) : {};
-            const reqThreadId = asString(params.threadId);
-            if (threadId && reqThreadId && reqThreadId !== threadId) {
-                void responder
-                    .reject(-32602, `Unknown threadId: ${reqThreadId}`)
-                    .catch(() => undefined);
-                return;
-            }
+            const isSubagent = isSubagentThread(params);
+            const origin = isSubagent ? ["Requested by a subagent"] : [];
 
             const key = rpcIdKey(req.id);
-            const turnId = asString(params.turnId) ?? activeTurnId ?? "turn";
+            // The chat doesn't know a subagent's turns.
+            const turnId = (isSubagent ? null : asString(params.turnId)) ?? activeTurnId ?? "turn";
             const createdAt =
                 asNumber(params.startedAtMs) !== undefined
                     ? new Date(asNumber(params.startedAtMs) as number).toISOString()
@@ -3077,7 +3076,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     const reason = asString(params.reason)?.trim() || undefined;
 
                     let scopeDisplayable = true;
-                    const detailParts: string[] = [];
+                    const detailParts: string[] = [...origin];
                     if (reason) detailParts.push(reason);
                     if (cwd) detailParts.push(`Working directory: ${cwd}`);
 
@@ -3177,7 +3176,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         ? ["allow_once", "allow_session", "deny"]
                         : ["deny"];
 
-                    const detailParts: string[] = [];
+                    const detailParts: string[] = [...origin];
                     if (reason) detailParts.push(reason);
                     if (grantRoot) detailParts.push(`Grant root: ${grantRoot}`);
                     const displayableFiles = affectedFiles.filter((f) => f.valid);
@@ -3237,7 +3236,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     const options: SdkApprovalDecision[] = scope.displayable
                         ? ["allow_once", "allow_session", "deny"]
                         : ["deny"];
-                    const detailParts: string[] = [];
+                    const detailParts: string[] = [...origin];
                     if (reason) detailParts.push(reason);
                     if (scope.displayable) {
                         detailParts.push(...scope.summaryLines);

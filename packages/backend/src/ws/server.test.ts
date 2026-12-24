@@ -167,6 +167,44 @@ describe("createServer", () => {
         expect(held.size).toBe(0);
     });
 
+    test("a client that reads slowly still gets every reply and event", async () => {
+        const router = new Router();
+        const big = "x".repeat(5 * 1024 * 1024);
+        router.register("big", () => Promise.resolve(big));
+        router.register("small", () => Promise.resolve("ok"));
+        const server = createServer(router, 0, undefined, undefined, testAuth(), IDENTITY);
+        const started = await server.start();
+        stop = started.stop;
+
+        const ws = await connect(started.port);
+        const replies: string[] = [];
+        let events = 0;
+        const done = new Promise<void>((resolve) => {
+            ws.onmessage = (message) => {
+                const parsed = JSON.parse(String(message.data)) as {
+                    correlationId?: string;
+                    type: string;
+                };
+                if (parsed.correlationId) replies.push(parsed.correlationId);
+                else if (parsed.type === MSG.TASK_UPDATED) events++;
+                if (replies.length === 4 && events === 1) resolve();
+            };
+        });
+        for (const [index, type] of ["big", "big", "small", "big"].entries()) {
+            ws.send(JSON.stringify({ type, payload: {}, correlationId: String(index) }));
+        }
+        // Runs once the replies are queued on the socket.
+        router.register("event", () => {
+            server.broadcast({ type: MSG.TASK_UPDATED, payload: {} });
+            return Promise.resolve(null);
+        });
+        ws.send(JSON.stringify({ type: "event", payload: {} }));
+        await Promise.race([done, Bun.sleep(3000)]);
+        expect(replies.sort()).toEqual(["0", "1", "2", "3"]);
+        expect(events).toBe(1);
+        ws.close();
+    });
+
     test("refuses to start on a host that is not loopback", async () => {
         // TASKFLOW_HOST is an escape hatch for `localhost` resolving to `::1` only.
         // It must not double as a way to publish the unauthenticated backend, so a

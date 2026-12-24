@@ -47,6 +47,7 @@ export const bridge: Pick<
     | "detachBackend"
     | "listBackends"
     | "getAttached"
+    | "getPathForFile"
     | "onBackendsChanged"
     | "onBackendDropped"
     | "onBackendSeen"
@@ -72,6 +73,8 @@ export const bridge: Pick<
     },
     listBackends: () => Promise.resolve([]),
     getAttached: () => Promise.resolve([]),
+    // Electron's answer for a file that has none, like clipboard content.
+    getPathForFile: () => "",
     onBackendsChanged: () => () => {},
     onBackendDropped: (handler) => {
         backendDropped = handler;

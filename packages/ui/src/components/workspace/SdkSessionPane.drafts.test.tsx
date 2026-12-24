@@ -309,7 +309,8 @@ describe("unsent messages in the chat", () => {
         expect(input().value).toBe("look at this");
         expect(thumbnails()).toBe(1);
 
-        await pressEnter();
+        // Enter does nothing until the restored image is loaded, which a busy machine delays.
+        for (let i = 0; i < 25 && prompts("local").length === 0; i++) await pressEnter();
         // Uploaded anew: the first upload belonged to the old page.
         expect(prompts("local")).toMatchObject([{ text: "look at this", attachments: ["att-2"] }]);
         await relaunch();

@@ -1310,7 +1310,7 @@ describe("agent commands", () => {
     });
 });
 
-describe("file paths added to the draft", () => {
+describe("a draft being sent, and file paths added to it", () => {
     const KEY = "b1:paths";
     const store = () => useSdkSessionStore.getState();
     const draft = () => store().draftsBySession[KEY];
@@ -1360,6 +1360,18 @@ describe("file paths added to the draft", () => {
         store().restoreDrafts({ drafts, queuedEdits: {}, submitted });
         expect(draft()).toBe("Hello /a ");
         expect(draftAfterSent(draft() ?? "", store().submittedBySession[KEY])).toBe("/a ");
+    });
+
+    test("a message sent again after a lost answer is still the same one", () => {
+        const id = send();
+        store().endSubmit(KEY, id, "unknown");
+        expect(send()).toBe(id);
+        store().endSubmit(KEY, id, "failed");
+        const next = send();
+        expect(next).not.toBe(id);
+        store().endSubmit(KEY, next, "unknown");
+        const other = { text: "Other", imageIds: [], attachmentIds: [] };
+        expect(store().beginSubmit(KEY, other)).not.toBe(next);
     });
 
     test("are what stays when a lost answer turns out to be a yes", () => {

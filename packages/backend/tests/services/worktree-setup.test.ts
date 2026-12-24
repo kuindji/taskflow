@@ -536,4 +536,42 @@ describe("worktree setup", () => {
             "setopt interactivecomments\ncd . # establish directory\nexit $?\r",
         ]);
     });
+
+    it("removes the unused checkout when the task is deleted while git creates it", async () => {
+        const { parent, subtask, setup } = await parentWithPendingSubtask();
+        gitService.onCreateWorktree = async () => {
+            await store.deleteTask(subtask.id);
+            await store.deleteTask(parent.id);
+        };
+
+        await setup.createWorktreeForTask(parent.id, "Parent");
+
+        expect(gitService.removed).toEqual([join(projectPath, ".worktrees", "parent")]);
+        expect(gitService.deletedBranches).toEqual(["task/parent"]);
+    });
+
+    it("settles when the task is deleted during a git failure", async () => {
+        const { parent, setup } = await parentWithPendingSubtask();
+        gitService.fail = true;
+        gitService.onCreateWorktree = () => store.deleteTask(parent.id);
+
+        await setup.createWorktreeForTask(parent.id, "Parent");
+
+        expect(await store.getTask(parent.id)).toBeNull();
+        expect(gitService.removed).toEqual([]);
+    });
+
+    it("records on the archived task that its setup didn't finish", async () => {
+        const { parent, setup } = await parentWithPendingSubtask();
+        gitService.onCreateWorktree = async () => {
+            await store.archiveTask(parent.id);
+        };
+
+        await setup.createWorktreeForTask(parent.id, "Parent");
+
+        const restored = await store.unarchiveTask(parent.id);
+        expect(restored.worktree).toMatchObject({ path: null, branch: "task/parent" });
+        expect(restored.worktree.setupError).toContain("archived");
+        expect(gitService.removed).toEqual([]);
+    });
 });
