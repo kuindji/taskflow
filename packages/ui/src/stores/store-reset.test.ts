@@ -72,6 +72,8 @@ describe("store reset registry", () => {
             // Binds SDK requests/events to one machine; session-store's reset clears the
             // @taskflow/session-ui store that holds what it delivers.
             "src/lib/sdk-transport.ts",
+            // The unsent texts are in that store too, and its sync drops what that reset evicts.
+            "src/lib/draft-sync.ts",
         ]);
 
         expect(suspects.filter((s) => !STATELESS.has(s))).toEqual([]);
