@@ -15,7 +15,7 @@ One sandboxed backend, desktop in headless Chrome and one iPhone simulator, as d
   - Stop and start the backend: the chat is interrupted and listed; its text shows with Copy and Clear; after Resume it is in the input.
   - Close a chat with an unsent answer and restore it from history: no text on either.
   - A chat with a finished turn and an unsent answer says "your turn"; after opening and leaving it says "unsent answer".
-  - iPad: the chat beside the Attention list behaves the same, and picking another chat counts as leaving.
+  - iPad: the chat beside the Attention list behaves the same, and picking another chat counts as leaving. Turning it with text in the input keeps the text, and the chat isn't listed for it.
 - [ ] **Step 2: Older versions.** Both apps against a backend built from the commit before Section 1: typing, sending and relaunching work, no error shows, no row. The old UI build against the new backend: typing and sending work.
 - [ ] **Step 3: Whole suite.** Backend, shared, session-ui, mobile-core, ui and mobile (UI and mobile one process per file), `bun run typecheck`, `bun run lint`, `bun run build:ui`. Only failures named in the attention screen handoff may remain, and each must fail the same without these changes.
 - [ ] **Step 4: Final review** by a fresh Opus agent: the whole diff, the spec, the index. Fix confirmed findings with a failing test first; repeat until none of weight is left.

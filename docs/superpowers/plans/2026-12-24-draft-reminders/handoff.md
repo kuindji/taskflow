@@ -1,6 +1,6 @@
 # Handoff: unsent answers
 
-**Next step:** Section 4. How to work: [chain.md](chain.md).
+**Next step:** Section 5. How to work: [chain.md](chain.md).
 
 Read the plan index, then only your section, then the parts of the spec it covers. Go by names, not line numbers.
 
@@ -19,7 +19,6 @@ Read the plan index, then only your section, then the parts of the spec it cover
 - `sessionLifecycle.findChat` waits for the session queue, and closing a chat holds that queue: never await it from the draft queue.
 - An uncertain steer is queued by the backend and answered with an error. A send cut off by a stop is queued only after its error.
 - The phone's live-session filter hides interrupted chats from broadcasts.
-- `edit` is already a Pen icon on desktop (Lucide's pencil); the phone's manifest lacks it.
 - Known test failures and the sandbox recipe: `../2026-12-23-attention-screen/handoff.md`.
 
 ## Log
@@ -99,3 +98,28 @@ Known limits:
 
 - Storage that is completely full and a crash right after: a cleared or sent text can come back, because neither the change nor the note of the message could be written.
 - Quitting the app stops the local backend before the window closes, so leaving isn't reported then. The one-minute rule lists the chat.
+
+### Section 4 (2026-12-24)
+
+Commits: `313666b3` (4.1), `8037780a` (4.2), `c405d97b`, `a7fc583e`, `33311a71` and `6ad8b772` (fixes after three review rounds by Opus). The third round found nothing of weight; its two small findings are fixed in the last commit, which had no round of its own. All 111 test files of mobile, mobile-core, scripts and the desktop files that use the shared code passed at `a7fc583e`, one process each, and so did the `session-ui` suite; after the later storage fixes the tests of the files they touch, the mobile typecheck and lint were run again. The reviewer's random test of the storage, with failing reads, writes and deletes, ran about 200,000 sequences on `33311a71` and showed only those two findings.
+
+What Section 5 needs to know:
+
+- The phone's entries are `taskflow.draft.<machineId>.<sessionId>` in AsyncStorage, its device id is `taskflow.draft-device`.
+- The first load of a connection waits until the stored texts are in the store, so no chat shows an empty input first. If the storage can't be read (three tries), the chats work and sync, but nothing is stored until the next connection.
+- The connection context has `chatShown` (returns the function that ends it), `chatLeft` and `flushDrafts`. A chat counts as left 500 ms after no view shows it, so that turning the device, which moves it between its own screen and the pane, isn't leaving. Going to the background counts at once.
+- Nothing here was run in a simulator yet: Section 5 does that. Look at the pencil in the row (size 11) and at turning the iPad too.
+
+Deviations from the plan:
+
+- The connection controller has a new dependency, `forgetMachine(id)`: a removed machine takes its stored texts with it.
+- `edit` is in the phone's list of plugin icons (Lucide's pencil, as on desktop), not in the BearingKind manifest.
+- The rules for storing and for shown chats are shared with desktop: `stored-draft.ts` and `shown-chats.ts` in `packages/session-ui/src/store`.
+- Fixed in the engine (Section 2): when both devices sent and one answer was lost, part of the sent message came back. Another device's text now waits until it is known whether the message arrived.
+
+Known limits:
+
+- When both devices edit the same confirmed text differently, both versions stay, so their common beginning is there twice. That is the merge rule ("otherwise both"). In the reviewer's random test, made of such edits, 1 to 1.5% of the sequences ended with repeated or returned words; none lost any.
+- One such case goes against the spec's table: the phone types on, the Mac's edit arrives, and the Mac sends it before the phone's joined text is saved (about a second). The phone then keeps the sent beginning too ("Fix login and logout" instead of "and logout"), because the first merge replaces `confirmedText`. A fix would remember the own confirmed beginning in the record (`draft-merge.ts`).
+- While an entry can't be read, later changes of that chat aren't stored until the next connection.
+- If the app goes to the background within 500 ms after a chat was closed, the leaving may not be reported. The one-minute rule lists the chat.
