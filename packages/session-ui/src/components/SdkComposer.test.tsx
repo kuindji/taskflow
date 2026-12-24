@@ -1417,6 +1417,26 @@ describe("SdkComposer slash menu", () => {
         expect(listbox()).toBeNull();
     });
 
+    test("a text from another device leaves the caret where the owner types", async () => {
+        const { textarea, render, type, moveCaret } = await renderMenu({ value: "" });
+        const caret = () => [textarea.selectionStart, textarea.selectionEnd];
+        const arrive = async (value: string) => {
+            // As browsers do it: a new value moves the caret to the end.
+            await render({ value });
+            expect(textarea.value).toBe(value);
+        };
+        await render({ value: "mine" });
+        await type("mine");
+        await arrive("mine\n\ntheirs");
+        expect(caret()).toEqual([4, 4]);
+        await moveCaret(2);
+        await arrive("mine\n\ntheirs too");
+        expect(caret()).toEqual([2, 2]);
+        await moveCaret(textarea.value.length);
+        await arrive("mine\n\ntheirs too, and on");
+        expect(caret()).toEqual([24, 24]);
+    });
+
     test("Down and Up move over commands, skip headings, stop at the ends and scroll", async () => {
         const scrolled: Array<string | null> = [];
         const spy = spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (

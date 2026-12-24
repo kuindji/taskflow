@@ -119,3 +119,10 @@ export function settleSentDraft(text: string, remote: ChatDraft): MergedDraft {
     const kept = join(text, remote.text);
     return { text: kept, record: recordOfKept(kept, remote, null) };
 }
+
+/** Where the caret goes when the input's text changes without the owner typing. */
+export function caretAfterMerge(before: string, after: string, caret: number): number {
+    const isAtEnd = caret === before.length && !after.startsWith(before + SEPARATOR);
+    if (!isAtEnd && after.startsWith(before.slice(0, caret))) return caret;
+    return Math.max(0, after.length - (before.length - caret));
+}

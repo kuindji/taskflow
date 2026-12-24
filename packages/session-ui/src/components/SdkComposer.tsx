@@ -21,6 +21,7 @@ import {
     type SdkSessionConfig,
     type SdkSessionSetConfigPayload,
 } from "@taskflow/shared";
+import { caretAfterMerge } from "../store/draft-merge";
 import type { SdkCommandsState, SdkOptimisticQueuedPreview } from "../store/sdk-session-store";
 import {
     applySlashPick,
@@ -304,7 +305,10 @@ export const SdkComposer = memo(function SdkComposer({
 
     /** The caret, with the text it was in: the host can swap the draft without a caret event. */
     const [slashCaret, setSlashCaret] = useState<{ text: string; caret: number } | null>(null);
+    /** The selection by the owner's last step, or by the last render. */
+    const selectionRef = useRef({ text: "", start: 0, end: 0 });
     const trackCaret = ({ value: nextText, selectionStart, selectionEnd }: HTMLTextAreaElement) => {
+        selectionRef.current = { text: nextText, start: selectionStart, end: selectionEnd };
         setSlashCaret((prev) => {
             // Only a draft that starts with a slash can open the menu, and a selection has no caret.
             if (!nextText.startsWith("/") || selectionStart !== selectionEnd) return null;
@@ -377,9 +381,21 @@ export const SdkComposer = memo(function SdkComposer({
     useLayoutEffect(() => {
         const next = nextCaretRef.current;
         const textarea = textareaRef.current;
-        if (!next || textarea?.value !== next.text) return;
-        nextCaretRef.current = null;
-        textarea.setSelectionRange(next.caret, next.caret);
+        if (!textarea) return;
+        const { value: shown } = textarea;
+        const known = selectionRef.current;
+        if (next?.text === shown) {
+            nextCaretRef.current = null;
+            textarea.setSelectionRange(next.caret, next.caret);
+        } else if (known.text !== shown && document.activeElement === textarea) {
+            // Another device changed the text, and the browser moved the caret to its end.
+            const [start, end] = [known.start, known.end].map((caret) =>
+                caretAfterMerge(known.text, shown, caret),
+            );
+            textarea.setSelectionRange(start, end);
+        }
+        const { selectionStart: start, selectionEnd: end } = textarea;
+        selectionRef.current = { text: shown, start, end };
     });
     const pickSlashCommand = (name: string) => {
         const picked = applySlashPick(text, name);

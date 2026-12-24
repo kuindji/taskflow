@@ -30,6 +30,7 @@ type ChangeHandler = (event: { nativeEvent: { text: string; selection?: Selectio
 interface CapturedInput {
     id: number;
     value?: string;
+    style?: unknown;
     autoFocus?: boolean;
     onChange?: ChangeHandler;
     onSelectionChange?: SelectionHandler;
@@ -48,6 +49,7 @@ let keyboardDismissals = 0;
 
 function FakeTextInput(props: {
     value?: string;
+    style?: unknown;
     autoFocus?: boolean;
     onChange?: ChangeHandler;
     onSelectionChange?: SelectionHandler;
@@ -59,6 +61,7 @@ function FakeTextInput(props: {
     const entry: CapturedInput = {
         id,
         value: props.value,
+        style: props.style,
         autoFocus: props.autoFocus,
         onChange: props.onChange,
         onSelectionChange: props.onSelectionChange,
@@ -490,6 +493,31 @@ describe("a text from another device", () => {
         expect(mountedInputs.at(-1)?.value).toBe("from the Mac");
         expect(container.querySelector("textarea")?.value).toBe("from the Mac");
         expect(cleared()).toBe(0);
+    });
+
+    test("keeps the caret where the owner types, and lets the input measure the text again", async () => {
+        nextFocused = true;
+        const { sessionKey } = mountComposer(transport);
+        await type("mine");
+        const input = mountedInputs.at(-1);
+        act(() => input?.onSelectionChange?.({ nativeEvent: { selection: { start: 2, end: 2 } } }));
+        const typedStyle = JSON.stringify(mountedInputs.at(-1)?.style);
+        arrive(sessionKey, "mine\n\ntheirs");
+        expect(setSelectionCalls).toEqual([[2, 2]]);
+        expect(JSON.stringify(mountedInputs.at(-1)?.style)).not.toBe(typedStyle);
+
+        // The next one starts from there.
+        arrive(sessionKey, "mine\n\ntheirs too");
+        expect(setSelectionCalls).toEqual([
+            [2, 2],
+            [2, 2],
+        ]);
+    });
+
+    test("leaves the caret of an input without the focus alone", () => {
+        const { sessionKey } = mountComposer(transport);
+        arrive(sessionKey, "from the Mac");
+        expect(setSelectionCalls).toEqual([]);
     });
 
     test("a text that is sent or cleared elsewhere gets a new input, which keeps the focus", async () => {

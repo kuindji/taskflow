@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CHAT_DRAFT_MAX_LENGTH, type ChatDraft } from "@taskflow/shared";
 import {
     NEW_DRAFT_RECORD,
+    caretAfterMerge,
     isUnsaved,
     mergeRemoteDraft,
     settleSentDraft,
@@ -280,5 +281,31 @@ describe("settleSentDraft", () => {
         const settled = settleSentDraft("hello again", remote("", 4));
         expect(settled).toEqual({ text: "hello again", record: confirmed("", 4) });
         expect(isUnsaved(settled.text, settled.record)).toBe(true);
+    });
+});
+
+describe("caretAfterMerge", () => {
+    const at = (before: string, after: string, caret = before.length) =>
+        caretAfterMerge(before, after, caret);
+
+    test("stays when the other text went below, also at the end of the own one", () => {
+        expect(at("mine", "mine\n\ntheirs")).toBe(4);
+        expect(at("mine", "mine\n\ntheirs", 2)).toBe(2);
+    });
+
+    test("stays in a text whose beginning didn't change", () => {
+        expect(at("hello you", "hello world", 5)).toBe(5);
+        expect(at("hello you", "hello you two", 5)).toBe(5);
+    });
+
+    test("follows the end of a text that another device goes on with", () => {
+        expect(at("hello", "hello world")).toBe(11);
+        expect(at("hello", "help")).toBe(4);
+        expect(at("", "hello")).toBe(5);
+    });
+
+    test("stays at its words when the beginning was sent", () => {
+        expect(at("Fix login and logout", "and logout", 13)).toBe(3);
+        expect(at("Fix login and logout", "and logout", 2)).toBe(0);
     });
 });

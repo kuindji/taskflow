@@ -1,6 +1,7 @@
 import {
     applySlashPick,
     buildSlashMenu,
+    caretAfterMerge,
     draftTypedSince,
     outcomeOf,
     sessionTurnKey,
@@ -72,6 +73,7 @@ import { useSessionStopMode } from "./use-session-stop-mode";
 
 const MAX_LINES = 6;
 const LINE_HEIGHT = 22;
+const MAX_INPUT_HEIGHT = MAX_LINES * LINE_HEIGHT;
 /** Most of the chat the request panel takes. */
 const PANEL_SHARE = 0.6;
 const MIN_PANEL_ROOM = 160;
@@ -125,6 +127,9 @@ export function Composer(props: {
     const activeSessionKeyRef = useRef(sessionKey);
     /** What the input holds by the owner's typing or by an earlier render. */
     const inputTextRef = useRef({ sessionKey, text: draft });
+    const selectionRef = useRef({ start: draft.length, end: draft.length });
+    /** Texts that came from elsewhere, e.g. from another device. */
+    const [arrivals, setArrivals] = useState(0);
     const attaching = useRef(false);
 
     useEffect(() => {
@@ -140,6 +145,7 @@ export function Composer(props: {
     const closed = meta?.state === "closed";
 
     const trackCaret = (text: string, selection: { start: number; end: number }) => {
+        selectionRef.current = selection;
         // A selection has no caret; 0 keeps the menu closed.
         const caret = selection.start === selection.end ? selection.end : 0;
         // Only a draft that starts with a slash can open the menu.
@@ -168,12 +174,6 @@ export function Composer(props: {
 
     /** Where a pick puts the caret, once the input shows the picked text. */
     const pickedCaretRef = useRef<{ text: string; caret: number } | null>(null);
-    useLayoutEffect(() => {
-        const picked = pickedCaretRef.current;
-        if (!picked || draft !== picked.text) return;
-        pickedCaretRef.current = null;
-        inputRef.current?.setSelection(picked.caret, picked.caret);
-    });
     const pickSlashCommand = useCallback(
         (name: string) => {
             const live = useSdkSessionStore.getState().draftsBySession[sessionKey] ?? "";
@@ -213,19 +213,44 @@ export function Composer(props: {
         const wasFocused = inputRef.current?.isFocused() ?? false;
         const nextNonce = inputNonceRef.current + 1;
         const { draftsBySession } = useSdkSessionStore.getState();
-        inputTextRef.current = { sessionKey, text: draftsBySession[sessionKey] ?? "" };
+        const text = draftsBySession[sessionKey] ?? "";
+        inputTextRef.current = { sessionKey, text };
+        selectionRef.current = { start: text.length, end: text.length };
         inputNonceRef.current = nextNonce;
         inputRef.current?.clear();
         setInputHeight(0);
         setInputReset({ nonce: nextNonce, autoFocus: wasFocused });
     }, [sessionKey]);
 
-    // Sent or cleared, here or on another device, and not by typing.
+    // Changed here or on another device, and not by typing.
     useLayoutEffect(() => {
         const shown = inputTextRef.current;
         inputTextRef.current = { sessionKey, text: draft };
-        if (draft === "" && shown.text !== "" && shown.sessionKey === sessionKey) resetInput();
+        if (shown.sessionKey !== sessionKey) {
+            selectionRef.current = { start: draft.length, end: draft.length };
+            return;
+        }
+        if (draft === shown.text) return;
+        if (draft === "") {
+            resetInput();
+            return;
+        }
+        setArrivals((count) => count + 1);
+        const input = inputRef.current;
+        // iOS keeps the caret's distance from the end, so a text put below would take it along.
+        if (!input?.isFocused() || pickedCaretRef.current) return;
+        const start = caretAfterMerge(shown.text, draft, selectionRef.current.start);
+        const end = caretAfterMerge(shown.text, draft, selectionRef.current.end);
+        selectionRef.current = { start, end };
+        input.setSelection(start, end);
     }, [draft, sessionKey, resetInput]);
+
+    useLayoutEffect(() => {
+        const picked = pickedCaretRef.current;
+        if (!picked || draft !== picked.text) return;
+        pickedCaretRef.current = null;
+        inputRef.current?.setSelection(picked.caret, picked.caret);
+    });
 
     // A message whose answer was lost may have arrived: as a draft it would go out twice.
     const queueKnown = useQueueKnown(sessionKey);
@@ -533,6 +558,9 @@ export function Composer(props: {
                             styles.input,
                             !attachEnabled && styles.inputLeadingPad,
                             { color: theme.foreground, fontFamily: FONT_SANS.regular },
+                            // React Native measures a text that isn't typed one change too late. A
+                            // difference that no pixel shows makes it measure again.
+                            { maxHeight: MAX_INPUT_HEIGHT + (arrivals % 2) / 100 },
                         ]}
                     />
                     <Pressable
@@ -615,7 +643,6 @@ const styles = StyleSheet.create({
     input: {
         flex: 1,
         minHeight: 44,
-        maxHeight: MAX_LINES * LINE_HEIGHT,
         fontSize: TYPE.md,
         lineHeight: LINE_HEIGHT,
         paddingHorizontal: 4,

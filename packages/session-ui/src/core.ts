@@ -26,7 +26,7 @@ export {
 
 export { createDraftSync, type DraftSync } from "./store/draft-sync";
 
-export type { DraftSyncRecord } from "./store/draft-merge";
+export { caretAfterMerge, type DraftSyncRecord } from "./store/draft-merge";
 
 export {
     changedKeys,
