@@ -306,7 +306,7 @@ export const SdkComposer = memo(function SdkComposer({
     /** The caret, with the text it was in: the host can swap the draft without a caret event. */
     const [slashCaret, setSlashCaret] = useState<{ text: string; caret: number } | null>(null);
     /** The selection by the owner's last step, or by the last render. */
-    const selectionRef = useRef({ text: "", start: 0, end: 0 });
+    const selectionRef = useRef<{ text: string; start: number; end: number } | null>(null);
     const trackCaret = ({ value: nextText, selectionStart, selectionEnd }: HTMLTextAreaElement) => {
         selectionRef.current = { text: nextText, start: selectionStart, end: selectionEnd };
         setSlashCaret((prev) => {
@@ -387,6 +387,9 @@ export const SdkComposer = memo(function SdkComposer({
         if (next?.text === shown) {
             nextCaretRef.current = null;
             textarea.setSelectionRange(next.caret, next.caret);
+        } else if (!known) {
+            // The owner goes on with the text; a browser would put the caret before it.
+            textarea.setSelectionRange(shown.length, shown.length);
         } else if (known.text !== shown && document.activeElement === textarea) {
             // Another device changed the text, and the browser moved the caret to its end.
             const [start, end] = [known.start, known.end].map((caret) =>

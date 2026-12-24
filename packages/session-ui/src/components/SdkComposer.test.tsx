@@ -1417,6 +1417,11 @@ describe("SdkComposer slash menu", () => {
         expect(listbox()).toBeNull();
     });
 
+    test("a composer that opens with an unsent text has the caret at its end", async () => {
+        const { textarea } = await renderMenu({ value: "go on" });
+        expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([5, 5]);
+    });
+
     test("a text from another device leaves the caret where the owner types", async () => {
         const { textarea, render, type, moveCaret } = await renderMenu({ value: "" });
         const caret = () => [textarea.selectionStart, textarea.selectionEnd];
