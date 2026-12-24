@@ -313,6 +313,7 @@ function makeConnection(themeCss: CssVariables): ConnectionContextValue {
         reloadData: () => Promise.resolve(),
         setTaskWorkspaceOpen: () => {},
         setEventTap: () => {},
+        chatShown: () => () => {},
         chatLeft: () => {},
         flushDrafts: () => Promise.resolve(),
         readyEpoch: 1,

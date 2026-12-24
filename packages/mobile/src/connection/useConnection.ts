@@ -22,7 +22,9 @@ export interface ConnectionContextValue {
     setTaskWorkspaceOpen: (open: boolean) => void;
     /** Routes live events through `tap` before the store applies them; null removes it. */
     setEventTap: (tap: EventTap | null) => void;
-    /** The owner left the chat: an unsent answer is listed now. */
+    /** A view shows the chat until the returned function runs; then an unsent answer is listed. */
+    chatShown: (sessionKey: string) => () => void;
+    /** The owner left the chat although it is still shown: an unsent answer is listed now. */
     chatLeft: (sessionKey: string) => void;
     /** Settles when every unsent text is stored on this device. */
     flushDrafts: () => Promise<void>;

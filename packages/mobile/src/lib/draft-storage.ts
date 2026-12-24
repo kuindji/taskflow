@@ -16,8 +16,6 @@ import {
 const PREFIX = "taskflow.draft.";
 const WRITE_DELAY_MS = 300;
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
-/** In place of an entry's content: nobody knows what is stored. */
-const UNKNOWN = "unknown";
 
 interface StoredChatDraft {
     text: string;
@@ -33,9 +31,7 @@ type DraftContent = Omit<StoredChatDraft, "at">;
 /** The parts of AsyncStorage it uses. */
 export interface DraftStorageBackend {
     getAllKeys(): Promise<readonly string[]>;
-    multiGet(
-        names: readonly string[],
-    ): Promise<readonly (readonly [name: string, value: string | null])[]>;
+    getItem(name: string): Promise<string | null>;
     setItem(name: string, value: string): Promise<void>;
     removeItem(name: string): Promise<void>;
     multiRemove(names: readonly string[]): Promise<void>;
@@ -102,6 +98,10 @@ export function createDraftStorage(deps: DraftStorageDeps): DraftStorage {
     const { storage, now = Date.now, schedule = scheduleTimeout } = deps;
     /** What each entry holds, without its time; null: there is no entry. */
     const known = new Map<string, string | null>();
+    /** Couldn't be written, not even after its connection was gone. */
+    const failed = new Map<string, DraftContent | null>();
+    /** Couldn't be read: what they hold must not be replaced by what is known without them. */
+    const unread = new Set<string>();
     let queue: Promise<void> = Promise.resolve();
     let writeWaiting = () => {};
 
@@ -112,10 +112,11 @@ export function createDraftStorage(deps: DraftStorageDeps): DraftStorage {
         return done;
     }
 
-    function write(name: string, content: DraftContent | null, failed: () => void): void {
+    function write(name: string, content: DraftContent | null): void {
         const next = content && JSON.stringify(content);
-        if (known.get(name) === next) return;
+        if (unread.has(name) || known.get(name) === next) return;
         known.set(name, next);
+        failed.delete(name);
         enqueue(async () => {
             if (!content) return storage.removeItem(name);
             const entry: StoredChatDraft = { ...content, at: now() };
@@ -129,9 +130,24 @@ export function createDraftStorage(deps: DraftStorageDeps): DraftStorage {
         }).catch((error: unknown) => {
             console.warn("[taskflow] couldn't store an unsent message", error);
             if (known.get(name) !== next) return;
-            known.set(name, UNKNOWN);
-            failed();
+            known.delete(name);
+            failed.set(name, content);
         });
+    }
+
+    function retryFailed(): void {
+        for (const [name, content] of [...failed]) write(name, content);
+    }
+
+    /** One that can't be read doesn't cost the others. */
+    async function read(name: string): Promise<{ name: string; json: string | null }[]> {
+        try {
+            return [{ name, json: await storage.getItem(name) }];
+        } catch (error) {
+            console.warn("[taskflow] couldn't read an unsent message", error);
+            unread.add(name);
+            return [];
+        }
     }
 
     return {
@@ -139,19 +155,25 @@ export function createDraftStorage(deps: DraftStorageDeps): DraftStorage {
             return enqueue(async () => {
                 const names = (await storage.getAllKeys()).filter((n) => n.startsWith(PREFIX));
                 const prefix = machinePrefix(machineId);
+                const contents = new Map<string, DraftContent | null>();
                 const outdated: string[] = [];
-                const drafts: Record<string, string> = {};
-                const syncs: Record<string, DraftSyncRecord> = {};
-                const submitted: Record<string, SdkSubmittedDraft> = {};
-                for (const [name, json] of await storage.multiGet(names)) {
+                unread.clear();
+                for (const { name, json } of (await Promise.all(names.map(read))).flat()) {
                     const entry = parseEntry(json);
                     if (!entry || now() - entry.at > KEEP_MS) {
                         outdated.push(name);
                         continue;
                     }
-                    if (!name.startsWith(prefix)) continue;
                     const { at: _, ...content } = entry;
                     known.set(name, JSON.stringify(content));
+                    contents.set(name, content);
+                }
+                for (const [name, content] of failed) contents.set(name, content);
+                const drafts: Record<string, string> = {};
+                const syncs: Record<string, DraftSyncRecord> = {};
+                const submitted: Record<string, SdkSubmittedDraft> = {};
+                for (const [name, content] of contents) {
+                    if (!content || !name.startsWith(prefix)) continue;
                     const key = makeSdkSessionKey(backendId, name.slice(prefix.length));
                     if (content.text !== "") drafts[key] = content.text;
                     if (content.sync) syncs[key] = content.sync;
@@ -180,7 +202,6 @@ export function createDraftStorage(deps: DraftStorageDeps): DraftStorage {
                 write(
                     machinePrefix(machineId) + sessionId,
                     contentOf(useSdkSessionStore.getState(), sessionKey),
-                    () => waiting.add(sessionKey),
                 );
             }
 
@@ -188,6 +209,7 @@ export function createDraftStorage(deps: DraftStorageDeps): DraftStorage {
                 cancelPause?.();
                 cancelPause = null;
                 for (const sessionKey of [...waiting]) store(sessionKey);
+                retryFailed();
             }
 
             function storeLater(sessionKey: string): void {
@@ -208,10 +230,10 @@ export function createDraftStorage(deps: DraftStorageDeps): DraftStorage {
                             key,
                             schedule(() => store(key), 0),
                         );
-                    } else if (settling.has(key) && !sent) {
-                        continue;
                     } else if (sent !== sentBefore || isUrgentToStore(state, before, key)) {
                         store(key);
+                    } else if (settling.has(key)) {
+                        continue;
                     } else {
                         storeLater(key);
                     }
@@ -232,6 +254,7 @@ export function createDraftStorage(deps: DraftStorageDeps): DraftStorage {
 
         flush() {
             writeWaiting();
+            retryFailed();
             return queue;
         },
 
@@ -240,6 +263,9 @@ export function createDraftStorage(deps: DraftStorageDeps): DraftStorage {
                 const prefix = machinePrefix(machineId);
                 const names = (await storage.getAllKeys()).filter((n) => n.startsWith(prefix));
                 for (const name of names) known.delete(name);
+                for (const name of [...failed.keys()]) {
+                    if (name.startsWith(prefix)) failed.delete(name);
+                }
                 if (names.length > 0) await storage.multiRemove(names);
             });
         },

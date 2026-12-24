@@ -1,5 +1,10 @@
 import { MSG, type ChatDraft } from "@taskflow/shared";
-import { createDraftSync, makeSdkSessionKey, type DraftSync } from "@taskflow/session-ui";
+import {
+    createDraftSync,
+    createShownChats,
+    makeSdkSessionKey,
+    type DraftSync,
+} from "@taskflow/session-ui";
 import { onBackendReady } from "./backend-ready";
 import { onEvent, onStatusChange } from "./connection-registry";
 import { composerImages } from "./draft-images";
@@ -10,8 +15,8 @@ import { desktopSdkTransport } from "./sdk-transport";
 const DEVICE_KEY = "taskflow.draft-device";
 
 let active: DraftSync | null = null;
-/** How many panes show each chat. */
-const shown = new Map<string, number>();
+// A tab moved to the other side is mounted there in the same moment.
+const shown = createShownChats((sessionKey) => active?.left(sessionKey), 0);
 
 /** Tells the backend this app from the owner's other devices. */
 function deviceId(): string {
@@ -68,15 +73,5 @@ export function startDraftSync(): () => void {
 
 /** Called by a pane that shows the chat. The owner left once no pane shows it any more. */
 export function draftChatShown(backendId: string, sessionId: string): () => void {
-    const sessionKey = makeSdkSessionKey(backendId, sessionId);
-    shown.set(sessionKey, (shown.get(sessionKey) ?? 0) + 1);
-    return () => {
-        const others = (shown.get(sessionKey) ?? 1) - 1;
-        if (others > 0) shown.set(sessionKey, others);
-        else shown.delete(sessionKey);
-        // A tab moved to the other side is mounted there in the same moment.
-        setTimeout(() => {
-            if (!shown.has(sessionKey)) active?.left(sessionKey);
-        }, 0);
-    };
+    return shown.show(makeSdkSessionKey(backendId, sessionId));
 }

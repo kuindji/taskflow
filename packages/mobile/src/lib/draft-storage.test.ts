@@ -18,6 +18,8 @@ const disk = new Map<string, string>();
 /** Every value that was ever written. */
 let writes: string[] = [];
 let full = false;
+/** The entries that can't be read. */
+let unreadable: string[] = [];
 let clock = 1_000 * DAY;
 let timers: { at: number; run: () => void }[] = [];
 let storage: DraftStorage;
@@ -25,7 +27,10 @@ const stops: (() => void)[] = [];
 
 const backend: DraftStorageBackend = {
     getAllKeys: async () => [...disk.keys()],
-    multiGet: async (names) => names.map((name) => [name, disk.get(name) ?? null] as const),
+    getItem: async (name) => {
+        if (unreadable.includes(name)) throw new Error("unreadable");
+        return disk.get(name) ?? null;
+    },
     setItem: async (name, value) => {
         if (full) throw new Error("full");
         disk.set(name, value);
@@ -91,6 +96,7 @@ beforeEach(() => {
     disk.clear();
     writes = [];
     full = false;
+    unreadable = [];
     timers = [];
     storage = newStorage();
 });
@@ -247,6 +253,55 @@ describe("draft storage", () => {
         full = false;
         await storage.flush();
         expect(stored()).toMatchObject({ text: "one" });
+    });
+
+    test("a text that couldn't be written is still there after a switch and back", async () => {
+        const stop = await connect("m-1", FIRST);
+        full = true;
+        chats().setDraft(KEY, "one");
+        stop();
+        chats().clearBackend(FIRST);
+        await settle();
+        await connect("m-1", SECOND);
+        expect(chats().draftsBySession).toEqual({ [makeSdkSessionKey(SECOND, "s1")]: "one" });
+        full = false;
+        await storage.flush();
+        expect(stored()).toMatchObject({ text: "one" });
+    });
+
+    test("a save that follows a taken message at once has its id stored", async () => {
+        await connect("m-1", FIRST);
+        chats().setDraft(KEY, "hello and more");
+        const id = submit("hello");
+        chats().setDraft(KEY, "and more");
+        chats().endSubmit(KEY, id, "taken");
+        const pending = { saveId: "save-2", text: "and more", base: null };
+        chats().setDraftSync(KEY, record({ pending }));
+        await settle();
+        expect(stored()).toMatchObject({ text: "and more", sync: { pending } });
+    });
+
+    test("an entry that can't be read costs no other one, and isn't replaced", async () => {
+        const entry = (text: string) => JSON.stringify({ text, sync: null, at: clock });
+        disk.set(NAME, entry("a long unsaved text"));
+        disk.set("taskflow.draft.m-1.s2", entry("two"));
+        disk.set("taskflow.draft.m-2.s1", entry("another machine"));
+        unreadable = [NAME, "taskflow.draft.m-2.s1"];
+        const stop = await connect("m-1", FIRST);
+        expect(chats().draftsBySession).toEqual({ [makeSdkSessionKey(FIRST, "s2")]: "two" });
+        // The backend's older text comes, and goes again.
+        chats().applyRemoteDraft(KEY, "a long", record({ confirmedText: "a long" }));
+        advance(300);
+        chats().applyRemoteDraft(KEY, "", record());
+        await storage.flush();
+        stop();
+        chats().clearBackend(FIRST);
+        unreadable = [];
+        await connect("m-1", SECOND);
+        expect(chats().draftsBySession[makeSdkSessionKey(SECOND, "s1")]).toBe(
+            "a long unsaved text",
+        );
+        expect(disk.has("taskflow.draft.m-2.s1")).toBe(true);
     });
 
     test("an entry of 31 days or an unreadable one is deleted, one of 29 days is restored", async () => {

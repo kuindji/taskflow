@@ -16,10 +16,15 @@ const disk = new Map<string, string>();
 let written: string[] = [];
 /** Reading the stored drafts takes until this has settled. */
 let reading: Promise<void> = Promise.resolve();
+/** This many reads of the stored drafts fail. */
+let failingReads = 0;
 
 await mock.module("@react-native-async-storage/async-storage", () => ({
     default: {
-        getItem: async (name: string) => disk.get(name) ?? null,
+        getItem: async (name: string) => {
+            await reading;
+            return disk.get(name) ?? null;
+        },
         setItem: async (name: string, value: string) => {
             disk.set(name, value);
             written.push(value);
@@ -27,9 +32,12 @@ await mock.module("@react-native-async-storage/async-storage", () => ({
         removeItem: async (name: string) => void disk.delete(name),
         getAllKeys: async () => {
             await reading;
+            if (failingReads > 0) {
+                failingReads -= 1;
+                throw new Error("not readable");
+            }
             return [...disk.keys()];
         },
-        multiGet: async (names: string[]) => names.map((name) => [name, disk.get(name) ?? null]),
         multiRemove: async (names: string[]) => names.forEach((name) => disk.delete(name)),
     },
 }));
@@ -181,6 +189,7 @@ beforeEach(async () => {
     listed = [];
     clearedImages.length = 0;
     reading = Promise.resolve();
+    failingReads = 0;
 });
 afterEach(async () => {
     // Each test starts on another machine.
@@ -277,6 +286,42 @@ describe("drafts of a connection", () => {
         expect(storedText("taskflow.draft.m-1.s1")).toBe("for the first");
     });
 
+    test("a slow restore of the machine before doesn't take over the storage", async () => {
+        let isRead = () => {};
+        reading = new Promise((resolve) => {
+            isRead = resolve;
+        });
+        await connect("m-1");
+        await connect("m-2");
+        isRead();
+        await settle();
+        chats().setDraft(keyOf("s1"), "for the second");
+        await app.flushDrafts();
+        expect(storedText("taskflow.draft.m-2.s1")).toBe("for the second");
+    });
+
+    test("a read that failed is tried again", async () => {
+        disk.set("taskflow.draft.m-1.s1", entry("from storage"));
+        failingReads = 1;
+        await connect("m-1");
+        await settle(300);
+        expect(chats().draftsBySession[keyOf("s1")]).toBe("from storage");
+    });
+
+    test("without a readable storage the chats work, and what it has isn't replaced", async () => {
+        const json = entry("a long unsaved text");
+        disk.set("taskflow.draft.m-1.s1", json);
+        listed = [draft({ text: "a long" })];
+        failingReads = Number.POSITIVE_INFINITY;
+        await connect("m-1");
+        await settle(800);
+        expect(client().count(MSG.TASK_LIST)).toBe(1);
+        expect(chats().draftsBySession[keyOf("s1")]).toBe("a long");
+        chats().setDraft(keyOf("s1"), "");
+        await app.flushDrafts();
+        expect(disk.get("taskflow.draft.m-1.s1")).toBe(json);
+    });
+
     test("a chat that ended takes its entry with it", async () => {
         await connect("m-1");
         chats().setDraft(keyOf("s1"), "hello");
@@ -295,6 +340,35 @@ describe("drafts of a connection", () => {
             type: MSG.CHAT_DRAFT_SAVE,
             payload: { text: "going home", left: true },
         });
+    });
+
+    test("a chat that is shown somewhere else a moment later wasn't left", async () => {
+        await connect("m-1");
+        const key = keyOf("s1");
+        const hideScreen = app.chatShown(key);
+        client().emit(MSG.CHAT_DRAFT_CHANGED, draft({ text: "half a thought" }));
+        // The window got wider: the chat moves from its own screen into the pane.
+        hideScreen();
+        await settle(50);
+        const hidePane = app.chatShown(key);
+        await settle(600);
+        expect(client().count(MSG.CHAT_DRAFT_LEAVE)).toBe(0);
+        hidePane();
+        await settle(600);
+        expect(client().count(MSG.CHAT_DRAFT_LEAVE)).toBe(1);
+    });
+
+    test("a chat of the connection before tells the machine nothing", async () => {
+        await connect("m-1");
+        const key = keyOf("s1");
+        const hide = app.chatShown(key);
+        chats().setDraft(key, "for the first");
+        await connect("m-2");
+        const before = client().sent.length;
+        hide();
+        app.chatLeft(key);
+        await settle(600);
+        expect(client().sent.length).toBe(before);
     });
 
     test("a message that arrived although its answer was lost takes its images and error along", async () => {

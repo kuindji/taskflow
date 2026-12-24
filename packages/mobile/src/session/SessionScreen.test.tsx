@@ -99,6 +99,10 @@ let left = 0;
 /** What the drafts were told, in order. */
 let told: string[] = [];
 const chatLeft = (sessionKey: string) => void told.push(`left ${sessionKey}`);
+const chatShown = (sessionKey: string) => {
+    told.push(`shown ${sessionKey}`);
+    return () => void told.push(`hidden ${sessionKey}`);
+};
 const flushDrafts = async () => void told.push("flush");
 
 const wait = (ms = 0) =>
@@ -114,6 +118,7 @@ async function render({ sessionId = "s1", obscured = false } = {}): Promise<void
         readyEpoch: 1,
         terminalsSupported: true,
         platform: "darwin",
+        chatShown,
         chatLeft,
         flushDrafts,
     } as unknown as ConnectionContextValue;
@@ -261,6 +266,8 @@ describe("SessionScreen for a terminal", () => {
 
 const chat = (overrides: Partial<SessionRef> = {}) => cli({ mode: "sdk", ...overrides });
 const LEFT = `left ${makeSdkSessionKey("b1", "s1")}`;
+const SHOWN = `shown ${makeSdkSessionKey("b1", "s1")}`;
+const HIDDEN = `hidden ${makeSdkSessionKey("b1", "s1")}`;
 const appBecomes = (state: string) =>
     act(async () => {
         device.appState = state;
@@ -272,32 +279,35 @@ describe("leaving a chat", () => {
         listSessions(chat());
         await render();
         await appBecomes("inactive");
-        expect(told).toEqual([]);
+        expect(told).toEqual([SHOWN]);
         await appBecomes("background");
         // What leaving changes has to be stored too.
-        expect(told).toEqual([LEFT, "flush"]);
+        expect(told).toEqual([SHOWN, LEFT, "flush"]);
     });
 
     test("a sheet over the chat isn't leaving, another screen is", async () => {
         listSessions(chat());
         await render();
         await render({ obscured: true });
-        expect(told).toEqual([]);
+        expect(told).toEqual([SHOWN]);
         device.isFocused = false;
         await render();
-        expect(told).toEqual([LEFT]);
+        expect(told).toEqual([SHOWN, HIDDEN]);
         // It was left already.
         await appBecomes("background");
-        expect(told).toEqual([LEFT]);
+        expect(told).toEqual([SHOWN, HIDDEN]);
     });
 
     test("another chat in the pane counts, and so does going back", async () => {
         listSessions(chat(), chat({ id: "s2" }));
         await render();
+        told = [];
         await render({ sessionId: "s2" });
-        expect(told).toEqual([LEFT]);
+        const other = makeSdkSessionKey("b1", "s2");
+        expect(told.sort()).toEqual([HIDDEN, `shown ${other}`]);
+        told = [];
         act(() => root.unmount());
-        expect(told).toEqual([LEFT, `left ${makeSdkSessionKey("b1", "s2")}`]);
+        expect(told).toEqual([`hidden ${other}`]);
         root = createRoot(container);
     });
 

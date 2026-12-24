@@ -10,10 +10,11 @@ import { useConnection } from "../connection/useConnection";
  * count. `sessionKey` is null for a session without a chat.
  */
 export function useChatLeft(sessionKey: string | null): void {
-    const { chatLeft, flushDrafts } = useConnection();
+    const { chatShown, chatLeft, flushDrafts } = useConnection();
     const isFocused = useIsFocused();
     useEffect(() => {
         if (sessionKey === null || !isFocused) return undefined;
+        const hide = chatShown(sessionKey);
         const subscription = AppState.addEventListener("change", (state) => {
             if (state !== "background") return;
             chatLeft(sessionKey);
@@ -22,7 +23,7 @@ export function useChatLeft(sessionKey: string | null): void {
         });
         return () => {
             subscription.remove();
-            chatLeft(sessionKey);
+            hide();
         };
-    }, [sessionKey, isFocused, chatLeft, flushDrafts]);
+    }, [sessionKey, isFocused, chatShown, chatLeft, flushDrafts]);
 }

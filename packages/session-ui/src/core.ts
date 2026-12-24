@@ -35,6 +35,8 @@ export {
     isWorthStoring,
 } from "./store/stored-draft";
 
+export { createShownChats } from "./store/shown-chats";
+
 export {
     outcomeOf,
     useArrivedDraft,

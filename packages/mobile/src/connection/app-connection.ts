@@ -67,7 +67,9 @@ export interface AppConnection {
     /** Loads the machine's data and theme again, as on connect (a failed first load's retry). */
     reloadData(): Promise<void>;
     setTaskWorkspaceOpen(open: boolean): void;
-    /** The owner left the chat: an unsent answer is listed now. */
+    /** A view shows the chat until the returned function runs; then an unsent answer is listed. */
+    chatShown(sessionKey: string): () => void;
+    /** The owner left the chat although it is still shown: an unsent answer is listed now. */
     chatLeft(sessionKey: string): void;
     /** Settles when every unsent text is stored on this device. */
     flushDrafts(): Promise<void>;
@@ -279,6 +281,7 @@ export function createAppConnection(): AppConnection {
         setEventTap(tap) {
             eventTap = tap;
         },
+        chatShown: drafts.shown,
         chatLeft: drafts.left,
         flushDrafts: drafts.flush,
     };
