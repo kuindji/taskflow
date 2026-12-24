@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useToday } from "@taskflow/session-ui/core";
 import {
-    CLOSED_CHATS_EMPTY,
+    CHATS_EMPTY,
     CLOSED_CHATS_OUTDATED,
+    chatHistory,
     closedTime,
-    filterClosedChats,
-    groupClosedChats,
+    filterChats,
+    groupChats,
+    isOpenChat,
 } from "@taskflow/shared";
-import type { ClosedChat } from "@taskflow/shared";
+import type { ClosedChat, HistoryChat, OpenChat, SessionRef } from "@taskflow/shared";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,10 +21,16 @@ import {
 import { Toolbar } from "@/components/ui/toolbar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AGENT_META } from "@/components/workspace/tab-constants";
-import { MASTER_WORKSPACE_KEY, useActiveWorkspace } from "@/hooks/useActiveWorkspace";
+import {
+    MASTER_WORKSPACE_KEY,
+    useActiveWorkspace,
+    workspaceBackendId,
+    workspaceOwner,
+} from "@/hooks/useActiveWorkspace";
 import useIsElectron from "@/hooks/useIsElectron";
 import { usePanelActivation } from "@/hooks/usePanelActivation";
 import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
+import { openSession } from "@/lib/open-session";
 import { cn } from "@/lib/utils";
 import { useBackendStore } from "@/stores/backend-store";
 import { useClosedChatStore } from "@/stores/closed-chat-store";
@@ -30,20 +38,70 @@ import { confirm } from "@/stores/dialog-store";
 import { useUIStore } from "@/stores/ui-store";
 
 const ROW_SELECTOR = "[data-chat-row]";
+const NO_SESSIONS: SessionRef[] = [];
 
 function PanelNote({ children }: { children: React.ReactNode }) {
     return <div className="text-muted-foreground p-3 text-[13px]">{children}</div>;
 }
 
-interface ChatRowProps {
+interface ChatRowButtonProps extends Omit<React.ComponentProps<"button">, "type"> {
+    chat: HistoryChat;
+    busy?: boolean;
+}
+
+/** What a row shows of its chat; `children` go below the name. */
+function ChatRowButton({ chat, busy = false, className, children, ...props }: ChatRowButtonProps) {
+    const { icon: AgentIcon, colorClass } = AGENT_META[chat.type];
+    return (
+        <button
+            {...props}
+            type="button"
+            data-chat-row={chat.id}
+            aria-busy={busy}
+            className={cn(
+                "flex min-w-0 flex-1 items-start gap-1.5 rounded-sm px-1.5 py-1 text-left",
+                className,
+            )}>
+            <span className="flex h-5 shrink-0 items-center">
+                {busy ? (
+                    <PenIcon name="spinner" className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                    <AgentIcon className={cn("h-3.5 w-3.5", colorClass)} />
+                )}
+            </span>
+            <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] leading-5" title={chat.label}>
+                    {chat.label}
+                </span>
+                {children}
+            </span>
+        </button>
+    );
+}
+
+/** Goes to the chat's tab. It has no menu: Delete is for closed chats. */
+function OpenChatRow({ workspaceKey, chat }: { workspaceKey: string; chat: OpenChat }) {
+    const handleOpen = () => {
+        const backendId = workspaceBackendId(workspaceKey);
+        if (backendId) openSession(backendId, workspaceOwner(workspaceKey), chat.id);
+    };
+    return (
+        <li className="hover:bg-island-base focus-within:bg-island-base flex rounded-sm">
+            <ChatRowButton chat={chat} onClick={handleOpen}>
+                <span className="text-muted-foreground block text-xs">open</span>
+            </ChatRowButton>
+        </li>
+    );
+}
+
+interface ClosedChatRowProps {
     workspaceKey: string;
     chat: ClosedChat;
 }
 
-function ChatRow({ workspaceKey, chat }: ChatRowProps) {
+function ClosedChatRow({ workspaceKey, chat }: ClosedChatRowProps) {
     const state = useClosedChatStore((s) => s.rows[chat.id]);
     const busy = state?.busy ?? false;
-    const { icon: AgentIcon, colorClass } = AGENT_META[chat.type];
 
     const handleRestore = () => {
         if (busy) return;
@@ -65,36 +123,16 @@ function ChatRow({ workspaceKey, chat }: ChatRowProps) {
     };
 
     const button = (
-        <button
-            type="button"
-            data-chat-row={chat.id}
-            aria-busy={busy}
+        <ChatRowButton
+            chat={chat}
+            busy={busy}
             onClick={handleRestore}
-            className={cn(
-                "flex min-w-0 flex-1 items-start gap-1.5 rounded-sm px-1.5 py-1 text-left",
-                !chat.restorable && "opacity-60",
-            )}>
-            <span className="flex h-5 shrink-0 items-center">
-                {busy ? (
-                    <PenIcon name="spinner" className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                    <AgentIcon className={cn("h-3.5 w-3.5", colorClass)} />
-                )}
-            </span>
-            <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] leading-5" title={chat.label}>
-                    {chat.label}
-                </span>
-                <span className="text-muted-foreground block text-xs">
-                    closed {closedTime(chat)}
-                </span>
-                {!chat.restorable && (
-                    <span className="text-muted-foreground block text-xs">
-                        Can&apos;t be restored
-                    </span>
-                )}
-            </span>
-        </button>
+            className={cn(!chat.restorable && "opacity-60")}>
+            <span className="text-muted-foreground block text-xs">closed {closedTime(chat)}</span>
+            {!chat.restorable && (
+                <span className="text-muted-foreground block text-xs">Can&apos;t be restored</span>
+            )}
+        </ChatRowButton>
     );
 
     return (
@@ -136,8 +174,14 @@ function ChatRow({ workspaceKey, chat }: ChatRowProps) {
     );
 }
 
-/** The closed chats of one task or project. Keyed by it, so the filter starts empty. */
-function ClosedChatList({ workspaceKey }: { workspaceKey: string }) {
+interface ChatListProps {
+    workspaceKey: string;
+    /** Of the same task or project. */
+    sessions: SessionRef[];
+}
+
+/** The chats of one task or project, open and closed. Keyed by it, so the filter starts empty. */
+function ChatList({ workspaceKey, sessions }: ChatListProps) {
     const [query, setQuery] = useState("");
     const slice = useClosedChatStore((s) => s.byWorkspace[workspaceKey]);
     const fetchChats = useClosedChatStore((s) => s.fetch);
@@ -154,9 +198,11 @@ function ClosedChatList({ workspaceKey }: { workspaceKey: string }) {
     );
 
     const today = useToday();
-    const chats = slice?.chats;
+    const status = slice?.status ?? "loading";
+    const closed = slice?.chats;
+    const chats = useMemo(() => chatHistory(sessions, closed ?? []), [sessions, closed]);
     const groups = useMemo(
-        () => groupClosedChats(filterClosedChats(chats ?? [], query), today),
+        () => groupChats(filterChats(chats, query), today),
         [chats, query, today],
     );
 
@@ -180,17 +226,18 @@ function ClosedChatList({ workspaceKey }: { workspaceKey: string }) {
         target?.focus();
     };
 
-    if (!slice || (slice.status === "loading" && slice.chats.length === 0)) {
-        return <PanelNote>Loading…</PanelNote>;
-    }
-    if (slice.status === "outdated") return <PanelNote>{CLOSED_CHATS_OUTDATED}</PanelNote>;
+    // Open chats are known without the machine's answer.
+    let note: string | null = null;
+    if (status === "outdated") note = CLOSED_CHATS_OUTDATED;
+    else if (chats.length === 0 && status === "loading") note = "Loading…";
+    else if (chats.length === 0 && status === "ready") note = CHATS_EMPTY;
 
     return (
         <div ref={rootRef} className="flex min-h-0 flex-1 flex-col" onKeyDown={handleKeyDown}>
-            {slice.status === "error" && (
+            {status === "error" && (
                 <div className="flex flex-col items-start gap-2 p-3">
                     <p role="alert" className="text-destructive text-[13px] break-words">
-                        Closed chats could not be loaded: {slice.error}
+                        Closed chats could not be loaded: {slice?.error}
                     </p>
                     <Button
                         size="xs"
@@ -200,7 +247,7 @@ function ClosedChatList({ workspaceKey }: { workspaceKey: string }) {
                     </Button>
                 </div>
             )}
-            {slice.chats.length > 0 ? (
+            {chats.length > 0 && (
                 <>
                     <div className="p-2 pb-0">
                         <div className="border-border bg-background flex items-center rounded-md border">
@@ -223,27 +270,34 @@ function ClosedChatList({ workspaceKey }: { workspaceKey: string }) {
                                     {group.title}
                                 </h3>
                                 <ul>
-                                    {group.chats.map((chat) => (
-                                        <ChatRow
-                                            key={chat.id}
-                                            workspaceKey={workspaceKey}
-                                            chat={chat}
-                                        />
-                                    ))}
+                                    {group.chats.map((chat) =>
+                                        isOpenChat(chat) ? (
+                                            <OpenChatRow
+                                                key={chat.id}
+                                                workspaceKey={workspaceKey}
+                                                chat={chat}
+                                            />
+                                        ) : (
+                                            <ClosedChatRow
+                                                key={chat.id}
+                                                workspaceKey={workspaceKey}
+                                                chat={chat}
+                                            />
+                                        ),
+                                    )}
                                 </ul>
                             </section>
                         ))}
                     </div>
                 </>
-            ) : (
-                slice.status === "ready" && <PanelNote>{CLOSED_CHATS_EMPTY}</PanelNote>
             )}
+            {note && <PanelNote>{note}</PanelNote>}
         </div>
     );
 }
 
 function ChatsPanel() {
-    const { workspaceKey } = useActiveWorkspace();
+    const { workspaceKey, task, project } = useActiveWorkspace();
     const backendId = useWorkspaceBackend();
     const machineState = useBackendStore((s) => s.machines.find((m) => m.id === backendId)?.state);
     const offline = machineState !== undefined && machineState !== "attached";
@@ -271,11 +325,15 @@ function ChatsPanel() {
             {workspaceKey === MASTER_WORKSPACE_KEY ? (
                 <PanelNote>Chats closed in the master workspace are not kept.</PanelNote>
             ) : !workspaceKey ? (
-                <PanelNote>Select a task or project to see its closed chats.</PanelNote>
+                <PanelNote>Select a task or project to see its chats.</PanelNote>
             ) : offline ? (
                 <PanelNote>This machine is offline.</PanelNote>
             ) : (
-                <ClosedChatList key={workspaceKey} workspaceKey={workspaceKey} />
+                <ChatList
+                    key={workspaceKey}
+                    workspaceKey={workspaceKey}
+                    sessions={(task ?? project)?.sessions ?? NO_SESSIONS}
+                />
             )}
         </div>
     );

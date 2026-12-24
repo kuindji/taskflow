@@ -41,7 +41,7 @@ export function SessionMenuButton(props: {
     sessionId: string;
     /** Changing value dismisses an open menu (e.g. route blur or tab switch). */
     dismissKey?: string | number;
-    /** Opens the closed chats of the session's task or project. */
+    /** Opens the chats of the session's task or project. */
     onChats?: () => void;
     /** Called after the session closes (iPhone pops back; iPad shows another tab). */
     onClosed?: () => void;

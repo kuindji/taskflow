@@ -6,15 +6,15 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useTheme } from "../theme/useTheme";
 import { AmbientGlow } from "../ui/Chrome";
 import { NavBar } from "../ui/NavBar";
-import { ClosedChatList } from "./ClosedChatList";
+import { ChatList } from "./ChatList";
 
-/** The closed chats of one task or project as a screen, where no panel fits. */
+/** The chats of one task or project as a screen, where no panel fits. */
 export function ChatsScreen(props: {
     owner: ClosedChatOwner;
     /** The task's or project's name. */
     title: string;
     onBack: () => void;
-    onRestored: (sessionId: string) => void;
+    onOpenChat: (sessionId: string, restored: boolean) => void;
 }): ReactElement {
     const theme = useTheme();
     const [headerHeight, setHeaderHeight] = useState(0);
@@ -24,10 +24,10 @@ export function ChatsScreen(props: {
             style={[styles.fill, { backgroundColor: theme.background }]}>
             <AmbientGlow />
             <View style={styles.fill}>
-                <ClosedChatList
+                <ChatList
                     owner={props.owner}
                     topInset={headerHeight}
-                    onRestored={props.onRestored}
+                    onOpenChat={props.onOpenChat}
                 />
                 <NavBar
                     floating

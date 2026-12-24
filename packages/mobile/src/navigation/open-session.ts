@@ -47,6 +47,16 @@ export function openRestoredSession(navigation: RootNavigator, sessionId: string
     );
 }
 
+/** Leaves the Chats screen on top for a chat that was open: Back to its own screen keeps its place. */
+export function openListedSession(navigation: RootNavigator, sessionId: string): void {
+    const below = navigation.getState()?.routes.at(-2);
+    if (below?.name === "Session" && routeSessionId(below.params) === sessionId) {
+        navigation.dispatch(CommonActions.goBack());
+        return;
+    }
+    openRestoredSession(navigation, sessionId);
+}
+
 /**
  * Takes a closed chat's screen out of the stack: Back when it is on top, else without a change on
  * screen. Stays when the chat has been restored meanwhile.

@@ -8,16 +8,19 @@ type Props = RootScreenProps<"Chats">;
 
 let width = 500;
 let focused = true;
-let restored: (sessionId: string) => void = () => {};
+let openChat: (sessionId: string, restored: boolean) => void = () => {};
 
 await mock.module("react-native", () => ({ useWindowDimensions: () => ({ width, height: 900 }) }));
 await mock.module("@react-navigation/native", () => ({
-    CommonActions: { reset: (state: unknown) => ({ type: "RESET", payload: state }) },
+    CommonActions: {
+        reset: (state: unknown) => ({ type: "RESET", payload: state }),
+        goBack: () => ({ type: "GO_BACK" }),
+    },
     useIsFocused: () => focused,
 }));
 await mock.module("../chats/ChatsScreen", () => ({
-    ChatsScreen: (props: { onRestored: (sessionId: string) => void }) => {
-        restored = props.onRestored;
+    ChatsScreen: (props: { onOpenChat: typeof openChat }) => {
+        openChat = props.onOpenChat;
         return null;
     },
 }));
@@ -62,8 +65,9 @@ function mountRoute(above: { key: string; name: string }[] = []) {
         goBack: () => {
             wentBack += 1;
         },
-        dispatch: () => {
-            dispatched += 1;
+        dispatch: ({ type }: { type: string }) => {
+            if (type === "GO_BACK") wentBack += 1;
+            else dispatched += 1;
         },
     } as unknown as Props["navigation"];
     const root = createRoot(document.createElement("div"));
@@ -142,7 +146,7 @@ describe("ChatsRoute", () => {
         screen.resize(900);
         workspaceTarget.take();
         screen.leave();
-        restored("b");
+        openChat("b", true);
         expect(screen.dispatched()).toBe(0);
         expect(workspaceTarget.take()).toMatchObject({
             workspaceId: "t1",
@@ -153,11 +157,26 @@ describe("ChatsRoute", () => {
 
     test("opens a restored chat only while it is on top", () => {
         const screen = mountRoute();
-        restored("b");
+        openChat("b", true);
         expect(screen.dispatched()).toBe(1);
         screen.leave();
-        restored("c");
+        openChat("c", true);
         expect(screen.dispatched()).toBe(1);
         expect(workspaceTarget.take()).toBeNull();
+    });
+
+    test("an open chat it was opened from is still there below, with its scroll position", () => {
+        const screen = mountRoute();
+        openChat("a", false);
+        expect(screen.wentBack()).toBe(1);
+        expect(screen.dispatched()).toBe(0);
+    });
+
+    test("another open chat replaces it, and so does a restored one's old screen", () => {
+        const screen = mountRoute();
+        openChat("b", false);
+        openChat("a", true);
+        expect(screen.wentBack()).toBe(0);
+        expect(screen.dispatched()).toBe(2);
     });
 });

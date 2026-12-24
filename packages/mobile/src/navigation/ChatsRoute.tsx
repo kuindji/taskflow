@@ -6,7 +6,7 @@ import { useWindowDimensions } from "react-native";
 import { ChatsScreen } from "../chats/ChatsScreen";
 import { chatsEntry } from "../lib/layout";
 import { PROJECT_WORKSPACE_PREFIX } from "../lib/sidebar-model";
-import { openRestoredSession } from "./open-session";
+import { openListedSession, openRestoredSession } from "./open-session";
 import type { RootScreenProps } from "./types";
 import { workspaceTarget } from "./workspace-target";
 
@@ -52,10 +52,12 @@ export function ChatsRoute({ navigation, route }: RootScreenProps<"Chats">): Rea
             owner={owner}
             title={title}
             onBack={() => navigation.goBack()}
-            onRestored={(sessionId) => {
+            onOpenChat={(sessionId, restored) => {
                 // Whoever has moved on meanwhile stays where they are.
-                if (navigation.isFocused()) openRestoredSession(navigation, sessionId);
-                else if (isHandedOver.current) {
+                if (navigation.isFocused()) {
+                    if (restored) openRestoredSession(navigation, sessionId);
+                    else openListedSession(navigation, sessionId);
+                } else if (isHandedOver.current) {
                     workspaceTarget.post({
                         workspaceId,
                         sessionId,

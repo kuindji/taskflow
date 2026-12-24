@@ -7,7 +7,7 @@ export interface WorkspaceTarget {
     sessionId: string | null;
     /** The request card to scroll to, while it's pending. */
     requestId: string | null;
-    /** Opens the workspace's closed chats, on two panes. */
+    /** Opens the workspace's chats, on two panes. */
     chats?: boolean;
     /**
      * A chat that came back after its Chats screen had become the panel: selects its tab in its

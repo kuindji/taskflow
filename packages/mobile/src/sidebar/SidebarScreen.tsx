@@ -79,7 +79,7 @@ export function SidebarScreen(props: {
     onPressWorkspace: (workspace: WorkspaceModel) => void;
     onOpenSession: (workspace: WorkspaceModel, pill: PillModel) => void;
     onNewSession: (workspace: WorkspaceModel) => void;
-    /** Rows then reveal their closed chats on a swipe; not set where a panel has them. */
+    /** Rows then reveal their chats on a swipe; not set where a panel has them. */
     onChats?: (workspace: WorkspaceModel) => void;
     /** False while another tab or screen covers it. */
     shown: boolean;

@@ -32,7 +32,7 @@ export function ProjectRow(props: {
     onPressWorkspace: () => void;
     onOpenSession: (pill: PillModel) => void;
     onNewSession: () => void;
-    /** Opens the project's closed chats from a swipe; not set where a panel has them. */
+    /** Opens the project's chats from a swipe; not set where a panel has them. */
     onChats?: () => void;
 }): ReactElement {
     const theme = useTheme();

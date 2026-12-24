@@ -8,12 +8,12 @@ import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { GradientEdgeHeader } from "../ui/Chrome";
 import { GlassIconButton } from "../ui/GlassSurface";
-import { ClosedChatList } from "./ClosedChatList";
+import { ChatList } from "./ChatList";
 
 const SLIDE_MS = 220;
 
 /**
- * The closed chats of the shown task or project, on two panes. `beside` takes its own column next
+ * The chats of the shown task or project, on two panes. `beside` takes its own column next
  * to the chat; `over` slides in above it, with a dimmed area that closes it. Both are one tree, so
  * the list keeps its place when the width changes.
  */
@@ -22,13 +22,13 @@ export function ChatsPanel(props: {
     /** Another workspace starts its list at the top. */
     workspaceId: string;
     mode: "beside" | "over";
-    onRestored: (sessionId: string) => void;
+    onOpenChat: (sessionId: string) => void;
     onClose: () => void;
 }): ReactElement {
     const theme = useTheme();
     const reduceMotion = useReduceMotion();
     const over = props.mode === "over";
-    const { workspaceId, onRestored, onClose } = props;
+    const { workspaceId, onOpenChat, onClose } = props;
     const [headerHeight, setHeaderHeight] = useState(0);
     /** 0 is hidden to the right, 1 is in place. */
     const [shown] = useState(() => new Animated.Value(over && !reduceMotion ? 0 : 1));
@@ -70,21 +70,21 @@ export function ChatsPanel(props: {
     }, [slides, shown, onClose]);
 
     // A restore can end after the panel has changed its mode or its workspace, or has gone.
-    const closeAfterRestore = useRef<((workspaceId: string) => void) | null>(null);
+    const closeAfterOpen = useRef<((workspaceId: string) => void) | null>(null);
     useEffect(() => {
-        closeAfterRestore.current = (restoredIn) => {
-            if (over && restoredIn === workspaceId) close();
+        closeAfterOpen.current = (openedIn) => {
+            if (over && openedIn === workspaceId) close();
         };
         return () => {
-            closeAfterRestore.current = null;
+            closeAfterOpen.current = null;
         };
     }, [over, workspaceId, close]);
-    const handleRestored = useCallback(
+    const handleOpenChat = useCallback(
         (sessionId: string) => {
-            onRestored(sessionId);
-            closeAfterRestore.current?.(workspaceId);
+            onOpenChat(sessionId);
+            closeAfterOpen.current?.(workspaceId);
         },
-        [onRestored, workspaceId],
+        [onOpenChat, workspaceId],
     );
 
     return (
@@ -112,11 +112,11 @@ export function ChatsPanel(props: {
                         ],
                     },
                 ]}>
-                <ClosedChatList
+                <ChatList
                     key={workspaceId}
                     owner={props.owner}
                     topInset={headerHeight}
-                    onRestored={handleRestored}
+                    onOpenChat={handleOpenChat}
                 />
                 <GradientEdgeHeader onMeasuredHeight={setHeaderHeight}>
                     <View style={styles.header}>

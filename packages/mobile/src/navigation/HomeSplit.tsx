@@ -121,7 +121,7 @@ export function HomeSplit(props: {
     onSettings: () => void;
     onArchived: () => void;
     onOpenSession: (sessionId: string) => void;
-    /** Opens a workspace's closed chats as a screen, on one pane. */
+    /** Opens a workspace's chats as a screen, on one pane. */
     onChats: (workspace: WorkspaceModel) => void;
     /** The projects are the main tab in front. */
     projectsShown: boolean;
@@ -555,7 +555,7 @@ export function HomeSplit(props: {
                                                       open: chatsOpen,
                                                       mode: chatsMode,
                                                       onOpenChange: setChatsOpen,
-                                                      onRestored: handleChatRestored,
+                                                      onOpenChat: handleChatRestored,
                                                   }
                                                 : null
                                         }

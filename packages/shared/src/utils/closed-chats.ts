@@ -1,8 +1,10 @@
-import type { ClosedChat } from "../types/closed-chat";
+import { isAgentType } from "../types/agent";
+import type { ClosedChat, HistoryChat, OpenChat } from "../types/closed-chat";
+import type { SessionRef } from "../types/task";
 import { MSG } from "../constants";
 import { isUnsupportedRequest } from "./unsupported-request";
 
-const CLOSED_CHATS_EMPTY = "Chats you close appear here for 30 days.";
+const CHATS_EMPTY = "Chats appear here, and stay for 30 days after you close them.";
 const CLOSED_CHATS_OUTDATED = "Update Taskflow on this machine to see closed chats.";
 
 /** Whether the list request failed because the machine's Taskflow has no chat history yet. */
@@ -10,9 +12,29 @@ function isClosedChatsOutdated(error: unknown): boolean {
     return isUnsupportedRequest(error, MSG.CLOSED_CHAT_LIST);
 }
 
-interface ClosedChatGroup {
+/**
+ * The open chats of a task or project, newest first, then its closed ones in the order given.
+ * A chat being closed or restored can be in both lists for a moment: then it is open.
+ */
+function chatHistory(sessions: SessionRef[], closed: ClosedChat[]): HistoryChat[] {
+    const open = sessions
+        .flatMap(({ id, type, mode = "cli", label, createdAt, remoteControl }): OpenChat[] =>
+            isAgentType(type) && !remoteControl
+                ? [{ id, type, mode, label, createdAt, open: true }]
+                : [],
+        )
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    const openIds = new Set(open.map((chat) => chat.id));
+    return [...open, ...closed.filter((chat) => !openIds.has(chat.id))];
+}
+
+function isOpenChat(chat: HistoryChat): chat is OpenChat {
+    return "open" in chat;
+}
+
+interface ChatGroup {
     title: string;
-    chats: ClosedChat[];
+    chats: HistoryChat[];
 }
 
 function dayTitle(day: Date, now: Date): string {
@@ -22,11 +44,11 @@ function dayTitle(day: Date, now: Date): string {
     return day.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
 }
 
-/** By local day, in the order given: newest first, as the backend lists them. */
-function groupClosedChats(chats: ClosedChat[], now: Date): ClosedChatGroup[] {
-    const groups: ClosedChatGroup[] = [];
+/** Open chats, then closed ones by local day, in the order `chatHistory` gives. */
+function groupChats(chats: HistoryChat[], now: Date): ChatGroup[] {
+    const groups: ChatGroup[] = [];
     for (const chat of chats) {
-        const title = dayTitle(new Date(chat.closedAt), now);
+        const title = isOpenChat(chat) ? "Open" : dayTitle(new Date(chat.closedAt), now);
         const last = groups.at(-1);
         if (last?.title === title) last.chats.push(chat);
         else groups.push({ title, chats: [chat] });
@@ -34,7 +56,7 @@ function groupClosedChats(chats: ClosedChat[], now: Date): ClosedChatGroup[] {
     return groups;
 }
 
-function filterClosedChats(chats: ClosedChat[], query: string): ClosedChat[] {
+function filterChats(chats: HistoryChat[], query: string): HistoryChat[] {
     const needle = query.trim().toLowerCase();
     return needle ? chats.filter((chat) => chat.label.toLowerCase().includes(needle)) : chats;
 }
@@ -48,10 +70,12 @@ function closedTime(chat: ClosedChat): string {
 }
 
 export {
-    CLOSED_CHATS_EMPTY,
+    CHATS_EMPTY,
     CLOSED_CHATS_OUTDATED,
+    chatHistory,
     closedTime,
-    filterClosedChats,
-    groupClosedChats,
+    filterChats,
+    groupChats,
     isClosedChatsOutdated,
+    isOpenChat,
 };

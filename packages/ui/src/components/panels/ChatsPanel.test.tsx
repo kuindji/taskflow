@@ -218,13 +218,45 @@ test("the filter matches names", async () => {
 test("says what to expect while there are none", async () => {
     chats = {};
     await show();
-    expect(container.textContent).toContain("Chats you close appear here for 30 days.");
+    expect(container.textContent).toContain(
+        "Chats appear here, and stay for 30 days after you close them.",
+    );
 });
 
 test("says when the machine's Taskflow is too old", async () => {
     answers[MSG.CLOSED_CHAT_LIST] = () =>
         new Error("No handler for message type: closed-chat:list");
     await show();
+    expect(container.textContent).toContain("Update Taskflow on this machine to see closed chats.");
+});
+
+const openRef: SessionRef = {
+    id: "open-1",
+    type: "claude",
+    label: "Running",
+    createdAt: closedAt(0, 0, 0),
+};
+
+test("open chats don't wait for the closed ones", async () => {
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    answers[MSG.CLOSED_CHAT_LIST] = async () => {
+        await promise;
+        return { chats: chats["t1"] };
+    };
+    useTaskStore.setState({ tasks: [task("t1", [openRef]), task("t2")] });
+    await show();
+    expect(rows().map((el) => el.dataset.chatRow)).toEqual(["open-1"]);
+    resolve(undefined);
+    await settle();
+    expect(rows().map((el) => el.dataset.chatRow)).toEqual(["open-1", "a", "b"]);
+});
+
+test("a machine whose Taskflow is too old still has its open chats", async () => {
+    answers[MSG.CLOSED_CHAT_LIST] = () =>
+        new Error("No handler for message type: closed-chat:list");
+    useTaskStore.setState({ tasks: [task("t1", [openRef]), task("t2")] });
+    await show();
+    expect(rows().map((el) => el.dataset.chatRow)).toEqual(["open-1"]);
     expect(container.textContent).toContain("Update Taskflow on this machine to see closed chats.");
 });
 
@@ -270,7 +302,43 @@ test("a click restores the chat and activates its tab", async () => {
     await settle();
     expect(requests(MSG.CLOSED_CHAT_RESTORE).map((r) => r.payload)).toEqual([{ sessionId: "a" }]);
     expect(useSessionStore.getState().activeTabByWorkspace["task:t1"]).toBe("a");
-    expect(rows().map((el) => el.dataset.chatRow)).toEqual(["b"]);
+    // It stays in the list, as an open chat.
+    expect(rows().map((el) => el.dataset.chatRow)).toEqual(["a", "b"]);
+    expect(row("Restored").textContent).toContain("open");
+});
+
+test("open chats come first; a click goes to the tab and restores nothing", async () => {
+    const ref = (id: string, label: string, over: Partial<SessionRef> = {}): SessionRef => ({
+        id,
+        type: "claude",
+        label,
+        createdAt: closedAt(3, 9, 0),
+        ...over,
+    });
+    await show();
+    await act(async () =>
+        useTaskStore.setState({
+            tasks: [
+                task("t1", [
+                    ref("open-1", "Started first"),
+                    ref("open-2", "Started second", { createdAt: closedAt(2, 9, 0) }),
+                    ref("sh", "zsh", { type: "shell" }),
+                ]),
+                task("t2"),
+            ],
+        }),
+    );
+    expect(rows().map((el) => el.dataset.chatRow)).toEqual(["open-2", "open-1", "a", "b"]);
+    expect(container.querySelector("h3")?.textContent).toBe("Open");
+    expect(container.querySelector('[aria-label="Actions for Started first"]')).toBeNull();
+    for (const [label, id] of [
+        ["Started first", "open-1"],
+        ["Started second", "open-2"],
+    ]) {
+        await act(async () => row(label).click());
+        expect(useSessionStore.getState().activeTabByWorkspace["task:t1"]).toBe(id);
+    }
+    expect(requests(MSG.CLOSED_CHAT_RESTORE)).toEqual([]);
 });
 
 test("a row that is being restored ignores clicks; a failure shows in it", async () => {

@@ -10,7 +10,7 @@ export function isRegularWidth(windowWidth: number): boolean {
 }
 
 /**
- * Where closed chats open from: a panel in the workspace pane, or, without that pane, the sidebar
+ * Where chats open from: a panel in the workspace pane, or, without that pane, the sidebar
  * rows and a chat's menu.
  */
 export function chatsEntry(windowWidth: number): "panel" | "rows-and-menu" {

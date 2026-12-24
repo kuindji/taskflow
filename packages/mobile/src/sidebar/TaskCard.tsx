@@ -29,7 +29,7 @@ export function TaskCard(props: {
     onPress: () => void;
     onOpenSession: (pill: PillModel) => void;
     onNewSession: () => void;
-    /** Opens the task's closed chats from a swipe; not set where a panel has them. */
+    /** Opens the task's chats from a swipe; not set where a panel has them. */
     onChats?: () => void;
 }): ReactElement {
     const theme = useTheme();

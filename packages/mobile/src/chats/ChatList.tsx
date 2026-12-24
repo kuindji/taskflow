@@ -1,14 +1,19 @@
 import { LegendList } from "@legendapp/list/react-native";
-import { deleteClosedChat, type ClosedChatOwner } from "@taskflow/mobile-core";
+import { deleteClosedChat, useMobileStore, type ClosedChatOwner } from "@taskflow/mobile-core";
 import { useToday } from "@taskflow/session-ui/core";
 import {
-    CLOSED_CHATS_EMPTY,
+    CHATS_EMPTY,
     CLOSED_CHATS_OUTDATED,
+    chatHistory,
     closedTime,
-    groupClosedChats,
+    groupChats,
+    isOpenChat,
     type ClosedChat,
+    type HistoryChat,
+    type OpenChat,
+    type SessionRef,
 } from "@taskflow/shared";
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactElement } from "react";
 import {
     ActivityIndicator,
     Alert,
@@ -33,31 +38,35 @@ import { restoreChat, useIsRestoring } from "./restore-chat";
 import { useClosedChats } from "./useClosedChats";
 
 type ListItem =
-    { kind: "day"; key: string; title: string } | { kind: "chat"; key: string; chat: ClosedChat };
+    { kind: "day"; key: string; title: string } | { kind: "chat"; key: string; chat: HistoryChat };
 
 const NO_CHATS: ClosedChat[] = [];
+const NO_SESSIONS: SessionRef[] = [];
 
 /** What a row says under its name, besides the time. */
-function rowNote(chat: ClosedChat, canOpen: boolean): string | null {
+function rowNote(chat: HistoryChat, canOpen: boolean): string | null {
     if (!canOpen) return TERMINALS_OUTDATED;
-    if (chat.restorable) return null;
+    if (isOpenChat(chat) || chat.restorable) return null;
     return chat.reason ? `Can't be restored. ${chat.reason}` : "Can't be restored";
 }
 
 function ChatRow(props: {
-    chat: ClosedChat;
+    chat: HistoryChat;
     /** False for a terminal on a machine that has none for this app. */
     canOpen: boolean;
     /** Why the last try to restore it failed. */
     error: string | undefined;
-    onRestore: () => void;
-    onDelete: () => void;
+    onPress: () => void;
+    /** Only a closed chat can be deleted. */
+    onDelete: (() => void) | undefined;
 }): ReactElement {
     const theme = useTheme();
     const { chat, canOpen } = props;
-    const restoring = useIsRestoring(chat.id);
+    const isOpen = isOpenChat(chat);
+    // The restore of a chat that is open already still waits for its agent to start.
+    const restoring = useIsRestoring(chat.id) && !isOpen;
     const note = rowNote(chat, canOpen);
-    const time = `closed ${closedTime(chat)}`;
+    const time = isOpen ? "open" : `closed ${closedTime(chat)}`;
     const disabled = !canOpen || restoring;
 
     return (
@@ -66,14 +75,18 @@ function ChatRow(props: {
             accessibilityLabel={[`${chat.type} ${chat.label}`, time, note]
                 .filter(Boolean)
                 .join(", ")}
-            accessibilityHint={disabled ? undefined : "Restores the chat"}
+            accessibilityHint={
+                disabled ? undefined : isOpen ? "Shows the chat" : "Restores the chat"
+            }
             accessibilityState={{ disabled, busy: restoring }}
-            accessibilityActions={disabled ? undefined : [{ name: "delete", label: "Delete" }]}
+            accessibilityActions={
+                disabled || !props.onDelete ? undefined : [{ name: "delete", label: "Delete" }]
+            }
             onAccessibilityAction={(event) => {
-                if (event.nativeEvent.actionName === "delete") props.onDelete();
+                if (event.nativeEvent.actionName === "delete") props.onDelete?.();
             }}
             disabled={disabled}
-            onPress={props.onRestore}
+            onPress={props.onPress}
             onLongPress={props.onDelete}
             style={({ pressed }) => [
                 styles.row,
@@ -118,39 +131,54 @@ function ChatRow(props: {
 }
 
 /**
- * The closed chats of a task or project, newest first, by day. A tap restores one. The host puts
- * its own header over the top `topInset` points.
+ * The chats of a task or project: the open ones, then the closed ones by day, newest first. A tap
+ * shows an open one and restores a closed one. The host puts its own header over the top
+ * `topInset` points.
  */
-export function ClosedChatList(props: {
+export function ChatList(props: {
     owner: ClosedChatOwner;
     /** 0 until the header is measured. */
     topInset: number;
-    /** The chat is open again. Also called when the list has gone since. */
-    onRestored: (sessionId: string) => void;
+    /**
+     * The tapped chat is open. `restored`: it was closed until now. Then this is also called when
+     * the list has gone since, but not when another chat was tapped after it.
+     */
+    onOpenChat: (sessionId: string, restored: boolean) => void;
 }): ReactElement {
     const theme = useTheme();
     const insets = useSafeAreaInsets();
     const { transport, backendId, terminalsSupported } = useConnection();
     const { state, refreshError, online, refresh } = useClosedChats(props.owner);
-    const { onRestored } = props;
+    const { owner, onOpenChat } = props;
+    const sessions = useMobileStore(
+        (s) =>
+            ("taskId" in owner
+                ? s.tasks.find((task) => task.id === owner.taskId)
+                : s.projects.find((project) => project.id === owner.projectId)
+            )?.sessions ?? NO_SESSIONS,
+    );
+    const lastTapped = useRef<string | null>(null);
     const [pulled, setPulled] = useState(false);
     /** By chat and closing time: a chat closed again starts without its old error. */
     const [errors, setErrors] = useState<Record<string, string>>({});
 
-    const chats = state.kind === "ready" ? state.chats : NO_CHATS;
+    const closed = state.kind === "ready" ? state.chats : NO_CHATS;
     const today = useToday();
     const items = useMemo(
         () =>
-            groupClosedChats(chats, today).flatMap<ListItem>(({ title, chats: day }) => [
-                { kind: "day", key: `day:${title}`, title },
-                ...day.map((chat): ListItem => ({ kind: "chat", key: chat.id, chat })),
-            ]),
-        [chats, today],
+            groupChats(chatHistory(sessions, closed), today).flatMap<ListItem>(
+                ({ title, chats: day }) => [
+                    { kind: "day", key: `day:${title}`, title },
+                    ...day.map((chat): ListItem => ({ kind: "chat", key: chat.id, chat })),
+                ],
+            ),
+        [sessions, closed, today],
     );
 
     const handleRestore = useCallback(
         async (chat: ClosedChat) => {
             if (!transport || !backendId) return;
+            lastTapped.current = chat.id;
             const key = errorKey(chat);
             setErrors(({ [key]: _, ...rest }) => rest);
             try {
@@ -160,12 +188,20 @@ export function ClosedChatList(props: {
                     sessionId: chat.id,
                     terminalColors: theme.terminal,
                 });
-                if (isOpen) onRestored(chat.id);
+                if (isOpen && lastTapped.current === chat.id) onOpenChat(chat.id, true);
             } catch (error) {
                 setErrors((prev) => ({ ...prev, [key]: errorMessage(error) }));
             }
         },
-        [transport, backendId, theme, onRestored],
+        [transport, backendId, theme, onOpenChat],
+    );
+
+    const handleOpen = useCallback(
+        (chat: OpenChat) => {
+            lastTapped.current = chat.id;
+            onOpenChat(chat.id, false);
+        },
+        [onOpenChat],
     );
 
     const handleDelete = useCallback(
@@ -198,24 +234,38 @@ export function ClosedChatList(props: {
     }, [refresh]);
 
     const renderItem = useCallback(
-        ({ item }: { item: ListItem }): ReactElement =>
-            item.kind === "day" ? (
-                <AppText
-                    accessibilityRole="header"
-                    weight="semibold"
-                    style={[styles.day, { color: theme.mutedForeground }]}>
-                    {item.title}
-                </AppText>
+        ({ item }: { item: ListItem }): ReactElement => {
+            if (item.kind === "day") {
+                return (
+                    <AppText
+                        accessibilityRole="header"
+                        weight="semibold"
+                        style={[styles.day, { color: theme.mutedForeground }]}>
+                        {item.title}
+                    </AppText>
+                );
+            }
+            const { chat } = item;
+            const canOpen = chat.mode === "sdk" || terminalsSupported;
+            return isOpenChat(chat) ? (
+                <ChatRow
+                    chat={chat}
+                    canOpen={canOpen}
+                    error={undefined}
+                    onPress={() => handleOpen(chat)}
+                    onDelete={undefined}
+                />
             ) : (
                 <ChatRow
-                    chat={item.chat}
-                    canOpen={item.chat.mode === "sdk" || terminalsSupported}
-                    error={errors[errorKey(item.chat)]}
-                    onRestore={() => void handleRestore(item.chat)}
-                    onDelete={() => handleDelete(item.chat)}
+                    chat={chat}
+                    canOpen={canOpen}
+                    error={errors[errorKey(chat)]}
+                    onPress={() => void handleRestore(chat)}
+                    onDelete={() => handleDelete(chat)}
                 />
-            ),
-        [theme, errors, terminalsSupported, handleRestore, handleDelete],
+            );
+        },
+        [theme, errors, terminalsSupported, handleOpen, handleRestore, handleDelete],
     );
 
     const rowState = useMemo(() => ({ errors, terminalsSupported }), [errors, terminalsSupported]);
@@ -229,8 +279,12 @@ export function ClosedChatList(props: {
                   ? "Loading…"
                   : "This machine is offline."
               : state.kind === "ready"
-                ? CLOSED_CHATS_EMPTY
+                ? CHATS_EMPTY
                 : null;
+    const noteText =
+        note === null ? null : (
+            <AppText style={[styles.note, { color: theme.mutedForeground }]}>{note}</AppText>
+        );
 
     // Padding that grows later would leave the list scrolled down by it, with its first rows hidden.
     if (props.topInset === 0) return <View style={styles.list} />;
@@ -283,13 +337,8 @@ export function ClosedChatList(props: {
                     </View>
                 )
             }
-            ListEmptyComponent={
-                note === null ? null : (
-                    <AppText style={[styles.note, { color: theme.mutedForeground }]}>
-                        {note}
-                    </AppText>
-                )
-            }
+            ListEmptyComponent={noteText}
+            ListFooterComponent={state.kind === "outdated" && items.length > 0 ? noteText : null}
         />
     );
 }

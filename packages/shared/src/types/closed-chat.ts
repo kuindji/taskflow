@@ -14,6 +14,14 @@ export interface ClosedChat {
     reason?: string;
 }
 
+/** A chat that is running or can be resumed in place, as the history lists it. */
+export interface OpenChat extends Pick<ClosedChat, "id" | "type" | "mode" | "label" | "createdAt"> {
+    open: true;
+}
+
+/** A row of a task's or project's chat history. */
+export type HistoryChat = OpenChat | ClosedChat;
+
 /** Exactly one of the two is set. */
 export interface ClosedChatListPayload {
     taskId?: string;

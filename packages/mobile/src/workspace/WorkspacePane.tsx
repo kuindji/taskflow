@@ -33,13 +33,13 @@ export function WorkspacePane(props: {
     /** The session is over and has nothing left to show. */
     onLeaveTab: (workspaceId: string, sessionId: string) => void;
     onNewSession: () => void;
-    /** The panel with the workspace's closed chats; null where they open from somewhere else.
+    /** The panel with the workspace's chats; null where they open from somewhere else.
      * Master has none, whatever this is. */
     chats: {
         open: boolean;
         mode: "beside" | "over";
         onOpenChange: (open: boolean) => void;
-        onRestored: (workspaceId: string, sessionId: string) => void;
+        onOpenChat: (workspaceId: string, sessionId: string) => void;
     } | null;
     /** A sheet covers the pane. */
     obscured: boolean;
@@ -147,7 +147,7 @@ export function WorkspacePane(props: {
                     workspaceId={workspace.id}
                     owner={chatsOwner}
                     mode={chats.mode}
-                    onRestored={(sessionId) => chats.onRestored(workspace.id, sessionId)}
+                    onOpenChat={(sessionId) => chats.onOpenChat(workspace.id, sessionId)}
                     onClose={() => chats.onOpenChange(false)}
                 />
             ) : null}

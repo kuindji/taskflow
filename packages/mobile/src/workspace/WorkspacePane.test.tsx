@@ -126,7 +126,7 @@ function chatIsObscured(chats: Chats, shownWorkspace = workspace): boolean | und
     return obscured;
 }
 
-const panel = { onOpenChange: () => {}, onRestored: () => {} };
+const panel = { onOpenChange: () => {}, onOpenChat: () => {} };
 
 describe("WorkspacePane", () => {
     test("counts the chat as covered only while the Chats panel lies over it", () => {
