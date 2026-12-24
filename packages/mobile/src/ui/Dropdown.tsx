@@ -533,7 +533,7 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                                                 style={({ pressed }) => [
                                                     styles.optionRow,
                                                     (selected || pressed) && {
-                                                        backgroundColor: theme.selected,
+                                                        backgroundColor: theme.selectedOnCard,
                                                     },
                                                     option.disabled && styles.dimmed,
                                                 ]}>

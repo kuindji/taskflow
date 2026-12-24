@@ -68,7 +68,7 @@ import {
     matchPlanApprovalsToItems,
     serializePlanItemRefs,
 } from "./plan-approval-link";
-import { byCreatedAt, type PanelRequest } from "../requests/request-panel";
+import { requestsForPanel } from "../requests/request-panel";
 import { isSessionRunning } from "../timeline/turn-key";
 import { cn } from "../utils/cn";
 
@@ -335,21 +335,9 @@ export const SdkSessionView = memo(function SdkSessionView({
         return matchPlanApprovalsToItems(deserializePlanItemRefs(planItemRefsKey), pendingRequests);
     }, [hasPlanApproval, planItemRefsKey, pendingRequests]);
 
-    const claimedPlanRequestIds = useMemo(() => {
-        const ids = new Set<string>();
-        for (const approval of linkedPlanApprovals.values()) {
-            ids.add(approval.requestId);
-        }
-        return ids;
-    }, [linkedPlanApprovals]);
-
-    const panelRequests = useMemo<PanelRequest[]>(
-        () =>
-            [
-                ...pendingRequests.filter((req) => !claimedPlanRequestIds.has(req.requestId)),
-                ...openSecretRequests,
-            ].sort(byCreatedAt),
-        [pendingRequests, claimedPlanRequestIds, openSecretRequests],
+    const panelRequests = useMemo(
+        () => requestsForPanel(pendingRequests, openSecretRequests, linkedPlanApprovals.values()),
+        [pendingRequests, openSecretRequests, linkedPlanApprovals],
     );
 
     const handleRetry = useCallback(() => {

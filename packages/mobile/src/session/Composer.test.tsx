@@ -15,6 +15,7 @@ import {
 
 import type { ConnectionContextValue } from "../connection/useConnection";
 import { act, createElement, createRoot } from "../lib/test-react";
+import { instantAnimations } from "../lib/test-animated";
 import { sdkState } from "../lib/session-test-fixtures";
 import { buildMobileTheme } from "../lib/theme-build";
 import { sessionUi } from "./session-ui-store";
@@ -90,7 +91,9 @@ function FakeTextInput(props: {
 }
 
 await mock.module("react-native", () => ({
+    ...instantAnimations,
     AccessibilityInfo: {
+        isReduceMotionEnabled: () => Promise.resolve(false),
         isReduceTransparencyEnabled: () => Promise.resolve(false),
         addEventListener: () => ({ remove: () => {} }),
     },
@@ -103,7 +106,10 @@ await mock.module("react-native", () => ({
             keyboardDismissals += 1;
         },
     },
+    Alert: { alert: () => {} },
     Dimensions: { get: () => ({ width: 834, height: 1210 }) },
+    Linking: { openURL: () => Promise.resolve() },
+    useWindowDimensions: () => ({ width: 834, height: 1210 }),
     Platform: { OS: "ios", Version: "18.4", isPad: true },
     Pressable: (props: {
         children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
@@ -208,6 +214,8 @@ function mountComposer(transport: SdkTransport, sessionId = "s1") {
                             sessionKey={makeSdkSessionKey("b1", id)}
                             sessionId={id}
                             transport={transport}
+                            focusRequestId={null}
+                            topInset={0}
                         />
                     </ThemeProvider>
                 </ConnectionContext.Provider>,

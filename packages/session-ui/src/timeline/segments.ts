@@ -294,34 +294,6 @@ function visitAssistantMessages(
     }
 }
 
-/**
- * Identifies assistant messages that represent intermediate thought process / narration rather
- * than the agent's answer to the user (the phone greys them):
- * - Explicit `phase === "commentary"` is always intermediate, `"final_answer"` never.
- * - While a turn is running (`activeTurnId`), unclassified assistant text in that turn stays
- *   provisionally muted until the turn settles or the provider marks it `final_answer`.
- * - Once settled, an unclassified assistant message followed in the same turn by any tool item
- *   or reasoning item stays intermediate.
- */
-export function findIntermediateAssistantIds(
-    itemOrder: readonly string[],
-    itemsById: Readonly<Record<string, SdkTurnItem | undefined>>,
-    activeTurnId?: string | null,
-): Set<string> {
-    const intermediate = new Set<string>();
-    const liveTurnId = activeTurnId?.trim() || null;
-    visitAssistantMessages(itemOrder, itemsById, (item, follows) => {
-        const provisionalLive = liveTurnId !== null && item.turnId.trim() === liveTurnId;
-        if (
-            item.phase === "commentary" ||
-            (item.phase !== "final_answer" && (follows.work || provisionalLive))
-        ) {
-            intermediate.add(item.id);
-        }
-    });
-    return intermediate;
-}
-
 /** Parsed once per item object: the timeline asks again on every streamed chunk. */
 const hasImagesByItem = new WeakMap<SdkAssistantMessageItem, boolean>();
 

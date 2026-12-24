@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { EASE_OUT } from "./AnimatedHeight";
 import { cn } from "./cn";
+import { REVEAL_CLOSE, REVEAL_OPEN } from "./reveal-timing";
 
-const OPEN_MS = 420;
-const CLOSE_MS = 300;
-
-/** The timing of a reveal, for what moves along with it. */
+/** `reveal-timing` as classes, for a reveal and what moves along with it. */
 export function revealTiming(open: boolean): string {
     return open
         ? `duration-[420ms] ${EASE_OUT}`
@@ -44,14 +42,14 @@ export function Reveal({
         const timer = setTimeout(() => {
             setPresent(false);
             onClosedRef.current?.();
-        }, CLOSE_MS);
+        }, REVEAL_CLOSE.ms);
         return () => clearTimeout(timer);
     }, [open, present]);
 
     // A starting style applies every time a hidden pane is shown again, so it can't stay.
     useEffect(() => {
         if (!entering) return undefined;
-        const timer = setTimeout(() => setEntering(false), OPEN_MS);
+        const timer = setTimeout(() => setEntering(false), REVEAL_OPEN.ms);
         return () => clearTimeout(timer);
     }, [entering]);
 

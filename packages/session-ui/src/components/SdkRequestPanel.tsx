@@ -9,10 +9,16 @@ import {
 } from "react";
 import type { SecretRequestReply } from "@taskflow/shared";
 import {
-    byCreatedAt,
-    nextOpenRequest,
+    initialPanelState,
+    panelEntryId,
+    panelFormKey,
     panelRequestHeading,
     panelRequestId,
+    REQUEST_ICON_PATHS,
+    withOpenRequest,
+    withoutPanelEntry,
+    withPanelRequests,
+    type PanelEntry,
     type PanelRequest,
 } from "../requests/request-panel";
 import { secretCardKey } from "../requests/secret-requests";
@@ -25,59 +31,6 @@ import {
     type SdkPendingUserInputCardProps,
 } from "./SdkPendingUserInputCard";
 import { SdkSecretRequestCard } from "./SdkSecretRequestCard";
-
-interface PanelEntry {
-    request: PanelRequest;
-    /** It came while the panel was there, so it moves in. */
-    arrived: boolean;
-    /** It is gone, and stays until it has moved out: open or collapsed, as it was. */
-    leaving: { open: boolean } | null;
-}
-
-interface PanelState {
-    requests: readonly PanelRequest[];
-    entries: readonly PanelEntry[];
-    openId: string | null;
-}
-
-const entryId = (entry: PanelEntry) => panelRequestId(entry.request);
-
-/** Changes when a request gets a fresh form. */
-const formKey = (request: PanelRequest) =>
-    request.kind === "secret_request" ? secretCardKey(request) : request.requestId;
-
-function initialState(requests: readonly PanelRequest[]): PanelState {
-    return {
-        requests,
-        entries: requests.map((request) => ({ request, arrived: false, leaving: null })),
-        openId: nextOpenRequest({ ids: [], openId: null }, requests.map(panelRequestId)),
-    };
-}
-
-function withRequests(state: PanelState, requests: readonly PanelRequest[]): PanelState {
-    const byId = new Map(requests.map((request) => [panelRequestId(request), request]));
-    const kept = state.entries.map((entry): PanelEntry => {
-        const id = entryId(entry);
-        const request = byId.get(id);
-        byId.delete(id);
-        if (request) return { ...entry, request, leaving: null };
-        return { ...entry, leaving: entry.leaving ?? { open: state.openId === id } };
-    });
-    const added = Array.from(byId.values(), (request): PanelEntry => ({
-        request,
-        arrived: true,
-        leaving: null,
-    }));
-    return {
-        requests,
-        // Stable, so requests of the same moment never change places.
-        entries: [...kept, ...added].sort((a, b) => byCreatedAt(a.request, b.request)),
-        openId: nextOpenRequest(
-            { ids: state.requests.map(panelRequestId), openId: state.openId },
-            requests.map(panelRequestId),
-        ),
-    };
-}
 
 interface SdkRequestPanelProps {
     /** Oldest first. */
@@ -105,8 +58,8 @@ export function SdkRequestPanel({
     onAnswerSecret,
     onOpenUrl,
 }: SdkRequestPanelProps) {
-    const [state, setState] = useState(() => initialState(requests));
-    if (state.requests !== requests) setState(withRequests(state, requests));
+    const [state, setState] = useState(() => initialPanelState(requests));
+    if (state.requests !== requests) setState(withPanelRequests(state, requests));
     const { entries, openId } = state;
     /** By card key: a key's form keeps its own error, this is for its line. */
     const [secretErrors, setSecretErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -121,12 +74,7 @@ export function SdkRequestPanel({
     const showFailed = (id: string) => {
         const busyIn = formWithFocus(panelRef.current);
         if (busyIn !== null && busyIn !== id) return;
-        setState((current) => {
-            const isThere = current.entries.some(
-                (entry) => entry.leaving === null && entryId(entry) === id,
-            );
-            return isThere ? { ...current, openId: id } : current;
-        });
+        setState((current) => withOpenRequest(current, id));
     };
 
     const seenErrorsRef = useRef(responseErrors);
@@ -147,7 +95,7 @@ export function SdkRequestPanel({
         const isGone = (id: string) => !requests.some((request) => panelRequestId(request) === id);
         const before = seen.find((request) => panelRequestId(request) === focused);
         const now = requests.find((request) => panelRequestId(request) === focused);
-        if (!before || (now && formKey(now) === formKey(before))) return;
+        if (!before || (now && panelFormKey(now) === panelFormKey(before))) return;
         lastFocusedRef.current = null;
         const panel = panelRef.current;
         const active = document.activeElement;
@@ -229,7 +177,7 @@ export function SdkRequestPanel({
                 REQUEST_PANEL_FILL,
             )}>
             {entries.map((entry, index) => {
-                const id = entryId(entry);
+                const id = panelEntryId(entry);
                 const error =
                     entry.request.kind === "secret_request"
                         ? secretErrors.get(secretCardKey(entry.request))
@@ -239,14 +187,7 @@ export function SdkRequestPanel({
                         key={id}
                         open={entry.leaving === null}
                         appear={entry.arrived}
-                        onClosed={() =>
-                            setState((current) => ({
-                                ...current,
-                                entries: current.entries.filter(
-                                    (other) => other.leaving === null || entryId(other) !== id,
-                                ),
-                            }))
-                        }>
+                        onClosed={() => setState((current) => withoutPanelEntry(current, id))}>
                         <PanelRequestRow
                             request={entry.request}
                             open={entry.leaving ? entry.leaving.open : openId === id}
@@ -351,22 +292,7 @@ function PanelRequestRow({
 function RequestIcon({ kind }: { kind: PanelRequest["kind"] }) {
     return (
         <PanelIcon className="text-accent">
-            {kind === "user_input" ? (
-                <>
-                    <circle cx="8" cy="8" r="6.3" />
-                    <path d="M6.2 6.2a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3M8 11.4v.1" />
-                </>
-            ) : kind === "approval" ? (
-                <>
-                    <rect x="1.8" y="3" width="12.4" height="10" rx="2" />
-                    <path d="m4.6 6.2 2 1.8-2 1.8M8.4 10h2.8" />
-                </>
-            ) : (
-                <>
-                    <circle cx="5.2" cy="10.8" r="3" />
-                    <path d="m7.4 8.6 6-6M11 5l2 2" />
-                </>
-            )}
+            <path d={REQUEST_ICON_PATHS[kind]} />
         </PanelIcon>
     );
 }

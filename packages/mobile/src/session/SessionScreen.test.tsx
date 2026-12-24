@@ -21,6 +21,7 @@ await mock.module("./attachment-drafts-store", () => ({ attachmentDrafts: {} }))
 await mock.module("./ChatFeed", () => ({ ChatFeed: Nothing }));
 await mock.module("./Composer", () => ({ Composer: Nothing }));
 await mock.module("./media/MediaProvider", () => ({ MediaProvider: Nothing }));
+await mock.module("./use-session-visit", () => ({ useSessionVisit: () => {} }));
 await mock.module("./useSessionController", () => ({ useSessionController: () => ({}) }));
 
 const { ConnectionContext } = await import("../connection/useConnection");

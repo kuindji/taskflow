@@ -118,11 +118,8 @@ await mock.module("react-native-webview", () => ({
     WebView: () => null,
 }));
 
-await mock.module("./ApprovalCard", () => ({ ApprovalCard: () => null }));
 await mock.module("./AssistantText", () => ({ AssistantText: () => null }));
 await mock.module("./PlanCard", () => ({ PlanCard: () => null }));
-await mock.module("./QuestionCard", () => ({ QuestionCard: () => null }));
-await mock.module("./SecretRequestCard", () => ({ SecretRequestCard: () => null }));
 await mock.module("./UserTurn", () => ({ UserTurn: () => null }));
 await mock.module("./WorkGroup", () => ({ WorkGroup: () => null, ToolImagesGroup: () => null }));
 await mock.module("./media/MediaProvider", () => ({
@@ -239,6 +236,7 @@ describe("ChatFeed html-render sizing", () => {
                 kind: "assistant_message",
                 text: "hi",
                 streaming: false,
+                phase: "final_answer",
             },
             renderCall("tc1", plainRender),
             renderCall("tc2", measuredRender),
@@ -259,7 +257,6 @@ describe("ChatFeed html-render sizing", () => {
                             sessionId="s1"
                             transport={dummyTransport}
                             focusRequestId={null}
-                            registerScroll={() => {}}
                         />
                     </SessionMediaContext.Provider>
                 </ThemeProvider>,
@@ -337,7 +334,6 @@ describe("ChatFeed html-render sizing", () => {
                                         sessionId="s1"
                                         transport={dummyTransport}
                                         focusRequestId={null}
-                                        registerScroll={() => {}}
                                     />
                                 ) : null}
                                 <HtmlRenderFullscreenHost />
@@ -387,6 +383,15 @@ describe("ChatFeed html-render sizing", () => {
                     text: "Need permission",
                     streaming: false,
                 },
+                {
+                    id: "p1",
+                    turnId: "t1",
+                    createdAt: "2026-01-01T00:00:00Z",
+                    kind: "proposed_plan",
+                    markdown: "# Plan",
+                    streaming: false,
+                    status: "proposed",
+                },
             ],
             [
                 {
@@ -394,9 +399,9 @@ describe("ChatFeed html-render sizing", () => {
                     sessionId: "s1",
                     turnId: "t1",
                     kind: "approval",
-                    requestKind: "command",
-                    title: "Run command",
-                    command: "ls",
+                    requestKind: "plan",
+                    title: "Plan",
+                    planItemId: "p1",
                     createdAt: "2026-01-01T00:00:01Z",
                     options: ["allow_once", "deny"],
                 },
@@ -409,9 +414,6 @@ describe("ChatFeed html-render sizing", () => {
         const root = createRoot(container);
         cleanups.push(() => act(() => root.unmount()));
 
-        const scrollHolder: { current: ((requestId: string, offsetY: number) => void) | null } = {
-            current: null,
-        };
         const renderFeed = (topInset: number, topInsetReady: boolean) => {
             act(() => {
                 root.render(
@@ -424,9 +426,6 @@ describe("ChatFeed html-render sizing", () => {
                                 focusRequestId="req-1"
                                 topInset={topInset}
                                 topInsetReady={topInsetReady}
-                                registerScroll={(fn) => {
-                                    scrollHolder.current = fn;
-                                }}
                             />
                         </SessionMediaContext.Provider>
                     </ThemeProvider>,
@@ -453,16 +452,6 @@ describe("ChatFeed html-render sizing", () => {
         // Re-rendering does not re-trigger the consumed one-shot focus.
         renderFeed(96, true);
         expect(captured.scrollCalls).toHaveLength(1);
-
-        // Imperative request scroll combines topInset + 8 with question offsetY.
-        expect(scrollHolder.current).not.toBeNull();
-        scrollHolder.current?.("req-1", 40);
-        expect(captured.scrollCalls[1]).toEqual({
-            index: 1,
-            animated: true,
-            viewPosition: 0,
-            viewOffset: 64,
-        });
     });
 });
 
@@ -480,7 +469,6 @@ describe("ChatFeed key requests", () => {
                             sessionId="s1"
                             transport={dummyTransport}
                             focusRequestId={focusRequestId}
-                            registerScroll={() => {}}
                         />
                     </SessionMediaContext.Provider>
                 </ThemeProvider>,
@@ -493,12 +481,10 @@ describe("ChatFeed key requests", () => {
     const typed = () => sessionUi.getSecret("b:s1", "secret-1:pending").draft.value;
     const withOpen = () => sdkState([open], [], { openSecretRequests: [open] });
 
-    test("an alert's tap scrolls to the card", () => {
+    test("an alert's tap leaves the feed alone: the panel shows the request", () => {
         show(withOpen());
         mountFeed(open.id);
-        expect(captured.scrollCalls).toEqual([
-            { index: 0, animated: true, viewPosition: 0, viewOffset: 0 },
-        ]);
+        expect(captured.scrollCalls).toEqual([]);
     });
 
     test("typed text outlives a reconnect and goes once the request is settled", () => {

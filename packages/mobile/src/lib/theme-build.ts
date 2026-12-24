@@ -8,6 +8,7 @@ import {
     parseCssColor,
     type AnsiColors,
     type CssVariables,
+    type OptionalCssVariables,
     type ThemeColors,
     type ThemeSource,
 } from "@taskflow/shared";
@@ -39,9 +40,13 @@ export interface MobileTheme {
     border: string;
     /** `border` at 80% over the background. */
     hairline: string;
-    /** `accent` at 15% over the background: the active task or workspace. */
+    /** The active task or workspace, on the background: the theme's tint, or `accent` at 15%. */
     selected: string;
+    /** `selected` for chosen options and pressed rows on cards, sheets and menus. */
+    selectedOnCard: string;
     selectedForeground: string;
+    /** Hairlines inside a `selected` block. */
+    selectedHairline: string;
     warningTint: string;
     destructiveTint: string;
     destructiveTintForeground: string;
@@ -80,14 +85,14 @@ export interface MobileTheme {
     ansiCyan: string;
     /** Contrast-checked theme accent for headings and small chromatic text. */
     chatAccent: string;
-    /** Theme-tinted user message balloon colours. */
+    /** The owner's messages: the theme's tint, or `accent` at 13% over the background. */
     userBubble: string;
     userBubbleForeground: string;
-    /** Semantic card accents and tints for plans and questions. */
     planAccent: string;
     planTint: string;
-    questionAccent: string;
-    questionTint: string;
+    /** The panel of requests behind the composer: neutral, and darker than the composer. */
+    requestPanel: string;
+    requestPanelForeground: string;
     /** For code tokens and command output. */
     ansi: AnsiColors;
     /** What terminals are drawn with, and what the machine is told about it. */
@@ -108,6 +113,28 @@ const CARD_LIFT = 0.06;
 function normalise(value: string | undefined, base: string): string | null {
     const color = value === undefined ? null : parseCssColor(value);
     return value !== undefined && color ? mixColors(value, base, color.a) : null;
+}
+
+const TINT_MIX =
+    /^color-mix\(in srgb, var\((--[\w-]+)\) ([\d.]+)%, (?:var\((--[\w-]+)\)|transparent)\)$/;
+
+/**
+ * An optional tint on `surface`: a plain colour, or a mix of a token with another one or with
+ * nothing. Null when the theme has none, or one that can't be read.
+ */
+function optionalTint(
+    css: CssVariables,
+    name: keyof OptionalCssVariables,
+    surface: string,
+): string | null {
+    const value = css[name];
+    const mix = value === undefined ? null : TINT_MIX.exec(value.trim());
+    if (!mix) return normalise(value, surface);
+    const read = (token: string | undefined) =>
+        token === undefined ? surface : normalise(css[token as keyof CssVariables], surface);
+    const over = read(mix[1]);
+    const under = read(mix[3]);
+    return over && under ? mixColors(over, under, Number(mix[2]) / 100) : null;
 }
 
 /** Ensures a chromatic token meets 4.5:1 on background, card, and its own soft tint. */
@@ -208,8 +235,17 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
     );
 
     const subtleSurface = mixColors(foreground, background, 0.04);
-    const selected = mixColors(accent, background, 0.15);
-    const selectedForeground = ensureContrast(foreground, [selected], TEXT_FLOOR, foreground);
+    const selected =
+        optionalTint(css, "--row-selected", background) ?? mixColors(accent, background, 0.15);
+    const selectedOnCard = optionalTint(css, "--row-selected", card) ?? selected;
+    const selectedHairline =
+        optionalTint(css, "--row-ring", selected) ?? mixColors(accent, selected, 0.2);
+    const selectedForeground = ensureContrast(
+        foreground,
+        [selected, selectedOnCard],
+        TEXT_FLOOR,
+        foreground,
+    );
     const warningTint = mixColors(warning, background, 0.14);
     const destructiveTint = mixColors(destructive, background, 0.14);
     const destructiveTintForeground = ensureContrast(
@@ -302,13 +338,13 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
     const agentShellText = ensureContrast(ansiBlue, [agentShellFill], TEXT_FLOOR, foreground);
     const agentShellBorder = mixColors(info, border, 0.35);
 
-    const userBubble = mixColors(accent, background, 0.13);
+    const userBubble =
+        optionalTint(css, "--message-fill", background) ?? mixColors(accent, background, 0.13);
     const userBubbleForeground = ensureContrast(foreground, [userBubble], TEXT_FLOOR, foreground);
 
     const planAccent = ansiMagenta;
     const planTint = mixColors(planAccent, card, 0.08);
-    const questionAccent = ansiCyan;
-    const questionTint = mixColors(questionAccent, card, 0.08);
+    const requestPanel = mixColors(background, card, 0.42);
 
     return {
         isLight,
@@ -351,7 +387,9 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         border,
         hairline: mixColors(border, background, 0.8),
         selected,
+        selectedOnCard,
         selectedForeground,
+        selectedHairline,
         warningTint,
         destructiveTint,
         destructiveTintForeground,
@@ -389,8 +427,13 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         userBubbleForeground,
         planAccent,
         planTint,
-        questionAccent,
-        questionTint,
+        requestPanel,
+        requestPanelForeground: ensureContrast(
+            cardForeground,
+            [requestPanel],
+            TEXT_FLOOR,
+            cardForeground,
+        ),
         ansi,
         terminal: {
             background: sourceBackground,

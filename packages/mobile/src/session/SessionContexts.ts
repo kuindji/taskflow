@@ -23,8 +23,6 @@ export interface SessionActions {
     answerSecret: (requestId: string, reply: SecretRequestReply) => Promise<void>;
     promoteQueuedPrompt: (promptId: string) => Promise<void>;
     removeQueuedPrompt: (promptId: string) => Promise<void>;
-    /** Scrolls the feed to a pending-request row, `offsetY` px down into it. */
-    scrollToRequest: (requestId: string, offsetY: number) => void;
 }
 
 export const SessionActionsContext = createContext<SessionActions | null>(null);

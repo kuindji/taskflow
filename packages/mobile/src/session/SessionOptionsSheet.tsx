@@ -215,7 +215,8 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                                                         style={[
                                                             styles.modelRow,
                                                             active && {
-                                                                backgroundColor: theme.selected,
+                                                                backgroundColor:
+                                                                    theme.selectedOnCard,
                                                             },
                                                             disabled && styles.dim,
                                                         ]}>

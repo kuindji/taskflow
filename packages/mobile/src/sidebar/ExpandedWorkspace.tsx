@@ -1,4 +1,3 @@
-import { mixColors } from "@taskflow/shared";
 import type { ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -21,11 +20,10 @@ export function ExpandedWorkspace(props: {
 }): ReactElement {
     const theme = useTheme();
     const { workspace } = props;
-    const hairline = mixColors(theme.accent, theme.selected, 0.2);
 
     return (
         <View style={styles.container}>
-            <View style={[styles.divider, { backgroundColor: hairline }]} />
+            <View style={[styles.divider, { backgroundColor: theme.selectedHairline }]} />
             {workspace.recovery ? (
                 <View style={styles.recoveryWrap}>
                     <FailedWorktreeRecoveryBox

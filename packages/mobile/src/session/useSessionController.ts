@@ -1,6 +1,6 @@
 import { useSdkSessionStore, type SdkTransport } from "@taskflow/session-ui/core";
 import type { SdkApprovalDecision, SdkItemDeltaField, SecretRequestReply } from "@taskflow/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { beginSubmit, endSubmit, pruneSubmit, type SubmitState } from "../lib/request-submit";
 import type { SessionActions } from "./SessionContexts";
@@ -24,17 +24,9 @@ export function useSessionController(
     submit: SubmitState;
     actionError: string | null;
     dismissActionError: () => void;
-    registerScroll: (scroll: ((requestId: string, offsetY: number) => void) | null) => void;
 } {
     const submit = useSessionUi(sessionKey, (ui) => ui.submit);
     const [actionError, setActionError] = useState<string | null>(null);
-    const scrollRequestRef = useRef<((requestId: string, offsetY: number) => void) | null>(null);
-    const registerScroll = useCallback(
-        (scroll: ((requestId: string, offsetY: number) => void) | null) => {
-            scrollRequestRef.current = scroll;
-        },
-        [],
-    );
     const pending = useSdkSessionStore((state) => state.sessions[sessionKey]?.pendingRequests);
 
     // A request resolved by the backend (reply lost) disappears after resync.
@@ -65,8 +57,14 @@ export function useSessionController(
                 answers?: Record<string, string | string[]>;
             },
         ) => {
+            // Return and a tap can both send before a render.
+            let isSending = false;
+            sessionUi.updateSubmit(sessionKey, (state) => {
+                isSending = state.submitting.includes(requestId);
+                return isSending ? state : beginSubmit(state, requestId);
+            });
+            if (isSending) return;
             setActionError(null);
-            sessionUi.updateSubmit(sessionKey, (state) => beginSubmit(state, requestId));
             let failure: string | null = null;
             try {
                 await useSdkSessionStore
@@ -131,7 +129,6 @@ export function useSessionController(
             answerSecret,
             promoteQueuedPrompt,
             removeQueuedPrompt,
-            scrollToRequest: (requestId, offsetY) => scrollRequestRef.current?.(requestId, offsetY),
         }),
         [
             sessionKey,
@@ -149,6 +146,5 @@ export function useSessionController(
         submit,
         actionError,
         dismissActionError: () => setActionError(null),
-        registerScroll,
     };
 }

@@ -78,8 +78,8 @@ function ViewedImagesGrid(props: {
 
 /**
  * One quiet line between the messages: the live status ("Thinking…", "Running command"), then what
- * was done ("3 reads · 1 command"). It opens only when the owner taps it; a group with no steps yet
- * (only thinking) has nothing to open.
+ * was done ("3 reads · 1 command"). It opens only when the owner taps it, and shows the steps with the
+ * notes between them; only thinking has nothing to open.
  */
 export const WorkGroup = memo(
     function WorkGroup(props: { row: Extract<FeedRow, { kind: "work" }> }): ReactElement {
@@ -104,26 +104,21 @@ export const WorkGroup = memo(
             }),
             [media, openViewer],
         );
-        const count = row.itemIds.length;
-        const hasSteps = count > 0;
-        const open = hasSteps && (manual ?? false);
+        const canOpen = row.itemIds.length > 0;
+        const open = canOpen && (manual ?? false);
         return (
             <MessageMediaContext.Provider value={groupMedia}>
                 <View style={styles.wrap}>
                     <Pressable
                         accessibilityRole="button"
-                        accessibilityState={{ expanded: open, disabled: !hasSteps }}
-                        accessibilityLabel={
-                            hasSteps
-                                ? `Work log, ${count} ${count === 1 ? "step" : "steps"}`
-                                : row.label
-                        }
-                        disabled={!hasSteps}
+                        accessibilityState={{ expanded: open, disabled: !canOpen }}
+                        accessibilityLabel={canOpen ? `Work log, ${row.label}` : row.label}
+                        disabled={!canOpen}
                         hitSlop={TOGGLE_HIT_SLOP}
                         onPress={() => sessionUi.setWorkOpen(sessionKey, row.id, !open)}
                         style={({ pressed }) => [styles.toggle, pressed && styles.pressed]}>
                         <View style={styles.marker}>
-                            {hasSteps ? (
+                            {canOpen ? (
                                 <PenIcon
                                     name="chevron"
                                     color={theme.mutedForeground}
@@ -187,7 +182,6 @@ export const ToolImagesGroup = memo(function ToolImagesGroup(props: {
 });
 
 const styles = StyleSheet.create({
-    // The label starts where the muted narration's text does (`AssistantText`).
     wrap: { marginLeft: 18, marginRight: 16 },
     toggle: { flexDirection: "row", alignItems: "center", minHeight: 28 },
     pressed: { opacity: 0.6 },

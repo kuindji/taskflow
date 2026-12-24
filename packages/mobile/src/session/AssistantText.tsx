@@ -97,16 +97,10 @@ export const AssistantText = memo(
             (state) => state.sessions[actions.sessionKey]?.itemDetailLoading[`${row.id}:text`],
         );
         return (
-            <View
-                style={
-                    row.intermediate
-                        ? [styles.intermediateWrap, { borderLeftColor: theme.hairline }]
-                        : styles.wrap
-                }>
+            <View style={styles.wrap}>
                 <ThemedMarkdown
                     markdown={row.text}
                     streaming={row.streaming}
-                    muted={row.intermediate}
                     generatedImages={row.generatedImages}
                 />
                 {row.truncated ? (
@@ -136,14 +130,6 @@ export const AssistantText = memo(
 
 const styles = StyleSheet.create({
     wrap: { paddingHorizontal: 16, paddingVertical: 6 },
-    intermediateWrap: {
-        marginLeft: 18,
-        marginRight: 16,
-        marginVertical: 2,
-        paddingLeft: 12,
-        paddingVertical: 2,
-        borderLeftWidth: 2,
-    },
     generated: { gap: 8, marginTop: 8 },
     note: { fontSize: TYPE.caption, fontStyle: "italic", marginTop: 4 },
     load: { minHeight: 44, justifyContent: "center" },

@@ -44,7 +44,7 @@ export {
     FORCE_STOP_AFTER_MS,
     buildTimelineSegments,
     describeWorkItemPreview,
-    findIntermediateAssistantIds,
+    findFoldedNoteIds,
     isItemActive,
     isWorkLogKind,
     shouldShowMinimalWorkingIndicator,
@@ -62,7 +62,23 @@ export {
     type QuestionDraft,
 } from "./requests/user-input-answers";
 
-export { byCreatedAt } from "./requests/request-panel";
+export { DECISION_LABELS, splitApprovalOptions } from "./requests/approval-options";
+
+export {
+    initialPanelState,
+    panelEntryId,
+    panelFormKey,
+    panelRequestHeading,
+    panelRequestId,
+    REQUEST_ICON_PATHS,
+    requestsForPanel,
+    withOpenRequest,
+    withoutPanelEntry,
+    withPanelRequests,
+    type PanelRequest,
+} from "./requests/request-panel";
+
+export { REVEAL_CLOSE, REVEAL_OPEN } from "./utils/reveal-timing";
 
 export {
     SECRET_ACCESS_LABEL,

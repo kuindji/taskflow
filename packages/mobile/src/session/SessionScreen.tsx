@@ -85,8 +85,12 @@ function SessionConversation(props: {
     footer?: ReactElement;
 }): ReactElement {
     const { sessionKey, sessionId, transport, readOnly } = props;
-    const { actions, submit, actionError, dismissActionError, registerScroll } =
-        useSessionController(sessionKey, sessionId, transport, readOnly);
+    const { actions, submit, actionError, dismissActionError } = useSessionController(
+        sessionKey,
+        sessionId,
+        transport,
+        readOnly,
+    );
     const sdk = useSdkSessionStore((s) => s.sessions[sessionKey]);
     const error = sessionErrorText(sdk);
     const requestSubmit = useMemo(
@@ -106,7 +110,6 @@ function SessionConversation(props: {
                             focusRequestId={props.focusRequestId}
                             topInset={props.topInset}
                             topInsetReady={props.topInsetReady}
-                            registerScroll={registerScroll}
                         />
                         <BottomDock style={styles.bottomDock}>
                             {error ? (
@@ -135,6 +138,8 @@ function SessionConversation(props: {
                                     sessionKey={sessionKey}
                                     sessionId={sessionId}
                                     transport={transport}
+                                    focusRequestId={props.focusRequestId}
+                                    topInset={props.topInset}
                                 />
                             )}
                         </BottomDock>

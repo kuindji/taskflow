@@ -25,11 +25,3 @@ export function stackBelowRestored<Route extends StackRoute>(
         .slice(0, -1)
         .filter((route) => route.name !== "Session" || route.sessionId !== sessionId);
 }
-
-/** The request id to scroll to, only while it is still open. */
-export function requestToFocus(
-    requestId: string | null,
-    openIds: readonly string[],
-): string | null {
-    return requestId !== null && openIds.includes(requestId) ? requestId : null;
-}

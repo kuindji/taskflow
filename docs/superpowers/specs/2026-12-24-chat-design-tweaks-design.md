@@ -96,6 +96,17 @@ Both layers, the sizes, radii, text and buttons stay as they are on `main`. Chan
 
 The panel rises from behind the input box, and its content fades in slightly later. A closing panel keeps its content until it is gone. A chat that is scrolled to the end stays there while the panel moves. Nothing moves when the system asks for reduced motion, or for requests already open when a chat is shown.
 
+## 6. Phone app
+
+Sections 1, 2, 4 and 5 apply to the phone app, with these differences:
+
+- The panel is inset 12pt from the input capsule and runs under it. The input box itself doesn't change.
+- Targets are at least 44pt high. Options have radio marks or checkboxes.
+- A key's field takes the full width, with Decline and Save under it. An approval has "•••" on the left, Deny and Allow once on the right.
+- With one question or one key, the field stays in view next to or above the button. With several, each field scrolls with its question and only the buttons stay.
+- The panel takes at most 60% of the chat, or what the keyboard leaves. A form that needs more scrolls, with a thin line above its last row.
+- The status line above the input box is hidden while something is waiting for an answer.
+
 ## Order
 
 Three commits on `main`: notes and replies, then colour and input box, then panel and motion.

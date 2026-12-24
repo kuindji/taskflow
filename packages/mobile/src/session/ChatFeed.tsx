@@ -19,8 +19,7 @@ import {
 } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 
-import { buildFeedRows, rowIndexForRequest, type FeedRow } from "../lib/feed-rows";
-import { requestToFocus } from "../lib/session-nav";
+import { buildFeedRows, planRowIndexForRequest, type FeedRow } from "../lib/feed-rows";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { TextButton } from "../ui/Button";
@@ -29,7 +28,6 @@ import { resolveGlassFallback, useGlassState } from "../ui/glass-surface-model";
 import { GlassSurface } from "../ui/GlassSurface";
 import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
-import { ApprovalCard } from "./ApprovalCard";
 import { AssistantText } from "./AssistantText";
 import { fullscreenHtmlRender } from "./html-render/fullscreen-render-store";
 import {
@@ -38,9 +36,7 @@ import {
 } from "./html-render/html-render-metrics";
 import { HtmlRenderRow } from "./html-render/HtmlRenderRow";
 import { PlanCard } from "./PlanCard";
-import { QuestionCard } from "./QuestionCard";
 import { QueuedRow } from "./QueuedRow";
-import { SecretRequestCard } from "./SecretRequestCard";
 import { SecretRequestRow } from "./SecretRequestRow";
 import { SessionActionsContext } from "./SessionContexts";
 import { UserTurn } from "./UserTurn";
@@ -77,12 +73,6 @@ function renderRow(
             return <HtmlRenderRow row={row} width={contentWidth} onExpand={onExpandHtmlRender} />;
         case "plan":
             return <PlanCard itemId={row.itemId} approval={row.approval} />;
-        case "approval":
-            return <ApprovalCard request={row.request} />;
-        case "question":
-            return <QuestionCard request={row.request} />;
-        case "secret":
-            return <SecretRequestCard key={secretCardKey(row.request)} request={row.request} />;
         case "secret-row":
             return <SecretRequestRow label={row.label} text={row.text} />;
         case "queued":
@@ -103,23 +93,18 @@ export function ChatFeed(props: {
     sessionKey: string;
     sessionId: string;
     transport: SdkTransport;
-    /** An open request to scroll to once, e.g. from an alert. */
+    /** An open request to show once, e.g. from an alert: here, a plan's approval. */
     focusRequestId: string | null;
     /** Clearance below a floating header (defaults to 0). */
     topInset?: number;
     /** Gates one-shot alert focus until the floating header height is measured (defaults to true). */
     topInsetReady?: boolean;
-    registerScroll: (scroll: ((requestId: string, offsetY: number) => void) | null) => void;
 }): ReactElement {
     const theme = useTheme();
     const { reduceTransparency } = useGlassState();
     const jumpPalette = resolveGlassFallback(theme, reduceTransparency, "control");
     const topInset = props.topInset ?? 0;
     const topInsetReady = props.topInsetReady ?? true;
-    const topInsetRef = useRef(topInset);
-    useEffect(() => {
-        topInsetRef.current = topInset;
-    }, [topInset]);
     const { width: windowWidth } = useWindowDimensions();
     const [layoutWidth, setLayoutWidth] = useState<number | null>(null);
     const contentWidth = Math.max(
@@ -154,57 +139,25 @@ export function ChatFeed(props: {
                 : [],
         [state, working, htmlRenderSupported, hideWorkDetails, readOnly],
     );
-    const rowsRef = useRef(rows);
-    useEffect(() => {
-        rowsRef.current = rows;
-    }, [rows]);
 
-    const { registerScroll } = props;
+    const { focusRequestId } = props;
     useEffect(() => {
-        registerScroll((requestId, offsetY) => {
-            const index = rowIndexForRequest(rowsRef.current, requestId);
-            if (index >= 0) {
-                const inset = topInsetRef.current;
-                void listRef.current?.scrollToIndex({
-                    index,
-                    animated: true,
-                    viewPosition: 0,
-                    viewOffset: inset > 0 ? inset + 8 - offsetY : -offsetY,
-                });
-            }
-        });
-        return () => registerScroll(null);
-    }, [registerScroll]);
-
-    const pending = state?.pendingRequests;
-    const openSecrets = state?.openSecretRequests;
-    useEffect(() => {
-        if (!topInsetReady) return;
-        const target = requestToFocus(props.focusRequestId, [
-            ...(pending ?? []).map((request) => request.requestId),
-            ...(openSecrets ?? []).map((request) => request.id),
-        ]);
-        if (target === null || focusedRef.current === target) return;
-        const index = rowIndexForRequest(rows, target);
+        if (!topInsetReady || focusRequestId === null || focusedRef.current === focusRequestId) {
+            return;
+        }
+        const index = planRowIndexForRequest(rows, focusRequestId);
         if (index < 0) return;
-        focusedRef.current = target;
+        focusedRef.current = focusRequestId;
         void listRef.current?.scrollToIndex({
             index,
             animated: true,
             viewPosition: 0,
             viewOffset: topInset > 0 ? topInset + 8 : 0,
         });
-    }, [props.focusRequestId, pending, openSecrets, rows, topInset, topInsetReady]);
+    }, [focusRequestId, rows, topInset, topInsetReady]);
 
-    // Drop the answers typed into requests that are no longer pending.
-    useEffect(() => {
-        if (pending) {
-            sessionUi.prune(
-                sessionKey,
-                pending.map((request) => request.requestId),
-            );
-        }
-    }, [sessionKey, pending]);
+    // Drop the keys typed into requests that are no longer open.
+    const openSecrets = state?.openSecretRequests;
     useEffect(() => {
         if (openSecrets) sessionUi.pruneSecrets(sessionKey, openSecrets.map(secretCardKey));
     }, [sessionKey, openSecrets]);

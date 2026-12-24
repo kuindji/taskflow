@@ -443,7 +443,7 @@ function ChoiceTile(props: {
             onPress={props.onPress}
             style={({ pressed }) => [
                 styles.tile,
-                { backgroundColor: active ? theme.selected : theme.card },
+                { backgroundColor: active ? theme.selectedOnCard : theme.card },
                 (pressed || disabled) && styles.dimmed,
             ]}>
             <View style={styles.tileTop}>
@@ -492,7 +492,7 @@ function OpenAsSwitch(props: {
                         onPress={() => props.onChange(value)}
                         style={({ pressed }) => [
                             styles.segment,
-                            active && { backgroundColor: theme.selected },
+                            active && { backgroundColor: theme.selectedOnCard },
                             (pressed || disabled) && styles.dimmed,
                         ]}>
                         <AppText

@@ -39,9 +39,9 @@ function expectLegible(theme: MobileTheme, checkSelfTints = false) {
     expect(
         contrastRatio(theme.glassFallbackMutedForeground, theme.glassFallbackFill),
     ).toBeGreaterThanOrEqual(4.5);
-    expect(
-        contrastRatio(theme.dropdownForeground, theme.dropdownSurface),
-    ).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.dropdownForeground, theme.dropdownSurface)).toBeGreaterThanOrEqual(
+        4.5,
+    );
     expect(
         contrastRatio(theme.dropdownMutedForeground, theme.dropdownSurface),
     ).toBeGreaterThanOrEqual(4.5);
@@ -72,9 +72,13 @@ function expectLegible(theme: MobileTheme, checkSelfTints = false) {
     }
     if (checkSelfTints) {
         expect(contrastRatio(theme.planAccent, theme.planTint)).toBeGreaterThanOrEqual(4.5);
-        expect(contrastRatio(theme.questionAccent, theme.questionTint)).toBeGreaterThanOrEqual(4.5);
     }
-    expect(theme.selected).toBe(mixColors(theme.accent, theme.background, 0.15));
+    expect(contrastRatio(theme.selectedForeground, theme.selectedOnCard)).toBeGreaterThanOrEqual(
+        4.5,
+    );
+    expect(contrastRatio(theme.requestPanelForeground, theme.requestPanel)).toBeGreaterThanOrEqual(
+        4.5,
+    );
 }
 
 function ansiOf(color: string, overrides: Partial<AnsiColors> = {}): AnsiColors {
@@ -115,6 +119,28 @@ describe("buildMobileTheme", () => {
             expectLegible(buildMobileTheme(source), true);
         });
     }
+
+    test("Baby Sleep's own messages and chosen rows are neutral", () => {
+        expect(buildMobileTheme(bundled("baby-sleep"))).toMatchObject({
+            userBubble: "#342c35",
+            selected: "#272225",
+            selectedOnCard: "#362e37",
+            requestPanel: "#1a151f",
+        });
+    });
+
+    test("a theme without tints, or with one it can't read, uses its accent", () => {
+        const source = bundled("journal-dark");
+        const plain = buildMobileTheme(source);
+        expect(plain.selected).toBe(mixColors(plain.accent, plain.background, 0.15));
+        expect(plain.selectedOnCard).toBe(plain.selected);
+        expect(plain.userBubble).toBe(mixColors(plain.accent, plain.background, 0.13));
+        const unreadable = { "--row-selected": "color-mix(in oklab, red, blue)" };
+        expect(
+            buildMobileTheme({ ...source, overrides: { ...source.overrides, ...unreadable } })
+                .selected,
+        ).toBe(plain.selected);
+    });
 
     test("lifts a card that equals the background (Gruvbox Dark)", () => {
         const source = bundled("gruvbox-dark");

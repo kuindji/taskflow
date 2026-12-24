@@ -4,25 +4,24 @@ import {
     type SdkHtmlRender,
     type SdkImageAttachment,
     type SdkPendingApprovalRequest,
-    type SdkPendingUserInputRequest,
-    type SdkSecretRequestItem,
     type SdkTurnItem,
     type SdkUserMessageItem,
 } from "@taskflow/shared";
 import {
     buildTimelineSegments,
-    byCreatedAt,
     collectWorkGroupMedia,
     collectWorkGroupRenders,
-    findIntermediateAssistantIds,
+    findFoldedNoteIds,
     matchPlanApprovalsToItems,
     messageMediaItems,
+    requestsForPanel,
     secretAnswerRow,
     secretRequestOutcome,
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
     workGroupCountLabels,
     type MediaItem,
+    type PanelRequest,
     type PlanItemRef,
     type SdkSessionState,
     type WorkGroupMedia,
@@ -43,8 +42,6 @@ type AssistantRow = {
     text: string;
     streaming: boolean;
     truncated: boolean;
-    /** True for intermediate thought process / narration between work steps rather than the answer. */
-    intermediate: boolean;
     /** The item's own array, as `UserRow.attachments`. */
     generatedImages: SdkAssistantMessageItem["generatedImages"];
 };
@@ -65,6 +62,7 @@ type ToolImagesRow = {
 type WorkRow = {
     kind: "work";
     id: string;
+    /** Its steps, and the notes the agent wrote between them. */
     itemIds: string[];
     /** What the group does now while it runs, what it did once it is done. */
     label: string;
@@ -92,11 +90,28 @@ export type FeedRow =
     | HtmlRenderRow
     | { kind: "plan"; id: string; itemId: string; approval: SdkPendingApprovalRequest | null }
     | { kind: "error"; id: string; message: string }
-    | { kind: "approval"; id: string; request: SdkPendingApprovalRequest }
-    | { kind: "question"; id: string; request: SdkPendingUserInputRequest }
-    | { kind: "secret"; id: string; request: SdkSecretRequestItem }
     | { kind: "secret-row"; id: string; label: string; text: string }
     | QueuedRow;
+
+/** Plan approvals by the plan item whose card shows them. */
+function planApprovalsOf(state: SdkSessionState): Map<string, SdkPendingApprovalRequest> {
+    const planItems = state.itemOrder.flatMap((id): PlanItemRef[] => {
+        const item = state.itemsById[id];
+        return item?.kind === "proposed_plan"
+            ? [{ id: item.id, turnId: item.turnId, status: item.status }]
+            : [];
+    });
+    return matchPlanApprovalsToItems(planItems, state.pendingRequests);
+}
+
+/** What the agent waits for in the panel behind the composer, oldest first. */
+export function buildPanelRequests(state: SdkSessionState): PanelRequest[] {
+    return requestsForPanel(
+        state.pendingRequests,
+        state.openSecretRequests,
+        planApprovalsOf(state).values(),
+    );
+}
 
 /** Store state → the rows the chat feed draws, in order. Row ids are stable across renders. */
 export function buildFeedRows(
@@ -107,24 +122,13 @@ export function buildFeedRows(
     const hideWorkDetails = options.hideWorkDetails === true;
     const readOnly = options.readOnly === true;
     const { itemOrder, itemsById, pendingRequests } = state;
-    const intermediateAssistantIds = findIntermediateAssistantIds(
-        itemOrder,
-        itemsById,
-        sessionWorking ? state.snapshotMeta.activeTurnId : null,
-    );
+    const foldedNoteIds = findFoldedNoteIds(itemOrder, itemsById);
     const segments = buildTimelineSegments(
         itemOrder,
         itemOrder.map((id) => itemsById[id]?.kind),
+        foldedNoteIds,
     );
-    const planItems = itemOrder.flatMap((id): PlanItemRef[] => {
-        const item = itemsById[id];
-        return item?.kind === "proposed_plan"
-            ? [{ id: item.id, turnId: item.turnId, status: item.status }]
-            : [];
-    });
-    const planApprovals = matchPlanApprovalsToItems(planItems, pendingRequests);
-    const linkedRequestIds = new Set<string>();
-    for (const approval of planApprovals.values()) linkedRequestIds.add(approval.requestId);
+    const planApprovals = planApprovalsOf(state);
 
     const rows: FeedRow[] = [];
     for (const segment of segments) {
@@ -134,15 +138,21 @@ export function buildFeedRows(
                 const running =
                     summary.active ||
                     (segment.isTrailing && sessionWorking && !segment.hasFollowingAssistant);
+                const hasSteps = summary.stepIds.length > 0;
                 // Finished reasoning on its own leaves nothing to show.
-                if (summary.stepIds.length > 0 || running) {
+                if (hasSteps || summary.noteCount > 0 || running) {
+                    const steps = new Set(summary.stepIds);
                     rows.push({
                         kind: "work",
                         id: segment.groupKey,
-                        itemIds: summary.stepIds,
+                        itemIds: segment.itemIds.filter(
+                            (id) => steps.has(id) || foldedNoteIds.has(id),
+                        ),
                         label: running
                             ? summary.preview || "Thinking…"
-                            : workGroupCountLabels(summary.counts).join(" · "),
+                            : hasSteps
+                              ? workGroupCountLabels(summary.counts).join(" · ")
+                              : "Notes",
                     });
                 }
             } else {
@@ -189,7 +199,6 @@ export function buildFeedRows(
                     text: item.text,
                     streaming: item.streaming,
                     truncated: item.textTruncated === true,
-                    intermediate: intermediateAssistantIds.has(item.id),
                     generatedImages: item.generatedImages,
                 });
                 break;
@@ -204,7 +213,6 @@ export function buildFeedRows(
             case "error":
                 rows.push({ kind: "error", id: item.id, message: item.message });
                 break;
-            // The id is prefixed, because a card has the plain one until its request is settled.
             case "secret_request": {
                 const text = secretRequestOutcome(item, readOnly);
                 if (text !== null) {
@@ -232,19 +240,6 @@ export function buildFeedRows(
         }
     }
 
-    const openSecretRequests = readOnly ? [] : state.openSecretRequests;
-    for (const request of [...pendingRequests, ...openSecretRequests].sort(byCreatedAt)) {
-        if (request.kind === "secret_request") {
-            rows.push({ kind: "secret", id: request.id, request });
-            continue;
-        }
-        if (linkedRequestIds.has(request.requestId)) continue;
-        rows.push(
-            request.kind === "approval"
-                ? { kind: "approval", id: request.requestId, request }
-                : { kind: "question", id: request.requestId, request },
-        );
-    }
     if (
         hideWorkDetails &&
         shouldShowMinimalWorkingIndicator(
@@ -302,12 +297,9 @@ export function buildFeedRows(
     return rows;
 }
 
-/** The row that shows a pending request: its own row, or the plan row a plan approval is linked to. */
-export function rowIndexForRequest(rows: readonly FeedRow[], requestId: string): number {
-    return rows.findIndex(
-        (row) =>
-            row.id === requestId || (row.kind === "plan" && row.approval?.requestId === requestId),
-    );
+/** The plan row that shows an approval, or -1: every other request is in the panel. */
+export function planRowIndexForRequest(rows: readonly FeedRow[], requestId: string): number {
+    return rows.findIndex((row) => row.kind === "plan" && row.approval?.requestId === requestId);
 }
 
 /** `UserTurn`'s memo comparison: equal rows draw the same message. */
@@ -327,7 +319,6 @@ export function sameAssistantRow(a: AssistantRow, b: AssistantRow): boolean {
         a.text === b.text &&
         a.streaming === b.streaming &&
         a.truncated === b.truncated &&
-        a.intermediate === b.intermediate &&
         a.generatedImages === b.generatedImages
     );
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { requestToFocus, stackBelowRestored, sessionOpenAction } from "./session-nav";
+import { stackBelowRestored, sessionOpenAction } from "./session-nav";
 
 describe("sessionOpenAction", () => {
     test("from the sidebar alone it resets to sidebar + session", () => {
@@ -30,16 +30,6 @@ describe("sessionOpenAction", () => {
         expect(
             sessionOpenAction([{ name: "Home" }, { name: "Session", sessionId: "A" }], "B"),
         ).toBe("reset");
-    });
-});
-
-describe("requestToFocus", () => {
-    test("is null when the request isn't open", () => {
-        expect(requestToFocus("r2", ["r1"])).toBeNull();
-        expect(requestToFocus(null, ["r1"])).toBeNull();
-    });
-    test("is the id when it is open", () => {
-        expect(requestToFocus("r2", ["r1", "r2"])).toBe("r2");
     });
 });
 

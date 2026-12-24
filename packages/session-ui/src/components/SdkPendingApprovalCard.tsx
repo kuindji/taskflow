@@ -2,6 +2,7 @@
 import { memo, useState } from "react";
 import { DropdownMenu } from "radix-ui";
 import type { SdkApprovalDecision, SdkPendingApprovalRequest } from "@taskflow/shared";
+import { DECISION_LABELS, splitApprovalOptions } from "../requests/approval-options";
 import { cn } from "../utils/cn";
 import {
     REQUEST_FIELD,
@@ -10,13 +11,6 @@ import {
     REQUEST_SIDES,
     RequestFormFooter,
 } from "./request-form";
-
-const DECISION_LABELS: Record<SdkApprovalDecision, string> = {
-    allow_once: "Allow once",
-    allow_session: "Allow for session",
-    allow_always: "Always allow",
-    deny: "Deny",
-};
 
 export interface SdkPendingApprovalCardProps {
     request: SdkPendingApprovalRequest;
@@ -29,40 +23,6 @@ export interface SdkPendingApprovalCardProps {
         decision: SdkApprovalDecision,
         feedback?: string,
     ) => Promise<void> | void;
-}
-
-function splitApprovalOptions(options: readonly SdkApprovalDecision[]): {
-    primary: SdkApprovalDecision[];
-    overflow: SdkApprovalDecision[];
-} {
-    const unique: SdkApprovalDecision[] = [];
-    for (const option of options) {
-        if (!unique.includes(option)) {
-            unique.push(option);
-        }
-    }
-
-    const primary: SdkApprovalDecision[] = [];
-    const overflow: SdkApprovalDecision[] = [];
-
-    const hasAllowOnce = unique.includes("allow_once");
-    const allowOptions = unique.filter((opt) => opt !== "deny");
-    const primaryAllow: SdkApprovalDecision | undefined = hasAllowOnce
-        ? "allow_once"
-        : allowOptions[0];
-
-    for (const option of unique) {
-        if (option === "deny" || option === primaryAllow) {
-            primary.push(option);
-        } else {
-            overflow.push(option);
-        }
-    }
-
-    // The main button is the last one, as in the other requests.
-    primary.sort((a, b) => Number(b === "deny") - Number(a === "deny"));
-
-    return { primary, overflow };
 }
 
 export const SdkPendingApprovalCard = memo(function SdkPendingApprovalCard({

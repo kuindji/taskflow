@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import {
     Dimensions,
     Keyboard,
@@ -10,6 +10,7 @@ import {
 } from "react-native";
 
 import { keyboardOverlap } from "../lib/keyboard-overlap";
+import { AvailableHeightContext } from "./available-height";
 
 const SHOW_EVENT = Platform.OS === "ios" ? "keyboardWillChangeFrame" : "keyboardDidShow";
 
@@ -21,6 +22,11 @@ const SHOW_EVENT = Platform.OS === "ios" ? "keyboardWillChangeFrame" : "keyboard
 export function KeyboardAvoider(props: { children: ReactNode }): ReactElement {
     const containerRef = useRef<HostInstance | null>(null);
     const [inset, setInset] = useState(0);
+    const [height, setHeight] = useState<number | null>(null);
+    const available = useMemo(
+        () => (height === null ? null : { full: height, free: height - inset }),
+        [height, inset],
+    );
 
     useEffect(() => {
         let current = 0;
@@ -63,8 +69,15 @@ export function KeyboardAvoider(props: { children: ReactNode }): ReactElement {
     }, []);
 
     return (
-        <View ref={containerRef} style={styles.fill}>
-            <View style={[styles.fill, { paddingBottom: inset }]}>{props.children}</View>
+        <View
+            ref={containerRef}
+            onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
+            style={styles.fill}>
+            <View style={[styles.fill, { paddingBottom: inset }]}>
+                <AvailableHeightContext.Provider value={available}>
+                    {props.children}
+                </AvailableHeightContext.Provider>
+            </View>
         </View>
     );
 }

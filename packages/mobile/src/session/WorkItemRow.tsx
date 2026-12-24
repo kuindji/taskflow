@@ -6,6 +6,7 @@ import { StyleSheet, View } from "react-native";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
+import { ThemedMarkdown } from "./AssistantText";
 import { CommandOutput } from "./CommandOutput";
 import { ChatImage } from "./media/ChatImage";
 import { useSessionActions } from "./SessionContexts";
@@ -92,6 +93,12 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
     );
 
     switch (item.kind) {
+        case "assistant_message":
+            return (
+                <View style={styles.note}>
+                    <ThemedMarkdown markdown={item.text} streaming={item.streaming} muted />
+                </View>
+            );
         case "command_execution": {
             const exit =
                 item.status === "running"
@@ -170,6 +177,7 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
 
 const styles = StyleSheet.create({
     line: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 5 },
+    note: { paddingVertical: 5 },
     badge: {
         minWidth: 48,
         paddingHorizontal: 6,

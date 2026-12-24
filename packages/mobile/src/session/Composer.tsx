@@ -26,6 +26,7 @@ import {
 import { launchImageLibraryAsync } from "expo-image-picker";
 import {
     useCallback,
+    useContext,
     useEffect,
     useLayoutEffect,
     useMemo,
@@ -35,7 +36,15 @@ import {
     type ComponentRef,
     type ReactElement,
 } from "react";
-import { Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
+import {
+    Keyboard,
+    Platform,
+    Pressable,
+    StyleSheet,
+    TextInput,
+    useWindowDimensions,
+    View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
@@ -55,25 +64,35 @@ import { FONT_SANS } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { PenIcon } from "../ui/PenIcon";
+import { Reveal } from "../ui/Reveal";
 import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { attachmentDrafts } from "./attachment-drafts-store";
+import { AvailableHeightContext } from "./available-height";
 import { ComposerAttachments } from "./media/ComposerAttachments";
+import { RequestPanel, usePanelRequests } from "./RequestPanel";
 import { sessionUi, useSessionUi } from "./session-ui-store";
 import { SlashMenu } from "./SlashMenu";
 import { useSessionStopMode } from "./use-session-stop-mode";
 
 const MAX_LINES = 6;
 const LINE_HEIGHT = 22;
+/** Most of the chat the request panel takes. */
+const PANEL_SHARE = 0.6;
+const MIN_PANEL_ROOM = 160;
 const NO_DRAFTS: AttachmentDraft[] = [];
 const noSubscription = () => () => {};
 const notPreparing = () => false;
 
-/** Message draft, optional photo picker, and send/resume button. Session options, stop, and close live in the header `…` menu. */
+/** Requests from the agent, message draft, optional photo picker, and send/resume button. Session options, stop, and close live in the header `…` menu. */
 export function Composer(props: {
     sessionKey: string;
     sessionId: string;
     transport: SdkTransport;
+    /** An open request to show once, e.g. from an alert. */
+    focusRequestId: string | null;
+    /** What a floating header covers of the chat. */
+    topInset: number;
 }): ReactElement {
     const theme = useTheme();
     const insets = useSafeAreaInsets();
@@ -333,6 +352,27 @@ export function Composer(props: {
         if (messages !== null) setError(messages.length > 0 ? messages.join("\n") : null);
     };
 
+    const slashOpen = slashWord !== null && (slashLoading || slashRows.length > 0);
+    const requests = usePanelRequests(sessionKey);
+    const [capsuleHeight, setCapsuleHeight] = useState(LINE_HEIGHT + 30);
+    const windowHeight = useWindowDimensions().height;
+    const available = useContext(AvailableHeightContext) ?? {
+        full: windowHeight,
+        free: windowHeight,
+    };
+    const bottomPad = keyboardVisible ? 8 : Math.max(insets.bottom, 8);
+    const panelRoom = Math.max(
+        MIN_PANEL_ROOM,
+        Math.min(
+            available.full * PANEL_SHARE,
+            available.free -
+                props.topInset -
+                2 * styles.wrap.paddingTop -
+                capsuleHeight -
+                bottomPad,
+        ),
+    );
+
     const isStopping = mode === "interrupting" || mode === "stopping";
     // Plan stops the agent from editing, so keep a clear visual signal on the composer.
     const planActive = meta?.config?.permissionMode === "plan" || meta?.config?.mode === "plan";
@@ -342,65 +382,66 @@ export function Composer(props: {
         (draft.length > 0 && (draft.includes("\n") || inputHeight > LINE_HEIGHT + 18));
 
     return (
-        <View
-            style={[
-                styles.wrap,
-                {
-                    paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 8),
-                },
-            ]}>
-            {turnKey !== null || waitingLabel || planActive || contextLabel || showHideKeyboard ? (
-                <View style={styles.statusRow}>
-                    {turnKey !== null || waitingLabel ? (
-                        <View style={styles.whisper} accessibilityLiveRegion="polite">
-                            <StatusDot status={isStopping ? "attention" : "working"} size={7} />
-                            <AppText
-                                weight="medium"
-                                style={[styles.whisperText, { color: theme.mutedForeground }]}>
-                                {waitingLabel ?? (isStopping ? "Stopping…" : "Working…")}
-                            </AppText>
-                        </View>
-                    ) : null}
-                    {planActive ? (
-                        <View style={[styles.planBadge, { backgroundColor: planPillFill }]}>
-                            <AppText
-                                weight="semibold"
-                                style={[styles.planBadgeLabel, { color: theme.planAccent }]}>
-                                Plan
-                            </AppText>
-                        </View>
-                    ) : null}
-                    <View style={styles.statusEnd}>
-                        {contextLabel ? (
-                            <AppText
-                                accessibilityLabel={`Context size ${contextLabel}`}
-                                style={[styles.contextText, { color: theme.mutedForeground }]}>
-                                {contextLabel}
-                            </AppText>
-                        ) : null}
-                        {showHideKeyboard ? (
-                            <Pressable
-                                accessibilityRole="button"
-                                hitSlop={{ top: 14, bottom: 6, left: 12, right: 12 }}
-                                onPress={() => Keyboard.dismiss()}
-                                style={styles.hideKeyboard}>
+        <View style={[styles.wrap, { paddingBottom: bottomPad }]}>
+            {/* An open request says more than the status, but an iPad's keyboard needs its button. */}
+            <Reveal open={requests.length === 0 || showHideKeyboard}>
+                {turnKey !== null ||
+                waitingLabel ||
+                planActive ||
+                contextLabel ||
+                showHideKeyboard ? (
+                    <View style={styles.statusRow}>
+                        {turnKey !== null || waitingLabel ? (
+                            <View style={styles.whisper} accessibilityLiveRegion="polite">
+                                <StatusDot status={isStopping ? "attention" : "working"} size={7} />
                                 <AppText
                                     weight="medium"
-                                    style={[styles.whisperText, { color: theme.accent }]}>
-                                    Hide keyboard
+                                    style={[styles.whisperText, { color: theme.mutedForeground }]}>
+                                    {waitingLabel ?? (isStopping ? "Stopping…" : "Working…")}
                                 </AppText>
-                                <PenIcon
-                                    name="chevron"
-                                    turn="down"
-                                    color={theme.accent}
-                                    size={12}
-                                />
-                            </Pressable>
+                            </View>
                         ) : null}
+                        {planActive ? (
+                            <View style={[styles.planBadge, { backgroundColor: planPillFill }]}>
+                                <AppText
+                                    weight="semibold"
+                                    style={[styles.planBadgeLabel, { color: theme.planAccent }]}>
+                                    Plan
+                                </AppText>
+                            </View>
+                        ) : null}
+                        <View style={styles.statusEnd}>
+                            {contextLabel ? (
+                                <AppText
+                                    accessibilityLabel={`Context size ${contextLabel}`}
+                                    style={[styles.contextText, { color: theme.mutedForeground }]}>
+                                    {contextLabel}
+                                </AppText>
+                            ) : null}
+                            {showHideKeyboard ? (
+                                <Pressable
+                                    accessibilityRole="button"
+                                    hitSlop={{ top: 14, bottom: 6, left: 12, right: 12 }}
+                                    onPress={() => Keyboard.dismiss()}
+                                    style={styles.hideKeyboard}>
+                                    <AppText
+                                        weight="medium"
+                                        style={[styles.whisperText, { color: theme.accent }]}>
+                                        Hide keyboard
+                                    </AppText>
+                                    <PenIcon
+                                        name="chevron"
+                                        turn="down"
+                                        color={theme.accent}
+                                        size={12}
+                                    />
+                                </Pressable>
+                            ) : null}
+                        </View>
                     </View>
-                </View>
-            ) : null}
-            {slashWord !== null && (slashLoading || slashRows.length > 0) ? (
+                ) : null}
+            </Reveal>
+            {slashOpen ? (
                 // Keyed by the query, so each new list starts at its best match.
                 <SlashMenu
                     key={slashWord}
@@ -409,7 +450,16 @@ export function Composer(props: {
                     onPick={pickSlashCommand}
                 />
             ) : null}
+            <RequestPanel
+                key={sessionKey}
+                sessionKey={sessionKey}
+                requests={requests}
+                covered={slashOpen}
+                room={panelRoom}
+                focusRequestId={props.focusRequestId}
+            />
             <View
+                onLayout={(event) => setCapsuleHeight(event.nativeEvent.layout.height)}
                 style={[
                     styles.capsule,
                     {

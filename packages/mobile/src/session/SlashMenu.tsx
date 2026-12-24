@@ -62,7 +62,7 @@ export const SlashMenu = memo(function SlashMenu(props: {
                                 onPress={() => onPick(name)}
                                 style={({ pressed }) => [
                                     styles.row,
-                                    pressed && { backgroundColor: theme.selected },
+                                    pressed && { backgroundColor: theme.selectedOnCard },
                                 ]}>
                                 <View style={styles.title}>
                                     <AppText

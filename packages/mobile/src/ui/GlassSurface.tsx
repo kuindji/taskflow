@@ -197,7 +197,7 @@ export function GlassPillButton({
                 onPress={onPress}
                 style={({ pressed }) => [
                     styles.pillButtonPress,
-                    pressed && !disabled && { backgroundColor: theme.selected },
+                    pressed && !disabled && { backgroundColor: theme.selectedOnCard },
                 ]}>
                 {({ pressed }) => (
                     <AppText
