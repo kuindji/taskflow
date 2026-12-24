@@ -1306,6 +1306,7 @@ export {
     createRegisteredProcessCheck,
     createWindowsProcessOps,
     processExists,
+    runCommand,
 };
 export type {
     CommandResult,
