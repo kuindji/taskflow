@@ -285,7 +285,7 @@ function createWindowsProcessOps(run: CommandRunner = runCommand): ProcessOps {
 
 /** POSIX, but reads the process table itself; `ps` only answers when that fails. */
 function createDarwinProcessOps(
-    table: DarwinProcessTable = darwinProcessTable,
+    table: Pick<DarwinProcessTable, "startTime" | "processes"> = darwinProcessTable,
     posix: ProcessOps = createPosixProcessOps(),
 ): ProcessOps {
     return {
