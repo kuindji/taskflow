@@ -1,7 +1,7 @@
 import type { ProcessLaunch } from "./darwin-process-table";
 import type { ProcessRow } from "./process-stopper";
 import { AGENT_CLI_COMMANDS } from "./runtime-detector";
-import { plainArguments } from "./server-label";
+import { OPTIONS_WITH_VALUE, plainArguments } from "./server-label";
 
 interface SessionMark {
     sessionId: string;
@@ -95,7 +95,9 @@ const TEST_RUNNERS = new Set([
     "unittest",
     "nose2",
     "tox",
+    "behave",
     "jest",
+    "jest-cli",
     "vitest",
     "mocha",
     "ava",
@@ -103,6 +105,8 @@ const TEST_RUNNERS = new Set([
     "playwright",
     "cypress",
     "karma",
+    "testcafe",
+    "wdio",
     "rspec",
     "phpunit",
 ]);
@@ -192,9 +196,11 @@ function isLauncher(node: ProcessNode): boolean {
 
 /** `node --watch server.js`, where the option belongs to Node and not to the script. */
 function watchesScript(argv: string[]): boolean {
-    for (const argument of argv.slice(1)) {
+    for (let index = 1; index < argv.length; index += 1) {
+        const argument = argv[index];
         if (!argument.startsWith("-")) return false;
         if (/^--watch(?:-path)?(?:=|$)/.test(argument)) return true;
+        if (OPTIONS_WITH_VALUE.has(argument)) index += 1;
     }
     return false;
 }

@@ -25,7 +25,7 @@ describe("describeCommand", () => {
         [["/x/My Tools/tool", "serve"], "tool serve"],
         [["/x/My Tools/tool"], "tool"],
         [["/x/tool", "serve", "TOKEN=abc", "more"], "tool serve"],
-        [["/x/tool", "two\nlines"], "tool two lines"],
+        [["/x/tool", "two\nlines"], "tool two"],
         [[], "Unknown command"],
         [[""], "Unknown command"],
     ];
@@ -73,6 +73,9 @@ describe("describeCommand", () => {
         expect(shown("mysql --password=sk-1 app")).toBe("ttyd mysql");
         expect(shown("EXEC:tool -p sk-1")).toBe("ttyd EXEC:tool");
         expect(shown("env TOKEN=sk-1 tool")).toBe("ttyd env");
+        expect(shown("env 'TOKEN=sk-1' tool")).toBe("ttyd env");
+        expect(shown("cd x;TOKEN=sk-1 tool")).toBe("ttyd cd");
+        expect(shown("EXEC:TOKEN=sk-1 tool")).toBe("ttyd");
         expect(shown("curl https://u:p@h.example")).toBe("ttyd curl");
     });
 

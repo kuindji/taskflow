@@ -28,9 +28,6 @@ const OPTIONS_WITH_VALUE = new Set([
     "--inspect-port",
 ]);
 
-/** Where options, assignments or addresses begin in a text that holds a whole command. */
-const COMMAND_DETAILS = /\s+(?=-|[\w.-]+=|\S*:\/\/)/;
-
 const isOption = (argument: string) => argument.startsWith("-");
 const isAssignment = (argument: string) => /^[\w.-]+=/.test(argument);
 
@@ -49,7 +46,7 @@ function isCodeOption(program: string, option: string): boolean {
 
 function programName(path: string): string {
     // A title can hold everything the program was given.
-    const [bare] = path.split(COMMAND_DETAILS);
+    const [bare] = path.split(/\s+(?=-|[\w.-]+=|\S*:\/\/)/);
     const name = basename(bare)
         .replace(/^-/, "")
         .replace(/\.exe$/i, "");
@@ -122,7 +119,9 @@ function shortenAddress(address: string): string {
 }
 
 function shortenArgument(argument: string, folder: string | undefined): string {
-    const [text] = argument.split(COMMAND_DETAILS);
+    const [text] = argument.trim().split(/\s/);
+    // A whole command in one argument, which can begin with a value for its environment.
+    if (text !== argument.trim() && text.includes("=")) return "";
     if (text.includes("://")) return shortenAddress(text);
     const [bare] = text.split(/[?#]/);
     if (bare.startsWith("/")) return shortenPath(bare, folder);
@@ -166,4 +165,4 @@ function describeFolder(cwd: string, roots: string[], home: string): string | un
     return inHome ? `~/${inHome}` : "~";
 }
 
-export { describeCommand, describeFolder, plainArguments };
+export { describeCommand, describeFolder, OPTIONS_WITH_VALUE, plainArguments };
