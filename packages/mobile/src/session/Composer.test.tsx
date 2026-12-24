@@ -467,6 +467,85 @@ describe("a slow or lost answer", () => {
     });
 });
 
+describe("a text from another device", () => {
+    const transport: SdkTransport = {
+        sendRequest: async <TRes,>() => ({}) as TRes,
+        subscribeEvents: () => () => {},
+    };
+    const arrive = (sessionKey: string, text: string) =>
+        act(() =>
+            useSdkSessionStore.getState().applyRemoteDraft(sessionKey, text, {
+                draftId: "d1",
+                revision: 2,
+                confirmedText: text,
+                pending: null,
+                editedAt: null,
+            }),
+        );
+    const cleared = () => mountedInputs.filter((entry) => entry.clearCalls > 0).length;
+
+    test("shows in the open composer, in the same input", () => {
+        const { container, sessionKey } = mountComposer(transport);
+        arrive(sessionKey, "from the Mac");
+        expect(mountedInputs.at(-1)?.value).toBe("from the Mac");
+        expect(container.querySelector("textarea")?.value).toBe("from the Mac");
+        expect(cleared()).toBe(0);
+    });
+
+    test("a text that is sent or cleared elsewhere gets a new input, which keeps the focus", async () => {
+        nextFocused = true;
+        const { container, sessionKey } = mountComposer(transport);
+        await type("half a thought");
+        const input = container.querySelector("textarea");
+        const typed = mountedInputs.at(-1);
+        arrive(sessionKey, "");
+        expect(container.querySelector("textarea")).not.toBe(input);
+        expect(mountedInputs.at(-1)).toMatchObject({ value: "", autoFocus: true });
+        expect(cleared()).toBe(1);
+        // iOS puts the old text back into the old input.
+        act(() => typed?.onChange?.({ nativeEvent: { text: "half a thought" } }));
+        expect(useSdkSessionStore.getState().draftsBySession[sessionKey]).toBeUndefined();
+    });
+
+    test("the owner's own deleting and another chat keep the input", async () => {
+        const { container, sessionKey, show } = mountComposer(transport);
+        await type("a");
+        const input = container.querySelector("textarea");
+        await type("");
+        expect(container.querySelector("textarea")).toBe(input);
+        await type("a");
+        act(() => useSdkSessionStore.getState().setDraft(sessionKey, "a"));
+        show("s2");
+        expect(cleared()).toBe(0);
+    });
+
+    test("a send whose emptied draft arrives before the answer replaces the input once", async () => {
+        const answer = Promise.withResolvers<unknown>();
+        const { container, sessionKey } = mountComposer({
+            ...transport,
+            sendRequest: async <TRes,>() => (await answer.promise) as TRes,
+        });
+        nextFocused = true;
+        await type("Hello agent");
+        const input = container.querySelector("textarea");
+        await press(container, "Send");
+        arrive(sessionKey, "");
+        answer.resolve({});
+        await settle();
+        expect(container.querySelector("textarea")).not.toBe(input);
+        expect(mountedInputs.at(-1)).toMatchObject({ value: "", autoFocus: true });
+        expect(cleared()).toBe(1);
+    });
+
+    test("an own send replaces the input once", async () => {
+        const { container } = mountComposer(transport);
+        await type("Hello agent");
+        await press(container, "Send");
+        expect(mountedInputs.at(-1)?.value).toBe("");
+        expect(cleared()).toBe(1);
+    });
+});
+
 describe("Composer slash menu", () => {
     test("lists the agent's commands and filters them with one request", async () => {
         const { transport, commandRequests } = commandTransport({ s1: COMMANDS });

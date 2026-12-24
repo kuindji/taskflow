@@ -1,12 +1,28 @@
 import { useMobileStore } from "@taskflow/mobile-core";
+import { parseSdkSessionKey, useSdkSessionStore } from "@taskflow/session-ui/core";
 import { useMemo } from "react";
 
+import { useConnection } from "../connection/useConnection";
 import {
     buildMasterWorkspace,
     buildSidebar,
     type ProjectSection,
     type WorkspaceModel,
 } from "../lib/sidebar-model";
+
+/** When the owner last typed in each listed unsent answer, by session id. */
+function useUnsentSince(): Record<string, string> {
+    const { backendId } = useConnection();
+    const byKey = useSdkSessionStore((s) => s.unsentSinceBySession);
+    return useMemo(() => {
+        const bySession: Record<string, string> = {};
+        for (const [key, since] of Object.entries(byKey)) {
+            const chat = parseSdkSessionKey(key);
+            if (chat.backendId === backendId) bySession[chat.sessionId] = since;
+        }
+        return bySession;
+    }, [byKey, backendId]);
+}
 
 /** What a pill shows, live from the store. */
 function usePillInput() {
@@ -15,6 +31,7 @@ function usePillInput() {
     const pendingCountsBySession = useMobileStore((s) => s.pendingCountsBySession);
     const pendingKindBySession = useMobileStore((s) => s.pendingKindBySession);
     const pendingSinceBySession = useMobileStore((s) => s.pendingSinceBySession);
+    const unsentSince = useUnsentSince();
 
     return useMemo(
         () => ({
@@ -23,6 +40,7 @@ function usePillInput() {
             pendingCountsBySession,
             pendingKindBySession,
             pendingSinceBySession,
+            unsentSince,
         }),
         [
             sessionStatuses,
@@ -30,6 +48,7 @@ function usePillInput() {
             pendingCountsBySession,
             pendingKindBySession,
             pendingSinceBySession,
+            unsentSince,
         ],
     );
 }

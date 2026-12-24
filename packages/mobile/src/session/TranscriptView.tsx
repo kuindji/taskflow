@@ -8,9 +8,12 @@ import { Button } from "../ui/Button";
 import { PenIcon } from "../ui/PenIcon";
 import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
+import { UnsentText } from "./UnsentText";
 
-/** The bar under a read-only transcript: Resume (when possible) and Close. */
+/** The bar under a read-only transcript: the unsent answer, Resume (when possible) and Close. */
 export function TranscriptBar(props: {
+    /** The chat, for its unsent answer; a terminal has none. */
+    sessionKey?: string;
     label: string;
     resumeAvailable: boolean;
     /** Why a restore could not continue the chat. */
@@ -43,6 +46,7 @@ export function TranscriptBar(props: {
                                 : `${props.label} stopped when the backend restarted and cannot be resumed.`)}
                     </AppText>
                 </View>
+                {props.sessionKey ? <UnsentText sessionKey={props.sessionKey} /> : null}
                 <View style={styles.actions}>
                     {props.resumeAvailable ? (
                         <Button

@@ -96,7 +96,10 @@ type PillInput = Pick<
     | "pendingCountsBySession"
     | "pendingKindBySession"
     | "pendingSinceBySession"
->;
+> & {
+    /** ISO time of each listed unsent answer, by session id. */
+    unsentSince: Readonly<Record<string, string>>;
+};
 
 type SidebarInput = PillInput &
     Pick<MobileStoreState, "projects" | "tasks" | "archivedTasks" | "changeStats"> & {
@@ -111,6 +114,7 @@ function buildPills(
         pendingCountsBySession,
         pendingKindBySession,
         pendingSinceBySession,
+        unsentSince,
     }: PillInput,
 ): PillModel[] {
     return sessions.map((session) => {
@@ -139,7 +143,7 @@ function buildPills(
                 pendingKind,
                 pendingSince: pendingSinceBySession[session.id] ?? null,
                 outcome: sessionOutcomes[session.id],
-                unsentSince: null,
+                unsentSince: unsentSince[session.id] ?? null,
             }),
         };
     });

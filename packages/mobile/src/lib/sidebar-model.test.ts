@@ -170,6 +170,7 @@ describe("buildSidebar", () => {
             "s-int": "plan" as const,
         },
         pendingSinceBySession: { "s-sdk-q": "2026-12-23T10:00:00.000Z" },
+        unsentSince: {},
         sessionOutcomes: {},
     };
 
@@ -354,6 +355,7 @@ describe("buildSidebar", () => {
                 pendingCountsBySession: {},
                 pendingKindBySession: {},
                 pendingSinceBySession: {},
+                unsentSince: {},
                 sessionOutcomes: {},
             })[0].aggregate;
 
@@ -370,6 +372,7 @@ describe("the master workspace", () => {
         pendingCountsBySession: { s1: 1 },
         pendingKindBySession: { s1: "approval" as const },
         pendingSinceBySession: {},
+        unsentSince: {},
         sessionOutcomes: {},
     };
     const master = buildMasterWorkspace({
@@ -391,6 +394,7 @@ describe("the master workspace", () => {
         pendingCountsBySession: {},
         pendingKindBySession: {},
         pendingSinceBySession: {},
+        unsentSince: {},
         sessionOutcomes: {},
     });
 
@@ -564,6 +568,7 @@ describe("SDK input status", () => {
             pendingCountsBySession: counts,
             pendingKindBySession: kinds,
             pendingSinceBySession: {},
+            unsentSince: {},
             sessionOutcomes: {},
         })[0];
 
@@ -632,6 +637,7 @@ describe("getSelectableProjects", () => {
             pendingCountsBySession: {},
             pendingKindBySession: {},
             pendingSinceBySession: {},
+            unsentSince: {},
             sessionOutcomes: {},
             showArchivedProjects: true,
         });
@@ -667,6 +673,7 @@ describe("workspaceAccessibilityLabel", () => {
             pendingCountsBySession: { s1: 1 },
             pendingKindBySession: { s1: "approval" },
             pendingSinceBySession: {},
+            unsentSince: {},
             sessionOutcomes: {},
         });
         expect(workspaceAccessibilityLabel(sections[0].tasks[0])).toBe(

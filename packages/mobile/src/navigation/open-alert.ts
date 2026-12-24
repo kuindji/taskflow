@@ -26,7 +26,8 @@ export function openAlert(
     if (!navigationRef.isReady()) return "not-ready";
     // New Task or New Session holds a submission it can't drop; it stays on top.
     if (workspaceTarget.isSheetBusy()) return "busy";
-    const state = useMobileStore.getState();
+    // Only where the chat is matters here.
+    const state = { ...useMobileStore.getState(), unsentSince: {} };
     const sections = buildSidebar(state);
     const master = buildMasterWorkspace(state);
     // The desktop may have moved the session since the alert (into a subtask, it's hidden).

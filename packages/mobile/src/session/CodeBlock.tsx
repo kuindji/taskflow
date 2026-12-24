@@ -1,5 +1,4 @@
-import * as Clipboard from "expo-clipboard";
-import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, useContext, useMemo, type ReactElement } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { codeRoleColor, highlightCode } from "../lib/highlight";
@@ -8,8 +7,7 @@ import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
 import { MarkdownMutedContext } from "./markdown-style";
-
-const COPIED_MS = 1500;
+import { useCopy } from "./use-copy";
 
 /** A fenced code block: highlighted spans in theme colours, a horizontal scroll and a Copy button. */
 export const CodeBlock = memo(function CodeBlock(props: {
@@ -18,27 +16,11 @@ export const CodeBlock = memo(function CodeBlock(props: {
 }): ReactElement {
     const theme = useTheme();
     const muted = useContext(MarkdownMutedContext);
-    const [copied, setCopied] = useState(false);
-    const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const { copied, copy } = useCopy(props.code);
     const lines = useMemo(
         () => highlightCode(props.code, props.language || undefined),
         [props.code, props.language],
     );
-
-    useEffect(
-        () => () => {
-            if (timer.current) clearTimeout(timer.current);
-        },
-        [],
-    );
-
-    const copy = () => {
-        void Clipboard.setStringAsync(props.code).then(() => {
-            setCopied(true);
-            if (timer.current) clearTimeout(timer.current);
-            timer.current = setTimeout(() => setCopied(false), COPIED_MS);
-        });
-    };
 
     return (
         <View style={[styles.block, { backgroundColor: muted ? theme.subtleSurface : theme.card }]}>

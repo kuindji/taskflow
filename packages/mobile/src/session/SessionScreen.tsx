@@ -37,6 +37,7 @@ import { sessionUi, useSessionUi } from "./session-ui-store";
 import { StartingView } from "./StartingView";
 import { TranscriptBar, TranscriptLoadFailed } from "./TranscriptView";
 import { useSessionController } from "./useSessionController";
+import { useChatLeft } from "./use-chat-left";
 import { useKeptTerminal } from "./use-kept-terminal";
 import { useSessionVisit } from "./use-session-visit";
 
@@ -267,6 +268,8 @@ export function SessionScreen(props: {
         sessionKey,
     });
 
+    useChatLeft(ref?.mode === "sdk" ? sessionKey : null);
+
     const transcriptFailed = shouldReloadTranscript(view, sdk);
     useEffect(() => {
         if (!transcriptFailed || !transport?.onReconnect) return undefined;
@@ -365,6 +368,7 @@ export function SessionScreen(props: {
                         topInsetReady={transcriptFailed ? true : topInsetReady}
                         footer={
                             <TranscriptBar
+                                sessionKey={sessionKey}
                                 label={ref?.label ?? "This session"}
                                 resumeAvailable={Boolean(ref?.nativeSessionId)}
                                 reason={ref?.restoreError}

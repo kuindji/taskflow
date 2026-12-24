@@ -11,6 +11,9 @@ import { agentPenIconName } from "../ui/pen-icon-names";
 import { SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 
+/** Readable, and still about as wide as the dot in the other rows. */
+const UNSENT_ICON = 11;
+
 /** A chat that waits on the owner: its name and time, where it is, and why. */
 export function AttentionRow(props: {
     row: AttentionRowModel;
@@ -20,7 +23,7 @@ export function AttentionRow(props: {
     const theme = useTheme();
     const { row, now } = props;
     const { pill, place, attention } = row;
-    const isFinished = attention.reason === "finished";
+    const isRequest = attention.reason !== "finished" && attention.reason !== "unsent";
     const quiet = { color: theme.cardMutedForeground };
     return (
         <Pressable
@@ -29,7 +32,12 @@ export function AttentionRow(props: {
             onPress={props.onPress}
             style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
             <View style={styles.lead}>
-                <StatusDot status={pill.status} />
+                {attention.reason === "unsent" ? (
+                    // The chat's own status doesn't change.
+                    <PenIcon name="edit" color={theme.cardMutedForeground} size={UNSENT_ICON} />
+                ) : (
+                    <StatusDot status={pill.status} />
+                )}
                 <PenIcon
                     name={agentPenIconName(pill.type)}
                     color={theme.cardForeground}
@@ -54,8 +62,8 @@ export function AttentionRow(props: {
                     {place}
                 </AppText>
                 <AppText
-                    weight={isFinished ? "regular" : "semibold"}
-                    style={[styles.line, isFinished ? quiet : { color: theme.warning }]}>
+                    weight={isRequest ? "semibold" : "regular"}
+                    style={[styles.line, isRequest ? { color: theme.warning } : quiet]}>
                     {attentionReasonText(attention.reason)}
                 </AppText>
             </View>

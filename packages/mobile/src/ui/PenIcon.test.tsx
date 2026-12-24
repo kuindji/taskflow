@@ -129,8 +129,8 @@ describe("PenIcon", () => {
 });
 
 describe("agentPenIconName and mobile Pen manifest", () => {
-    test("bundles all 28 mobile Pen icons with root viewBox", () => {
-        expect(MOBILE_PEN_ICON_NAMES).toHaveLength(28);
+    test("bundles all 29 mobile Pen icons with root viewBox", () => {
+        expect(MOBILE_PEN_ICON_NAMES).toHaveLength(29);
         for (const name of MOBILE_PEN_ICON_NAMES) {
             expect(MOBILE_PEN_ICON_SOURCES[name]).toStartWith('<svg viewBox="0 0 24 24">');
             expect(MOBILE_PEN_ICON_SOURCES[name]).toEndWith("</svg>");

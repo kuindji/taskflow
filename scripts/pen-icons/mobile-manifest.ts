@@ -10,6 +10,7 @@ export const MOBILE_PLUGIN_ICONS: readonly PluginIconName[] = [
     "archive",
     "chats",
     "close",
+    "edit",
     "git-branch",
     "help",
     "maximize",

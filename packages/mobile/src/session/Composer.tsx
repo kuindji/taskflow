@@ -123,6 +123,8 @@ export function Composer(props: {
     const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
     const inputNonceRef = useRef(0);
     const activeSessionKeyRef = useRef(sessionKey);
+    /** What the input holds by the owner's typing or by an earlier render. */
+    const inputTextRef = useRef({ sessionKey, text: draft });
     const attaching = useRef(false);
 
     useEffect(() => {
@@ -210,23 +212,30 @@ export function Composer(props: {
     const resetInput = useCallback(() => {
         const wasFocused = inputRef.current?.isFocused() ?? false;
         const nextNonce = inputNonceRef.current + 1;
+        const { draftsBySession } = useSdkSessionStore.getState();
+        inputTextRef.current = { sessionKey, text: draftsBySession[sessionKey] ?? "" };
         inputNonceRef.current = nextNonce;
         inputRef.current?.clear();
         setInputHeight(0);
         setInputReset({ nonce: nextNonce, autoFocus: wasFocused });
-    }, []);
+    }, [sessionKey]);
+
+    // Sent or cleared, here or on another device, and not by typing.
+    useLayoutEffect(() => {
+        const shown = inputTextRef.current;
+        inputTextRef.current = { sessionKey, text: draft };
+        if (draft === "" && shown.text !== "" && shown.sessionKey === sessionKey) resetInput();
+    }, [draft, sessionKey, resetInput]);
 
     // A message whose answer was lost may have arrived: as a draft it would go out twice.
     const queueKnown = useQueueKnown(sessionKey);
     useOlderPages(useDraftNeedsOlderPage(sessionKey, queueKnown), sessionKey, sessionId, transport);
     const forgetArrived = useCallback(
-        ({ attachmentIds, text }: SdkSentMessage) => {
+        ({ attachmentIds }: SdkSentMessage) => {
             session?.drafts.clear(attachmentIds);
             sessionUi.setComposerError(sessionKey, null);
-            const live = useSdkSessionStore.getState().draftsBySession[sessionKey] ?? "";
-            if (text !== "" && live.trim() === text) resetInput();
         },
-        [session, sessionKey, resetInput],
+        [session, sessionKey],
     );
     useArrivedDraft(sessionKey, queueKnown, forgetArrived);
 
@@ -495,6 +504,7 @@ export function Composer(props: {
                         value={draft}
                         onChange={({ nativeEvent: { text, selection } }) => {
                             if (inputNonceRef.current !== inputReset.nonce) return;
+                            inputTextRef.current = { sessionKey, text };
                             setDraft(sessionKey, text);
                             // An edit that leaves the caret's offset in place sends no other event.
                             if (selection) trackCaret(text, selection);

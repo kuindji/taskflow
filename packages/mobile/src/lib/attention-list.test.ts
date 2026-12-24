@@ -19,9 +19,10 @@ function list(
         asked?: Record<string, { kind?: SdkPendingAttentionKind; since?: string }>;
         done?: Record<string, UnseenOutcome>;
         statuses?: Record<string, "attention">;
+        unsent?: Record<string, string>;
     },
 ) {
-    const { asked = {}, done = {}, statuses = {} } = waiting;
+    const { asked = {}, done = {}, statuses = {}, unsent = {} } = waiting;
     const { masterSessions = null, ...workspaces } = from;
     const input: Parameters<typeof buildSidebar>[0] = {
         projects: [makeProject({ id: "p1", name: "Taskflow" })],
@@ -33,6 +34,7 @@ function list(
         pendingCountsBySession: {},
         pendingKindBySession: {},
         pendingSinceBySession: {},
+        unsentSince: unsent,
         ...workspaces,
     };
     for (const id of [...Object.keys(asked), ...Object.keys(done)]) {
@@ -111,6 +113,44 @@ describe("buildAttentionList", () => {
             ["in-master", "master", "Master Workspace"],
             ["a", "project:p1", "Taskflow"],
         ]);
+    });
+
+    test("unsent answers come last, also of an interrupted chat, and say so to VoiceOver", () => {
+        const rows = list(
+            {
+                projects: [
+                    makeProject({
+                        id: "p1",
+                        name: "Taskflow",
+                        sessions: [
+                            { ...chat("interrupted"), state: "interrupted" },
+                            chat("unsent"),
+                            chat("done"),
+                            chat("asked"),
+                            makeSession({ id: "cli", type: "claude", label: "cli" }),
+                        ],
+                    }),
+                ],
+            },
+            {
+                asked: { asked: { kind: "plan", since: T1 } },
+                done: { done: { id: "o1", at: T1 } },
+                unsent: { interrupted: T1, unsent: T2, done: T2, asked: T2, cli: T2 },
+            },
+        );
+        expect(rows.map(({ sessionId, attention }) => [sessionId, attention.reason])).toEqual([
+            ["asked", "plan"],
+            ["done", "finished"],
+            ["unsent", "unsent"],
+            ["interrupted", "unsent"],
+        ]);
+        const row = rows[2];
+        if (!row) throw new Error("no row");
+        expect(attentionRowLabel(row, new Date("2026-12-23T11:03:00.000Z"))).toBe(
+            "unsent, unsent answer, Taskflow, 3m",
+        );
+        // The chat's own status doesn't change.
+        expect(row.pill.status).toBe("idle");
     });
 
     test("CLI sessions, subtasks' chats and interrupted chats aren't listed", () => {

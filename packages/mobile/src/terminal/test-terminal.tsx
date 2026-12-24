@@ -117,6 +117,10 @@ await mock.module("react-native-safe-area-context", () => ({
 }));
 await mock.module("expo-clipboard", () => ({
     getStringAsync: () => Promise.resolve(device.clipboard),
+    setStringAsync: (text: string) => {
+        device.clipboard = text;
+        return Promise.resolve(true);
+    },
 }));
 await mock.module("../native/terminal-view", () => ({
     TerminalView: (props: ViewProps) => {

@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { useMobileStore } from "@taskflow/mobile-core";
-import { useSdkSessionStore, type SdkTransport } from "@taskflow/session-ui/core";
+import {
+    makeSdkSessionKey,
+    useSdkSessionStore,
+    type SdkTransport,
+} from "@taskflow/session-ui/core";
 import {
     bundledThemes,
     MSG,
@@ -13,14 +17,14 @@ import {
 import type { ConnectionContextValue } from "../connection/useConnection";
 import { act, createRoot } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
-import { device, resetDevice } from "../terminal/test-terminal";
+import { appStateListeners, Box, device, resetDevice } from "../terminal/test-terminal";
 
 const Nothing = () => null;
 await mock.module("../connection/useSocketStatus", () => ({ useSocketStatus: () => "connected" }));
 await mock.module("./attachment-drafts-store", () => ({ attachmentDrafts: {} }));
 await mock.module("./ChatFeed", () => ({ ChatFeed: Nothing }));
 await mock.module("./Composer", () => ({ Composer: Nothing }));
-await mock.module("./media/MediaProvider", () => ({ MediaProvider: Nothing }));
+await mock.module("./media/MediaProvider", () => ({ MediaProvider: Box }));
 await mock.module("./use-session-visit", () => ({ useSessionVisit: () => {} }));
 await mock.module("./useSessionController", () => ({ useSessionController: () => ({}) }));
 
@@ -60,6 +64,8 @@ const transport: SdkTransport = {
     sendRequest: async <TRes,>(type: string, payload: unknown) => {
         sent.push({ type, payload });
         if (type === MSG.SESSION_RESUME && refuseResume !== null) throw new Error(refuseResume);
+        // A chat that is still loading.
+        if (type.startsWith("sdk")) return new Promise<TRes>(() => {});
         const grid = { cols: 54, rows: 30, revision: 1 };
         const replies: Record<string, unknown> = {
             [MSG.SESSION_SNAPSHOT]: {
@@ -90,13 +96,17 @@ spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms = 0) =>
 let container = document.createElement("div");
 let root: ReturnType<typeof createRoot>;
 let left = 0;
+/** What the drafts were told, in order. */
+let told: string[] = [];
+const chatLeft = (sessionKey: string) => void told.push(`left ${sessionKey}`);
+const flushDrafts = async () => void told.push("flush");
 
 const wait = (ms = 0) =>
     act(async () => {
         await new Promise((resolve) => setTimeout(resolve, ms));
     });
 
-async function render(): Promise<void> {
+async function render({ sessionId = "s1", obscured = false } = {}): Promise<void> {
     const connection = {
         backendId: "b1",
         transport,
@@ -104,13 +114,17 @@ async function render(): Promise<void> {
         readyEpoch: 1,
         terminalsSupported: true,
         platform: "darwin",
+        chatLeft,
+        flushDrafts,
     } as unknown as ConnectionContextValue;
     await act(async () => {
         root.render(
             <ConnectionContext.Provider value={connection}>
                 <ThemeProvider theme={theme}>
                     <SessionScreen
-                        sessionId="s1"
+                        key={sessionId}
+                        sessionId={sessionId}
+                        obscured={obscured}
                         topInset={100}
                         onGone={() => {
                             left += 1;
@@ -151,11 +165,12 @@ beforeEach(() => {
     sent = [];
     refuseResume = null;
     left = 0;
+    told = [];
 });
 afterEach(() => {
     act(() => root.unmount());
     useMobileStore.getState().reset();
-    useSdkSessionStore.setState({ sessions: {} });
+    useSdkSessionStore.setState({ sessions: {}, draftsBySession: {}, draftRevisionsBySession: {} });
 });
 
 describe("SessionScreen for a terminal", () => {
@@ -241,5 +256,88 @@ describe("SessionScreen for a terminal", () => {
         await wait();
         expect(sentTypes()).toContain(MSG.SESSION_CLOSE);
         expect(left).toBe(1);
+    });
+});
+
+const chat = (overrides: Partial<SessionRef> = {}) => cli({ mode: "sdk", ...overrides });
+const LEFT = `left ${makeSdkSessionKey("b1", "s1")}`;
+const appBecomes = (state: string) =>
+    act(async () => {
+        device.appState = state;
+        for (const listener of appStateListeners) listener(state);
+    });
+
+describe("leaving a chat", () => {
+    test("the app in the background counts, the app switcher doesn't", async () => {
+        listSessions(chat());
+        await render();
+        await appBecomes("inactive");
+        expect(told).toEqual([]);
+        await appBecomes("background");
+        // What leaving changes has to be stored too.
+        expect(told).toEqual([LEFT, "flush"]);
+    });
+
+    test("a sheet over the chat isn't leaving, another screen is", async () => {
+        listSessions(chat());
+        await render();
+        await render({ obscured: true });
+        expect(told).toEqual([]);
+        device.isFocused = false;
+        await render();
+        expect(told).toEqual([LEFT]);
+        // It was left already.
+        await appBecomes("background");
+        expect(told).toEqual([LEFT]);
+    });
+
+    test("another chat in the pane counts, and so does going back", async () => {
+        listSessions(chat(), chat({ id: "s2" }));
+        await render();
+        await render({ sessionId: "s2" });
+        expect(told).toEqual([LEFT]);
+        act(() => root.unmount());
+        expect(told).toEqual([LEFT, `left ${makeSdkSessionKey("b1", "s2")}`]);
+        root = createRoot(container);
+    });
+
+    test("a terminal has no unsent answer", async () => {
+        await open(cli());
+        await appBecomes("background");
+        expect(told).toEqual([]);
+    });
+});
+
+describe("an interrupted chat", () => {
+    const KEY = makeSdkSessionKey("b1", "s1");
+    const setDraft = (text: string) =>
+        act(async () => useSdkSessionStore.getState().setDraft(KEY, text));
+
+    test("shows its unsent answer with Copy and Clear", async () => {
+        listSessions(chat({ state: "interrupted", nativeSessionId: "n1" }));
+        await render();
+        expect(container.textContent).not.toContain("Unsent answer");
+        await setDraft("  \n");
+        expect(container.textContent).not.toContain("Unsent answer");
+        await setDraft("Use the second option");
+        expect(container.textContent).toContain("Unsent answer");
+        expect(container.textContent).toContain("Use the second option");
+        const text = container.textContent ?? "";
+        expect(text.indexOf("Unsent answer")).toBeLessThan(text.indexOf("Resume"));
+
+        await press("Copy");
+        expect(device.clipboard).toBe("Use the second option");
+        expect(container.textContent).toContain("Copied");
+        await press("Clear");
+        expect(useSdkSessionStore.getState().draftsBySession[KEY]).toBeUndefined();
+        expect(container.textContent).not.toContain("Unsent answer");
+    });
+
+    test("shows it also when the chat can't be resumed", async () => {
+        listSessions(chat({ state: "interrupted" }));
+        await render();
+        await setDraft("Still here");
+        expect(container.textContent).toContain("Still here");
+        expect(container.textContent).not.toContain("Resume");
     });
 });
