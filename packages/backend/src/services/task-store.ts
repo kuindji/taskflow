@@ -462,8 +462,9 @@ export class TaskStore {
     /** The ids of all sessions that some owner lists; null when a file can't be read. */
     async knownSessionIds(): Promise<Set<string> | null> {
         const { tasks, archived, projects, unreadable } = await this.listAllOwners();
-        if (unreadable.size > 0 || this.masterSessionsUnreadable) return null;
-        const owners = [...tasks, ...archived, ...projects, { sessions: this.masterSessions }];
+        const master = { sessions: this.getMasterSessions(unreadable) };
+        if (unreadable.size > 0) return null;
+        const owners = [...tasks, ...archived, ...projects, master];
         return new Set(owners.flatMap(({ sessions }) => sessions.map(({ id }) => id)));
     }
 
@@ -527,7 +528,8 @@ export class TaskStore {
         );
     }
 
-    getMasterSessions(): SessionRef[] {
+    getMasterSessions(unreadable?: Set<string>): SessionRef[] {
+        if (this.masterSessionsUnreadable) unreadable?.add(this.masterSessionsFile);
         return [...this.masterSessions];
     }
 

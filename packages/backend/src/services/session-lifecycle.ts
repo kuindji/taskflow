@@ -3253,7 +3253,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const owners = [
                 ...(await taskStore.listTasks(undefined, unreadable)),
                 ...(await taskStore.listProjects(unreadable)),
-                { sessions: taskStore.getMasterSessions() },
+                { sessions: taskStore.getMasterSessions(unreadable) },
             ];
             const ref = owners
                 .flatMap(({ sessions }) => sessions)

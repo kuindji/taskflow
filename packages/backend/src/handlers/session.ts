@@ -499,9 +499,10 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             return answer;
         } catch (error) {
             const isKept =
-                error instanceof SendCutOffError ||
-                (clientMessageId !== undefined &&
-                    manager.hasQueuedMessage(sessionId, clientMessageId));
+                error instanceof SendCutOffError
+                    ? error.isKept
+                    : clientMessageId !== undefined &&
+                      manager.hasQueuedMessage(sessionId, clientMessageId);
             if (isKept) await noteTaken();
             throw error;
         }

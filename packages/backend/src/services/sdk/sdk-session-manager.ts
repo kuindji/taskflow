@@ -170,10 +170,10 @@ interface DirectSend {
     entry: SdkQueuedPrompt;
     /** Where the message belongs if a stop cuts it off. */
     position: "first" | "last";
-    /** A stop put the message in the queue as `uncertain`. */
-    keptInQueue: boolean;
-    /** Ends the wait for a driver that may never answer. */
-    cutOff: () => void;
+    /** A stop is putting the message in the queue as `uncertain`. */
+    takenByStop: boolean;
+    /** Ends the wait for a driver that may never answer. `isKept`: the message was saved. */
+    cutOff: (isKept: boolean) => void;
 }
 
 /** A late answer the driver was given, until the agent shows that it has it. */
@@ -366,9 +366,13 @@ class MobileAuthorizationError extends Error {
     }
 }
 
-/** The chat ended during a direct send, and the message is kept in its queue. */
+/** The chat ended during a direct send. */
 export class SendCutOffError extends Error {
-    constructor(cause: unknown) {
+    constructor(
+        cause: unknown,
+        /** The message is in the chat's queue. False when that couldn't be saved. */
+        readonly isKept: boolean,
+    ) {
         super(unconfirmedDeliveryMessage("message", cause), { cause });
         this.name = "SendCutOffError";
     }
@@ -4363,7 +4367,7 @@ export class SdkSessionManager {
                                     return true;
                                 })
                                 .catch(() => false);
-                            if (isKept) throw new SendCutOffError(err);
+                            if (isKept) throw new SendCutOffError(err, true);
                         }
                     }
                     throw new Error(unconfirmedDeliveryMessage("steered message", err), {
@@ -4425,28 +4429,50 @@ export class SdkSessionManager {
         position: DirectSend["position"],
         call: () => Promise<void>,
     ): Promise<void> {
-        const stopped = Promise.withResolvers<never>();
+        const kept = Promise.withResolvers<boolean>();
         const send: DirectSend = {
             entry,
             position,
-            keptInQueue: false,
-            cutOff: () => stopped.reject(new Error("The chat was stopped")),
+            takenByStop: false,
+            cutOff: kept.resolve,
         };
         session.directSends.add(send);
         try {
-            await Promise.race([call(), stopped.promise]);
+            const isCutOff = await Promise.race([
+                call().then(() => false),
+                kept.promise.then(() => true),
+            ]);
+            if (isCutOff) throw new Error("The chat was stopped");
         } catch (err) {
             const stopping =
                 this.stopping ||
                 session.stopPromise !== null ||
                 this.closingSessionIds.has(session.sessionId);
-            if (send.keptInQueue || (stopping && !(err instanceof SdkDefinitivePreDeliveryError))) {
-                throw new SendCutOffError(err);
+            if (send.takenByStop || (stopping && !(err instanceof SdkDefinitivePreDeliveryError))) {
+                throw new SendCutOffError(
+                    err,
+                    await this.isKeptByStop(session, send, kept.promise),
+                );
             }
             session.directSends.delete(send);
             throw err;
         }
         session.directSends.delete(send);
+    }
+
+    /** Whether the stop under way saves a message. A stop never waits for a send. */
+    private async isKeptByStop(
+        session: LiveSdkSession,
+        send: DirectSend,
+        kept: Promise<boolean>,
+    ): Promise<boolean> {
+        // A stop that hasn't begun yet will keep the message.
+        if (!session.stopPromise) return send.takenByStop ? kept : true;
+        const ended = session.stopPromise.then(
+            () => false,
+            () => false,
+        );
+        return Promise.race([kept, ended]);
     }
 
     /**
@@ -6384,13 +6410,12 @@ export class SdkSessionManager {
         const sends = [...session.directSends];
         if (sends.length === 0 && !sendNotIssued) return;
         for (const send of sends) {
-            send.keptInQueue = true;
-            send.cutOff();
+            send.takenByStop = true;
         }
         session.directSends.clear();
         const entriesAt = (position: DirectSend["position"]) =>
             sends.filter((send) => send.position === position).map((send) => send.entry);
-        await this.commitQueueChange(
+        const isKept = await this.commitQueueChange(
             session,
             (cur) => ({
                 queuedPrompts: [...entriesAt("first"), ...cur.queuedPrompts, ...entriesAt("last")],
@@ -6403,12 +6428,17 @@ export class SdkSessionManager {
                 setDispatchingQueuePromptId: null,
                 lastKnownOwner: owner,
             },
-        ).catch((err: unknown) => {
-            console.error(
-                `[sdk] Failed to save the queue of ${session.sessionId} while closing it:`,
-                err,
-            );
-        });
+        ).then(
+            () => true,
+            (err: unknown) => {
+                console.error(
+                    `[sdk] Failed to save the queue of ${session.sessionId} while closing it:`,
+                    err,
+                );
+                return false;
+            },
+        );
+        for (const send of sends) send.cutOff(isKept);
     }
 
     async stopAllSessions(budgetMs?: number): Promise<void> {

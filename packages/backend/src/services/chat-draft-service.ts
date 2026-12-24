@@ -56,7 +56,7 @@ interface ChatDraftService {
      * Null: some project or task file can't be read; removes nothing.
      */
     sweep(known: ReadonlySet<string> | null): Promise<number>;
-    /** Stops the timers and waits for the writes. */
+    /** Stops the timers, repeats failed writes and waits for all of them. */
     stop(): Promise<void>;
 }
 
@@ -115,6 +115,8 @@ function withDevice(
 
 /** Whether the draft is what the message was sent from, or that device's save on top of it. */
 function isSentFrom(draft: StoredDraft, { deviceId, base, saveId }: ChatDraftSource): boolean {
+    // The sender never had that text.
+    if (draft.tooLong && draft.editedBy !== deviceId) return false;
     if (base?.draftId === draft.draftId && base.revision === draft.revision) return true;
     const device = deviceOf(draft, deviceId);
     return saveId !== null && device.saveId === saveId && device.revision === draft.revision;
@@ -404,6 +406,15 @@ function createChatDraftService(deps: ChatDraftServiceDeps): ChatDraftService {
         async stop() {
             stopped = true;
             for (const sessionId of [...timers.keys()]) stopTimer(sessionId);
+            // The apps were told of these changes already.
+            for (const sessionId of unwritten) {
+                void inQueue(sessionId, async () => {
+                    const draft = drafts.get(sessionId);
+                    if (draft && unwritten.has(sessionId)) await write(draft);
+                }).catch((error: unknown) => {
+                    console.error(`[chat-drafts] Failed to write ${sessionId}:`, error);
+                });
+            }
             await queue.drain();
         },
     };

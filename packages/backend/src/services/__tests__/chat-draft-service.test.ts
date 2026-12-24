@@ -267,6 +267,28 @@ describe("saving", () => {
         expect(await readStored()).toMatchObject({ text: "hello" });
     });
 
+    test("what could not be written is written when the service stops", async () => {
+        const service = await start();
+        await rm(dir, { recursive: true, force: true });
+        await writeFile(dir, "in the way");
+        await expectRejects(service.save(payload("hello")), /EEXIST|ENOTDIR/);
+        await rm(dir);
+        await service.stop();
+        expect((await start()).list().drafts).toMatchObject([{ text: "hello", revision: 1 }]);
+    });
+
+    test("stopping doesn't bring back the text of a closed chat, or fail", async () => {
+        const service = await start();
+        await rm(dir, { recursive: true, force: true });
+        await writeFile(dir, "in the way");
+        await expectRejects(service.save(payload("hello")), /EEXIST|ENOTDIR/);
+        await service.stop();
+        await rm(dir);
+        await service.forget("chat");
+        await service.stop();
+        expect((await start()).list().drafts).toEqual([]);
+    });
+
     test("keeps what the device sent last, and only 20 devices", async () => {
         const service = await start();
         const { draftId, revision } = await save(service, "hello");
@@ -543,6 +565,17 @@ describe("a message is taken", () => {
         await save(service, "", { deviceId: "phone", tooLong: true });
         await service.messageTaken("chat", sent("Fix login", known));
         expect(current(service)).toMatchObject({ tooLong: true, revision: 3, emptiedAt: 0 });
+    });
+
+    test("the text that is too long to be here is another device's, and the sender knew of it", async () => {
+        const service = await start();
+        const known = await save(service, "", { tooLong: true });
+        const message = sent("ok", known);
+        await service.messageTaken("chat", {
+            ...message,
+            source: { ...message.source, deviceId: "phone" },
+        });
+        expect(current(service)).toMatchObject({ tooLong: true, revision: 2, emptiedAt: 0 });
     });
 
     test("its own text was too long to be here", async () => {

@@ -193,6 +193,13 @@ describe("unsent texts", () => {
             expect(await statusOf("in-project")).toBe("saved");
         });
 
+        test("with a Master file that can't be read, nobody can tell", async () => {
+            const { tempDir, store } = harness;
+            await writeFile(join(tempDir, "master.json"), '[{"id": "to');
+            await store.init();
+            await expectRejects(statusOf("in-master"), "can't be read");
+        });
+
         test("a chat that moves during the look-up is found", async () => {
             const { store } = harness;
             await addInterrupted("moving");
@@ -327,6 +334,34 @@ describe("unsent texts", () => {
                 { text: "Fix login", clientMessageId: MESSAGE_ID },
             ]);
         });
+
+        for (const outcome of ["rejects", "never settles"] as const) {
+            test(`a message that a stop can't save stays in the draft, the driver ${outcome}`, async () => {
+                const { store, tempDir } = harness;
+                const { handle } = harness.driver.last();
+                const answer = deferred();
+                handle.promptGate = answer.promise;
+                if (outcome === "rejects") {
+                    handle.close = async () => answer.reject(new Error("process gone"));
+                }
+                const draft = await save("Fix login");
+                const failure = prompt("Fix login", { draft: sourceOf(draft) }).catch(String);
+                await until(() => handle.prompts.length === 1);
+                const append = store.appendSdkSessionEvents.bind(store);
+                store.appendSdkSessionEvents = () => Promise.reject(new Error("disk full"));
+                await harness.lifecycle.prepareForShutdown();
+                expect(await failure).toContain("Couldn't confirm");
+                store.appendSdkSessionEvents = append;
+                answer.resolve();
+                expect((await list()).drafts).toMatchObject([{ text: "Fix login", revision: 1 }]);
+                expect(await store.readSdkSessionEvents(taskId, sessionId)).not.toContainEqual(
+                    expect.stringContaining("Fix login"),
+                );
+                await harness.chatDrafts.stop();
+                harness = await createSdkSessionHarness("", { history: true, tempDir });
+                expect(await textNow()).toEqual(["Fix login"]);
+            });
+        }
 
         test("a draft that can't be emptied doesn't fail the send", async () => {
             const draft = await save("Fix login");

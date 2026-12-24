@@ -57,6 +57,7 @@ import { createPtyViewers, type TerminalViewers } from "../services/terminal-vie
 import { registerSessionHandlers } from "../handlers/session";
 import { chatDraftPublisher, registerChatDraftHandlers } from "../handlers/chat-draft";
 import { createChatDraftService } from "../services/chat-draft-service";
+import type { ChatDraftService } from "../services/chat-draft-service";
 import { registerTaskHandlers } from "../handlers/task";
 import { registerProjectHandlers } from "../handlers/project";
 import { registerMobileHandlers } from "../handlers/mobile";
@@ -225,6 +226,7 @@ interface TestHarness {
     mobileAuth: MobileAuthService;
     sdkManager: SdkSessionManager;
     lifecycle: ReturnType<typeof createSessionLifecycle>;
+    chatDrafts: ChatDraftService;
     ptyManager: FakePtyManager;
     driver: FakeSdkDriver;
     router: Router;
@@ -647,6 +649,7 @@ async function createHarness(opts?: {
         mobileAuth,
         sdkManager,
         lifecycle,
+        chatDrafts,
         ptyManager,
         driver,
         router,
@@ -3066,6 +3069,18 @@ describe("Unsent texts on a phone", () => {
         );
         const [draft] = (await list(mac)).drafts;
         expect(draft).toMatchObject({ text: "secret", revision: 1, listed: false });
+    });
+
+    test("hears of a draft that can't be read only for a chat it may open", async () => {
+        const { tempDir, chatDrafts, mac, phone, addInterrupted } = await setUp();
+        await addInterrupted("shown", "master");
+        await addInterrupted("hidden", "archived");
+        for (const id of ["shown", "hidden"]) {
+            await writeFile(join(tempDir, "chat-drafts", `${id}.json`), "torn");
+        }
+        await chatDrafts.init();
+        expect((await list(mac)).unreadable.sort()).toEqual(["hidden", "shown"]);
+        expect(await list(phone)).toEqual({ drafts: [], unreadable: ["shown"] });
     });
 
     test("an interrupted chat's text reaches the phone", async () => {
