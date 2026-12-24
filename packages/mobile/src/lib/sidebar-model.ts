@@ -139,6 +139,7 @@ function buildPills(
                 pendingKind,
                 pendingSince: pendingSinceBySession[session.id] ?? null,
                 outcome: sessionOutcomes[session.id],
+                unsentSince: null,
             }),
         };
     });

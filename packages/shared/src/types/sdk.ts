@@ -1,3 +1,4 @@
+import type { ChatDraftSource } from "./chat-draft";
 import type { SdkHtmlRender } from "./html-render";
 import type { SdkPendingAttentionKind } from "../utils/pending-kind";
 import type { SdkImageAttachment, SdkOutputImage } from "./media";
@@ -423,6 +424,8 @@ export interface SdkSessionPromptPayload {
     mode?: SdkPromptFollowUpMode;
     /** Optional client correlation id echoed on queued prompts for optimistic reconciliation. */
     clientMessageId?: string;
+    /** The unsent text this message was; the backend then empties it. */
+    draft?: ChatDraftSource;
 }
 
 export interface SdkSessionPromptResponse {

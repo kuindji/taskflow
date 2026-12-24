@@ -3,7 +3,7 @@ import { displaySessionStatus } from "./display-status";
 import type { SdkPendingAttentionKind } from "./pending-kind";
 
 /** `input`: an open request whose kind the backend didn't send. */
-export type AttentionReason = SdkPendingAttentionKind | "input" | "finished";
+export type AttentionReason = SdkPendingAttentionKind | "input" | "finished" | "unsent";
 
 /** Why a chat waits on the owner, and since when. */
 export interface Attention {
@@ -25,6 +25,8 @@ export interface AttentionFacts {
     pendingKind: SdkPendingAttentionKind | null;
     pendingSince: string | null;
     outcome: UnseenOutcome | undefined;
+    /** ISO time of the last edit of a listed unsent answer; null without one. */
+    unsentSince: string | null;
 }
 
 /** Null when the session doesn't wait on the owner, and for every CLI session. */
@@ -32,7 +34,11 @@ export function attentionOf(
     session: Pick<SessionRef, "mode" | "state">,
     facts: AttentionFacts,
 ): Attention | null {
-    if (session.mode !== "sdk" || session.state === "interrupted") return null;
+    if (session.mode !== "sdk") return null;
+    const unsent: Attention | null =
+        facts.unsentSince === null ? null : { reason: "unsent", since: facts.unsentSince };
+    // It has no requests or turns of its own, but its unsent answer outlives a restart.
+    if (session.state === "interrupted") return unsent;
     const status = displaySessionStatus(facts.status, session.mode, facts.pendingCount);
     if (status === "input") {
         return { reason: facts.pendingKind ?? "input", since: facts.pendingSince };
@@ -42,7 +48,7 @@ export function attentionOf(
     if (status === "attention" && facts.outcome) {
         return { reason: "finished", since: facts.outcome.at };
     }
-    return null;
+    return unsent;
 }
 
 function timeOf({ since }: Attention): number {
@@ -50,16 +56,22 @@ function timeOf({ since }: Attention): number {
     return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
 }
 
+/** The group a reason is listed in. */
+function rankOf({ reason }: Attention): number {
+    if (reason === "unsent") return 2;
+    return reason === "finished" ? 1 : 0;
+}
+
 /**
- * A new array: open requests first, then finished chats; newest first in each group, without a
- * valid time last. Ties go by session id, so every client shows the same order.
+ * A new array: open requests first, then finished chats, then unsent answers; newest first in
+ * each group, without a valid time last. Ties go by session id, so every client shows the same order.
  */
 export function sortByAttention<T extends { sessionId: string; attention: Attention }>(
     rows: readonly T[],
 ): T[] {
     return [...rows].sort((a, b) => {
-        const aFinished = a.attention.reason === "finished";
-        if (aFinished !== (b.attention.reason === "finished")) return aFinished ? 1 : -1;
+        const byRank = rankOf(a.attention) - rankOf(b.attention);
+        if (byRank !== 0) return byRank;
         const aTime = timeOf(a.attention);
         const bTime = timeOf(b.attention);
         if (aTime !== bTime) return aTime > bTime ? -1 : 1;
@@ -73,6 +85,7 @@ const REASON_TEXT: Record<AttentionReason, string> = {
     plan: "plan ready",
     input: "needs input",
     finished: "your turn",
+    unsent: "unsent answer",
 };
 
 export function attentionReasonText(reason: AttentionReason): string {

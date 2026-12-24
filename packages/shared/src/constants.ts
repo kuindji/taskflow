@@ -192,6 +192,13 @@ export const MSG = {
     CLOSED_CHAT_DELETE: "closed-chat:delete",
     CLOSED_CHATS_CHANGED: "closed-chat:changed",
 
+    // Unsent chat text, kept by the backend
+    CHAT_DRAFT_LIST: "chat-draft:list",
+    CHAT_DRAFT_SAVE: "chat-draft:save",
+    /** The owner left the chat with this text in it. */
+    CHAT_DRAFT_LEAVE: "chat-draft:leave",
+    CHAT_DRAFT_CHANGED: "chat-draft:changed",
+
     // Chat media (session-scoped: `sessionId` at the top of the payload)
     MEDIA_URL_CREATE: "media:url-create",
     ATTACHMENT_UPLOAD_CREATE: "media:attachment-upload-create",

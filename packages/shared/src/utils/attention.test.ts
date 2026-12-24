@@ -18,6 +18,7 @@ const facts = (over: Partial<AttentionFacts> = {}): AttentionFacts => ({
     pendingKind: null,
     pendingSince: null,
     outcome: undefined,
+    unsentSince: null,
     ...over,
 });
 
@@ -66,6 +67,35 @@ describe("attentionOf", () => {
         expect(attentionOf({}, waiting)).toBeNull();
         expect(attentionOf({ mode: "sdk", state: "interrupted" }, waiting)).toBeNull();
     });
+
+    test("an unsent answer is listed for an idle and for a working chat", () => {
+        for (const status of [undefined, "working"] as const) {
+            expect(attentionOf(SDK, facts({ status, unsentSince: T1 }))).toEqual({
+                reason: "unsent",
+                since: T1,
+            });
+        }
+    });
+
+    test("a request, then a finished turn, come before an unsent answer", () => {
+        const outcome = { id: "o", at: T2 };
+        expect(attentionOf(SDK, facts({ pendingCount: 1, unsentSince: T1 }))?.reason).toBe("input");
+        expect(
+            attentionOf(SDK, facts({ status: "attention", outcome, unsentSince: T1 }))?.reason,
+        ).toBe("finished");
+    });
+
+    test("an interrupted chat is listed for an unsent answer only", () => {
+        const interrupted = { mode: "sdk", state: "interrupted" } as const;
+        expect(attentionOf(interrupted, facts({ pendingCount: 1 }))).toBeNull();
+        expect(
+            attentionOf(interrupted, facts({ pendingCount: 1, pendingSince: T2, unsentSince: T1 })),
+        ).toEqual({ reason: "unsent", since: T1 });
+    });
+
+    test("a CLI session never is", () => {
+        expect(attentionOf({ mode: "cli", state: "live" }, facts({ unsentSince: T1 }))).toBeNull();
+    });
 });
 
 describe("sortByAttention", () => {
@@ -94,6 +124,21 @@ describe("sortByAttention", () => {
         expect(rows).toEqual(before);
     });
 
+    test("unsent answers come last, whatever their time", () => {
+        const rows = [
+            row("unsent-new", "unsent", T2),
+            row("unsent-old", "unsent", T1),
+            row("finished-old", "finished", T1),
+            row("approval-old", "approval", T1),
+        ];
+        expect(ids(sortByAttention(rows))).toEqual([
+            "approval-old",
+            "finished-old",
+            "unsent-new",
+            "unsent-old",
+        ]);
+    });
+
     test("ties don't depend on the order given", () => {
         const rows = [
             row("b", "finished", T1),
@@ -108,6 +153,15 @@ describe("sortByAttention", () => {
 
 test("attentionReasonText", () => {
     expect(
-        (["approval", "question", "plan", "input", "finished"] as const).map(attentionReasonText),
-    ).toEqual(["needs approval", "has a question", "plan ready", "needs input", "your turn"]);
+        (["approval", "question", "plan", "input", "finished", "unsent"] as const).map(
+            attentionReasonText,
+        ),
+    ).toEqual([
+        "needs approval",
+        "has a question",
+        "plan ready",
+        "needs input",
+        "your turn",
+        "unsent answer",
+    ]);
 });

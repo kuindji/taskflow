@@ -66,6 +66,7 @@ export function buildAttentionRows({
             pendingKind: requests?.kind ?? null,
             pendingSince: requests?.since ?? null,
             outcome: outcomes[id],
+            unsentSince: null,
         });
         if (!attention) return;
         rows.push({

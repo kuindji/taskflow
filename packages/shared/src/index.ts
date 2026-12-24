@@ -12,6 +12,7 @@ export * from "./utils/unsupported-request";
 export * from "./types/project";
 export * from "./types/task";
 export * from "./types/closed-chat";
+export * from "./types/chat-draft";
 export * from "./types/sdk";
 export * from "./types/secret-request";
 export * from "./types/media";
