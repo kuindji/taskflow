@@ -59,8 +59,6 @@ interface Workspace {
     restoreSelection(selection: WorkspaceSelection): void;
     showOverlay(overlay: KeyOverlay): OverlayHandle;
     setMachineStatus(status: MachineStatus): void;
-    /** Resend every session's terminal size, e.g. after the machine came back. */
-    resetSessionResizes(): void;
     dispose(): void;
 }
 
@@ -193,6 +191,7 @@ async function openWorkspace(net: NetLike, context: WorkspaceContext): Promise<W
                         name: "New action",
                         prompt: "Describe the action",
                         sessionType: "shell",
+                        sessionMode: "default",
                         standalone: false,
                     } as const);
                 await editRecord({
@@ -227,6 +226,7 @@ async function openWorkspace(net: NetLike, context: WorkspaceContext): Promise<W
                                           name: "First step",
                                           prompt: "Describe the step",
                                           sessionType: "shell" as const,
+                                          sessionMode: "default" as const,
                                       },
                                   },
                               ],
@@ -281,7 +281,7 @@ async function openWorkspace(net: NetLike, context: WorkspaceContext): Promise<W
             notificationStore,
             onOwnerChange: (sessionOwner, sessions) => controller.reconcile(sessionOwner, sessions),
             onSessionSelect: (sessionId) => controller.select(sessionId),
-            onReconnect: () => controller.reattach(),
+            onReconnect: () => controller.reconnect(),
             onCreate: (sessionOwner, payload) => controller.create(sessionOwner, payload),
             onClose: (sessionId) => controller.close(sessionId),
             onResume: (sessionId, cols, rows) => controller.resume(sessionId, cols, rows),
@@ -325,7 +325,6 @@ async function openWorkspace(net: NetLike, context: WorkspaceContext): Promise<W
             },
             showOverlay: (overlay) => createdApp.showOverlay(overlay),
             setMachineStatus: (status) => createdApp.setMachineStatus(status),
-            resetSessionResizes: () => controller.resetResizes(),
             dispose,
         };
     } catch (error) {

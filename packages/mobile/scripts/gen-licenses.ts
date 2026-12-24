@@ -1,6 +1,6 @@
 // Writes src/generated/licenses.json: every package in the app's production dependency closure,
-// with its license and the text of its first LICENSE file, plus the adapted code and the font
-// listed in THIRD_PARTY_LICENSES.md. The output is sorted, so a second run makes no diff.
+// with its license and the text of its first LICENSE file, plus Lucide, the adapted code and the
+// font listed in THIRD_PARTY_LICENSES.md. The output is sorted, so a second run makes no diff.
 //
 // Usage: bun packages/mobile/scripts/gen-licenses.ts
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -109,7 +109,8 @@ function noticeText(heading: string): string {
 
 /**
  * Native libraries linked into the binary that no npm manifest lists: React Native's prebuilt
- * ReactNativeDependencies framework, Hermes, and expo-camera's ZXingObjC. Their notices live in
+ * ReactNativeDependencies framework, Hermes, expo-camera's ZXingObjC, and the terminal's
+ * libghostty-vt with what is linked into it. Their notices live in
  * THIRD_PARTY_LICENSES.md under "Native libraries in the iOS app".
  */
 const NATIVE_LIBRARIES: { name: string; version: string; license: string }[] = [
@@ -128,6 +129,10 @@ const NATIVE_LIBRARIES: { name: string; version: string; license: string }[] = [
     { name: "dtoa (in Hermes)", version: "native", license: "dtoa" },
     { name: "fast_float", version: "8.0.0", license: "MIT" },
     { name: "ZXingObjC", version: "native", license: "Apache-2.0" },
+    { name: "Ghostty (libghostty-vt)", version: "1.0.2", license: "MIT" },
+    { name: "simdutf (in libghostty-vt)", version: "native", license: "MIT" },
+    { name: "Highway (in libghostty-vt)", version: "native", license: "BSD-3-Clause" },
+    { name: "Wuffs (in libghostty-vt)", version: "native", license: "MIT" },
 ];
 
 /** The leading C block comment of a vendored source file, without the comment markers. */
@@ -165,9 +170,23 @@ function vendoredMarkdownEntries(): RawEntry[] {
     ];
 }
 
+/** Lucide, whose icons the app draws in the Pen hand (MOBILE_PLUGIN_ICONS): a devDependency of the UI package. */
+function lucideEntry(): RawEntry {
+    const dir = resolvePackage(join(REPO_DIR, "packages/ui"), "lucide-static");
+    if (!dir) throw new Error("lucide-static is not installed");
+    const pkg = readPackageJson(dir);
+    return {
+        name: "Lucide",
+        version: pkg.version ?? "unknown",
+        license: licenseOf(pkg),
+        text: licenseText(dir),
+    };
+}
+
 function adaptedEntries(): RawEntry[] {
     return [
         ...vendoredMarkdownEntries(),
+        lucideEntry(),
         ...NATIVE_LIBRARIES.map((lib) => ({ ...lib, text: noticeText(`### ${lib.name}`) })),
         {
             name: "t3code",

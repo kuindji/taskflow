@@ -2,6 +2,8 @@ import { isSessionMode, MEDIA_LIMITS, MSG } from "@taskflow/shared";
 import type {
     AttachmentUploadCreatePayload,
     MediaUrlCreatePayload,
+    SdkBroadcastPayload,
+    SdkBroadcastTargetsResponse,
     SdkMediaResource,
     SdkSessionCommandsPayload,
     SdkSessionHistoryPagePayload,
@@ -15,6 +17,7 @@ import type {
     SdkSessionQueueReorderPayload,
     SdkSessionQueueResumePayload,
     SdkSessionRespondRequestPayload,
+    SdkSessionAnswerSecretPayload,
     SdkSessionSetConfigPayload,
     SdkSessionSubscribePayload,
     SdkSessionTranscriptPayload,
@@ -29,10 +32,16 @@ import type {
     SessionSetNotificationsPayload,
     SessionResumePayload,
     SessionSnapshotPayload,
+    TerminalAttachPayload,
+    TerminalAttachResponse,
+    TerminalDetachPayload,
     TerminalResizePayload,
 } from "@taskflow/shared";
 import type { ClientContext, Router } from "../ws/router";
+import type { BroadcastService } from "../services/broadcast-service";
 import type { PtyManager } from "../services/pty-manager";
+import { assertTerminalGrid } from "../services/terminal-grid";
+import { viewerClientOf, type TerminalViewers } from "../services/terminal-viewers";
 import type { TaskStore } from "../services/task-store";
 import type { createSessionLifecycle } from "../services/session-lifecycle";
 import type { SdkSessionManager } from "../services/sdk/sdk-session-manager";
@@ -41,17 +50,23 @@ import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/la
 import { config } from "../config";
 import type { MediaAccess, MintPrincipal } from "../services/media/media-access";
 import type { RestartResumer } from "../services/restart-resumer";
+import type { SecretRequestService } from "../services/secrets/secret-request-service";
 import type { AttachmentStore } from "../services/media/attachments";
 
 interface SessionHandlerDeps {
     router: Router;
     ptyManager: PtyManager;
+    terminalViewers: TerminalViewers;
     taskStore: TaskStore;
     sessionLifecycle: ReturnType<typeof createSessionLifecycle>;
     sdkSessionManager?: SdkSessionManager;
     mediaAccess?: MediaAccess;
     attachments?: AttachmentStore;
     restartResumer?: Pick<RestartResumer, "resumeNow">;
+    /** What a phone's shell runs; `null` when none was found. */
+    systemShellPath: string | null;
+    secretRequests?: Pick<SecretRequestService, "answer">;
+    broadcastService?: BroadcastService;
 }
 
 /** At most this many ids per discard request. */
@@ -137,12 +152,16 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
     const {
         router,
         ptyManager,
+        terminalViewers,
         taskStore,
         sessionLifecycle,
         sdkSessionManager,
         mediaAccess,
         attachments,
         restartResumer,
+        systemShellPath,
+        secretRequests,
+        broadcastService,
     } = deps;
     const sessionLaunches = createLaunchDedupe<{ sessionId: string; mode: SessionMode }>({
         ttlMs: 10 * 60_000,
@@ -159,15 +178,24 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         return sdkSessionManager;
     }
 
+    function requireBroadcastService(): BroadcastService {
+        if (!broadcastService) throw new Error("Broadcasts are not configured");
+        return broadcastService;
+    }
+
+    function assertNotLiveSdk(sessionId: string): void {
+        if (sdkSessionManager?.has(sessionId)) {
+            throw new Error("PTY operations are not supported on SDK sessions");
+        }
+    }
+
     /**
      * Synchronous fast-path for live PTY messages (`SESSION_INPUT`, `TERMINAL_RESIZE`,
      * `SESSION_SNAPSHOT`) so concurrent WebSocket frames never reorder behind an async
      * store scan. Falls back to the durable lookup only when no live PTY exists.
      */
     async function assertNotSdkForPtyOp(sessionId: string): Promise<void> {
-        if (sdkSessionManager?.has(sessionId)) {
-            throw new Error("PTY operations are not supported on SDK sessions");
-        }
+        assertNotLiveSdk(sessionId);
         if (ptyManager.has(sessionId)) {
             return;
         }
@@ -183,9 +211,9 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             master,
             type,
             mode,
+            cliFallback,
             label,
             prompt,
-            shell,
             cwd,
             cols,
             rows,
@@ -194,16 +222,25 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             filePath,
             line,
             launchId,
+            terminalColors,
         } = payload as SessionCreatePayload;
+        let { shell } = payload as SessionCreatePayload;
         if (!isValidSessionMode(mode)) {
             throw new Error(`Invalid session mode: ${String(mode)}`);
         }
+        if (ctx.principal === "mobile" && type === "shell") {
+            if (!systemShellPath) throw new Error("No shell found on this machine");
+            shell = systemShellPath;
+        }
+        if (terminalColors) terminalViewers.setColors(ctx.clientId, terminalColors);
         const start = () =>
             sessionLifecycle.createSessionWithMeta({
                 owner: { taskId, projectId, master },
                 type,
                 mode,
                 useDefaultSessionMode: true,
+                // A phone starts a terminal only when the owner picks one, so there it fails instead.
+                cliFallback: ctx?.principal === "mobile" ? undefined : cliFallback,
                 label,
                 prompt,
                 shell,
@@ -225,6 +262,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             master,
             type,
             mode,
+            cliFallback,
             label,
             prompt,
             shell,
@@ -237,24 +275,26 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         return sessionLaunches.run(`${launchScope(ctx)}:${launchId}`, fingerprint, start);
     });
 
-    router.register(MSG.SESSION_INPUT, async (payload) => {
-        const { sessionId, data } = payload as SessionInputPayload;
-        if (sdkSessionManager?.has(sessionId)) {
-            throw new Error("PTY operations are not supported on SDK sessions");
-        }
+    router.register(MSG.SESSION_INPUT, async (payload, ctx) => {
+        const { sessionId, data, typed } = payload as SessionInputPayload;
+        // A phone's terminal gives no answers, so all it sends was typed.
+        const trusted = typed === true || ctx.principal === "mobile";
+        assertNotLiveSdk(sessionId);
+        sessionLifecycle.assertLiveTerminalForMobile(sessionId, ctx);
         if (ptyManager.has(sessionId)) {
-            ptyManager.write(sessionId, data);
+            ptyManager.writeFromClient(sessionId, data, trusted);
             return { success: true };
         }
         if (await sessionLifecycle.isSdkSession(sessionId)) {
             throw new Error("PTY operations are not supported on SDK sessions");
         }
-        ptyManager.write(sessionId, data);
+        ptyManager.writeFromClient(sessionId, data, trusted);
         return { success: true };
     });
 
     router.register(MSG.SESSION_RESUME, async (payload, ctx) => {
-        const { sessionId, cols, rows } = payload as SessionResumePayload;
+        const { sessionId, cols, rows, terminalColors } = payload as SessionResumePayload;
+        if (terminalColors) terminalViewers.setColors(ctx.clientId, terminalColors);
         return {
             sessionId: await (restartResumer?.resumeNow(sessionId, cols, rows, ctx) ??
                 sessionLifecycle.resumeSession(sessionId, cols, rows, ctx)),
@@ -294,27 +334,53 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
 
     router.register(MSG.TERMINAL_RESIZE, async (payload) => {
         const { sessionId, cols, rows } = payload as TerminalResizePayload;
-        if (sdkSessionManager?.has(sessionId)) {
-            throw new Error("PTY operations are not supported on SDK sessions");
-        }
+        assertNotLiveSdk(sessionId);
         if (ptyManager.has(sessionId)) {
-            ptyManager.resize(sessionId, cols, rows);
+            terminalViewers.legacyResize(sessionId, { cols, rows });
             return { success: true };
         }
         await assertNotSdkForPtyOp(sessionId);
-        ptyManager.resize(sessionId, cols, rows);
+        terminalViewers.legacyResize(sessionId, { cols, rows });
         return { success: true };
     });
 
-    router.register(MSG.SESSION_HISTORY, async (payload) => {
-        const { taskId, projectId, master, sessionId } = payload as SessionHistoryPayload;
+    router.register(MSG.TERMINAL_ATTACH, async (payload, ctx): Promise<TerminalAttachResponse> => {
+        const { sessionId, cols, rows, colors } = payload as TerminalAttachPayload;
+        assertNotLiveSdk(sessionId);
+        sessionLifecycle.assertLiveTerminalForMobile(sessionId, ctx);
+        if (colors) terminalViewers.setColors(ctx.clientId, colors);
+        const size =
+            cols === undefined && rows === undefined
+                ? null
+                : { cols: cols ?? Number.NaN, rows: rows ?? Number.NaN };
+        // Before the lookup, so that a detach sent right after can't overtake it.
+        const grid = terminalViewers.attach(viewerClientOf(ctx), sessionId, size);
+        if (grid) return { grid };
+        try {
+            await assertNotSdkForPtyOp(sessionId);
+        } catch (error) {
+            terminalViewers.detach(ctx.clientId, sessionId);
+            throw error;
+        }
+        // The process may have started meanwhile.
+        const started = ptyManager.getGrid(sessionId);
+        return { grid: started && { cols: started.cols, rows: started.rows } };
+    });
+
+    router.register(MSG.TERMINAL_DETACH, async (payload, ctx) => {
+        const { sessionId } = payload as TerminalDetachPayload;
+        terminalViewers.detach(ctx.clientId, sessionId);
+        return { success: true };
+    });
+
+    router.register(MSG.SESSION_HISTORY, async (payload, ctx) => {
+        const { taskId, projectId, master, sessionId, fit } = payload as SessionHistoryPayload;
+        if (fit) assertTerminalGrid(fit);
         const ownerId = master ? "master" : (taskId ?? projectId);
         if (!ownerId || (!master && taskId && projectId)) {
             throw new Error("Exactly one of taskId, projectId, or master is required");
         }
-        if (sdkSessionManager?.has(sessionId)) {
-            throw new Error("PTY operations are not supported on SDK sessions");
-        }
+        assertNotLiveSdk(sessionId);
         if (!ptyManager.has(sessionId)) {
             // Check only the supplied owner rather than scanning every task on disk.
             const ownerSessions = master
@@ -329,13 +395,18 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
                 throw new Error("PTY operations are not supported on SDK sessions");
             }
         }
-        return sessionLifecycle.readSessionHistory(sessionId, ownerId);
+        return sessionLifecycle.readSessionHistory(sessionId, ownerId, { fit, callerCtx: ctx });
     });
 
-    router.register(MSG.SESSION_SNAPSHOT, async (payload) => {
-        const { sessionId } = payload as SessionSnapshotPayload;
+    router.register(MSG.SESSION_SNAPSHOT, async (payload, ctx) => {
+        const { sessionId, scrollback } = payload as SessionSnapshotPayload;
+        assertNotLiveSdk(sessionId);
+        sessionLifecycle.assertLiveTerminalForMobile(sessionId, ctx);
         await assertNotSdkForPtyOp(sessionId);
-        return await ptyManager.getSnapshot(sessionId);
+        const snapshot = await ptyManager.getSnapshot(sessionId, { scrollback });
+        // Its owner may be on its way out meanwhile.
+        sessionLifecycle.assertLiveTerminalForMobile(sessionId, ctx);
+        return snapshot;
     });
 
     router.register(MSG.MASTER_SESSIONS_LIST, async () => {
@@ -405,6 +476,17 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             clientMessageId,
         });
     });
+
+    router.register(
+        MSG.SDK_BROADCAST_TARGETS,
+        async (_payload, ctx): Promise<SdkBroadcastTargetsResponse> => ({
+            count: await requireBroadcastService().countTargets(ctx),
+        }),
+    );
+
+    router.register(MSG.SDK_BROADCAST, async (payload, ctx) =>
+        requireBroadcastService().broadcast(payload as SdkBroadcastPayload, ctx),
+    );
 
     router.register(MSG.SDK_SESSION_QUEUE_EDIT, async (payload, ctx) => {
         const {
@@ -526,6 +608,15 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         return { success: true };
     });
 
+    if (secretRequests) {
+        // The payload holds the value: it goes nowhere but to the service.
+        router.register(MSG.SDK_SESSION_ANSWER_SECRET, async (payload, ctx) => {
+            const { sessionId, requestId, reply } = payload as SdkSessionAnswerSecretPayload;
+            await secretRequests.answer(sessionId, requestId, reply, ctx);
+            return { success: true };
+        });
+    }
+
     router.register(MSG.SDK_SESSION_SET_CONFIG, async (payload, ctx) => {
         const { sessionId, model, effort, permissionMode, approvalPolicy, sandbox, mode, options } =
             payload as SdkSessionSetConfigPayload;
@@ -582,6 +673,8 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             statuses,
             kinds: sdkManager.getPendingRequestKinds(principal),
             outcomes: sdkManager.getUnseenOutcomes(principal),
+            since: sdkManager.getPendingRequestTimes(principal),
+            outcomeTimes: sdkManager.getUnseenOutcomeTimes(principal),
         };
     });
 }

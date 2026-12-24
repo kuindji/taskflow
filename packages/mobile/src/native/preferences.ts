@@ -1,8 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { PhoneAlertSettings } from "@taskflow/shared";
 
+import { clampTerminalFontSize, DEFAULT_TERMINAL_FONT_SIZE } from "../terminal/terminal-font-size";
+
 const LAST_MACHINE_KEY = "taskflow.lastMachineId";
 const SIDEBAR_WIDTH_KEY = "taskflow.sidebarWidth";
+const TERMINAL_FONT_SIZE_KEY = "taskflow.terminalFontSize";
 
 const ALERT_SETTINGS = ["enabled", "requests", "finished"] as const;
 const ALERT_KEYS: Record<keyof PhoneAlertSettings, string> = {
@@ -53,6 +56,16 @@ export async function saveSidebarWidth(width: number): Promise<void> {
     } catch {
         // Ignore storage errors so resizing stays responsive.
     }
+}
+
+/** `DEFAULT_TERMINAL_FONT_SIZE` unless this device stored another one. */
+export async function loadTerminalFontSize(): Promise<number> {
+    const raw = await AsyncStorage.getItem(TERMINAL_FONT_SIZE_KEY);
+    return raw === null ? DEFAULT_TERMINAL_FONT_SIZE : clampTerminalFontSize(Number(raw));
+}
+
+export async function saveTerminalFontSize(size: number): Promise<void> {
+    await AsyncStorage.setItem(TERMINAL_FONT_SIZE_KEY, String(size));
 }
 
 /** Leaves out the switches this device never changed. */

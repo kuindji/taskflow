@@ -231,9 +231,20 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
             // with the path set, causing the UI to start the agent prematurely.
             // The branch alone lets a restart during the init command find
             // this worktree again (resumePendingWorktrees).
-            await taskStore.updateTask(taskId, {
-                worktree: { enabled: true, path: null, branch: claimedBranch, pr: null },
+            const saved = await taskStore.setWorktree(taskId, {
+                enabled: true,
+                path: null,
+                branch: claimedBranch,
+                pr: null,
             });
+            if (saved === "deleted") {
+                // Its record didn't name the branch yet, so deleting it couldn't clean this up.
+                await removeUnusedWorktree(project.path, worktreePath, candidateBranch);
+                return;
+            }
+            if (saved === "archived") {
+                throw new Error("The task was archived before its worktree was ready");
+            }
             const cmd =
                 typeof initCommand === "string" && initCommand.trim()
                     ? initCommand.trim()
@@ -250,6 +261,19 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
                 pr: null,
                 setupError,
             });
+        }
+    }
+
+    async function removeUnusedWorktree(
+        projectPath: string,
+        worktreePath: string,
+        branch: string,
+    ): Promise<void> {
+        try {
+            await gitService.removeWorktree(projectPath, worktreePath);
+            await gitService.deleteBranch(projectPath, branch);
+        } catch (error) {
+            console.error(`Failed to remove the worktree of a deleted task (${branch}):`, error);
         }
     }
 
@@ -385,13 +409,19 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
     /**
      * Persist the task's finished worktree and broadcast it, together with
      * any subtasks added while it was pending (they copied the pending state).
+     * The task may have been archived or deleted meanwhile.
      */
     async function setWorktree(taskId: string, worktree: TaskWorktree): Promise<void> {
-        const updated = await taskStore.updateTask(taskId, { worktree });
-        broadcast({
-            type: MSG.TASK_UPDATED,
-            payload: filterTaskSessions(updated, config.instanceId),
-        });
+        const saved = await taskStore.setWorktree(taskId, worktree);
+        if (typeof saved === "string") {
+            changeTracker?.untrack(taskId);
+            if (saved === "deleted") return;
+        } else {
+            broadcast({
+                type: MSG.TASK_UPDATED,
+                payload: filterTaskSessions(saved, config.instanceId),
+            });
+        }
         for (let attempt = 0; attempt < 2; attempt += 1) {
             try {
                 const subtasks = await taskStore.syncSubtaskWorktrees(taskId, worktree);

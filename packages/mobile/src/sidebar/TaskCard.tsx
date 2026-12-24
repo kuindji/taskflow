@@ -8,6 +8,7 @@ import {
 } from "../lib/sidebar-model";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
+import { PenIcon } from "../ui/PenIcon";
 import { RADIUS, SIDEBAR_RAIL } from "../ui/tokens";
 import { AgentPill } from "./AgentPill";
 import { ExpandedWorkspace } from "./ExpandedWorkspace";
@@ -18,6 +19,8 @@ import { SwipeRow } from "./SwipeRow";
 /**
  * Task card mirroring desktop `TaskCard`:
  * left edge aligns dead-flush with project names (32 pt margin + 12 pt padding = 44 pt).
+ * Also the master workspace's row, which stands at the projects' level: its icon takes the place
+ * of a project's chevron.
  */
 export function TaskCard(props: {
     workspace: WorkspaceModel;
@@ -32,6 +35,8 @@ export function TaskCard(props: {
     const theme = useTheme();
     const { workspace, expanded, selected, onChats } = props;
     const active = expanded || selected;
+    const isMaster = workspace.kind === "master";
+    const titleColor = active ? theme.selectedForeground : theme.foreground;
     const showDescription =
         workspace.description.length > 0 && workspace.description !== workspace.title;
     const hasPills = workspace.git !== null || workspace.pills.length > 0;
@@ -44,6 +49,7 @@ export function TaskCard(props: {
             <View
                 style={[
                     styles.card,
+                    isMaster && styles.masterCard,
                     expanded ? styles.cardExpanded : styles.cardCollapsed,
                     active && { backgroundColor: theme.selected },
                 ]}>
@@ -57,13 +63,23 @@ export function TaskCard(props: {
                         accessibilityState={{ expanded, selected }}
                         {...swipeAccessibility("Chats", onChats)}
                         onPress={props.onPress}
-                        style={[styles.head, !expanded && styles.headCollapsed]}>
+                        style={[
+                            styles.head,
+                            !expanded && styles.headCollapsed,
+                            isMaster && styles.masterHead,
+                        ]}>
+                        {isMaster ? (
+                            <View style={styles.masterIcon}>
+                                <PenIcon name="monitor" color={titleColor} size={15} />
+                            </View>
+                        ) : null}
                         <AppText
-                            weight="medium"
+                            weight={isMaster ? "semibold" : "medium"}
                             numberOfLines={2}
                             style={[
                                 styles.title,
-                                { color: active ? theme.selectedForeground : theme.foreground },
+                                isMaster && styles.masterTitle,
+                                { color: titleColor },
                             ]}>
                             {workspace.title}
                         </AppText>
@@ -85,7 +101,7 @@ export function TaskCard(props: {
                     </Pressable>
                 </SwipeRow>
                 {expanded ? (
-                    <View style={styles.expandedBody}>
+                    <View style={[styles.expandedBody, isMaster && styles.masterBody]}>
                         <ExpandedWorkspace
                             workspace={workspace}
                             onOpenSession={props.onOpenSession}
@@ -111,6 +127,13 @@ const styles = StyleSheet.create({
         marginRight: SIDEBAR_RAIL.blockInset,
         marginBottom: 2,
     },
+    // 6 pt margin + 38 pt column = the same 44 pt.
+    masterCard: { marginLeft: SIDEBAR_RAIL.blockInset },
+    masterHead: { paddingLeft: SIDEBAR_RAIL.chevronWidth, paddingTop: 7 },
+    masterBody: { paddingLeft: SIDEBAR_RAIL.chevronWidth },
+    masterIcon: { position: "absolute", left: 9.5, top: 10 },
+    // A project name's size.
+    masterTitle: { fontSize: 16, lineHeight: 21 },
     head: {
         paddingLeft: SIDEBAR_RAIL.taskPadLeft,
         paddingRight: 12,

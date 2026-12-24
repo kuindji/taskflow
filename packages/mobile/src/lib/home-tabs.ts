@@ -1,6 +1,6 @@
 import type { ConnectionState } from "./connection-controller";
 
-export type HomeTab = "projects" | "limits" | "settings";
+export type HomeTab = "projects" | "attention" | "limits" | "settings";
 
 /** What Home shows: nothing yet, the pair screen, or the main tabs. */
 export function homeChrome(kind: ConnectionState["kind"]): "blank" | "pair" | "tabs" {

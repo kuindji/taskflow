@@ -8,7 +8,12 @@ import { Dimensions } from "react-native";
 
 import { isRegularWidth } from "../lib/layout";
 import type { AlertTarget, OpenAlertResult } from "../lib/push-open";
-import { buildSidebar, findWorkspace, workspaceOfSession } from "../lib/sidebar-model";
+import {
+    buildMasterWorkspace,
+    buildSidebar,
+    findWorkspace,
+    workspaceOfSession,
+} from "../lib/sidebar-model";
 import { openSession } from "./open-session";
 import type { RootStackParamList } from "./types";
 import { workspaceTarget } from "./workspace-target";
@@ -21,10 +26,13 @@ export function openAlert(
     if (!navigationRef.isReady()) return "not-ready";
     // New Task or New Session holds a submission it can't drop; it stays on top.
     if (workspaceTarget.isSheetBusy()) return "busy";
-    const sections = buildSidebar(useMobileStore.getState());
+    const state = useMobileStore.getState();
+    const sections = buildSidebar(state);
+    const master = buildMasterWorkspace(state);
     // The desktop may have moved the session since the alert (into a subtask, it's hidden).
-    const workspaceId = workspaceOfSession(sections, sessionId);
-    if (workspaceId === null || findWorkspace(sections, workspaceId) === null) return "missing";
+    const workspaceId = workspaceOfSession(sections, master, sessionId);
+    if (workspaceId === null || findWorkspace(sections, master, workspaceId) === null)
+        return "missing";
     const target = { workspaceId, sessionId, requestId };
     // An iPhone opens the session as a screen; everything else is the sidebar's selection.
     if (!isRegularWidth(Dimensions.get("window").width)) {

@@ -19,7 +19,9 @@
 
 - **Task 7.2 done** (2026-12-24) on an iPhone 15 Pro with iOS 27.2.1 and a real sandbox key: every case in `07-verification.md` passed, including a permission request on the locked phone (seen by the owner). `05c90fe6`: `parsePushData` reads only `request.trigger.payload.taskflow`, the one place a real push has our data. Neon round 1: no P1 or P2. The app's own banner, with the app open on the same machine, was not caught in a screenshot; the log shows the push arrived and iOS kept it hidden, which happens only after that banner. The test app, backends, key in the Keychain and build output are removed.
 
-**Next step:** none for an agent until the owner asks. Theirs to ask for: the merge (conflicts below), version bump, push, and the TestFlight upload, which first needs the `aps-environment` check in `testflight.ts` (Task 7.3).
+- **Merged with `main`** (2026-12-24), at the owner's request. Notifications now also cover what `main` added: key requests (`request_secret`) and chats in the master workspace. All type checks and lint pass; of 699 test files only `controller.test.ts` still fails when repeated, as it does on `main`. Neon on the merge: no P1 or P2. The new cases weren't tried on a phone.
+
+**Next step:** none for an agent until the owner asks. Theirs to ask for: version bump, push, and the TestFlight upload, which first needs the `aps-environment` check in `testflight.ts` (Task 7.3).
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -66,7 +68,7 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - `hasChatSetToNotify(projects, tasks)` in `lib/session-lookup.ts` says whether any loaded chat is set to On, subtask chats included.
 - The detector has a new `wants(alert)`: whether the settings still want an alert that is showing. The provider asks it when a switch changes.
 - Switching notifications off and on again within the settle time (750 ms) no longer swallows a banner: the settings count only when it is due.
-- `isUnsupportedRequest(error)` in `lib/unsupported-request.ts` recognises an older Mac; use it for `MOBILE_PUSH_REGISTER` too.
+- `isUnsupportedRequest(error, type)` in `@taskflow/shared` recognises an older Mac.
 - Desktop and phone share the options through `CHAT_NOTIFICATION_OPTIONS` and its two converters in `session-ui`.
 - `SessionMenuButton.test.tsx` uses the real sheet now.
 
@@ -99,7 +101,6 @@ Good to know:
 ## Facts
 
 - Run backend tests with `--timeout 30000`: the first one in a file starts the login shell, which takes 4 to 8 s here, and the default limit is 5 s.
-- `main` has moved on since the branch started (`03def589`). A trial merge on 2026-12-23 conflicts in `licenses.json` (generated), `alert-detector.ts` and its test, `SdkSessionView.tsx` and `session-helpers.ts`. Test again after merging.
 - Also failing without this work: `packages/tui/src/sessions/controller.test.ts` ("returns to interrupted after a failed resume"). `wiki-index.test.ts` times out now and then on a busy Mac, with or without this work.
 - Failing before this work too: `flow-runner.test.ts` (startFlow, "pauses and marks the action failed"), `stdio-bridge.test.ts` (backend bridge subcommand), `ChatFeed.test.tsx` (full-screen modal), `HtmlRender.test.tsx` (expand button), `SdkSessionPane.drafts.test.tsx` ("an image the message can't take"). Process and timing tests also fail when the Mac is busy (`editor-resolver`, `usage-limits-readers`; the latter also when the owner's Taskflow reads limits at that moment); run those files alone.
 - `bun fmt` on a folder also changes files you didn't touch: pass file names.

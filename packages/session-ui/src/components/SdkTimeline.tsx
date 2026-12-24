@@ -18,6 +18,7 @@ import type {
 import { useSdkSessionStore } from "../store/sdk-session-store";
 import { SdkMarkdown } from "../markdown/SdkMarkdown";
 import { SdkProposedPlanCard } from "./SdkProposedPlanCard";
+import { SdkSecretRequestRow } from "./SdkSecretRequestRow";
 import { SdkToolCallCard } from "./SdkToolCallCard";
 import {
     buildTimelineSegments,
@@ -25,7 +26,9 @@ import {
     isToolItem,
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
+    workGroupCountLabels,
 } from "../timeline/segments";
+import { secretAnswerRow, secretRequestOutcome } from "../requests/secret-requests";
 import { WorkLogBlock, WorkLogButton, WorkLogList } from "./WorkLog";
 import {
     deserializePlanItemRefs,
@@ -262,10 +265,6 @@ const WorkGroupOutputsOnly = memo(function WorkGroupOutputsOnly({
     );
 });
 
-function countLabel(count: number, one: string, many = `${one}s`): string | null {
-    return count === 0 ? null : `${count} ${count === 1 ? one : many}`;
-}
-
 const WorkLogGroupRow = memo(function WorkLogGroupRow({
     sessionKey,
     itemIds,
@@ -300,12 +299,7 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                 active: summary.active,
                 preview: summary.preview,
                 stepCount: summary.stepIds.length,
-                readCount: summary.counts.reads,
-                editCount: summary.counts.edits,
-                commandCount: summary.counts.commands,
-                searchCount: summary.counts.searches,
-                toolCount: summary.counts.tools,
-                todoCount: summary.counts.todos,
+                ...summary.counts,
             };
         }),
     );
@@ -348,14 +342,7 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
     // What it does now while it runs, what it did once it is done.
     const details = isActivelyRunning
         ? [stepCount === 0 ? "" : groupSummary.preview].filter(Boolean)
-        : [
-              countLabel(groupSummary.readCount, "read"),
-              countLabel(groupSummary.searchCount, "search", "searches"),
-              countLabel(groupSummary.editCount, "edit"),
-              countLabel(groupSummary.commandCount, "command"),
-              countLabel(groupSummary.toolCount, "tool"),
-              countLabel(groupSummary.todoCount, "checklist"),
-          ].flatMap((label) => label ?? []);
+        : workGroupCountLabels(groupSummary);
 
     return (
         <WorkLogBlock layout="standalone">
@@ -423,6 +410,7 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     sessionKey,
     itemId,
     intermediate = false,
+    readOnly,
     pendingPlanApproval,
     isRespondingToPlan,
     onOpenFile,
@@ -432,6 +420,7 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     sessionKey: string;
     itemId: string;
     intermediate?: boolean;
+    readOnly: boolean;
     pendingPlanApproval?: SdkPendingApprovalRequest;
     isRespondingToPlan?: boolean;
     onOpenFile?: (path: string, line?: number) => void;
@@ -566,6 +555,14 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
                 </div>
             );
 
+        case "secret_request": {
+            const outcome = secretRequestOutcome(item, readOnly);
+            return outcome ? <SdkSecretRequestRow label={item.label} outcome={outcome} /> : null;
+        }
+
+        case "secret_answer":
+            return <SdkSecretRequestRow {...secretAnswerRow(item)} />;
+
         default:
             return null;
     }
@@ -604,7 +601,8 @@ function TimelineTailScroller({
         }
     }, [lastSequence, itemCount, queueRevision, optimisticCount, scrollerRef, pinnedRef]);
 
-    // Keep a pinned timeline anchored to the bottom when composer autogrow shrinks the viewport.
+    // Keep a pinned timeline anchored to the bottom when the viewport shrinks or the space kept
+    // for the floating composer grows: both change the content box.
     useLayoutEffect(() => {
         const scroller = scrollerRef.current;
         if (!scroller || typeof ResizeObserver === "undefined") return undefined;
@@ -620,11 +618,14 @@ function TimelineTailScroller({
     return null;
 }
 
+/** Leaves `--sdk-floating-height` free at the bottom for what the host floats over it. */
 export interface SdkTimelineProps {
     sessionKey: string;
     workspaceRoot?: string;
     /** Hide thinking steps, tool calls, and commands; show only a minimal working indicator. */
     hideWorkDetails?: boolean;
+    /** The chat isn't live: a key request nobody answered has no card, so its row says it. */
+    readOnly?: boolean;
     linkedPlanApprovals?: ReadonlyMap<string, SdkPendingApprovalRequest>;
     respondingRequestIds?: ReadonlySet<string>;
     onLoadOlderHistory?: () => void;
@@ -645,6 +646,7 @@ export const SdkTimeline = memo(function SdkTimeline({
     sessionKey,
     workspaceRoot,
     hideWorkDetails = false,
+    readOnly = false,
     linkedPlanApprovals,
     respondingRequestIds,
     onLoadOlderHistory,
@@ -775,7 +777,7 @@ export const SdkTimeline = memo(function SdkTimeline({
                 ref={scrollerRef}
                 onScroll={handleScroll}
                 data-testid="sdk-timeline-scroller"
-                className="flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4">
+                className="flex-1 scroll-pb-[var(--sdk-floating-height,0px)] overflow-y-auto overscroll-contain px-3 pt-3 pb-[calc(var(--sdk-floating-height,0px)+12px)] sm:px-4">
                 {hasMoreHistory && onLoadOlderHistory ? (
                     <div className="mb-3 flex justify-center">
                         <button
@@ -827,6 +829,7 @@ export const SdkTimeline = memo(function SdkTimeline({
                                     sessionKey={sessionKey}
                                     itemId={segment.itemId}
                                     intermediate={intermediateAssistantIds.has(segment.itemId)}
+                                    readOnly={readOnly}
                                     pendingPlanApproval={linkedPlan}
                                     isRespondingToPlan={
                                         linkedPlan
@@ -858,7 +861,7 @@ export const SdkTimeline = memo(function SdkTimeline({
             </div>
 
             {showJumpToLatest ? (
-                <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                <div className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--sdk-floating-height,0px)+12px)] flex justify-center">
                     <button
                         type="button"
                         onClick={handleJumpToLatest}

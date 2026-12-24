@@ -1,4 +1,4 @@
-import { MSG, supportsSdkMode, type WsEvent } from "@taskflow/shared";
+import { isAgentType, MSG, supportsSdkMode, type WsEvent } from "@taskflow/shared";
 import type { TaskStore } from "../services/task-store";
 import { canDisableFailedWorktree } from "../services/worktree-setup";
 import type { ClientContext } from "./router";
@@ -30,6 +30,7 @@ const MOBILE_ALLOWED_READ_WS_TYPES = new Set<string>([
     MSG.PROJECT_LIST,
     MSG.TASK_LIST,
     MSG.TASK_LIST_ARCHIVED,
+    MSG.MASTER_SESSIONS_LIST,
     MSG.AGENTS_LIST,
     MSG.SETTINGS_GET,
     MSG.CODEX_MODELS,
@@ -40,13 +41,21 @@ const MOBILE_ALLOWED_READ_WS_TYPES = new Set<string>([
     MSG.THEMES_LIST,
     MSG.GIT_STATUS,
     MSG.USAGE_LIMITS_GET,
+    // Added without a new MOBILE_PROTOCOL_VERSION: that would make the phone refuse every older
+    // machine, and a phone that is refused this list simply shows no actions.
+    MSG.FLOW_ACTIONS_LIST,
 ]);
 
-const MOBILE_SCOPED_SESSION_WS_TYPES = new Set<string>([
+/** For sessions of either kind. */
+const MOBILE_ANY_SESSION_WS_TYPES = new Set<string>([
     MSG.SESSION_RESUME,
     MSG.SESSION_CLOSE,
     MSG.SESSION_RENAME,
     MSG.SESSION_SET_NOTIFICATIONS,
+]);
+
+/** For SDK sessions only. */
+const MOBILE_SDK_SESSION_WS_TYPES = new Set<string>([
     MSG.SDK_SESSION_SUBSCRIBE,
     MSG.SDK_SESSION_UNSUBSCRIBE,
     MSG.SDK_SESSION_HISTORY_PAGE,
@@ -60,12 +69,24 @@ const MOBILE_SCOPED_SESSION_WS_TYPES = new Set<string>([
     MSG.SDK_SESSION_INTERRUPT,
     MSG.SDK_SESSION_VISIT,
     MSG.SDK_SESSION_RESPOND_REQUEST,
+    MSG.SDK_SESSION_ANSWER_SECRET,
     MSG.SDK_SESSION_SET_CONFIG,
     MSG.SDK_SESSION_ITEM_DETAIL,
     MSG.SDK_SESSION_COMMANDS,
     MSG.MEDIA_URL_CREATE,
     MSG.ATTACHMENT_UPLOAD_CREATE,
     MSG.ATTACHMENT_DISCARD,
+]);
+
+/** They name no session: the broadcast service leaves out the chats a phone may not open. */
+const MOBILE_BROADCAST_WS_TYPES = new Set<string>([MSG.SDK_BROADCAST_TARGETS, MSG.SDK_BROADCAST]);
+
+/** The handler checks these in the same tick in which it acts, so that input keeps its order. */
+const MOBILE_LIVE_TERMINAL_WS_TYPES = new Set<string>([
+    MSG.TERMINAL_ATTACH,
+    MSG.TERMINAL_DETACH,
+    MSG.SESSION_SNAPSHOT,
+    MSG.SESSION_INPUT,
 ]);
 
 const MOBILE_ALLOWED_GLOBAL_BROADCASTS = new Set<string>([
@@ -77,6 +98,7 @@ const MOBILE_ALLOWED_GLOBAL_BROADCASTS = new Set<string>([
     MSG.TASK_UPDATED,
     MSG.TASK_DELETED,
     MSG.TASK_LOG_ADDED,
+    MSG.MASTER_SESSIONS_LIST,
     MSG.GIT_CHANGE_STATS,
     MSG.CLOSED_CHATS_CHANGED,
     MSG.SETTINGS_UPDATED,
@@ -87,6 +109,12 @@ const MOBILE_SESSION_SCOPED_BROADCASTS = new Set<string>([
     MSG.SESSION_EXITED,
     MSG.SDK_PENDING_REQUESTS_CHANGED,
     MSG.SDK_SESSION_QUEUE_CHANGED,
+]);
+
+/** Only for phones that show the terminal: anything more is wasted mobile data. */
+const MOBILE_ATTACHED_TERMINAL_BROADCASTS = new Set<string>([
+    MSG.TERMINAL_OUTPUT,
+    MSG.TERMINAL_GRID,
 ]);
 
 /**
@@ -113,6 +141,10 @@ export interface MobileWsGuardDeps {
     isMobileEnabled: () => boolean;
     isMobileSessionActive: (mobileSessionId: string) => boolean;
     isSessionMobileEligible: (sessionId: string) => Promise<boolean>;
+    /** The same for terminal sessions, running or saved. */
+    isTerminalMobileEligible: (sessionId: string) => Promise<boolean>;
+    /** A paired phone sent something. */
+    noteActivity: (clientId: string) => void;
 }
 
 function asRecord(payload: unknown): Record<string, unknown> {
@@ -149,6 +181,26 @@ function assertSessionId(body: Record<string, unknown>): string {
     return sessionId;
 }
 
+/** An agent as a chat or a terminal, whichever the phone asks for, or a shell. */
+function assertLaunchable({ type, mode }: Record<string, unknown>): void {
+    if (type === "shell") {
+        if (mode === undefined || mode === "cli") return;
+        throw new MobilePolicyForbiddenError('A shell has no other mode than "cli"');
+    }
+    if (mode === "cli") {
+        if (isAgentType(type)) return;
+        throw new MobilePolicyForbiddenError(`Mobile clients cannot start "${String(type)}"`);
+    }
+    if (mode !== "sdk") {
+        throw new MobilePolicyForbiddenError('An agent needs the mode "sdk" or "cli"');
+    }
+    if (!supportsSdkMode(type)) {
+        throw new MobilePolicyForbiddenError(
+            `Agent type "${String(type)}" does not support SDK mode`,
+        );
+    }
+}
+
 export function createMobileWsGuard(
     deps: MobileWsGuardDeps,
 ): (type: string, payload: unknown, ctx: ClientContext) => Promise<void> {
@@ -162,8 +214,9 @@ export function createMobileWsGuard(
         if (!deps.isMobileEnabled()) {
             throw new MobileAccessUnavailableError();
         }
+        deps.noteActivity(ctx.clientId);
 
-        if (MOBILE_ALLOWED_READ_WS_TYPES.has(type)) {
+        if (MOBILE_ALLOWED_READ_WS_TYPES.has(type) || MOBILE_BROADCAST_WS_TYPES.has(type)) {
             return;
         }
 
@@ -229,25 +282,22 @@ export function createMobileWsGuard(
             if (body.line !== undefined) {
                 throw new MobilePolicyForbiddenError("Mobile clients cannot specify line");
             }
-            if (body.master === true || (body.master !== undefined && body.master !== false)) {
-                throw new MobilePolicyForbiddenError(
-                    "Mobile clients cannot create master sessions",
-                );
+            if (body.master !== undefined && typeof body.master !== "boolean") {
+                throw new MobilePolicyForbiddenError('Field "master" must be a boolean');
             }
-            if (body.mode !== "sdk") {
-                throw new MobilePolicyForbiddenError(
-                    'Mobile clients may only launch sessions with mode "sdk"',
-                );
-            }
-            if (!supportsSdkMode(body.type)) {
-                throw new MobilePolicyForbiddenError(
-                    `Agent type "${String(body.type)}" does not support SDK mode`,
-                );
+            assertLaunchable(body);
+            if (body.master) {
+                if (body.taskId || body.projectId) {
+                    throw new MobilePolicyForbiddenError(
+                        "A master session cannot have a taskId or projectId",
+                    );
+                }
+                return;
             }
             await assertActiveOwner(
                 deps.taskStore,
                 body,
-                "Mobile sessions require an active taskId or projectId",
+                "Mobile sessions require an active taskId, a projectId or master",
             );
             return;
         }
@@ -268,8 +318,19 @@ export function createMobileWsGuard(
             return;
         }
 
-        if (MOBILE_SCOPED_SESSION_WS_TYPES.has(type)) {
-            const eligible = await deps.isSessionMobileEligible(assertSessionId(asRecord(payload)));
+        if (MOBILE_LIVE_TERMINAL_WS_TYPES.has(type)) {
+            assertSessionId(asRecord(payload));
+            return;
+        }
+
+        const isForEither = MOBILE_ANY_SESSION_WS_TYPES.has(type);
+        const isForSdk = isForEither || MOBILE_SDK_SESSION_WS_TYPES.has(type);
+        const isForTerminal = isForEither || type === MSG.SESSION_HISTORY;
+        if (isForSdk || isForTerminal) {
+            const sessionId = assertSessionId(asRecord(payload));
+            const eligible =
+                (isForSdk && (await deps.isSessionMobileEligible(sessionId))) ||
+                (isForTerminal && (await deps.isTerminalMobileEligible(sessionId)));
             if (!eligible) {
                 throw new MobilePolicyForbiddenError("Session is not accessible from mobile");
             }
@@ -281,19 +342,23 @@ export function createMobileWsGuard(
 }
 
 export function createMobileBroadcastFilter(
-    isSessionVisibleToMobileBroadcast: (sessionId: string) => boolean,
-): (event: WsEvent) => boolean {
-    return (event) => {
+    isSessionVisible: (sessionId: string) => boolean,
+    isTerminalAttached: (clientId: string, sessionId: string) => boolean,
+): (event: WsEvent, client: { clientId: string }) => boolean {
+    return (event, { clientId }) => {
         if (MOBILE_ALLOWED_GLOBAL_BROADCASTS.has(event.type)) {
             return true;
         }
-        if (MOBILE_SESSION_SCOPED_BROADCASTS.has(event.type)) {
-            const payload = event.payload as { sessionId?: unknown } | null | undefined;
-            if (!payload || typeof payload.sessionId !== "string") {
-                return false;
-            }
-            return isSessionVisibleToMobileBroadcast(payload.sessionId);
+        const needsAttachment = MOBILE_ATTACHED_TERMINAL_BROADCASTS.has(event.type);
+        if (!needsAttachment && !MOBILE_SESSION_SCOPED_BROADCASTS.has(event.type)) return false;
+        const payload = event.payload as { sessionId?: unknown } | null | undefined;
+        if (!payload || typeof payload.sessionId !== "string") {
+            return false;
         }
-        return false;
+        const { sessionId } = payload;
+        return (
+            isSessionVisible(sessionId) &&
+            (!needsAttachment || isTerminalAttached(clientId, sessionId))
+        );
     };
 }

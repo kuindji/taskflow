@@ -1,5 +1,6 @@
 import {
     checkMobileProtocol,
+    ConnectionLostError,
     mobileBackendId,
     type MobileClient,
     type MobileTarget,
@@ -59,6 +60,16 @@ export type ConnectionState =
           verdict: "app-outdated" | "backend-outdated";
       };
 
+/** What the machine said about itself in the last accepted handshake. */
+export interface MachineFacts {
+    /** Its `process.platform`; empty before the first handshake. */
+    platform: string;
+    /** This app can open terminals there. */
+    terminalsSupported: boolean;
+}
+
+const NO_FACTS: MachineFacts = { platform: "", terminalsSupported: false };
+
 export type PairResult = { ok: true } | { ok: false; message: string };
 
 /**
@@ -81,6 +92,8 @@ export interface ConnectionController {
      * while the facts don't change), null before the first one and after a switch or reset.
      */
     getMedia(): SdkSessionMedia | null;
+    /** Set and reset together with the media facts; the same object while nothing changes. */
+    getMachineFacts(): MachineFacts;
     /** Called on every state change and every change to the machine list. */
     subscribe(listener: (s: ConnectionState) => void): () => void;
     /** Loads the list and connects to `lastUsedId` (or the first machine). */
@@ -194,6 +207,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
     let gateOpenings = 0;
     let readyEpoch = 0;
     let media: SdkSessionMedia | null = null;
+    let facts = NO_FACTS;
 
     function notify(): void {
         for (const listener of listeners) listener(state);
@@ -294,6 +308,17 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         notify();
     }
 
+    function setFacts(next: MachineFacts): void {
+        if (
+            facts.platform === next.platform &&
+            facts.terminalsSupported === next.terminalsSupported
+        ) {
+            return;
+        }
+        facts = next;
+        notify();
+    }
+
     function setReadyEpoch(next: number): void {
         if (readyEpoch === next) return;
         readyEpoch = next;
@@ -312,6 +337,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         live = null;
         setReadyEpoch(0);
         setMedia(null);
+        setFacts(NO_FACTS);
         generation += 1;
         stopUnreachableTimer(l);
         for (const off of l.unsubscribe) off();
@@ -356,6 +382,10 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             readSupported: info.media !== undefined,
             attachmentsSupported: info.media?.attachments === true,
             htmlRenderSupported: info.media?.htmlRender === true,
+        });
+        setFacts({
+            platform: info.os ?? "",
+            terminalsSupported: info.terminals !== undefined,
         });
         setReadyEpoch(++gateOpenings);
         stopUnreachableTimer(l);
@@ -426,7 +456,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         const isCurrent = () => generation === gen && live?.generation === gen;
         const transport: SdkTransport = {
             sendRequest<TRes>(type: string, payload: unknown, timeoutMs?: number): Promise<TRes> {
-                if (!isCurrent() || !l.gateOpen) return Promise.reject(new Error(NOT_READY));
+                if (!isCurrent() || !l.gateOpen)
+                    return Promise.reject(new ConnectionLostError(NOT_READY));
                 return client.sendRequest<TRes>(type, payload, timeoutMs);
             },
             subscribeEvents(handler) {
@@ -522,6 +553,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         getMachines: () => list.machines,
         getReadyEpoch: () => readyEpoch,
         getMedia: () => media,
+        getMachineFacts: () => facts,
 
         subscribe(listener) {
             listeners.add(listener);
@@ -672,6 +704,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 l.detach();
                 live = null;
                 setMedia(null);
+                setFacts(NO_FACTS);
                 generation += 1;
                 stopUnreachableTimer(l);
                 for (const off of l.unsubscribe) off();
@@ -730,6 +763,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             live = null;
             setReadyEpoch(0);
             setMedia(null);
+            setFacts(NO_FACTS);
             generation += 1;
             stopUnreachableTimer(l);
             for (const off of l.unsubscribe) off();

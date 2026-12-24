@@ -3,11 +3,15 @@ import { WebSocketProvider } from "@/providers/WebSocketProvider";
 import { ConnectionOverlay } from "@/components/ConnectionOverlay";
 import { RestartCover } from "@/components/RestartCover";
 import { useSettingsStore } from "@/stores/settings-store";
+import { usePrimaryBackend } from "@/hooks/usePrimaryBackend";
 import { useTheme } from "@/hooks/useTheme";
+import { hasSeveralMachines } from "@/lib/machines";
 import { useUIStore } from "@/stores/ui-store";
 import "@/lib/monaco-theme"; // Ensure module-level defineTheme runs
 import { AppShell } from "@/components/AppShell";
 import { AgentOperationsHelpDialog } from "@/components/AgentOperationsHelpDialog";
+import { BroadcastDialog } from "@/components/BroadcastDialog";
+import { CrashReportDialog } from "@/components/CrashReportDialog";
 import { DialogHost } from "@/components/DialogHost";
 import { KeyboardShortcutsDialog } from "@/components/KeyboardShortcutsDialog";
 import { CommandPaletteDialog } from "@/components/CommandPaletteDialog";
@@ -67,6 +71,13 @@ export function App() {
     useEffect(() => {
         window.taskflow?.sendTaskInfoState(taskInfoOpen);
     }, [taskInfoOpen]);
+
+    const primaryId = usePrimaryBackend();
+    const severalMachines = useBackendStore((s) => hasSeveralMachines(s.machines));
+    const canBroadcast = primaryId !== null && !severalMachines;
+    useEffect(() => {
+        window.taskflow?.sendBroadcastState(canBroadcast);
+    }, [canBroadcast]);
 
     const activeTaskId = useTaskStore((s) => s.activeTaskId);
     const activeProjectId = useUIStore((s) => s.activeProjectId);
@@ -130,9 +141,11 @@ export function App() {
                 <SettingsModal />
                 <FlowManagementDialog />
                 <ScheduleManagementDialog />
+                <BroadcastDialog />
                 <AppearanceDialog />
                 <TaskCreationDialogHost />
                 <RestartDialog />
+                <CrashReportDialog />
                 <TooltipProvider>
                     <AppShell
                         key={shellKey}

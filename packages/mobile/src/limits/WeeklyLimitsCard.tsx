@@ -10,11 +10,12 @@ import {
     type UsageLimitAccount,
     type UsageLimitWeekly,
 } from "@taskflow/shared";
-import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { StyleSheet, useWindowDimensions, View, type DimensionValue } from "react-native";
 
 import { limitRowLabel } from "../lib/limits-view";
 import type { MobileTheme } from "../lib/theme-build";
+import { useMinuteClock } from "../native/use-minute-clock";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { ListSection } from "../ui/ListSection";
@@ -23,7 +24,6 @@ import { agentPenIconName } from "../ui/pen-icon-names";
 import { SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 
-const MINUTE_MS = 60_000;
 const BAR_HEIGHT = 5;
 const MARK_WIDTH = 1.5;
 /** iOS's accessibility text sizes start above this; one line can't hold a row's title there. */
@@ -42,18 +42,6 @@ function bandText(theme: MobileTheme, band: UsageBand): string {
 function markColor(theme: MobileTheme, phase: UsageDayMarker["phase"]): string {
     if (phase === "current") return theme.cardForeground;
     return phase === "past" ? theme.mutedForeground : theme.secondaryForeground;
-}
-
-/** Moves the pace and drops it at the reset without a fetch. */
-function useMinuteClock(running: boolean): Date {
-    const [now, setNow] = useState(() => new Date());
-    useEffect(() => {
-        if (!running) return undefined;
-        setNow(new Date());
-        const timer = setInterval(() => setNow(new Date()), MINUTE_MS);
-        return () => clearInterval(timer);
-    }, [running]);
-    return now;
 }
 
 const share = (fraction: number): DimensionValue => `${fraction * 100}%`;
@@ -164,6 +152,7 @@ export function WeeklyLimitsCard(props: {
 }): ReactElement {
     const { accounts, notice } = props;
     const theme = useTheme();
+    // Moves the pace and drops it at the reset without a fetch.
     const now = useMinuteClock(props.live);
     const errors = usageErrorLine(accounts, now);
     return (

@@ -26,9 +26,8 @@ function cacheFakeTerminal() {
     const noop = () => {};
     const fake = {
         element: document.createElement("div"),
-        unsubOutput: noop,
-        unsubExit: noop,
-        unsubRecovery: noop,
+        unsubscribe: noop,
+        leave: noop,
         attachment: { dispose: noop },
         disposeRuntime: noop,
         term: {

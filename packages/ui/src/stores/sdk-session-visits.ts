@@ -1,4 +1,9 @@
-import { MSG, type SdkSessionVisitPayload, type SessionStatus } from "@taskflow/shared";
+import {
+    MSG,
+    type SdkSessionVisitPayload,
+    type SessionStatus,
+    type UnseenOutcome,
+} from "@taskflow/shared";
 import { onBackendReady } from "@/lib/backend-ready";
 import { sendRequest } from "@/lib/connection-registry";
 import { overlayRects, subscribeOverlays } from "@/lib/overlay-registry";
@@ -13,7 +18,7 @@ import { makeSdkSessionKey, useSdkSessionStore } from "@taskflow/session-ui";
 
 interface VisitStoreState {
     sessionStatus: Partial<Record<string, SessionStatus>>;
-    sdkOutcomes?: Record<string, string>;
+    sdkOutcomes?: Record<string, UnseenOutcome>;
 }
 
 interface VisitStoreApi {
@@ -83,7 +88,7 @@ export function initSdkSessionVisits(store: VisitStoreApi): () => void {
         if (!focused || overlayRects().length > 0) return;
         const outcomes = store.getState().sdkOutcomes ?? {};
         for (const [sessionId, { backendId }] of rendered) {
-            const outcome = outcomes[sessionId];
+            const outcome = outcomes[sessionId]?.id;
             if (!outcome || !transcriptCurrent(backendId, sessionId)) continue;
             const key = sentKey(backendId, sessionId, outcome);
             if (sent.has(key)) continue;
@@ -100,10 +105,11 @@ export function initSdkSessionVisits(store: VisitStoreApi): () => void {
         if (outcomes !== prevOutcomes) {
             // A session's outcome cleared or replaced: forget its older visits, so one that a
             // stale list brings back is sent again.
-            for (const [sessionId, outcome] of Object.entries(prevOutcomes)) {
-                if (outcomes[sessionId] === outcome) continue;
+            for (const [sessionId, { id }] of Object.entries(prevOutcomes)) {
+                const current = outcomes[sessionId]?.id;
+                if (current === id) continue;
                 dropSent((_, keySession, keyOutcome) => {
-                    return keySession === sessionId && keyOutcome !== outcomes[sessionId];
+                    return keySession === sessionId && keyOutcome !== current;
                 });
             }
         }

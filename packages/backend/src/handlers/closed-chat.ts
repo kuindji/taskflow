@@ -10,12 +10,14 @@ import type {
 } from "@taskflow/shared";
 import type { ClosedChatEntry, ClosedChatStore } from "../services/closed-chat-store";
 import type { createSessionLifecycle } from "../services/session-lifecycle";
+import type { TerminalViewers } from "../services/terminal-viewers";
 import type { Router } from "../ws/router";
 
 interface ClosedChatHandlerDeps {
     router: Router;
     closedChats: ClosedChatStore;
     sessionLifecycle: ReturnType<typeof createSessionLifecycle>;
+    terminalViewers: Pick<TerminalViewers, "setColors">;
 }
 
 function ownerOf({ taskId, projectId }: ClosedChatListPayload): SessionOwnerRef {
@@ -43,6 +45,7 @@ function registerClosedChatHandlers({
     router,
     closedChats,
     sessionLifecycle,
+    terminalViewers,
 }: ClosedChatHandlerDeps): void {
     router.register(MSG.CLOSED_CHAT_LIST, async (payload): Promise<ClosedChatListResponse> => ({
         chats: closedChats
@@ -51,10 +54,14 @@ function registerClosedChatHandlers({
             .filter((chat) => chat !== null),
     }));
 
-    router.register(MSG.CLOSED_CHAT_RESTORE, (payload, ctx): Promise<ClosedChatRestoreResponse> => {
-        const { sessionId, cols, rows } = payload as ClosedChatRestorePayload;
-        return sessionLifecycle.restoreClosedChat(sessionId, { cols, rows, callerCtx: ctx });
-    });
+    router.register(
+        MSG.CLOSED_CHAT_RESTORE,
+        async (payload, ctx): Promise<ClosedChatRestoreResponse> => {
+            const { sessionId, cols, rows, terminalColors } = payload as ClosedChatRestorePayload;
+            if (terminalColors) terminalViewers.setColors(ctx.clientId, terminalColors);
+            return sessionLifecycle.restoreClosedChat(sessionId, { cols, rows, callerCtx: ctx });
+        },
+    );
 
     router.register(MSG.CLOSED_CHAT_DELETE, async (payload, ctx) => {
         const { sessionId } = payload as ClosedChatDeletePayload;

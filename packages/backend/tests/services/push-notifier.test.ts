@@ -250,19 +250,22 @@ describe("push notifier", () => {
             expect(sentTo()).toEqual(["s1>token-a", "s2>token-b"]);
         });
 
-        test("top-level tasks and projects only", async () => {
+        test("top-level tasks, projects and the master workspace only", async () => {
             phone("a", ON);
             task("sub", { parentId: "t1" });
             task("archived", { status: "archived" });
             chat("in-sub", undefined, { taskId: "sub" });
             chat("in-archived", undefined, { taskId: "archived" });
             chat("in-gone", undefined, { taskId: "gone" });
-            chat("in-master", "on", { master: true });
+            chat("in-master", undefined, { master: true });
             chat("in-project", undefined, { projectId: "p1" });
             for (const id of chats.keys()) ask(id);
             await advance(2_000);
-            expect(sentTo()).toEqual(["in-project>token-a"]);
-            expect(sent[0]?.text).toBe("Claude needs approval in Project one");
+            expect(sentTo()).toEqual(["in-master>token-a", "in-project>token-a"]);
+            expect(sent.map((message) => message.text)).toEqual([
+                "Claude needs approval in Master Workspace",
+                "Claude needs approval in Project one",
+            ]);
         });
 
         test("nothing while Mobile Access is off", async () => {

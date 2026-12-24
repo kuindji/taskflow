@@ -1,4 +1,5 @@
 import { normalizeConditionScript } from "../../services/schedule-condition";
+import { parseSavedSessionMode, savedModeError } from "../../services/saved-mode-storage";
 import type { ApiRouter } from "../router";
 import type { FlowStore } from "../../services/flow-store";
 import type { ScheduleStore } from "../../services/schedule-store";
@@ -19,6 +20,15 @@ interface ScheduleRouteDeps {
 function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
     const { apiRouter, flowStore, scheduleStore, schedulerService, generateScheduleName } = deps;
 
+    function refusalWhenDisabled(): Response | null {
+        try {
+            schedulerService.assertEnabled();
+            return null;
+        } catch (err) {
+            return errorResponse(err instanceof Error ? err.message : "Schedules disabled", 409);
+        }
+    }
+
     apiRouter.register("GET", "/api/schedules", async (req) => {
         const url = new URL(req.url);
         const projectId = url.searchParams.get("projectId") ?? undefined;
@@ -28,11 +38,8 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
     });
 
     apiRouter.register("POST", "/api/schedules", async (req) => {
-        try {
-            schedulerService.assertEnabled();
-        } catch (err) {
-            return errorResponse(err instanceof Error ? err.message : "Schedules disabled", 409);
-        }
+        const refusal = refusalWhenDisabled();
+        if (refusal) return refusal;
         let body: Record<string, unknown>;
         try {
             body = (await req.json()) as Record<string, unknown>;
@@ -50,6 +57,9 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
         if (expressionType !== "cron" && expressionType !== "rate") {
             return errorResponse('Field "expressionType" must be "cron" or "rate"', 400);
         }
+
+        const modeError = savedModeError(body.sessionMode);
+        if (modeError) return errorResponse(modeError, 400);
 
         let conditionScript: string | undefined;
         try {
@@ -86,6 +96,8 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
                     ? body.agentType
                     : undefined,
             agentOptions: body.agentOptions as Schedule["agentOptions"],
+            sessionMode:
+                body.agentType === "shell" ? undefined : parseSavedSessionMode(body.sessionMode),
             expression,
             expressionType,
             timeout: typeof body.timeout === "number" ? body.timeout : 30,
@@ -111,9 +123,10 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
     });
 
     apiRouter.register("PATCH", "/api/schedules/:id", async (req, params) => {
+        const refusal = refusalWhenDisabled();
+        if (refusal) return refusal;
         let body: Record<string, unknown>;
         try {
-            schedulerService.assertEnabled();
             body = (await req.json()) as Record<string, unknown>;
         } catch {
             return errorResponse("Invalid JSON body", 400);
@@ -124,6 +137,8 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
                 return errorResponse('Field "projectId" must be a non-empty string', 400);
             }
         }
+        const modeError = savedModeError(body.sessionMode ?? undefined);
+        if (modeError) return errorResponse(modeError, 400);
         if ("conditionScript" in body) {
             try {
                 normalizeConditionScript(body.conditionScript);
@@ -156,6 +171,9 @@ function registerScheduleRoutes(deps: ScheduleRouteDeps): void {
                             : undefined;
                 if ("agentOptions" in body)
                     next.agentOptions = body.agentOptions as Schedule["agentOptions"];
+                if ("sessionMode" in body)
+                    next.sessionMode = parseSavedSessionMode(body.sessionMode ?? undefined);
+                if (next.agentType === "shell") next.sessionMode = undefined;
                 validateExpression(next.expression, next.expressionType);
                 return next;
             });

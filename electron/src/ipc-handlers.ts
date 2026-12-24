@@ -14,6 +14,7 @@ import { backendOrigin } from "./backend-url";
 import type { NotificationClickPayload } from "./notification-poller";
 import type { RestartWait } from "./restart-wait";
 import type { TrayState } from "./tray-manager";
+import type { UiCrash } from "./ui-crash";
 import { isUnsavedReport, type WindowFreeze } from "./window-freeze";
 
 interface IpcHandlersDeps {
@@ -30,11 +31,13 @@ interface IpcHandlersDeps {
     setCompactSidebarChecked: (value: boolean) => void;
     setFileExplorerChecked: (value: boolean) => void;
     setTaskInfoChecked: (value: boolean) => void;
+    setBroadcastEnabled: (value: boolean) => void;
     setWordWrapChecked: (value: boolean) => void;
     setConfirmBeforeExit: (value: boolean) => void;
     updateController: UpdateController;
     restartWait: RestartWait;
     windowFreeze: WindowFreeze;
+    uiCrash: UiCrash;
     takePendingNotificationClick: () => NotificationClickPayload | null;
 }
 
@@ -196,6 +199,11 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
         deps.windowFreeze.answered(id, report);
     });
 
+    ipcMain.handle("report-ui-error", (_event, details: unknown) =>
+        deps.uiCrash.pageError(details),
+    );
+    ipcMain.handle("take-ui-crash-report", () => deps.uiCrash.takeReport());
+
     // One tracker per dialog, so picking a theme file doesn't move where the
     // project picker opens.
     const projectDirectoryPath = createLastPathTracker();
@@ -265,6 +273,10 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
 
     ipcMain.on("task-info-state-changed", (_event, open: boolean) => {
         deps.setTaskInfoChecked(open);
+    });
+
+    ipcMain.on("broadcast-state-changed", (_event, enabled: boolean) => {
+        deps.setBroadcastEnabled(enabled);
     });
 
     ipcMain.on("word-wrap-state-changed", (_event, enabled: boolean) => {

@@ -1,6 +1,7 @@
 import type { SdkHtmlRender } from "./html-render";
 import type { SdkPendingAttentionKind } from "../utils/pending-kind";
 import type { SdkImageAttachment, SdkOutputImage } from "./media";
+import type { SdkSecretAnswerItem, SdkSecretRequestItem } from "./secret-request";
 import type { SessionStatus } from "./task";
 
 export type SdkTurnStatus = "running" | "completed" | "interrupted" | "failed";
@@ -16,7 +17,7 @@ export interface SdkFileSearchMatch {
     preview?: string;
 }
 
-interface SdkTurnItemBase {
+export interface SdkTurnItemBase {
     id: string;
     turnId: string;
     createdAt: string;
@@ -141,7 +142,9 @@ export type SdkTurnItem =
     | SdkToolCallItem
     | SdkProposedPlanItem
     | SdkTodoListItem
-    | SdkErrorItem;
+    | SdkErrorItem
+    | SdkSecretRequestItem
+    | SdkSecretAnswerItem;
 
 export type SdkApprovalDecision = "allow_once" | "allow_session" | "allow_always" | "deny";
 
@@ -255,6 +258,8 @@ export interface SdkQueuedPrompt {
      * without positive rejection. Held until the user sends again, edits, or removes it.
      */
     deliveryState?: "uncertain";
+    /** Went before the queue. The next such message goes behind it, so they keep their order. */
+    ahead?: true;
 }
 
 export interface SdkSessionQueueState {
@@ -278,6 +283,8 @@ export interface SdkSessionSnapshot {
     turns: SdkTurnSummary[];
     items: SdkTurnItem[];
     pendingRequests: SdkPendingRequest[];
+    /** Requests for a key that need the owner (`isOpenSecretRequest`); absent when there are none. */
+    openSecretRequests?: SdkSecretRequestItem[];
     hasMoreHistory: boolean;
     historyCursor?: string;
     usage?: SdkUsageTotals;
@@ -425,6 +432,33 @@ export interface SdkSessionPromptResponse {
     queueRevision?: number;
 }
 
+export interface SdkBroadcastTargetsResponse {
+    count: number;
+}
+
+export interface SdkBroadcastPayload {
+    /** Chosen by the client and kept for a retry, so that no chat gets the message twice. */
+    broadcastId: string;
+    text: string;
+}
+
+interface SdkBroadcastChat {
+    sessionId: string;
+    label: string;
+}
+
+export interface SdkBroadcastResponse {
+    /** Chats that have it. */
+    sent: number;
+    /** Chats that get it when their current turn ends. */
+    queued: number;
+    /** Taskflow is about to restart: what is `queued` goes out afterwards. */
+    restarting: boolean;
+    /** It waits in a queue that is on hold. */
+    paused: SdkBroadcastChat[];
+    failed: (SdkBroadcastChat & { error: string })[];
+}
+
 export interface SdkSessionQueueEditPayload {
     sessionId: string;
     promptId: string;
@@ -538,6 +572,8 @@ export interface SdkPendingRequestsChangedEvent {
     count: number;
     /** The oldest open request's kind; absent when `count` is 0. */
     kind?: SdkPendingAttentionKind;
+    /** When the oldest open request opened; absent when `count` is 0. */
+    since?: string;
     /** Set only when this broadcast was caused by a request opening: that request's kind and id. */
     openedKind?: SdkPendingAttentionKind;
     openedRequestId?: string;
@@ -549,4 +585,8 @@ export interface SdkPendingRequestsListResponse {
     kinds?: Record<string, SdkPendingAttentionKind>;
     /** SDK sessions with an unseen outcome, by id (see `SessionStatusEvent.outcome`). */
     outcomes?: Record<string, string>;
+    /** When each session's oldest open request opened. */
+    since?: Record<string, string>;
+    /** When each unseen outcome was recorded; a session whose time is unknown is absent. */
+    outcomeTimes?: Record<string, string>;
 }

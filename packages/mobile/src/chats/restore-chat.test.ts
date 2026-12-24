@@ -5,7 +5,7 @@ import {
     useSdkSessionStore,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
-import { MSG, type ClosedChatRestoreResponse, type Project } from "@taskflow/shared";
+import { bundledThemes, MSG, type ClosedChatRestoreResponse, type Project } from "@taskflow/shared";
 
 import { sdkState } from "../lib/session-test-fixtures";
 import { sessionUi } from "../session/session-ui-store";
@@ -16,21 +16,25 @@ await mock.module("../session/attachment-drafts-store", () => ({
 }));
 const { restoreChat } = await import("./restore-chat");
 
+const terminalColors = bundledThemes[0].source.colors;
 const KEY = makeSdkSessionKey("b1", "s1");
 
 /** A machine that answers a restore with `answer`. */
 function machine(answer: ClosedChatRestoreResponse["outcome"] | Error) {
     const sent: string[] = [];
+    const payloads: unknown[] = [];
     const transport: SdkTransport = {
-        sendRequest: async <TRes>(type: string) => {
+        sendRequest: async <TRes>(type: string, payload: unknown) => {
             sent.push(type);
+            payloads.push(payload);
             if (type !== MSG.CLOSED_CHAT_RESTORE) return { tasks: [] } as TRes;
             if (answer instanceof Error) throw answer;
             return { sessionId: "s1", outcome: answer } as TRes;
         },
         subscribeEvents: () => () => {},
     };
-    return { sent, options: { transport, backendId: "b1", sessionId: "s1" } };
+    const options = { transport, backendId: "b1", sessionId: "s1", terminalColors };
+    return { sent, payloads, options };
 }
 
 function seedCachedChat(): void {
@@ -50,8 +54,15 @@ test("a restored chat can be opened once the tasks are here, read-only too", asy
     for (const outcome of ["resumed", "read-only"] as const) {
         const { sent, options } = machine(outcome);
         expect(await restoreChat(options)).toBe(true);
-        expect(sent).toEqual([MSG.CLOSED_CHAT_RESTORE, MSG.TASK_LIST]);
+        expect(sent[0]).toBe(MSG.CLOSED_CHAT_RESTORE);
+        expect(sent.slice(1).sort()).toEqual([MSG.MASTER_SESSIONS_LIST, MSG.TASK_LIST].sort());
     }
+});
+
+test("a terminal is restored for the colours it will be drawn with", async () => {
+    const { payloads, options } = machine("resumed");
+    await restoreChat(options);
+    expect(payloads[0]).toEqual({ sessionId: "s1", terminalColors });
 });
 
 test("a chat that stays in history doesn't open, and a failure gives its reason", async () => {

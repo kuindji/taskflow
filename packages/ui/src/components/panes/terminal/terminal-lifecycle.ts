@@ -6,15 +6,22 @@ import { CanvasAddon } from "@xterm/addon-canvas";
 import { findSessionTab, sessionBackend, useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useThemeStore } from "@/stores/theme-store";
-import { onEvent, sendRequest } from "@/lib/connection-registry";
+import { onEvent, sendFireAndForget, sendRequest } from "@/lib/connection-registry";
 import {
     DEFAULT_TERMINAL_FONT_FAMILY,
     DEFAULT_TERMINAL_FONT_SIZE,
     MSG,
     TERMINAL_SCROLLBACK,
+    createTerminalAttachment,
+    createTerminalPresence,
 } from "@taskflow/shared";
 import type {
+    TerminalAttachPayload,
+    TerminalAttachResponse,
+    TerminalDetachPayload,
+    TerminalGridEvent,
     TerminalOutputEvent,
+    TerminalResizePayload,
     TerminalResyncEvent,
     SessionExitedEvent,
     SessionHistoryResponse,
@@ -25,10 +32,11 @@ import { middleTruncate } from "@/lib/middle-truncate";
 import { TimeBudgetedWriter } from "@/lib/time-budgeted-writer";
 import { isTerminalViewportAtBottom } from "@/lib/terminal-viewport";
 import { onBackendReady } from "@/lib/backend-ready";
-import { createTerminalAttachment, subscribeTerminalRecovery } from "./terminal-attachment";
+import { subscribeTerminalRecovery } from "./terminal-attachment";
 import { createWebLinkHandler, sessionWorkspace } from "./terminal-links";
 import { createFilePathLinkProvider } from "./terminal-link-provider";
-import { refreshTerminal } from "./terminal-utils";
+import { createTerminalSizing, type TerminalSizing } from "./terminal-grid";
+import { refreshTerminal, resizeTerminal } from "./terminal-utils";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -37,9 +45,11 @@ interface CachedTerminal {
     fit: FitAddon;
     writer: TimeBudgetedWriter;
     element: HTMLDivElement;
-    unsubOutput: () => void;
-    unsubExit: () => void;
-    unsubRecovery: () => void;
+    sizing: TerminalSizing;
+    /** Tells the backend that the terminal is shown, at the pane's own size, or hidden. */
+    show: () => void;
+    leave: () => void;
+    unsubscribe: () => void;
     ensureHistoryLoaded: () => Promise<void>;
     attachment: ReturnType<typeof createTerminalAttachment>;
     disposeRuntime: () => void;
@@ -67,6 +77,7 @@ useThemeStore.subscribe((state, prevState) => {
     if (state.resolved === prevState.resolved) return;
     for (const [, cached] of terminalCache) {
         applyThemeToCachedTerminal(cached, state.resolved.xterm);
+        cached.show();
     }
 });
 
@@ -224,6 +235,40 @@ function getOrCreateTerminal(
         useSessionStore.getState().updateAutoTitle(found.workspaceKey, found.tab.id, truncated);
     });
 
+    const sizing = createTerminalSizing();
+    sizing.subscribe(() => {
+        const size = sizing.draw();
+        if (size) resizeTerminal(term, size);
+    });
+    /** Where the terminal was attached last; its tab can be gone when it is to be detached. */
+    let attachedTo: string | null = null;
+    const presence = createTerminalPresence({
+        attach(size) {
+            attachedTo = sessionBackend(sessionId) ?? attachedTo;
+            const payload: TerminalAttachPayload = {
+                sessionId,
+                ...size,
+                colors: useThemeStore.getState().resolved.source.colors,
+            };
+            return requestFromSessionMachine<TerminalAttachResponse>(MSG.TERMINAL_ATTACH, payload);
+        },
+        detach() {
+            const payload: TerminalDetachPayload = { sessionId };
+            if (attachedTo) sendFireAndForget(attachedTo, MSG.TERMINAL_DETACH, payload);
+        },
+        resize(size) {
+            const payload: TerminalResizePayload = { sessionId, ...size };
+            if (attachedTo) sendFireAndForget(attachedTo, MSG.TERMINAL_RESIZE, payload);
+        },
+        onGrid(grid) {
+            if (!grid) sizing.setShared(null);
+            // Later sizes come with the output, in their place. This one is for a terminal
+            // whose snapshot has none.
+            else if (!sizing.hasShared()) writer.setGrid(() => sizing.setShared(grid));
+        },
+    });
+    const show = () => void presence.show(writer.visible ? sizing.own() : null);
+
     const attachment = createTerminalAttachment({
         sessionId,
         requestSnapshot: () =>
@@ -233,16 +278,29 @@ function getOrCreateTerminal(
                 ...sessionWorkspace(sessionId, taskId, projectId, master).owner,
                 sessionId,
             }),
-        writer,
+        writer: {
+            write: (data) => writer.write(data),
+            setGrid: (grid) => writer.setGrid(() => sizing.setShared(grid)),
+            flush: () => writer.flush(),
+        },
         reset: () => term.reset(),
         scrollToBottom: () => term.scrollToBottom(),
+        isLive: () => presence.isLive(),
     });
     const unsubOutput = onEvent(MSG.TERMINAL_OUTPUT, (payload) => {
         attachment.receiveOutput(payload as TerminalOutputEvent);
     });
+    const unsubGrid = onEvent(MSG.TERMINAL_GRID, (payload, backendId) => {
+        const event = payload as TerminalGridEvent;
+        if (event.sessionId !== sessionId || backendId !== sessionBackend(sessionId)) return;
+        presence.noteGrid();
+        attachment.receiveGrid(event);
+    });
     const unsubExit = onEvent(MSG.SESSION_EXITED, (payload) => {
         const event = payload as SessionExitedEvent;
-        if (event.sessionId === sessionId) attachment.receiveExit(event.exitCode);
+        if (event.sessionId !== sessionId) return;
+        presence.noteExit();
+        attachment.receiveExit(event.exitCode);
     });
 
     const unsubRecovery = subscribeTerminalRecovery({
@@ -255,12 +313,7 @@ function getOrCreateTerminal(
         onReady: onBackendReady,
         resync: () => attachment.resync(),
         reconnect: () => attachment.reconnect(),
-        resize: () => {
-            // A hidden terminal sends its size when it is shown again.
-            if (writer.visible) {
-                useSessionStore.getState().resizeTerminal(sessionId, term.cols, term.rows);
-            }
-        },
+        attach: show,
     });
 
     /** Session ids are unique across machines; its history lives where it runs. */
@@ -275,9 +328,15 @@ function getOrCreateTerminal(
         fit,
         writer,
         element,
-        unsubOutput,
-        unsubExit,
-        unsubRecovery,
+        sizing,
+        show,
+        leave: () => presence.leave(),
+        unsubscribe() {
+            unsubRecovery();
+            unsubOutput();
+            unsubGrid();
+            unsubExit();
+        },
         attachment,
         ensureHistoryLoaded: () => attachment.ensureLoaded(),
         disposeRuntime: () => {
@@ -288,6 +347,8 @@ function getOrCreateTerminal(
         },
     };
     terminalCache.set(sessionId, cached);
+    // Before the snapshot, so that it has the size this client agreed to.
+    show();
     return cached;
 }
 
@@ -306,10 +367,9 @@ function destroyTerminal(sessionId: string): void {
     const cached = terminalCache.get(sessionId);
     if (!cached) return;
     terminalCache.delete(sessionId);
-    cached.unsubRecovery();
+    cached.unsubscribe();
+    cached.leave();
     cached.attachment.dispose();
-    cached.unsubOutput();
-    cached.unsubExit();
     cached.disposeRuntime();
     cached.element.remove();
     cached.term.dispose();

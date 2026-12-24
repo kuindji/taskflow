@@ -53,7 +53,7 @@ function makeService(
             spawned.push(schedule);
             return await spawn(schedule);
         },
-        closeSession: (id) => {
+        closeSession: async (id) => {
             closed.push(id);
             onClose(id);
         },

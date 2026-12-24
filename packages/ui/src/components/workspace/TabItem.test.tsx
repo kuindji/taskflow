@@ -70,8 +70,8 @@ test("an SDK tab with open requests shows the input dot, a CLI tab does not", as
     useSessionStore.setState({
         sessionStatus: { s1: "attention", s2: "attention" },
         pendingRequestsBySession: {
-            s1: { backendId: "a", count: 1 },
-            s2: { backendId: "a", count: 1 },
+            s1: { backendId: "a", count: 1, kind: null, since: null },
+            s2: { backendId: "a", count: 1, kind: null, since: null },
         },
     });
     container = document.createElement("div");

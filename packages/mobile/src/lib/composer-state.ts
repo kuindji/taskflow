@@ -76,6 +76,14 @@ export async function sendComposer(deps: {
     return true;
 }
 
+/**
+ * What a draft keeps once `sent` went out, for text typed meanwhile: locking the input would close
+ * the keyboard. Null when the draft no longer starts with what was sent.
+ */
+export function draftTypedSince(draft: string, sent: string): string | null {
+    return sent !== "" && draft.startsWith(sent) ? draft.slice(sent.length).trimStart() : null;
+}
+
 export function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }

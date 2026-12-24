@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
-import type { ProjectSection, WorkspaceModel } from "./sidebar-model";
+import type { PillModel, ProjectSection, WorkspaceModel } from "./sidebar-model";
 import {
     activeTabFor,
     defaultProjectIdForSelection,
     INITIAL_WORKSPACE_SELECTION,
     reduceSelection,
+    type SelectionAction,
     type WorkspaceSelection,
 } from "./workspace-selection";
 
@@ -146,6 +147,7 @@ describe("reduceSelection", () => {
                 status: "working",
                 pending: 0,
                 pendingKind: null,
+                attention: null,
             },
         ]);
         const sections: ProjectSection[] = [
@@ -165,13 +167,63 @@ describe("reduceSelection", () => {
             selectedId: "t-gone",
             activeTabByWorkspace: { t1: "s-gone", "t-gone": "s9" },
             foldedProjects: ["p1", "p-gone"],
+            endedTab: null,
         };
-        const pruned = reduceSelection(initial, { type: "prune", sections });
+        const pruned = reduceSelection(initial, {
+            type: "prune",
+            sections,
+            master: null,
+            previous: { sections: [], master: null },
+            isOpen: () => false,
+        });
         expect(pruned).toEqual({
             expandedId: null,
             selectedId: null,
             activeTabByWorkspace: {},
             foldedProjects: ["p1"],
+            endedTab: null,
+        });
+    });
+
+    test("prune keeps the master workspace and its tab, until the machine stops offering it", () => {
+        const master: WorkspaceModel = {
+            ...makeWorkspace("master", [
+                {
+                    sessionId: "s1",
+                    type: "claude",
+                    label: "c",
+                    mode: "sdk",
+                    state: "live",
+                    status: "working",
+                    pending: 0,
+                    pendingKind: null,
+                    attention: null,
+                },
+            ]),
+            kind: "master",
+            projectId: null,
+            taskId: null,
+        };
+        const chosen: WorkspaceSelection = {
+            expandedId: "master",
+            selectedId: "master",
+            activeTabByWorkspace: { master: "s1" },
+            foldedProjects: [],
+            endedTab: null,
+        };
+        const prune = {
+            type: "prune",
+            sections: [],
+            previous: { sections: [], master },
+            isOpen: () => false,
+        } as const;
+        expect(reduceSelection(chosen, { ...prune, master })).toEqual(chosen);
+        expect(reduceSelection(chosen, { ...prune, master: null })).toEqual({
+            expandedId: null,
+            selectedId: null,
+            activeTabByWorkspace: {},
+            foldedProjects: [],
+            endedTab: null,
         });
     });
 });
@@ -186,6 +238,7 @@ describe("activeTabFor", () => {
         status: "working" as const,
         pending: 0,
         pendingKind: null,
+        attention: null,
     };
     const attentionPill = {
         sessionId: "s2",
@@ -196,6 +249,7 @@ describe("activeTabFor", () => {
         status: "attention" as const,
         pending: 1,
         pendingKind: "approval" as const,
+        attention: null,
     };
 
     test("uses stored tab if present, else first attention pill, else first pill, else null", () => {
@@ -221,6 +275,153 @@ describe("activeTabFor", () => {
     });
 });
 
+describe("a terminal that ends in the pane", () => {
+    const pill = (sessionId: string, overrides: Partial<PillModel> = {}): PillModel => ({
+        sessionId,
+        type: "shell",
+        label: sessionId,
+        mode: "cli",
+        state: "live",
+        status: "idle",
+        pending: 0,
+        pendingKind: null,
+        attention: null,
+        ...overrides,
+    });
+    const listed = (sections: ProjectSection[], master: WorkspaceModel | null = null) => ({
+        sections,
+        master,
+    });
+    const sectionsWith = (...pills: PillModel[]): ProjectSection[] => [
+        {
+            projectId: "p1",
+            name: "proj",
+            branch: null,
+            taskCount: 1,
+            aggregate: "idle",
+            workspace: makeWorkspace("project:p1"),
+            tasks: [makeWorkspace("t1", pills), makeWorkspace("t2")],
+        },
+    ];
+    /** The tab on screen once `s1`, which the pane shows, has left the list. */
+    function endShown(shown: PillModel, ...actions: SelectionAction[]) {
+        const before = sectionsWith(shown, pill("s2"));
+        const after = sectionsWith(pill("s2"));
+        const all: SelectionAction[] = [
+            { type: "select", workspaceId: "t1" },
+            { type: "select-tab", workspaceId: "t1", sessionId: "s1" },
+            {
+                type: "prune",
+                ...listed(after),
+                previous: listed(before),
+                isOpen: () => false,
+            },
+            // Another change of the list, and the pane pinning the tab it shows.
+            {
+                type: "prune",
+                ...listed(sectionsWith(pill("s2"))),
+                previous: listed(after),
+                isOpen: () => false,
+            },
+            { type: "select-tab", workspaceId: "t1", sessionId: "s1" },
+            ...actions,
+        ];
+        const state = all.reduce(reduceSelection, INITIAL_WORKSPACE_SELECTION);
+        return activeTabFor(state, makeWorkspace("t1", [pill("s2")]));
+    }
+
+    test("stays the tab until the owner picks a tab or a task", () => {
+        expect(endShown(pill("s1"))).toBe("s1");
+        expect(endShown(pill("s1"), { type: "toggle-fold", projectId: "p1" })).toBe("s1");
+        expect(
+            endShown(pill("s1"), { type: "select-tab", workspaceId: "t1", sessionId: "s2" }),
+        ).toBe("s2");
+        expect(
+            endShown(
+                pill("s1"),
+                { type: "select", workspaceId: "t2" },
+                { type: "select", workspaceId: "t1" },
+            ),
+        ).toBe("s2");
+    });
+
+    test("goes when it is left, also when the list changes only after that", () => {
+        const leave = { type: "leave-tab", workspaceId: "t1", sessionId: "s1" } as const;
+        expect(endShown(pill("s1"), leave)).toBe("s2");
+        const before = sectionsWith(pill("s1"), pill("s2"));
+        const actions: SelectionAction[] = [
+            { type: "select", workspaceId: "t1" },
+            { type: "select-tab", workspaceId: "t1", sessionId: "s1" },
+            leave,
+            {
+                type: "prune",
+                ...listed(sectionsWith(pill("s2"))),
+                previous: listed(before),
+                isOpen: () => false,
+            },
+        ];
+        const state = actions.reduce(reduceSelection, INITIAL_WORKSPACE_SELECTION);
+        expect(activeTabFor(state, makeWorkspace("t1", [pill("s2")]))).toBe("s2");
+    });
+
+    test("goes when the pane goes, with the window's width", () => {
+        const to = (next: "compact" | "split") =>
+            ({ type: "sync-layout", to: next, sections: sectionsWith(pill("s2")) }) as const;
+        expect(endShown(pill("s1"), to("compact"), to("split"))).toBe("s2");
+    });
+
+    test("goes when the session was moved to another task, in one step or two", () => {
+        const before = sectionsWith(pill("s1"), pill("s2"));
+        const left = sectionsWith(pill("s2"));
+        const moved = left.map((section) => ({
+            ...section,
+            tasks: [makeWorkspace("t1", [pill("s2")]), makeWorkspace("t2", [pill("s1")])],
+        }));
+        for (const lists of [[moved], [left, moved]]) {
+            let state = [
+                { type: "select", workspaceId: "t1" } as const,
+                { type: "select-tab", workspaceId: "t1", sessionId: "s1" } as const,
+            ].reduce(reduceSelection, INITIAL_WORKSPACE_SELECTION);
+            let previous = listed(before);
+            for (const sections of lists) {
+                const isOpen = () => sections === moved;
+                const next = listed(sections);
+                state = reduceSelection(state, { type: "prune", ...next, previous, isOpen });
+                previous = next;
+            }
+            expect(activeTabFor(state, makeWorkspace("t1", [pill("s2")]))).toBe("s2");
+            expect(state.endedTab).toBeNull();
+        }
+    });
+
+    test("stays in the master workspace too", () => {
+        const masterWith = (...pills: PillModel[]): WorkspaceModel => ({
+            ...makeWorkspace("master", pills),
+            kind: "master",
+            projectId: null,
+            taskId: null,
+        });
+        const after = masterWith(pill("s2"));
+        const actions: SelectionAction[] = [
+            { type: "select", workspaceId: "master" },
+            { type: "select-tab", workspaceId: "master", sessionId: "s1" },
+            {
+                type: "prune",
+                ...listed([], after),
+                previous: listed([], masterWith(pill("s1"), pill("s2"))),
+                isOpen: () => false,
+            },
+        ];
+        const state = actions.reduce(reduceSelection, INITIAL_WORKSPACE_SELECTION);
+        expect(activeTabFor(state, after)).toBe("s1");
+    });
+
+    test("a chat and a saved terminal give way to the next tab", () => {
+        expect(endShown(pill("s1", { type: "claude", mode: "sdk" }))).toBe("s2");
+        expect(endShown(pill("s1", { state: "interrupted" }))).toBe("s2");
+    });
+});
+
 describe("activeTabFor with input", () => {
     const pill = (sessionId: string, status: "attention" | "input") => ({
         sessionId,
@@ -231,6 +432,7 @@ describe("activeTabFor with input", () => {
         status,
         pending: status === "input" ? 1 : 0,
         pendingKind: null,
+        attention: null,
     });
 
     test("an input pill wins over an earlier attention pill", () => {

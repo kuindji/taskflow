@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { MSG, type ChangeStats, type Project, type Task } from "@taskflow/shared";
+import {
+    MSG,
+    type ActionDefinition,
+    type ChangeStats,
+    type Project,
+    type SessionRef,
+    type Task,
+} from "@taskflow/shared";
 import { useMobileStore } from "./mobile-store";
 
 const sampleStats: ChangeStats = {
@@ -37,6 +44,9 @@ const task: Task = {
     pinned: false,
 };
 
+const T1 = "2026-12-23T10:00:00.000Z";
+const T2 = "2026-12-23T11:00:00.000Z";
+
 beforeEach(() => {
     useMobileStore.getState().reset();
 });
@@ -51,6 +61,8 @@ describe("useMobileStore", () => {
             sessionStatuses: { s1: "working" },
             pendingCountsBySession: { s1: 2 },
             pendingKindBySession: { s1: "plan" },
+            pendingSinceBySession: { s1: "2026-12-23T10:00:00.000Z" },
+            sessionOutcomes: { s1: { id: "o1", at: null } },
             changeStats: { t1: sampleStats },
             loading: true,
             initialLoaded: true,
@@ -67,6 +79,8 @@ describe("useMobileStore", () => {
         expect(state.sessionStatuses).toEqual({});
         expect(state.pendingCountsBySession).toEqual({});
         expect(state.pendingKindBySession).toEqual({});
+        expect(state.pendingSinceBySession).toEqual({});
+        expect(state.sessionOutcomes).toEqual({});
         expect(state.changeStats).toEqual({});
         expect(state.loading).toBe(false);
         expect(state.initialLoaded).toBe(false);
@@ -198,6 +212,24 @@ describe("useMobileStore", () => {
         expect(useMobileStore.getState().pendingKindBySession).toEqual({});
     });
 
+    test("SDK_PENDING_REQUESTS_CHANGED keeps since when the oldest request waits", () => {
+        const { applyEvent } = useMobileStore.getState();
+        const change = (payload: { count: number; kind?: "plan"; since?: string }) => {
+            applyEvent({
+                type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+                payload: { sessionId: "s1", ...payload },
+            });
+            return useMobileStore.getState().pendingSinceBySession;
+        };
+        expect(change({ count: 2, kind: "plan", since: T1 })).toEqual({ s1: T1 });
+        // The older request was answered: the time moves to the other one.
+        expect(change({ count: 1, kind: "plan", since: T2 })).toEqual({ s1: T2 });
+        // An older backend sends no time.
+        expect(change({ count: 1, kind: "plan" })).toEqual({});
+        expect(change({ count: 1, kind: "plan", since: T1 })).toEqual({ s1: T1 });
+        expect(change({ count: 0 })).toEqual({});
+    });
+
     test("SESSION_STATUS for a session with no SDK record is still stored (CLI pills)", () => {
         useMobileStore.getState().applyEvent({
             type: MSG.SESSION_STATUS,
@@ -206,22 +238,24 @@ describe("useMobileStore", () => {
         expect(useMobileStore.getState().sessionStatuses).toEqual({ "cli-1": "attention" });
     });
 
-    test("SESSION_EXITED drops the status, pending count, and pending kind", () => {
+    test("SESSION_EXITED drops the status, pending count, kind and time", () => {
         const { applyEvent } = useMobileStore.getState();
         applyEvent({ type: MSG.SESSION_STATUS, payload: { sessionId: "s1", status: "working" } });
         applyEvent({ type: MSG.SESSION_STATUS, payload: { sessionId: "s2", status: "working" } });
         applyEvent({
             type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-            payload: { sessionId: "s1", count: 1, kind: "approval" },
+            payload: { sessionId: "s1", count: 1, kind: "approval", since: T1 },
         });
         expect(useMobileStore.getState().pendingCountsBySession).toEqual({ s1: 1 });
         expect(useMobileStore.getState().pendingKindBySession).toEqual({ s1: "approval" });
+        expect(useMobileStore.getState().pendingSinceBySession).toEqual({ s1: T1 });
 
         applyEvent({ type: MSG.SESSION_EXITED, payload: { sessionId: "s1", exitCode: 0 } });
         const state = useMobileStore.getState();
         expect(state.sessionStatuses).toEqual({ s2: "working" });
         expect(state.pendingCountsBySession).toEqual({});
         expect(state.pendingKindBySession).toEqual({});
+        expect(state.pendingSinceBySession).toEqual({});
     });
 });
 
@@ -245,14 +279,26 @@ describe("SDK session outcomes", () => {
         expect(state.sessionOutcomes).toEqual({});
     });
 
-    test("SESSION_STATUS {status: attention, outcome: o1} stores both", () => {
-        useMobileStore.getState().applyEvent({
+    test("SESSION_STATUS {status: attention, outcome: o1} stores both, with the time if sent", () => {
+        const { applyEvent } = useMobileStore.getState();
+        applyEvent({
             type: MSG.SESSION_STATUS,
-            payload: { sessionId: "s1", status: "attention", mode: "sdk", outcome: "o1" },
+            payload: {
+                sessionId: "s1",
+                status: "attention",
+                mode: "sdk",
+                outcome: "o1",
+                outcomeAt: T1,
+            },
         });
-        const state = useMobileStore.getState();
-        expect(state.sessionStatuses).toEqual({ s1: "attention" });
-        expect(state.sessionOutcomes).toEqual({ s1: "o1" });
+        expect(useMobileStore.getState().sessionStatuses).toEqual({ s1: "attention" });
+        expect(useMobileStore.getState().sessionOutcomes).toEqual({ s1: { id: "o1", at: T1 } });
+        // An older backend sends no time.
+        applyEvent({
+            type: MSG.SESSION_STATUS,
+            payload: { sessionId: "s1", status: "attention", mode: "sdk", outcome: "o2" },
+        });
+        expect(useMobileStore.getState().sessionOutcomes).toEqual({ s1: { id: "o2", at: null } });
     });
 
     test("an event without an outcome key leaves the outcome alone", () => {
@@ -264,7 +310,7 @@ describe("SDK session outcomes", () => {
         applyEvent({ type: MSG.SESSION_STATUS, payload: { sessionId: "s1", status: "working" } });
         const state = useMobileStore.getState();
         expect(state.sessionStatuses).toEqual({ s1: "working" });
-        expect(state.sessionOutcomes).toEqual({ s1: "o1" });
+        expect(state.sessionOutcomes).toEqual({ s1: { id: "o1", at: null } });
     });
 
     test("SESSION_EXITED drops the outcome", () => {
@@ -306,20 +352,24 @@ describe("SDK session outcomes", () => {
 
         resolvePendingList({
             counts: {},
-            statuses: { s1: "attention", s2: "attention" },
+            statuses: { s1: "attention", s2: "attention", s3: "attention" },
             kinds: {},
-            outcomes: { s1: "o1", s2: "o2" },
+            outcomes: { s1: "o1", s2: "o2", s3: "o3" },
+            outcomeTimes: { s1: T1, s2: T2 },
         });
         await loading;
 
         const state = useMobileStore.getState();
-        expect(state.sessionStatuses).toEqual({ s2: "attention" });
-        expect(state.sessionOutcomes).toEqual({ s2: "o2" });
+        expect(state.sessionStatuses).toEqual({ s2: "attention", s3: "attention" });
+        expect(state.sessionOutcomes).toEqual({
+            s2: { id: "o2", at: T2 },
+            s3: { id: "o3", at: null },
+        });
     });
 });
 
 describe("loadInitialData", () => {
-    test("seeds pendingKindBySession from SDK_PENDING_REQUESTS_LIST and replays buffered events", async () => {
+    test("seeds the pending kinds and times from SDK_PENDING_REQUESTS_LIST and replays buffered events", async () => {
         let resolvePendingList: (value: unknown) => void = () => {
             throw new Error("SDK_PENDING_REQUESTS_LIST was not requested");
         };
@@ -343,7 +393,7 @@ describe("loadInitialData", () => {
         // Buffer an event while SDK_PENDING_REQUESTS_LIST is in flight: s2 opens a question, s1 clears.
         useMobileStore.getState().applyEvent({
             type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-            payload: { sessionId: "s2", count: 1, kind: "question" },
+            payload: { sessionId: "s2", count: 1, kind: "question", since: T2 },
         });
         useMobileStore.getState().applyEvent({
             type: MSG.SDK_PENDING_REQUESTS_CHANGED,
@@ -354,12 +404,44 @@ describe("loadInitialData", () => {
             counts: { s1: 1, s3: 2 },
             statuses: { s1: "attention", s3: "attention" },
             kinds: { s1: "approval", s3: "plan" },
+            since: { s1: T1, s3: T1 },
         });
         await loading;
 
         const state = useMobileStore.getState();
         expect(state.pendingCountsBySession).toEqual({ s2: 1, s3: 2 });
         expect(state.pendingKindBySession).toEqual({ s2: "question", s3: "plan" });
+        expect(state.pendingSinceBySession).toEqual({ s2: T2, s3: T1 });
+    });
+
+    test("a chat answered or seen while this app was offline is gone after the reload", async () => {
+        let pendingList: unknown = {
+            counts: { asked: 1 },
+            statuses: { asked: "attention", done: "attention" },
+            kinds: { asked: "approval" },
+            since: { asked: T1 },
+            outcomes: { done: "o1" },
+            outcomeTimes: { done: T2 },
+        };
+        const transport = {
+            sendRequest: <T>(type: string) =>
+                Promise.resolve((type === MSG.SDK_PENDING_REQUESTS_LIST ? pendingList : {}) as T),
+            subscribeEvents: () => () => {},
+        };
+        await useMobileStore.getState().loadInitialData(transport);
+        expect(useMobileStore.getState()).toMatchObject({
+            pendingSinceBySession: { asked: T1 },
+            sessionOutcomes: { done: { id: "o1", at: T2 } },
+        });
+
+        pendingList = { counts: {}, statuses: {}, kinds: {} };
+        await useMobileStore.getState().loadInitialData(transport);
+        const state = useMobileStore.getState();
+        expect(state.sessionStatuses).toEqual({});
+        expect(state.pendingCountsBySession).toEqual({});
+        expect(state.pendingKindBySession).toEqual({});
+        expect(state.pendingSinceBySession).toEqual({});
+        expect(state.sessionOutcomes).toEqual({});
     });
 
     test("sets loadError when PROJECT_LIST fails, and a second load clears it and fills projects", async () => {
@@ -399,6 +481,7 @@ describe("listLoads", () => {
     const answers: Record<string, unknown> = {
         [MSG.PROJECT_LIST]: { projects: [project] },
         [MSG.TASK_LIST]: { tasks: [task] },
+        [MSG.MASTER_SESSIONS_LIST]: { sessions: [] },
         [MSG.AGENTS_LIST]: { agents: [] },
         [MSG.SETTINGS_GET]: null,
         [MSG.SDK_PENDING_REQUESTS_LIST]: { counts: {}, statuses: {}, kinds: {} },
@@ -413,7 +496,7 @@ describe("listLoads", () => {
         });
     const count = () => useMobileStore.getState().listLoads;
 
-    test("counts a load once its projects and tasks are in", async () => {
+    test("counts a load once its projects, tasks and master sessions are in", async () => {
         const before = count();
         await load();
         expect(count()).toBe(before + 1);
@@ -425,6 +508,7 @@ describe("listLoads", () => {
         const before = count();
         await load(MSG.PROJECT_LIST);
         await load(MSG.TASK_LIST);
+        await load(MSG.MASTER_SESSIONS_LIST);
         expect(count()).toBe(before);
     });
 
@@ -451,5 +535,226 @@ describe("loadArchivedTasks", () => {
             subscribeEvents: () => () => {},
         };
         expect(await useMobileStore.getState().loadArchivedTasks(transport)).toBe(false);
+    });
+});
+
+const action: ActionDefinition = {
+    id: "a1",
+    name: "Review",
+    prompt: "Review it",
+    sessionType: "claude",
+    standalone: true,
+    createdAt: "2026-12-16T00:00:00Z",
+    updatedAt: "2026-12-16T00:00:00Z",
+};
+
+/** A machine that answers every list at once, and the action list as told. */
+function machineWithActions(answer: () => Promise<{ actions: ActionDefinition[] }>) {
+    return {
+        sendRequest: <T>(type: string) =>
+            type === MSG.FLOW_ACTIONS_LIST
+                ? (answer() as Promise<T>)
+                : Promise.resolve({ projects: [project], tasks: [task], agents: [] } as T),
+        subscribeEvents: () => () => {},
+    };
+}
+
+describe("actions", () => {
+    test("connecting loads them", async () => {
+        const { loadInitialData } = useMobileStore.getState();
+        await loadInitialData(machineWithActions(() => Promise.resolve({ actions: [action] })));
+        expect(useMobileStore.getState().actions).toEqual([action]);
+        useMobileStore.getState().reset();
+        expect(useMobileStore.getState().actions).toEqual([]);
+    });
+
+    test("a machine that refuses the list still connects", async () => {
+        const { loadInitialData } = useMobileStore.getState();
+        await loadInitialData(
+            machineWithActions(() => Promise.reject(new Error("not permitted for mobile"))),
+        );
+        const { actions, initialLoaded, loadError } = useMobileStore.getState();
+        expect({ actions, initialLoaded, loadError }).toEqual({
+            actions: [],
+            initialLoaded: true,
+            loadError: null,
+        });
+    });
+
+    test("a machine that never answers the list still connects", async () => {
+        const { loadInitialData } = useMobileStore.getState();
+        await loadInitialData(machineWithActions(() => new Promise(() => {})));
+        expect(useMobileStore.getState().initialLoaded).toBe(true);
+    });
+
+    test("a refresh replaces the list, and a failed one leaves it", async () => {
+        const { refreshActions } = useMobileStore.getState();
+        await refreshActions(machineWithActions(() => Promise.resolve({ actions: [action] })));
+        expect(useMobileStore.getState().actions).toEqual([action]);
+        await refreshActions(machineWithActions(() => Promise.reject(new Error("offline"))));
+        expect(useMobileStore.getState().actions).toEqual([action]);
+        await refreshActions(machineWithActions(() => Promise.resolve({ actions: [] })));
+        expect(useMobileStore.getState().actions).toEqual([]);
+    });
+
+    test("an older answer that comes last doesn't bring back an old list", async () => {
+        const answers: ((res: { actions: ActionDefinition[] }) => void)[] = [];
+        const machine = machineWithActions(() => new Promise((r) => answers.push(r)));
+        const { refreshActions } = useMobileStore.getState();
+        const both = [refreshActions(machine), refreshActions(machine)];
+        answers[1]({ actions: [] });
+        answers[0]({ actions: [action] });
+        await Promise.all(both);
+        expect(useMobileStore.getState().actions).toEqual([]);
+    });
+
+    test("a late answer of the earlier machine is dropped", async () => {
+        let answer: (res: { actions: ActionDefinition[] }) => void = () => {};
+        const { refreshActions, reset } = useMobileStore.getState();
+        const late = refreshActions(machineWithActions(() => new Promise((r) => (answer = r))));
+        reset();
+        answer({ actions: [action] });
+        await late;
+        expect(useMobileStore.getState().actions).toEqual([]);
+    });
+});
+
+describe("master sessions", () => {
+    const ref = (id: string): SessionRef => ({
+        id,
+        type: "claude",
+        label: id,
+        createdAt: "2026-12-23T00:00:00Z",
+        mode: "sdk",
+    });
+    const shown = () => useMobileStore.getState().masterSessions?.map((session) => session.id);
+    const broadcast = (...ids: string[]) =>
+        useMobileStore.getState().applyEvent({
+            type: MSG.MASTER_SESSIONS_LIST,
+            payload: { sessions: ids.map(ref) },
+        });
+
+    /** Answers every other list at once, and each master request when told to. */
+    function heldTransport() {
+        const held: { answer: (...ids: string[]) => void; fail: (message: string) => void }[] = [];
+        const transport = {
+            sendRequest: <T>(type: string) => {
+                if (type !== MSG.MASTER_SESSIONS_LIST) return Promise.resolve({} as T);
+                const { promise, resolve, reject } = Promise.withResolvers<T>();
+                held.push({
+                    answer: (...ids) => resolve({ sessions: ids.map(ref) } as T),
+                    fail: (message) => reject(new Error(message)),
+                });
+                return promise;
+            },
+            subscribeEvents: () => () => {},
+        };
+        return { transport, held };
+    }
+
+    test("load with the rest, and again on a refresh", async () => {
+        const { transport, held } = heldTransport();
+        const { loadInitialData, refreshTasks } = useMobileStore.getState();
+        const load = loadInitialData(transport);
+        expect(shown()).toBeUndefined();
+        held[0]?.answer("a");
+        await load;
+        expect(shown()).toEqual(["a"]);
+        const refresh = refreshTasks(transport);
+        held[1]?.answer("a", "b");
+        await refresh;
+        expect(shown()).toEqual(["a", "b"]);
+    });
+
+    test("stay null on an older machine, which loads all the same", async () => {
+        const { transport, held } = heldTransport();
+        const load = useMobileStore.getState().loadInitialData(transport);
+        held[0]?.fail(`Message type "${MSG.MASTER_SESSIONS_LIST}" is not permitted for mobile`);
+        await load;
+        expect(useMobileStore.getState()).toMatchObject({
+            masterSessions: null,
+            initialLoaded: true,
+            loadError: null,
+        });
+    });
+
+    test("another failure fails the load, but a failed refresh keeps the list", async () => {
+        const { transport, held } = heldTransport();
+        const { loadInitialData, refreshTasks } = useMobileStore.getState();
+        const load = loadInitialData(transport);
+        held[0]?.fail("timed out");
+        await load;
+        expect(useMobileStore.getState().loadError).toBe("timed out");
+        broadcast("a");
+        const refresh = refreshTasks(transport);
+        held[1]?.fail("timed out");
+        await refresh;
+        expect(shown()).toEqual(["a"]);
+    });
+
+    test("a broadcast beats the answer to a request sent before it", async () => {
+        const { transport, held } = heldTransport();
+        const load = useMobileStore.getState().loadInitialData(transport);
+        broadcast("new");
+        held[0]?.answer("old");
+        await load;
+        expect(shown()).toEqual(["new"]);
+    });
+
+    for (const order of [
+        [0, 1],
+        [1, 0],
+    ]) {
+        test(`of two overlapping requests the later one counts, answered ${order.join(", ")}`, async () => {
+            const { transport, held } = heldTransport();
+            const { loadInitialData, refreshTasks } = useMobileStore.getState();
+            const both = [loadInitialData(transport), refreshTasks(transport)];
+            for (const index of order) {
+                held[index]?.answer(index === 0 ? "first" : "second");
+                await both[index];
+            }
+            expect(shown()).toEqual(["second"]);
+        });
+    }
+
+    // An answer that has arrived but isn't in the store yet still gives way.
+    for (const depth of [1, 2, 3, 4]) {
+        test(`a change ${depth} steps behind an answer isn't undone by it`, async () => {
+            const later = (run: () => void, steps: number): void => {
+                if (steps === 0) run();
+                else queueMicrotask(() => later(run, steps - 1));
+            };
+            const { loadInitialData, refreshTasks, reset } = useMobileStore.getState();
+            for (const load of [loadInitialData, refreshTasks]) {
+                const first = heldTransport();
+                const loading = load(first.transport);
+                first.held[0]?.answer("old");
+                later(() => broadcast("new"), depth);
+                await loading;
+                expect(shown()).toEqual(["new"]);
+
+                const second = heldTransport();
+                const switched = load(second.transport);
+                second.held[0]?.answer("other machine");
+                later(reset, depth);
+                await switched;
+                expect(shown()).toBeUndefined();
+            }
+        });
+    }
+
+    test("a machine switch drops an answer still on its way", async () => {
+        const { transport, held } = heldTransport();
+        const load = useMobileStore.getState().loadInitialData(transport);
+        useMobileStore.getState().reset();
+        expect(shown()).toBeUndefined();
+        const next = heldTransport();
+        const nextLoad = useMobileStore.getState().loadInitialData(next.transport);
+        held[0]?.answer("other machine");
+        await load;
+        expect(shown()).toBeUndefined();
+        next.held[0]?.answer("this machine");
+        await nextLoad;
+        expect(shown()).toEqual(["this machine"]);
     });
 });

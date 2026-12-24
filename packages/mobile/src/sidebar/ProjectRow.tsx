@@ -164,7 +164,7 @@ const styles = StyleSheet.create({
         paddingBottom: 3,
     },
     line: { flexDirection: "row", alignItems: "center", gap: 6 },
-    name: { fontSize: 14.5, lineHeight: 19, flexShrink: 1 },
+    name: { fontSize: 16, lineHeight: 21, flexShrink: 1 },
     branch: { fontSize: 11.5, lineHeight: 16, flexShrink: 1 },
     gitWrap: { marginLeft: "auto", flexShrink: 0 },
     pills: {

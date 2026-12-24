@@ -54,6 +54,8 @@ function FlowManagementDialog() {
     // "all" = user flows/actions, "global" = only global, "builtin" = built-in actions, otherwise a projectId
     const [projectFilter, setProjectFilter] = useState<string>(activeProjectId ?? "all");
     const isBuiltinFilter = projectFilter === "builtin";
+    /** Why the last save or delete of a flow or an action failed. */
+    const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
         if (!open || !primaryId) return;
@@ -128,49 +130,49 @@ function FlowManagementDialog() {
 
     const handleOpenChange = useCallback(
         (value: boolean) => {
-            if (!value) toggleFlowManagement();
+            if (value) return;
+            setError(null);
+            toggleFlowManagement();
         },
         [toggleFlowManagement],
     );
 
-    const handleSaveFlow = useCallback(
-        async (flow: FlowDefinition) => {
-            if (!primaryId) throw new Error("Not connected to a backend");
-            await useFlowStore.getState().saveFlow(primaryId, flow);
-            setSelectedId(flow.id);
-            setCreating(false);
+    const select = useCallback((id: string | null, isNew = false) => {
+        setSelectedId(id);
+        setCreating(isNew);
+        setError(null);
+    }, []);
+
+    /** Runs a save or a delete, then selects `nextId`; a failed one leaves the editor as it is. */
+    const change = useCallback(
+        async (nextId: string | null, run: () => Promise<void>) => {
+            setError(null);
+            try {
+                await run();
+                select(nextId);
+            } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+            }
         },
-        [primaryId],
+        [select],
+    );
+
+    const handleSaveFlow = useCallback(
+        (flow: FlowDefinition) =>
+            void change(flow.id, async () => {
+                if (!primaryId) throw new Error("Not connected to a backend");
+                await useFlowStore.getState().saveFlow(primaryId, flow);
+            }),
+        [change, primaryId],
     );
 
     const handleSaveAction = useCallback(
-        async (action: ActionDefinition) => {
-            if (!primaryId) throw new Error("Not connected to a backend");
-            await useFlowStore.getState().saveAction(primaryId, action);
-            setSelectedId(action.id);
-            setCreating(false);
-        },
-        [primaryId],
-    );
-
-    const handleDeleteFlow = useCallback(
-        async (flowId: string) => {
-            const flow = flows.find((f) => f.id === flowId);
-            if (flow) await useFlowStore.getState().deleteFlow(flow);
-            setSelectedId(null);
-            setCreating(false);
-        },
-        [flows],
-    );
-
-    const handleDeleteAction = useCallback(
-        async (actionId: string) => {
-            const action = actions.find((a) => a.id === actionId);
-            if (action) await useFlowStore.getState().deleteAction(action);
-            setSelectedId(null);
-            setCreating(false);
-        },
-        [actions],
+        (action: ActionDefinition) =>
+            void change(action.id, async () => {
+                if (!primaryId) throw new Error("Not connected to a backend");
+                await useFlowStore.getState().saveAction(primaryId, action);
+            }),
+        [change, primaryId],
     );
 
     const handleSaveBuiltin = useCallback(
@@ -186,26 +188,17 @@ function FlowManagementDialog() {
         await useFlowStore.getState().resetBuiltinAction(primaryId, selectedBuiltin.id);
     }, [primaryId, selectedBuiltin]);
 
-    const switchTab = useCallback((newTab: "flows" | "actions") => {
-        setTab(newTab);
-        setSelectedId(null);
-        setCreating(false);
-    }, []);
+    const switchTab = useCallback(
+        (newTab: "flows" | "actions") => {
+            setTab(newTab);
+            select(null);
+        },
+        [select],
+    );
 
-    const startCreating = useCallback(() => {
-        setSelectedId(null);
-        setCreating(true);
-    }, []);
+    const startCreating = useCallback(() => select(null, true), [select]);
 
-    const selectItem = useCallback((id: string) => {
-        setSelectedId(id);
-        setCreating(false);
-    }, []);
-
-    const clearSelection = useCallback(() => {
-        setCreating(false);
-        setSelectedId(null);
-    }, []);
+    const clearSelection = useCallback(() => select(null), [select]);
 
     return (
         <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -246,8 +239,7 @@ function FlowManagementDialog() {
                                 value={projectFilter}
                                 onValueChange={(v) => {
                                     setProjectFilter(v);
-                                    setSelectedId(null);
-                                    setCreating(false);
+                                    select(null);
                                 }}>
                                 <SelectTrigger className="w-full">
                                     <SelectValue />
@@ -269,7 +261,7 @@ function FlowManagementDialog() {
                                 filteredFlows.map((f) => (
                                     <button
                                         key={f.id}
-                                        onClick={() => selectItem(f.id)}
+                                        onClick={() => select(f.id)}
                                         className={`mb-0.5 w-full rounded-md px-2.5 py-2 text-left text-[13px] transition-colors ${
                                             selectedId === f.id
                                                 ? "bg-muted text-foreground font-medium"
@@ -312,7 +304,7 @@ function FlowManagementDialog() {
                                 filteredActions.map((s) => (
                                     <button
                                         key={s.id}
-                                        onClick={() => selectItem(s.id)}
+                                        onClick={() => select(s.id)}
                                         className={`mb-0.5 w-full rounded-md px-2.5 py-2 text-left text-[13px] transition-colors ${
                                             selectedId === s.id
                                                 ? "bg-muted text-foreground font-medium"
@@ -341,7 +333,7 @@ function FlowManagementDialog() {
                                 builtinActions.map((b) => (
                                     <button
                                         key={b.id}
-                                        onClick={() => selectItem(b.id)}
+                                        onClick={() => select(b.id)}
                                         className={`mb-0.5 w-full rounded-md px-2.5 py-2 text-left text-[13px] transition-colors ${
                                             selectedId === b.id
                                                 ? "bg-muted text-foreground font-medium"
@@ -374,6 +366,11 @@ function FlowManagementDialog() {
 
                     {/* Right editor column */}
                     <div className="bg-background flex min-h-0 min-w-0 flex-1 flex-col rounded-[10px]">
+                        {error && (
+                            <p role="alert" className="text-destructive px-6 pt-4 text-sm">
+                                {error}
+                            </p>
+                        )}
                         {tab === "flows" && (creating || selectedFlow) && (
                             <FlowEditor
                                 key={
@@ -389,7 +386,10 @@ function FlowManagementDialog() {
                                 onCancel={clearSelection}
                                 onDelete={
                                     selectedFlow
-                                        ? () => void handleDeleteFlow(selectedFlow.id)
+                                        ? () =>
+                                              void change(null, () =>
+                                                  useFlowStore.getState().deleteFlow(selectedFlow),
+                                              )
                                         : undefined
                                 }
                             />
@@ -408,7 +408,12 @@ function FlowManagementDialog() {
                                 onCancel={clearSelection}
                                 onDelete={
                                     selectedAction
-                                        ? () => void handleDeleteAction(selectedAction.id)
+                                        ? () =>
+                                              void change(null, () =>
+                                                  useFlowStore
+                                                      .getState()
+                                                      .deleteAction(selectedAction),
+                                              )
                                         : undefined
                                 }
                                 deleteDisabled={

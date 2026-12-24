@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
     usageAsOfLabel,
     usageBand,
@@ -17,9 +16,8 @@ import type {
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { PenIconName } from "@/components/pen-icons/types";
 import { Button } from "@/components/ui/button";
+import { useMinuteClock } from "@/hooks/useMinuteClock";
 import { cn } from "@/lib/utils";
-
-const MINUTE_MS = 60_000;
 
 const AGENT_ICONS: Record<UsageLimitAgentType, PenIconName> = {
     claude: "agent-claude",
@@ -44,16 +42,6 @@ const MARK_COLOR: Record<UsageDayMarker["phase"], string> = {
     current: "bg-foreground",
     future: "bg-secondary-foreground",
 };
-
-/** Moves the pace and drops it at the reset without a fetch. */
-function useMinuteClock(): Date {
-    const [now, setNow] = useState(() => new Date());
-    useEffect(() => {
-        const timer = setInterval(() => setNow(new Date()), MINUTE_MS);
-        return () => clearInterval(timer);
-    }, []);
-    return now;
-}
 
 const share = (fraction: number) => `${fraction * 100}%`;
 
@@ -146,6 +134,7 @@ function WeeklyLimitsCard({
     placeholder,
     onRefresh,
 }: WeeklyLimitsCardProps) {
+    // Moves the pace and drops it at the reset without a fetch.
     const now = useMinuteClock();
     const errors = usageErrorLine(accounts, now);
     return (

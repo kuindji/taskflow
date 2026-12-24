@@ -53,6 +53,21 @@ it("activates a pending list in one step, private to the owner", async () => {
     expect(await readdir(dir)).toEqual(["restart-resume-main.json"]);
 });
 
+it("reads the time of an unread mark, and lists from before it was saved", async () => {
+    const withTime = (unreadSince: unknown) => {
+        const saved = list("a");
+        return { ...saved, entries: saved.entries.map((entry) => ({ ...entry, unreadSince })) };
+    };
+    for (const saved of [list("a"), withTime(null), withTime("2026-12-23T10:00:00.000Z")]) {
+        await writeFile(path, JSON.stringify(saved));
+        expect(await file.read()).toEqual(saved as RestartResumeList);
+    }
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    await writeFile(path, JSON.stringify(withTime(5)));
+    expect(await file.read()).toBeNull();
+    errors.mockRestore();
+});
+
 it("changes and removes only the list it names", async () => {
     await file.writePending(list("a"));
     file.activatePending();

@@ -17,6 +17,8 @@ export function TabBar(props: {
     activeSessionId: string | null;
     onSelectTab: (sessionId: string) => void;
     onCloseTab?: (pill: PillModel) => void;
+    /** An older machine only closes chats for this app. */
+    canCloseTerminals: boolean;
     onNewSession: () => void;
 }): ReactElement {
     const theme = useTheme();
@@ -29,7 +31,9 @@ export function TabBar(props: {
                 contentContainerStyle={styles.scroll}>
                 {props.pills.map((pill) => {
                     const selected = pill.sessionId === props.activeSessionId;
-                    const canClose = pill.mode === "sdk" && props.onCloseTab !== undefined;
+                    const canClose =
+                        props.onCloseTab !== undefined &&
+                        (pill.mode === "sdk" || props.canCloseTerminals);
                     const showCloseButton = selected && canClose;
                     const labelColor = selected ? theme.cardForeground : theme.mutedForeground;
                     return (

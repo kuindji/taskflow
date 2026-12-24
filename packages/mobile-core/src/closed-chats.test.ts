@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SdkTransport } from "@taskflow/session-ui/core";
-import { MSG, type ClosedChat, type WsEvent } from "@taskflow/shared";
+import { bundledThemes, MSG, type ClosedChat, type WsEvent } from "@taskflow/shared";
 
 import {
     createClosedChatsLoader,
@@ -8,6 +8,8 @@ import {
     loadClosedChats,
     restoreClosedChat,
 } from "./closed-chats";
+
+const terminalColors = bundledThemes[0].source.colors;
 
 function chat(id: string): ClosedChat {
     return {
@@ -103,13 +105,13 @@ describe("loadClosedChats", () => {
 describe("restoreClosedChat and deleteClosedChat", () => {
     test("send the chat's id, and a restore waits longer than other requests", async () => {
         const { transport, requests } = machine();
-        const restoring = restoreClosedChat(transport, "s1");
+        const restoring = restoreClosedChat(transport, { sessionId: "s1", terminalColors });
         const response = { sessionId: "s1", outcome: "resumed" as const };
         requests[0]?.resolve(response);
         expect(await restoring).toEqual(response);
         expect(requests[0]).toMatchObject({
             type: MSG.CLOSED_CHAT_RESTORE,
-            payload: { sessionId: "s1" },
+            payload: { sessionId: "s1", terminalColors },
             timeoutMs: 120_000,
         });
 

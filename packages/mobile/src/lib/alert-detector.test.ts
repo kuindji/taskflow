@@ -54,6 +54,7 @@ type StoreSlice = Pick<
     MobileStoreState,
     | "projects"
     | "tasks"
+    | "masterSessions"
     | "sessionStatuses"
     | "sessionOutcomes"
     | "pendingCountsBySession"
@@ -69,6 +70,7 @@ function makeStore(initial: Partial<StoreSlice>) {
     let state: StoreSlice = {
         projects: [],
         tasks: [],
+        masterSessions: null,
         sessionStatuses: {},
         sessionOutcomes: {},
         pendingCountsBySession: {},
@@ -91,7 +93,7 @@ function makeStore(initial: Partial<StoreSlice>) {
                             ? without(state.sessionStatuses, p.sessionId)
                             : { ...state.sessionStatuses, [p.sessionId]: p.status },
                     sessionOutcomes: p.outcome
-                        ? { ...state.sessionOutcomes, [p.sessionId]: p.outcome }
+                        ? { ...state.sessionOutcomes, [p.sessionId]: { id: p.outcome, at: null } }
                         : without(state.sessionOutcomes, p.sessionId),
                 };
             } else if (event.type === MSG.SESSION_EXITED) {
@@ -626,6 +628,15 @@ describe("alert detector", () => {
             ]);
             detector.ownersChanged();
             expect(alerts).toHaveLength(1);
+        });
+
+        test("alerts once only the master list brings it", () => {
+            send(opened());
+            store.load({ masterSessions: [session("s1", "claude", "sdk")] });
+            detector.ownersChanged();
+            expect(alerts.map((a) => [a.workspaceId, a.text, a.requestId])).toEqual([
+                ["master", "Claude needs approval in Master Workspace", "r1"],
+            ]);
         });
 
         test("is dropped when the request closed before the workspace loaded", () => {

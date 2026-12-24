@@ -16,9 +16,18 @@ export {
     type SdkConnectionState,
     type SdkSessionState,
     type SdkSessionStoreState,
+    type SdkSentMessage,
     type SdkStoredDrafts,
     type SdkSubscribeOptions,
 } from "./store/sdk-session-store";
+
+export {
+    outcomeOf,
+    useArrivedDraft,
+    useDraftNeedsOlderPage,
+    useOlderPages,
+    useQueueKnown,
+} from "./store/lost-answer";
 
 export {
     applySlashPick,
@@ -26,6 +35,8 @@ export {
     slashQuery,
     type SlashMenuRow,
 } from "./commands/slash-menu";
+
+export { useBroadcast } from "./broadcast/use-broadcast";
 
 export { splitMarkdownBlocks } from "./markdown/markdownStreamBlocks";
 
@@ -38,6 +49,7 @@ export {
     isWorkLogKind,
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
+    workGroupCountLabels,
     type TimelineSegment,
 } from "./timeline/segments";
 
@@ -49,6 +61,18 @@ export {
     showsFreeText,
     type QuestionDraft,
 } from "./requests/user-input-answers";
+
+export {
+    SECRET_ACCESS_LABEL,
+    SECRET_ACCESS_NOTE,
+    SECRET_UNCONFIRMED_TEXT,
+    secretAnswerRow,
+    secretCardKey,
+    secretRequestOutcome,
+    secretSaveReply,
+    typedSecret,
+    type SecretDraft,
+} from "./requests/secret-requests";
 
 export { useToday } from "./utils/use-today";
 

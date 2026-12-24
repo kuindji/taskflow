@@ -19,9 +19,16 @@ describe("resolveSessionView", () => {
     test("no ref is gone", () => {
         expect(resolveSessionView(undefined, "idle", undefined)).toBe("gone");
     });
-    test("a CLI ref (explicit or default mode) is cli", () => {
-        expect(resolveSessionView(ref({ mode: "cli" }), "working", undefined)).toBe("cli");
-        expect(resolveSessionView(ref({ mode: undefined }), "idle", undefined)).toBe("cli");
+    test("a CLI ref (explicit or default mode) is a terminal", () => {
+        expect(resolveSessionView(ref({ mode: "cli" }), "working", undefined)).toBe("terminal");
+        expect(resolveSessionView(ref({ mode: undefined }), "idle", undefined)).toBe("terminal");
+    });
+    test("an interrupted CLI session is a saved terminal, a resuming one is starting", () => {
+        const at = (state: SessionRef["state"]) =>
+            resolveSessionView(ref({ mode: "cli", state }), "idle", undefined);
+        expect(at("interrupted")).toBe("saved-terminal");
+        expect(at("resuming")).toBe("starting");
+        expect(at("live")).toBe("terminal");
     });
     test("an interrupted SDK session is a transcript", () => {
         expect(resolveSessionView(ref({ state: "interrupted" }), "idle", undefined)).toBe(

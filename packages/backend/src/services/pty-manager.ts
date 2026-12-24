@@ -3,16 +3,24 @@ import type { Terminal } from "bun";
 import { Terminal as HeadlessTerminal } from "@xterm/headless";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { TERMINAL_SCROLLBACK, KittyKeyboardStack } from "@taskflow/shared";
-import type { MouseEncoding, SessionSnapshotResponse } from "@taskflow/shared";
+import type {
+    MouseEncoding,
+    SessionSnapshotResponse,
+    TerminalGrid,
+    TerminalGridEvent,
+    ThemeColors,
+} from "@taskflow/shared";
 import { buildShellPath } from "./shell-path";
 import { isWindows } from "./platform";
 import { WindowsPtySession } from "./pty-session-win";
+import { createQueryResponder, type QueryResponder } from "./terminal-queries";
 
 interface SpawnOptions {
     command: string;
     args: string[];
     cwd: string;
-    onData: (data: string, sequence: number) => void;
+    /** `grid` is the size the data was printed at. */
+    onData: (data: string, sequence: number, grid: TerminalGrid) => void;
     /** `closed`: the process ended because `close` was called, not by itself. */
     onExit: (exitCode: number, closed: boolean) => void;
     cols?: number;
@@ -24,12 +32,14 @@ interface SpawnOptions {
      * a bracketed paste followed by Enter.
      */
     initialInput?: string;
-    /** Previously persisted output used to seed a resumed terminal snapshot. */
+    /** What a resumed terminal shows above the output of its new process. */
     initialOutput?: string;
     /** Sequence offset retained across resumed PTY attempts. */
     startSequence?: number;
 }
 
+/** The size of a process that nobody asked a size for. */
+export const DEFAULT_GRID: TerminalGrid = { cols: 80, rows: 24 };
 const MAX_SCROLLBACK = 50_000;
 const BATCH_MAX_SIZE = 128 * 1024; // 128KB — smaller batches are easier for the frontend to time-budget
 const BATCH_CEILING_MS = 50; // Force-flush safety ceiling during sustained bursts
@@ -105,8 +115,59 @@ interface PtyHandle {
     kill(): void;
 }
 
+interface OpenPtyOptions {
+    command: string;
+    args: string[];
+    cwd: string;
+    env: Record<string, string>;
+    cols: number;
+    rows: number;
+    onData: (data: string) => void;
+    onExit: (exitCode: number) => void;
+}
+
+function openPty(options: OpenPtyOptions): PtyHandle {
+    if (isWindows()) return new WindowsPtySession(options);
+    const { command, args, cwd, env, cols, rows, onData, onExit } = options;
+    const decoder = new TextDecoder("utf-8", { fatal: false });
+    const proc = Bun.spawn([command, ...args], {
+        cwd,
+        env,
+        terminal: {
+            rows,
+            cols,
+            data: (_term: Terminal, data: Uint8Array) => {
+                onData(decoder.decode(data, { stream: true }));
+            },
+        },
+    });
+    const terminal = (proc as unknown as { terminal?: Terminal }).terminal ?? null;
+    void proc.exited.then(onExit).catch((err: unknown) => {
+        console.error("[pty] Exit cleanup failed:", err);
+    });
+    return {
+        write: (d: string) => terminal?.write(d),
+        resize: (c: number, r: number) => terminal?.resize(c, r),
+        // Hang up the terminal first, as closing a terminal window does:
+        // an interactive shell ignores the SIGTERM that follows.
+        kill: () => {
+            terminal?.close();
+            proc.kill();
+        },
+    };
+}
+
+type RevisedGrid = TerminalGrid & { revision: number };
+
 interface Session {
     pty: PtyHandle;
+    /** The PTY's size. */
+    grid: RevisedGrid;
+    /** The size of the headless terminal, which follows once older output is parsed. */
+    parsedGrid: RevisedGrid;
+    /** Passes on output that is still waiting to be batched. */
+    flush: () => void;
+    queries: QueryResponder;
     scrollback: string[];
     lastSequence: number;
     /**
@@ -144,6 +205,8 @@ export class PtyManager {
     private sessions = new Map<string, Session>();
     /** Closed processes that have not exited yet. */
     private readonly closing = new Map<string, number>();
+    /** The last size of each session, so that its next process goes on counting. */
+    private readonly lastGrids = new Map<string, RevisedGrid>();
 
     constructor(
         private readonly deps: {
@@ -152,6 +215,8 @@ export class PtyManager {
             log?: (message: string, sessionId: string) => void;
             /** Everything `write` sends to a session. */
             onInput?: (id: string, data: string) => void;
+            openPty?: (options: OpenPtyOptions) => PtyHandle;
+            now?: () => number;
         } = {},
     ) {}
 
@@ -163,8 +228,9 @@ export class PtyManager {
     spawn(options: SpawnOptions & { id?: string }): string {
         const id = options.id ?? randomUUID();
         const { CLAUDECODE: _a, CLAUDE_CODE_ENTRYPOINT: _b, ...cleanEnv } = process.env;
-        const cols = options.cols ?? 80;
-        const rows = options.rows ?? 24;
+        const { cols = DEFAULT_GRID.cols, rows = DEFAULT_GRID.rows } = options;
+        const grid = { cols, rows, revision: (this.lastGrids.get(id)?.revision ?? 0) + 1 };
+        this.lastGrids.set(id, grid);
 
         const scrollback: string[] = [];
         let scrollbackLen = 0;
@@ -234,6 +300,12 @@ export class PtyManager {
             return false;
         });
 
+        const queries = createQueryResponder(headless, {
+            write: (data) => sessionEntry?.pty.write(data),
+            isRestoring: () => restorePending,
+            now: this.deps.now ?? Date.now,
+        });
+
         if (options.initialOutput) {
             const retained = options.initialOutput.slice(-MAX_SCROLLBACK);
             scrollback.push(retained);
@@ -243,7 +315,8 @@ export class PtyManager {
             // snapshot worth serving.
             parsedSequence = 0;
             restorePending = true;
-            this.parse(headless, retained, () => {
+            // All of it: cut at a limit, it could begin inside a control sequence.
+            this.parse(headless, options.initialOutput, () => {
                 restorePending = false;
                 if (sessionEntry) sessionEntry.restorePending = false;
                 markParsed(startSequence);
@@ -309,7 +382,8 @@ export class PtyManager {
                 markParsed(sequence);
                 scheduleQuietInject();
             });
-            options.onData(batchedData, sequence);
+            const printedAt = sessionEntry?.grid ?? grid;
+            options.onData(batchedData, sequence, { cols: printedAt.cols, rows: printedAt.rows });
         });
 
         const env: Record<string, string> = {
@@ -350,56 +424,23 @@ export class PtyManager {
             }
         };
 
-        let pty: PtyHandle;
-
-        if (isWindows()) {
-            const winSession = new WindowsPtySession({
-                command: options.command,
-                args: options.args,
-                cwd: options.cwd,
-                env,
-                cols,
-                rows,
-                onData: (data: string) => {
-                    batcher.add(data);
-                },
-                onExit: cleanup,
-            });
-            pty = winSession;
-        } else {
-            const decoder = new TextDecoder("utf-8", { fatal: false });
-            const proc = Bun.spawn([options.command, ...options.args], {
-                cwd: options.cwd,
-                env,
-                terminal: {
-                    rows,
-                    cols,
-                    data: (_term: Terminal, data: Uint8Array) => {
-                        batcher.add(decoder.decode(data, { stream: true }));
-                    },
-                },
-            });
-
-            const terminal = (proc as unknown as { terminal?: Terminal }).terminal ?? null;
-
-            pty = {
-                write: (d: string) => terminal?.write(d),
-                resize: (c: number, r: number) => terminal?.resize(c, r),
-                // Hang up the terminal first, as closing a terminal window does:
-                // an interactive shell ignores the SIGTERM that follows.
-                kill: () => {
-                    terminal?.close();
-                    proc.kill();
-                },
-            };
-
-            void proc.exited.then(cleanup).catch((err: unknown) => {
-                console.error(`[pty] Exit cleanup failed for session ${id}:`, err);
-            });
-        }
+        const pty = (this.deps.openPty ?? openPty)({
+            command: options.command,
+            args: options.args,
+            cwd: options.cwd,
+            env,
+            cols,
+            rows,
+            onData: (data) => batcher.add(data),
+            onExit: cleanup,
+        });
 
         sessionEntry = {
             pty,
+            grid,
+            parsedGrid: grid,
+            flush: () => batcher.flush(),
+            queries,
             scrollback,
             lastSequence,
             parsedSequence,
@@ -433,11 +474,49 @@ export class PtyManager {
         session.pty.write(data);
     }
 
-    resize(id: string, cols: number, rows: number): void {
+    /** Input from a client. `trusted`: never treated as an automatic reply. */
+    writeFromClient(id: string, data: string, trusted: boolean): void {
         const session = this.sessions.get(id);
-        if (!session) return;
+        const accepted = trusted || !session ? data : session.queries.filterInput(data);
+        if (accepted) this.write(id, accepted);
+    }
+
+    /**
+     * From now until the process ends, its queries are answered here and not by clients.
+     * Call again to change the colours.
+     */
+    answerQueries(id: string, colors: ThemeColors | null): void {
+        this.sessions.get(id)?.queries.answer(colors);
+    }
+
+    getGrid(id: string): RevisedGrid | null {
+        return this.sessions.get(id)?.grid ?? null;
+    }
+
+    /** The size as clients are told about it: what applies after the output so far. */
+    getGridEvent(id: string): TerminalGridEvent | null {
+        const session = this.sessions.get(id);
+        if (!session) return null;
+        return { sessionId: id, ...session.grid, sequence: session.lastSequence };
+    }
+
+    /** Returns the sequence of the last output at the old size. */
+    resize(id: string, { cols, rows }: TerminalGrid): number | null {
+        const session = this.sessions.get(id);
+        if (!session) return null;
+        session.flush();
+        const grid = { cols, rows, revision: session.grid.revision + 1 };
+        session.grid = grid;
+        this.lastGrids.set(id, grid);
         session.pty.resize(cols, rows);
-        session.headless.resize(cols, rows);
+        // Behind the output that is still waiting to be parsed.
+        this.parse(session.headless, "", () => {
+            if (this.sessions.get(id) !== session) return;
+            session.headless.resize(cols, rows);
+            session.parsedGrid = grid;
+            for (const listener of session.parsedListeners) listener();
+        });
+        return session.lastSequence;
     }
 
     close(id: string): void {
@@ -472,7 +551,10 @@ export class PtyManager {
         }
     }
 
-    async getSnapshot(id: string): Promise<SessionSnapshotResponse> {
+    async getSnapshot(
+        id: string,
+        options: { scrollback?: number } = {},
+    ): Promise<SessionSnapshotResponse> {
         const session = this.sessions.get(id);
         const unavailable: SessionSnapshotResponse = {
             snapshot: null,
@@ -483,7 +565,10 @@ export class PtyManager {
         };
         if (!session || session.restorePending) return unavailable;
         const target = session.lastSequence;
-        if (session.parsedSequence < target) {
+        const { revision } = session.grid;
+        const isCaughtUp = () =>
+            session.parsedSequence >= target && session.parsedGrid.revision >= revision;
+        if (!isCaughtUp()) {
             const caughtUp = await new Promise<boolean>((resolve) => {
                 let cancel = () => {};
                 const finish = (ready: boolean) => {
@@ -492,7 +577,7 @@ export class PtyManager {
                     resolve(ready);
                 };
                 const check = () => {
-                    if (session.parsedSequence >= target) finish(true);
+                    if (isCaughtUp()) finish(true);
                 };
                 session.parsedListeners.add(check);
                 const timeout =
@@ -516,7 +601,7 @@ export class PtyManager {
         )._core;
         const cursorHidden = core?.coreService?.isCursorHidden ?? false;
         return {
-            snapshot: session.serializer.serialize(),
+            snapshot: session.serializer.serialize({ scrollback: options.scrollback }),
             // Everything below is read off the headless terminal, so the
             // sequence reported has to be the one it has caught up to. Claiming
             // the issued sequence would make a client discard the replay of a
@@ -525,6 +610,7 @@ export class PtyManager {
             cursorHidden,
             kittyStack: session.kitty.toArray(),
             mouseEncoding: session.mouseEncoding,
+            grid: session.parsedGrid,
         };
     }
 

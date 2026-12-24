@@ -84,6 +84,14 @@ json_string() {
   '
 }
 
+# The --mode of an action or schedule.
+require_saved_mode() {
+  case "$1" in
+    cli|sdk|default) ;;
+    *) echo "Error: --mode must be cli, sdk or default" >&2; exit 1 ;;
+  esac
+}
+
 # Helper to resolve owner ID from env vars
 resolve_owner_id() {
   if [ -n "$TASKFLOW_TASK_ID" ]; then
@@ -597,18 +605,20 @@ case "$cmd" in
         action_name=""
         action_prompt=""
         action_session_type="claude"
+        action_mode="default"
         action_standalone=false
         while [ $# -gt 0 ]; do
           case "$1" in
             --name) action_name="${2:-}"; shift 2 ;;
             --prompt) action_prompt="${2:-}"; shift 2 ;;
             --session-type) action_session_type="${2:-}"; shift 2 ;;
+            --mode) require_saved_mode "${2:-}"; action_mode="$2"; shift 2 ;;
             --standalone) action_standalone=true; shift ;;
             *) shift ;;
           esac
         done
         if [ -z "$action_name" ] || [ -z "$action_prompt" ]; then
-          echo "Usage: taskflow-cli action create --name <name> --prompt <prompt> [--session-type claude] [--standalone]" >&2
+          echo "Usage: taskflow-cli action create --name <name> --prompt <prompt> [--session-type claude] [--mode cli|sdk|default] [--standalone]" >&2
           exit 1
         fi
         action_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
@@ -624,6 +634,9 @@ case "$cmd" in
         if [ -n "$TASKFLOW_PROJECT_ID" ]; then
           payload=$(printf '%s' "$payload" | sed "s/}$/,\"projectId\":$(json_string "$TASKFLOW_PROJECT_ID")}/")
         fi
+        if [ "$action_session_type" != "shell" ]; then
+          payload="${payload%\}},\"sessionMode\":\"$action_mode\"}"
+        fi
         tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flow-actions" \
           -H "Content-Type: application/json" \
           -d "$payload"
@@ -631,7 +644,7 @@ case "$cmd" in
       update)
         action_id="${1:-}"
         if [ -z "$action_id" ]; then
-          echo "Usage: taskflow-cli action update <id> [--name n] [--prompt p] [--session-type t] [--standalone] [--no-standalone]" >&2
+          echo "Usage: taskflow-cli action update <id> [--name n] [--prompt p] [--session-type t] [--mode cli|sdk|default] [--standalone] [--no-standalone]" >&2
           exit 1
         fi
         shift
@@ -642,6 +655,7 @@ case "$cmd" in
             --name) overlay=$(printf '%s"name":%s,' "$overlay" "$(json_string "${2:-}")"); shift 2 ;;
             --prompt) overlay=$(printf '%s"prompt":%s,' "$overlay" "$(json_string "${2:-}")"); shift 2 ;;
             --session-type) overlay=$(printf '%s"sessionType":%s,' "$overlay" "$(json_string "${2:-}")"); shift 2 ;;
+            --mode) require_saved_mode "${2:-}"; overlay="$overlay\"sessionMode\":\"$2\","; shift 2 ;;
             --standalone) overlay=$(printf '%s"standalone":true,' "$overlay"); shift ;;
             --no-standalone) overlay=$(printf '%s"standalone":false,' "$overlay"); shift ;;
             *) shift ;;
@@ -1336,6 +1350,7 @@ case "$cmd" in
         sched_name=""
         sched_timeout=""
         sched_agent_type=""
+        sched_mode="default"
         while [ $# -gt 0 ]; do
           case "$1" in
             --expression) sched_expression="${2:-}"; shift 2 ;;
@@ -1345,11 +1360,12 @@ case "$cmd" in
             --name) sched_name="${2:-}"; shift 2 ;;
             --timeout) sched_timeout="${2:-}"; shift 2 ;;
             --agent) sched_agent_type="${2:-}"; shift 2 ;;
+            --mode) require_saved_mode "${2:-}"; sched_mode="$2"; shift 2 ;;
             *) shift ;;
           esac
         done
         if [ -z "$sched_expression" ]; then
-          echo "Usage: taskflow-cli schedule create --expression <expr> [--type cron|rate] [--prompt p] [--condition-script script] [--name n] [--timeout m] [--agent type]" >&2
+          echo "Usage: taskflow-cli schedule create --expression <expr> [--type cron|rate] [--prompt p] [--condition-script script] [--name n] [--timeout m] [--agent type] [--mode cli|sdk|default]" >&2
           exit 1
         fi
         payload=$(printf '"projectId":%s,"expression":%s,"expressionType":%s' \
@@ -1374,6 +1390,9 @@ case "$cmd" in
         if [ -n "$sched_agent_type" ]; then
           payload=$(printf '%s,"agentType":%s' "$payload" "$(json_string "$sched_agent_type")")
         fi
+        if [ "$sched_agent_type" != "shell" ]; then
+          payload="$payload,\"sessionMode\":\"$sched_mode\""
+        fi
         tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/schedules" \
           -H "Content-Type: application/json" \
           -d "{$payload}"
@@ -1381,7 +1400,7 @@ case "$cmd" in
       update)
         sched_id="${1:-}"
         if [ -z "$sched_id" ]; then
-          echo "Usage: taskflow-cli schedule update <id> [--name n] [--prompt p] [--condition-script script] [--expression e] [--type cron|rate] [--timeout m] [--enable] [--disable]" >&2
+          echo "Usage: taskflow-cli schedule update <id> [--name n] [--prompt p] [--condition-script script] [--expression e] [--type cron|rate] [--timeout m] [--mode cli|sdk|default] [--enable] [--disable]" >&2
           exit 1
         fi
         shift
@@ -1398,6 +1417,7 @@ case "$cmd" in
                 ''|*[!0-9]*) echo "Error: timeout must be a positive integer (minutes)" >&2; exit 1 ;;
               esac
               payload=$(printf '%s"timeout":%s,' "$payload" "${2:-}"); shift 2 ;;
+            --mode) require_saved_mode "${2:-}"; payload="$payload\"sessionMode\":\"$2\","; shift 2 ;;
             --enable) payload=$(printf '%s"enabled":true,' "$payload"); shift ;;
             --disable) payload=$(printf '%s"enabled":false,' "$payload"); shift ;;
             *) shift ;;

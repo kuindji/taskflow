@@ -23,7 +23,7 @@ export async function belongsInHistory(
 
 /** The history entry of a chat that closes now, or that goes back after a failed restore. */
 export function closedChatEntry(ref: SessionRef, owner: SessionOwnerRef): ClosedChatEntry {
-    const { closedAt, restoreError, flow: _flow, ...stored } = ref;
+    const { closedAt, restoreError, flow: _flow, internal: _internal, ...stored } = ref;
     return {
         version: 1,
         ref: stored,

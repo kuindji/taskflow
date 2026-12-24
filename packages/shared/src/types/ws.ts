@@ -24,7 +24,7 @@ import type {
     KimiModelInfo,
     AntigravityModelInfo,
 } from "./agent";
-import type { ThemeRecord, ThemeSource } from "./theme";
+import type { ThemeColors, ThemeRecord, ThemeSource } from "./theme";
 import type { SearchFileResult, SearchMatch, SearchResult } from "./search";
 import type { Schedule } from "./schedule";
 import type { ActionDefinition, FlowDefinition, FlowRun } from "./flow";
@@ -182,6 +182,8 @@ export interface SessionCreatePayload {
     master?: boolean;
     type: "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity" | "shell" | "editor";
     mode?: SessionMode;
+    /** With `mode: "sdk"`: run as CLI when the agent's options rule SDK out, instead of failing. */
+    cliFallback?: boolean;
     label?: string;
     prompt?: string;
     shell?: string; // full path, e.g. "/bin/zsh" — required when type is 'shell'
@@ -197,6 +199,8 @@ export interface SessionCreatePayload {
      * from the desktop) returns the session the first attempt created instead of a second one.
      */
     launchId?: string;
+    /** What the caller will draw the terminal with. */
+    terminalColors?: ThemeColors;
 }
 
 export interface SessionCreateResponse {
@@ -208,6 +212,8 @@ export interface SessionResumePayload {
     sessionId: string;
     cols?: number;
     rows?: number;
+    /** What the caller will draw the terminal with. */
+    terminalColors?: ThemeColors;
 }
 
 export interface SessionResumeResponse {
@@ -232,6 +238,8 @@ export interface SessionSetNotificationsPayload {
 export interface SessionInputPayload {
     sessionId: string;
     data: string;
+    /** A key press that has the form of an automatic reply. */
+    typed?: true;
 }
 
 export interface SessionStatusEvent {
@@ -246,6 +254,8 @@ export interface SessionStatusEvent {
      * has viewed), or `null` when none is unseen. Absent from backends that predate visits.
      */
     outcome?: string | null;
+    /** When `outcome` was recorded; null without an outcome or when that is unknown. */
+    outcomeAt?: string | null;
 }
 
 export interface SessionExitedEvent {
@@ -264,10 +274,36 @@ export interface TerminalResyncEvent {
     sessionIds: string[];
 }
 
-export interface TerminalResizePayload {
-    sessionId: string;
+/** A terminal's size in character cells. */
+export interface TerminalGrid {
     cols: number;
     rows: number;
+}
+
+export interface TerminalResizePayload extends TerminalGrid {
+    sessionId: string;
+}
+
+/** Attaches the client or updates it. Without a size it is attached but not showing the terminal. */
+export interface TerminalAttachPayload extends Partial<TerminalGrid> {
+    sessionId: string;
+    colors?: ThemeColors;
+}
+
+export interface TerminalAttachResponse {
+    /** `null`: no live PTY. */
+    grid: TerminalGrid | null;
+}
+
+export interface TerminalDetachPayload {
+    sessionId: string;
+}
+
+/** Applies after the output numbered `sequence`. `revision` goes up by one with every change. */
+export interface TerminalGridEvent extends TerminalGrid {
+    sessionId: string;
+    sequence: number;
+    revision: number;
 }
 
 /**
@@ -282,6 +318,8 @@ export interface SessionOwnerRef {
 
 export interface SessionHistoryPayload extends SessionOwnerRef {
     sessionId: string;
+    /** Replays the log and returns the last screen as plain lines of this width, for reading. */
+    fit?: TerminalGrid;
 }
 
 export interface SessionMovePayload extends SessionOwnerRef {
@@ -295,6 +333,8 @@ export interface SessionHistoryResponse {
 
 export interface SessionSnapshotPayload {
     sessionId: string;
+    /** How many lines above the screen to include. All of them when absent. */
+    scrollback?: number;
 }
 
 export type MouseEncoding = "x10" | "utf8" | "sgr" | "urxvt" | "sgr-pixels";
@@ -312,6 +352,8 @@ export interface SessionSnapshotResponse {
     kittyStack: (number | null)[];
     /** Mouse report encoding selected by the child; xterm snapshots omit it. */
     mouseEncoding: MouseEncoding;
+    /** The size the screen was printed at. Absent from older backends. */
+    grid?: TerminalGrid & { revision: number };
 }
 
 // Shell detection

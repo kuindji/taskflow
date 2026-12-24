@@ -10,6 +10,8 @@ import type {
     SessionStatus,
     SessionCreateResponse,
     SessionResumeResponse,
+    TerminalGrid,
+    UnseenOutcome,
 } from "@taskflow/shared";
 import { aggregateDisplayStatus, displaySessionStatus, isAgentType, MSG } from "@taskflow/shared";
 import { useSdkSessionStore } from "@taskflow/session-ui";
@@ -39,8 +41,8 @@ import {
     withoutClosing,
     frontTab,
 } from "./session-helpers";
-import { syncOwnerTabs, syncPaneTabs } from "./session-sync";
-import type { Tab } from "./session-helpers";
+import { removedCliSessions, syncOwnerTabs, syncPaneTabs } from "./session-sync";
+import type { PendingRequests, Tab } from "./session-helpers";
 import {
     clearActivityTimer,
     forgetSession,
@@ -157,10 +159,10 @@ interface SessionStore {
     /** Tabs being closed, by id: still in `tabsByWorkspace`, but not shown. */
     closingTabs: Record<string, true>;
     sessionStatus: Partial<Record<string, SessionStatus>>;
-    pendingRequestsBySession: Record<string, { backendId: string; count: number }>;
-    /** SDK session ID → the id of its outcome (finished turn or error) nobody has viewed yet. */
-    sdkOutcomes: Record<string, string>;
-    lastTerminalSize: { cols: number; rows: number } | null;
+    pendingRequestsBySession: Record<string, PendingRequests>;
+    /** SDK session ID → its outcome (finished turn or error) nobody has viewed yet. */
+    sdkOutcomes: Record<string, UnseenOutcome>;
+    lastTerminalSize: TerminalGrid | null;
     /**
      * `owner.backendId` names the owner's machine; without it the machine is
      * looked up from the owner's record (master: primary).
@@ -176,26 +178,30 @@ interface SessionStore {
         cwd?: string,
         targetWorkspaceKey?: string,
         mode?: SessionMode,
+        /** Run as CLI when the options rule SDK out, instead of failing. */
+        cliFallback?: true,
     ): Promise<string>;
     closeSession(sessionId: string): Promise<void>;
     resumeSession(sessionId: string, cols?: number, rows?: number): Promise<void>;
     /** False when the session's machine could not be reached, so nothing was sent. */
-    sendInput(sessionId: string, data: string): boolean;
-    resizeTerminal(sessionId: string, cols: number, rows: number): void;
+    sendInput(sessionId: string, data: string, typed?: boolean): boolean;
+    /** The size that fits a terminal's pane, which new ones start with. */
+    noteTerminalSize(sessionId: string, size: TerminalGrid): void;
     addTab(workspaceKey: string, tab: Tab): void;
     /** Hides the tab at once; it comes back, with a rejection, when its machine refuses. */
     closeTab(workspaceKey: string, tabId: string): Promise<void>;
     setActiveTab(workspaceKey: string, tabId: string): void;
     /**
      * A falsy `status` drops the entry. `outcome`: `null` drops the SDK outcome, `undefined`
-     * leaves it as it is, a string sets it.
+     * leaves it as it is, a value sets it.
      */
     setSessionStatus(
         sessionId: string,
         status?: SessionStatus | null,
-        outcome?: string | null,
+        outcome?: UnseenOutcome | null,
     ): void;
-    setPendingRequestCount(backendId: string, sessionId: string, count: number): void;
+    /** A count of zero drops the entry. */
+    setPendingRequests(sessionId: string, pending: PendingRequests): void;
     fetchPendingRequests(backendId: string): Promise<void>;
     getTaskStatus(taskId: string): DisplaySessionStatus | undefined;
     /** Shows the name at once. Takes it back and rejects when the machine can't save it. */
@@ -216,6 +222,25 @@ interface SessionStore {
     /** `projects` is that machine's whole list; other machines' workspaces are left alone. */
     syncWithProjects(backendId: string, projects: { id: string; sessions: SessionRef[] }[]): void;
     syncWithMasterSessions(backendId: string, sessions: SessionRef[]): void;
+}
+
+/**
+ * A session that ended while its machine was disconnected sent no exit here: its status
+ * goes with its tab, or the tray would show it for good.
+ */
+function withoutRemovedStatuses(
+    state: SessionStore,
+    synced: Pick<SessionStore, "tabsByWorkspace" | "activeTabByWorkspace">,
+): Partial<SessionStore> {
+    const removed = removedCliSessions(state.tabsByWorkspace, synced.tabsByWorkspace);
+    for (const sessionId of removed) forgetSession(sessionId);
+    if (![...removed].some((sessionId) => sessionId in state.sessionStatus)) return synced;
+    return {
+        ...synced,
+        sessionStatus: Object.fromEntries(
+            Object.entries(state.sessionStatus).filter(([sessionId]) => !removed.has(sessionId)),
+        ),
+    };
 }
 
 export type { Tab };
@@ -240,6 +265,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         cwd,
         targetWorkspaceKey,
         mode,
+        cliFallback,
     ) {
         const { backendId: ownerBackendId, ...ownerIds } = owner;
         const ownerId = owner.taskId ?? owner.projectId;
@@ -279,6 +305,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                     ...ownerIds,
                     type,
                     ...(mode && { mode }),
+                    ...(cliFallback && { cliFallback }),
                     label,
                     prompt,
                     shell,
@@ -352,19 +379,19 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             await refetchRecords(backendId, { tasks: true, projects: true, master: true });
         }
     },
-    sendInput(sessionId, data) {
+    sendInput(sessionId, data, typed) {
         markInteraction(sessionId);
         const backendId = sessionBackend(sessionId);
         if (!backendId) return false;
-        return sendFireAndForget(backendId, MSG.SESSION_INPUT, { sessionId, data });
+        return sendFireAndForget(backendId, MSG.SESSION_INPUT, {
+            sessionId,
+            data,
+            ...(typed && { typed }),
+        });
     },
-    resizeTerminal(sessionId, cols, rows) {
+    noteTerminalSize(sessionId, size) {
         markInteraction(sessionId);
-        set({ lastTerminalSize: { cols, rows } });
-        const backendId = sessionBackend(sessionId);
-        if (backendId) {
-            sendFireAndForget(backendId, MSG.TERMINAL_RESIZE, { sessionId, cols, rows });
-        }
+        set({ lastTerminalSize: size });
     },
     addTab(workspaceKey, tab) {
         set((s) => {
@@ -566,29 +593,38 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                     const { [sessionId]: _, ...nextOutcomes } = sdkOutcomes;
                     sdkOutcomes = nextOutcomes;
                 }
-            } else if (outcome !== undefined && sdkOutcomes[sessionId] !== outcome) {
-                sdkOutcomes = { ...sdkOutcomes, [sessionId]: outcome };
+            } else if (outcome !== undefined) {
+                const existing = sdkOutcomes[sessionId];
+                if (existing?.id !== outcome.id || existing.at !== outcome.at) {
+                    sdkOutcomes = { ...sdkOutcomes, [sessionId]: outcome };
+                }
             }
 
             if (sessionStatus === s.sessionStatus && sdkOutcomes === s.sdkOutcomes) return s;
             return { sessionStatus, sdkOutcomes };
         });
     },
-    setPendingRequestCount(backendId, sessionId, count) {
+    setPendingRequests(sessionId, pending) {
         set((s) => {
             const existing = s.pendingRequestsBySession[sessionId];
-            if (count <= 0) {
+            if (pending.count <= 0) {
                 if (!existing) return s;
                 const { [sessionId]: _, ...rest } = s.pendingRequestsBySession;
                 return { pendingRequestsBySession: rest };
             }
-            if (existing && existing.backendId === backendId && existing.count === count) {
+            if (
+                existing &&
+                existing.backendId === pending.backendId &&
+                existing.count === pending.count &&
+                existing.kind === pending.kind &&
+                existing.since === pending.since
+            ) {
                 return s;
             }
             return {
                 pendingRequestsBySession: {
                     ...s.pendingRequestsBySession,
-                    [sessionId]: { backendId, count },
+                    [sessionId]: pending,
                 },
             };
         });
@@ -605,7 +641,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         const statuses = response?.statuses;
         const outcomes = response?.outcomes ?? {};
         set((s) => {
-            const nextPending: Record<string, { backendId: string; count: number }> = {};
+            const nextPending: Record<string, PendingRequests> = {};
             for (const [sessionId, entry] of Object.entries(s.pendingRequestsBySession)) {
                 if (entry.backendId !== backendId) {
                     nextPending[sessionId] = entry;
@@ -614,7 +650,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             for (const [sessionId, count] of Object.entries(counts)) {
                 if (typeof count === "number" && count > 0) {
                     noteSessionBackend(sessionId, backendId);
-                    nextPending[sessionId] = { backendId, count };
+                    nextPending[sessionId] = {
+                        backendId,
+                        count,
+                        kind: response.kinds?.[sessionId] ?? null,
+                        since: response.since?.[sessionId] ?? null,
+                    };
                 }
             }
 
@@ -662,11 +703,15 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             sdkStatusSessionsByBackend.set(backendId, nextTracked);
 
             // This machine's SDK outcomes are replaced by the list's.
-            const nextOutcomes: Record<string, string> = Object.fromEntries(
+            const nextOutcomes: Record<string, UnseenOutcome> = Object.fromEntries(
                 Object.entries(s.sdkOutcomes).filter(([id]) => !backendSdkIds.has(id)),
             );
             for (const [sessionId, outcome] of Object.entries(outcomes)) {
-                if (typeof outcome === "string") nextOutcomes[sessionId] = outcome;
+                if (typeof outcome !== "string") continue;
+                nextOutcomes[sessionId] = {
+                    id: outcome,
+                    at: response.outcomeTimes?.[sessionId] ?? null,
+                };
             }
 
             return {
@@ -923,16 +968,19 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             tasks.map((task) => getTaskWorkspaceKey(task.id)),
         );
         set((state) =>
-            syncOwnerTabs({
-                owners: tasks,
-                keyPrefix: "task:",
-                getWorkspaceKey: getTaskWorkspaceKey,
-                ownedWorkspaceKeys,
-                pendingSessionCreates,
-                restoringChats,
-                tabsByWorkspace: state.tabsByWorkspace,
-                activeTabByWorkspace: state.activeTabByWorkspace,
-            }),
+            withoutRemovedStatuses(
+                state,
+                syncOwnerTabs({
+                    owners: tasks,
+                    keyPrefix: "task:",
+                    getWorkspaceKey: getTaskWorkspaceKey,
+                    ownedWorkspaceKeys,
+                    pendingSessionCreates,
+                    restoringChats,
+                    tabsByWorkspace: state.tabsByWorkspace,
+                    activeTabByWorkspace: state.activeTabByWorkspace,
+                }),
+            ),
         );
     },
     syncWithProjects(backendId, projects) {
@@ -942,16 +990,19 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             projects.map((project) => getProjectWorkspaceKey(project.id)),
         );
         set((state) =>
-            syncOwnerTabs({
-                owners: projects,
-                keyPrefix: "project:",
-                getWorkspaceKey: getProjectWorkspaceKey,
-                ownedWorkspaceKeys,
-                pendingSessionCreates,
-                restoringChats,
-                tabsByWorkspace: state.tabsByWorkspace,
-                activeTabByWorkspace: state.activeTabByWorkspace,
-            }),
+            withoutRemovedStatuses(
+                state,
+                syncOwnerTabs({
+                    owners: projects,
+                    keyPrefix: "project:",
+                    getWorkspaceKey: getProjectWorkspaceKey,
+                    ownedWorkspaceKeys,
+                    pendingSessionCreates,
+                    restoringChats,
+                    tabsByWorkspace: state.tabsByWorkspace,
+                    activeTabByWorkspace: state.activeTabByWorkspace,
+                }),
+            ),
         );
     },
     syncWithMasterSessions(backendId, sessions) {
@@ -999,10 +1050,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             }
 
             if (tabs.length === 0) {
-                return {
+                return withoutRemovedStatuses(state, {
                     tabsByWorkspace: nextTabsByWorkspace,
                     activeTabByWorkspace: nextActiveTabByWorkspace,
-                };
+                });
             }
 
             const currentActiveId = state.activeTabByWorkspace[workspaceKey];
@@ -1011,10 +1062,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                 ? currentActiveId
                 : tabs[0].id;
 
-            return {
+            return withoutRemovedStatuses(state, {
                 tabsByWorkspace: nextTabsByWorkspace,
                 activeTabByWorkspace: nextActiveTabByWorkspace,
-            };
+            });
         });
     },
 }));

@@ -21,6 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
 import { errorMessage } from "../lib/composer-state";
+import { TERMINALS_OUTDATED } from "../lib/session-view";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
@@ -37,26 +38,27 @@ type ListItem =
 const NO_CHATS: ClosedChat[] = [];
 
 /** What a row says under its name, besides the time. */
-function rowNote(chat: ClosedChat): string | null {
-    if (chat.mode !== "sdk") return "Desktop only";
+function rowNote(chat: ClosedChat, canOpen: boolean): string | null {
+    if (!canOpen) return TERMINALS_OUTDATED;
     if (chat.restorable) return null;
     return chat.reason ? `Can't be restored. ${chat.reason}` : "Can't be restored";
 }
 
 function ChatRow(props: {
     chat: ClosedChat;
+    /** False for a terminal on a machine that has none for this app. */
+    canOpen: boolean;
     /** Why the last try to restore it failed. */
     error: string | undefined;
     onRestore: () => void;
     onDelete: () => void;
 }): ReactElement {
     const theme = useTheme();
-    const { chat } = props;
+    const { chat, canOpen } = props;
     const restoring = useIsRestoring(chat.id);
-    const desktopOnly = chat.mode !== "sdk";
-    const note = rowNote(chat);
+    const note = rowNote(chat, canOpen);
     const time = `closed ${closedTime(chat)}`;
-    const disabled = desktopOnly || restoring;
+    const disabled = !canOpen || restoring;
 
     return (
         <Pressable
@@ -76,7 +78,7 @@ function ChatRow(props: {
             style={({ pressed }) => [
                 styles.row,
                 { backgroundColor: theme.card },
-                desktopOnly && styles.desktopOnly,
+                !canOpen && styles.closedOff,
                 pressed && styles.pressed,
             ]}>
             <View style={styles.icon}>
@@ -128,7 +130,7 @@ export function ClosedChatList(props: {
 }): ReactElement {
     const theme = useTheme();
     const insets = useSafeAreaInsets();
-    const { transport, backendId } = useConnection();
+    const { transport, backendId, terminalsSupported } = useConnection();
     const { state, refreshError, online, refresh } = useClosedChats(props.owner);
     const { onRestored } = props;
     const [pulled, setPulled] = useState(false);
@@ -152,14 +154,18 @@ export function ClosedChatList(props: {
             const key = errorKey(chat);
             setErrors(({ [key]: _, ...rest }) => rest);
             try {
-                if (await restoreChat({ transport, backendId, sessionId: chat.id })) {
-                    onRestored(chat.id);
-                }
+                const isOpen = await restoreChat({
+                    transport,
+                    backendId,
+                    sessionId: chat.id,
+                    terminalColors: theme.terminal,
+                });
+                if (isOpen) onRestored(chat.id);
             } catch (error) {
                 setErrors((prev) => ({ ...prev, [key]: errorMessage(error) }));
             }
         },
-        [transport, backendId, onRestored],
+        [transport, backendId, theme, onRestored],
     );
 
     const handleDelete = useCallback(
@@ -203,13 +209,16 @@ export function ClosedChatList(props: {
             ) : (
                 <ChatRow
                     chat={item.chat}
+                    canOpen={item.chat.mode === "sdk" || terminalsSupported}
                     error={errors[errorKey(item.chat)]}
                     onRestore={() => void handleRestore(item.chat)}
                     onDelete={() => handleDelete(item.chat)}
                 />
             ),
-        [theme, errors, handleRestore, handleDelete],
+        [theme, errors, terminalsSupported, handleRestore, handleDelete],
     );
+
+    const rowState = useMemo(() => ({ errors, terminalsSupported }), [errors, terminalsSupported]);
 
     const failure = state.kind === "error" ? state.message : refreshError;
     const note =
@@ -229,7 +238,7 @@ export function ClosedChatList(props: {
     return (
         <LegendList
             data={items}
-            extraData={errors}
+            extraData={rowState}
             keyExtractor={(item) => item.key}
             renderItem={renderItem}
             keyboardShouldPersistTaps="handled"
@@ -306,7 +315,7 @@ const styles = StyleSheet.create({
         marginBottom: 8,
         borderRadius: RADIUS.md,
     },
-    desktopOnly: { opacity: 0.5 },
+    closedOff: { opacity: 0.5 },
     pressed: { opacity: 0.7 },
     icon: { width: 20, height: 20, alignItems: "center", justifyContent: "center" },
     text: { flex: 1, minWidth: 0, gap: 1 },

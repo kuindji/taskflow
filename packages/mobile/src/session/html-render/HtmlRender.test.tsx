@@ -95,7 +95,7 @@ await mock.module("react-native", () => ({
     },
     Platform: { OS: "ios" },
     Pressable: (props: {
-        children?: ReactNode;
+        children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
         onPress?: () => void;
         accessibilityLabel?: string;
         disabled?: boolean;
@@ -108,7 +108,9 @@ await mock.module("react-native", () => ({
                 disabled: props.disabled,
                 onClick: props.onPress,
             },
-            props.children,
+            typeof props.children === "function"
+                ? props.children({ pressed: false })
+                : props.children,
         ),
     StyleSheet: {
         create: <T extends Record<string, unknown>>(styles: T): T => styles,
@@ -312,6 +314,8 @@ function makeConnection(themeCss: CssVariables): ConnectionContextValue {
         setTaskWorkspaceOpen: () => {},
         setEventTap: () => {},
         readyEpoch: 1,
+        terminalsSupported: false,
+        platform: "darwin",
         media: {
             origin: "https://machine.ts.net",
             readSupported: true,

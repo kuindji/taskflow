@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { SdkHtmlRender, SdkPendingRequest, SdkTurnItem } from "@taskflow/shared";
+import type {
+    SdkHtmlRender,
+    SdkPendingRequest,
+    SdkSecretRequestItem,
+    SdkTurnItem,
+} from "@taskflow/shared";
 
 import {
     buildFeedRows,
@@ -12,7 +17,7 @@ import {
     workGroupMediaKey,
     type FeedRow,
 } from "./feed-rows";
-import { sdkState } from "./session-test-fixtures";
+import { sdkState, secretRequest } from "./session-test-fixtures";
 
 const SUPPORTED = { htmlRenderSupported: true };
 const UNSUPPORTED = { htmlRenderSupported: false };
@@ -74,7 +79,7 @@ const question: SdkPendingRequest = {
 };
 
 describe("buildFeedRows", () => {
-    test("maps assistant, work group with category counts, assistant", () => {
+    test("maps assistant, finished work group with its counts, assistant", () => {
         const read: SdkTurnItem = {
             ...base,
             id: "r1",
@@ -136,18 +141,13 @@ describe("buildFeedRows", () => {
         const liveAfterTool = buildFeedRows(liveWithTool, true, SUPPORTED)[0];
         expect(liveAfterTool?.kind === "assistant" && liveAfterTool.intermediate).toBe(true);
         const work = rows[1];
-        expect(work?.kind === "work" && work.count).toBe(6);
-        expect(work?.kind === "work" && work.counts).toEqual({
-            reads: 1,
-            edits: 1,
-            commands: 1,
-            searches: 1,
-            tools: 1,
-            todos: 1,
-        });
+        expect(work?.kind === "work" && work.itemIds).toHaveLength(6);
+        expect(work?.kind === "work" && work.label).toBe(
+            "1 read · 1 search · 1 edit · 1 command · 1 tool · 1 checklist",
+        );
         if (work?.kind !== "work") throw new Error("expected a work row");
-        expect(sameWorkRow(work, { ...work, counts: { ...work.counts } })).toBe(true);
-        expect(sameWorkRow(work, { ...work, counts: { ...work.counts, reads: 2 } })).toBe(false);
+        expect(sameWorkRow(work, { ...work, itemIds: [...work.itemIds] })).toBe(true);
+        expect(sameWorkRow(work, { ...work, label: "2 reads" })).toBe(false);
     });
     test("work groups list no reasoning; a running one reads as its live step", () => {
         const thinking: SdkTurnItem = {
@@ -161,8 +161,7 @@ describe("buildFeedRows", () => {
         expect(rows).toHaveLength(1);
         const work = rows[0];
         expect(work?.kind === "work" && work.itemIds).toEqual(["c1"]);
-        expect(work?.kind === "work" && work.count).toBe(1);
-        expect(work?.kind === "work" && work.preview).toBe("Thinking…");
+        expect(work?.kind === "work" && work.label).toBe("Thinking…");
     });
     test("a group of finished reasoning only is left out", () => {
         const thought: SdkTurnItem = {
@@ -349,6 +348,88 @@ describe("rowIndexForRequest", () => {
         expect(
             rowIndexForRequest(buildFeedRows(sdkState([assistant("a1")]), false, SUPPORTED), "x"),
         ).toBe(-1);
+    });
+});
+
+describe("buildFeedRows key requests", () => {
+    const rowsOf = (
+        items: SdkTurnItem[],
+        open: SdkSecretRequestItem[] = [],
+        options: { readOnly?: boolean; pending?: SdkPendingRequest[] } = {},
+    ) =>
+        buildFeedRows(sdkState(items, options.pending ?? [], { openSecretRequests: open }), false, {
+            ...SUPPORTED,
+            readOnly: options.readOnly,
+        });
+
+    test("an open request is one card at the end, and its item adds no row", () => {
+        const open = secretRequest();
+        const rows = rowsOf([open, assistant("a1")], [open]);
+        expect(rows.map((row) => row.kind)).toEqual(["assistant", "secret"]);
+        expect(rows[1]).toEqual({ kind: "secret", id: open.id, request: open });
+        expect(rowIndexForRequest(rows, open.id)).toBe(1);
+    });
+
+    test("an open request shows even when its item isn't loaded", () => {
+        expect(rowsOf([assistant("a1")], [secretRequest()]).map((row) => row.kind)).toEqual([
+            "assistant",
+            "secret",
+        ]);
+    });
+
+    test("cards and questions are in the order they were asked", () => {
+        const early = secretRequest({ id: "early", createdAt: "2026-01-01T00:00:01Z" });
+        const late = secretRequest({ id: "late", createdAt: "2026-01-01T00:00:03Z" });
+        const rows = rowsOf([], [early, late], { pending: [question] });
+        expect(rows.map((row) => row.id)).toEqual(["early", "rq", "late"]);
+    });
+
+    test("an answer that may not have arrived is a card, not a row", () => {
+        const unconfirmed = secretRequest({ status: "saved", delivery: "unconfirmed" });
+        expect(rowsOf([unconfirmed], [unconfirmed]).map((row) => row.kind)).toEqual(["secret"]);
+    });
+
+    test("a settled request and a late answer are quiet rows in their place", () => {
+        const saved = secretRequest({ status: "saved", delivery: "sent" });
+        const rows = rowsOf([
+            saved,
+            {
+                ...base,
+                id: "m1",
+                kind: "secret_answer",
+                requestId: saved.id,
+                label: saved.label,
+                answer: "declined",
+            },
+            assistant("a1"),
+        ]);
+        expect(rows.slice(0, 2)).toEqual([
+            { kind: "secret-row", id: `secret-row:${saved.id}`, label: saved.label, text: "Saved" },
+            {
+                kind: "secret-row",
+                id: "secret-row:m1",
+                label: `Your answer: ${saved.label}`,
+                text: "Declined",
+            },
+        ]);
+        expect(rows[2]?.kind).toBe("assistant");
+    });
+
+    test("a transcript has no cards and says how each request ended", () => {
+        const open = secretRequest();
+        expect(rowsOf([open], [open], { readOnly: true })).toEqual([
+            {
+                kind: "secret-row",
+                id: `secret-row:${open.id}`,
+                label: open.label,
+                text: "Not answered",
+            },
+        ]);
+    });
+
+    test("an item of a kind this app doesn't know is still ignored", () => {
+        const unknown = { ...base, id: "x1", kind: "from_the_future" } as unknown as SdkTurnItem;
+        expect(rowsOf([unknown, assistant("a1")]).map((row) => row.kind)).toEqual(["assistant"]);
     });
 });
 

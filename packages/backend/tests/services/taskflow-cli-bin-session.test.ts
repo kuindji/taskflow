@@ -763,3 +763,38 @@ describe("taskflow-cli binary: schedule conditions", () => {
         expect(JSON.parse(requests.at(-1)?.body ?? "{}")).toEqual({ conditionScript: "" });
     });
 });
+
+describe("taskflow-cli binary: --mode", () => {
+    it.each([
+        [["action", "create", "--name", "A", "--prompt", "p"], "default"],
+        [
+            ["action", "create", "--name", "A", "--prompt", "p", "--session-type", "shell"],
+            undefined,
+        ],
+        [["action", "update", "a1", "--mode", "sdk"], "sdk"],
+        [["schedule", "create", "--expression", "1h", "--mode", "sdk"], "sdk"],
+        [["schedule", "create", "--expression", "1h"], "default"],
+        [["schedule", "update", "s1", "--mode", "cli"], "cli"],
+    ])("%p sends %p", async (args, mode) => {
+        const requests = startServer(null);
+        const result = await runBin(args, { TASKFLOW_PROJECT_ID: "p1" });
+        expect(result.status).toBe(0);
+        const body = JSON.parse(requests.at(-1)?.body ?? "{}") as { sessionMode?: string };
+        expect(body.sessionMode).toBe(mode);
+    });
+
+    it("refuses an unknown mode without a request", async () => {
+        const requests = startServer(null);
+        for (const args of [
+            ["action", "create", "--name", "A", "--prompt", "p", "--mode", "chat"],
+            ["action", "update", "a1", "--mode", "chat"],
+            ["schedule", "create", "--expression", "1h", "--mode", "chat"],
+            ["schedule", "update", "s1", "--mode", "chat"],
+        ]) {
+            const result = await runBin(args, { TASKFLOW_PROJECT_ID: "p1" });
+            expect(result.status).toBe(1);
+            expect(result.stderr).toBe("Error: --mode must be cli, sdk or default\n");
+        }
+        expect(requests).toEqual([]);
+    });
+});

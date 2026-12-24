@@ -1,17 +1,19 @@
 import { useIsFocused } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { useMobileStore } from "@taskflow/mobile-core";
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
+import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
+import { type ReactElement, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { AttentionScreen } from "../attention/AttentionScreen";
 import { IncompatibleScreen } from "../connection/IncompatibleScreen";
 import { PairScreen } from "../connection/PairScreen";
 import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
+import { buildAttentionList } from "../lib/attention-list";
 import { homeChrome, startsConnection, type HomeTab } from "../lib/home-tabs";
 import { chatsEntry, isRegularWidth } from "../lib/layout";
-import { findSessionContext } from "../lib/session-lookup";
+import { useSessionContext } from "../lib/use-session-context";
 import { workspaceOwner } from "../lib/sidebar-model";
 import { LimitsScreen } from "../limits/LimitsScreen";
 import { SessionMenuButton } from "../session/SessionMenuButton";
@@ -20,6 +22,7 @@ import { LicenseScreen, LicensesScreen } from "../settings/LicensesScreen";
 import { SettingsScreen } from "../settings/SettingsScreen";
 import { ArchivedScreen } from "../sidebar/ArchivedScreen";
 import { StatusDot } from "../sidebar/StatusDot";
+import { useMasterWorkspace, useSidebarSections } from "../sidebar/useSidebarSections";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { DropdownHost } from "../ui/Dropdown";
@@ -32,7 +35,7 @@ import { HomeSplit } from "./HomeSplit";
 import { HomeTabs } from "./HomeTabs";
 import { leaveClosedSession, openSession } from "./open-session";
 import { pendingPairLink } from "./pending-pair-link";
-import { workspaceTarget } from "./workspace-target";
+import { showsProjects, workspaceTarget } from "./workspace-target";
 import type { RootScreenProps, RootStackParamList } from "./types";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -43,6 +46,10 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
     const [selected, setSelected] = useState<HomeTab>("projects");
     const openSettings = () => setSelected("settings");
     const openLicenses = () => navigation.navigate("Licenses");
+    const regular = isRegularWidth(useWindowDimensions().width);
+    const sections = useSidebarSections();
+    const master = useMasterWorkspace();
+    const waiting = useMemo(() => buildAttentionList(sections, master), [sections, master]);
 
     // A new connection starts on Projects.
     const [shownState, setShownState] = useState(state);
@@ -51,11 +58,11 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
         if (startsConnection(shownState, state)) setSelected("projects");
     }
 
-    // An alert tap shows its workspace, which is in Projects. A restored chat only gets its tab.
+    // An alert tap shows its workspace, which is in Projects.
     useEffect(
         () =>
             workspaceTarget.subscribe((target) => {
-                if (!target.restored) setSelected("projects");
+                if (showsProjects(target)) setSelected("projects");
             }),
         [],
     );
@@ -100,8 +107,28 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
                 <HomeTabs
                     selected={selected}
                     onSelect={setSelected}
+                    badges={{ attention: waiting.length }}
                     screens={{
                         projects,
+                        attention: (
+                            <AttentionScreen
+                                rows={waiting}
+                                selected={selected === "attention"}
+                                onOpen={({ workspaceId, sessionId }) => {
+                                    if (!regular) {
+                                        openSession(navigation, sessionId);
+                                        return;
+                                    }
+                                    workspaceTarget.post({
+                                        workspaceId,
+                                        sessionId,
+                                        requestId: null,
+                                        reveal: true,
+                                        keepTab: true,
+                                    });
+                                }}
+                            />
+                        ),
                         limits: <LimitsScreen selected={selected === "limits"} />,
                         settings: (
                             <SettingsScreen
@@ -117,12 +144,10 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
             onSettings={openSettings}
             onArchived={() => navigation.navigate("Archived")}
             onOpenSession={(sessionId) => openSession(navigation, sessionId)}
-            onChats={(workspace) =>
-                navigation.navigate("Chats", {
-                    owner: workspaceOwner(workspace),
-                    title: workspace.title,
-                })
-            }
+            onChats={(workspace) => {
+                const owner = closedChatOwner(workspaceOwner(workspace));
+                if (owner) navigation.navigate("Chats", { owner, title: workspace.title });
+            }}
             projectsShown={selected === "projects"}
         />
     );
@@ -131,15 +156,14 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
 function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactElement {
     const theme = useTheme();
     const { sessionId, requestId } = route.params;
-    const projects = useMobileStore((s) => s.projects);
-    const tasks = useMobileStore((s) => s.tasks);
     const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
     const [headerHeight, setHeaderHeight] = useState(0);
     const [blurNonce, setBlurNonce] = useState(0);
-    const context = useMemo(
-        () => findSessionContext(projects, tasks, sessionId),
-        [projects, tasks, sessionId],
-    );
+    const context = useSessionContext(sessionId);
+    const chatsOwner = context && closedChatOwner(context.owner);
+    // An ended terminal stays on screen after its session has left the list, under its name.
+    const [named, setNamed] = useState(context);
+    if (context && context !== named) setNamed(context);
     useEffect(
         () =>
             navigation.addListener("blur", () => {
@@ -161,6 +185,7 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
             sessionId,
             requestId: requestId ?? null,
             reveal: true,
+            keepTab: true,
         });
         navigation.popToTop();
     }, [regular, isFocused, workspaceId, sessionId, requestId, navigation]);
@@ -168,22 +193,22 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
     // The chat can go while its Chats screen is on top.
     const leave = () => leaveClosedSession(navigation, route.key, sessionId);
 
-    const subtitle = context ? (
+    const subtitle = named ? (
         <View style={styles.subtitleRow}>
-            <StatusDot status={status} interrupted={context.ref.state === "interrupted"} size={7} />
+            <StatusDot status={status} interrupted={named.ref.state === "interrupted"} size={7} />
             <PenIcon
-                name={agentPenIconName(context.ref.type)}
+                name={agentPenIconName(named.ref.type)}
                 color={theme.mutedForeground}
                 size={12}
             />
             <AppText numberOfLines={1} style={[styles.subtitle, { color: theme.mutedForeground }]}>
-                {context.ref.type}
+                {named.ref.type}
             </AppText>
             <AppText style={[styles.subtitleSlash, { color: theme.mutedForeground }]}>/</AppText>
             <AppText
                 numberOfLines={1}
                 style={[styles.subtitleWorkspace, { color: theme.mutedForeground }]}>
-                {context.workspaceTitle}
+                {named.workspaceTitle}
             </AppText>
         </View>
     ) : undefined;
@@ -203,7 +228,7 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
                 <NavBar
                     floating
                     onMeasuredHeight={setHeaderHeight}
-                    title={context?.ref.label ?? "Session"}
+                    title={named?.ref.label ?? "Session"}
                     subtitle={subtitle}
                     onBack={() => navigation.goBack()}
                     right={
@@ -212,10 +237,10 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
                             sessionId={sessionId}
                             dismissKey={blurNonce}
                             onChats={
-                                context && chatsEntry(width) === "rows-and-menu"
+                                context && chatsOwner && chatsEntry(width) === "rows-and-menu"
                                     ? () =>
                                           navigation.navigate("Chats", {
-                                              owner: context.owner,
+                                              owner: chatsOwner,
                                               title: context.workspaceTitle,
                                           })
                                     : undefined

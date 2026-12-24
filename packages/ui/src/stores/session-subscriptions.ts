@@ -6,6 +6,7 @@ import type {
     TerminalOutputEvent,
     SessionExitedEvent,
     SessionStatus,
+    UnseenOutcome,
 } from "@taskflow/shared";
 import { displaySessionStatus, MSG } from "@taskflow/shared";
 import { useSdkSessionStore } from "@taskflow/session-ui";
@@ -40,21 +41,21 @@ import { useSimTabStore } from "./sim-tab-store";
 import { dropForeignMasterSimTabs, rekeySimTabs, syncSimTabs } from "./sim-tab-sync";
 import { registerBackendRekey } from "./store-reset";
 import { initSdkSessionVisits } from "./sdk-session-visits";
-import type { Tab } from "./session-helpers";
+import type { PendingRequests, Tab } from "./session-helpers";
 
 interface SessionStoreApi {
     getState(): {
         tabsByWorkspace: Record<string, Tab[]>;
         activeTabByWorkspace: Record<string, string>;
         sessionStatus: Partial<Record<string, SessionStatus>>;
-        pendingRequestsBySession?: Record<string, { backendId: string; count: number }>;
-        sdkOutcomes?: Record<string, string>;
+        pendingRequestsBySession?: Record<string, PendingRequests>;
+        sdkOutcomes?: Record<string, UnseenOutcome>;
         setSessionStatus(
             sessionId: string,
             status?: SessionStatus | null,
-            outcome?: string | null,
+            outcome?: UnseenOutcome | null,
         ): void;
-        setPendingRequestCount?(backendId: string, sessionId: string, count: number): void;
+        setPendingRequests?(sessionId: string, pending: PendingRequests): void;
         fetchPendingRequests?(backendId: string): Promise<void>;
         setActiveTab(workspaceKey: string, tabId: string): void;
         addTab(workspaceKey: string, tab: Tab): void;
@@ -67,8 +68,8 @@ interface SessionStoreApi {
         partial:
             | Partial<{
                   sessionStatus: Partial<Record<string, SessionStatus>>;
-                  pendingRequestsBySession: Record<string, { backendId: string; count: number }>;
-                  sdkOutcomes: Record<string, string>;
+                  pendingRequestsBySession: Record<string, PendingRequests>;
+                  sdkOutcomes: Record<string, UnseenOutcome>;
                   tabsByWorkspace: Record<string, Tab[]>;
                   activeTabByWorkspace: Record<string, string>;
               }>
@@ -212,13 +213,11 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
         const { sessionId, status, mode } = event;
         noteSessionBackend(sessionId, backendId);
         // An event without the `outcome` key comes from an older backend: leave outcomes alone.
-        store
-            .getState()
-            .setSessionStatus(
-                sessionId,
-                status,
-                "outcome" in event ? (event.outcome ?? null) : undefined,
-            );
+        let outcome: UnseenOutcome | null | undefined;
+        if ("outcome" in event) {
+            outcome = event.outcome ? { id: event.outcome, at: event.outcomeAt ?? null } : null;
+        }
+        store.getState().setSessionStatus(sessionId, status, outcome);
 
         const isSdk =
             mode === "sdk" || getSessionTab(sessionId, store.getState)?.sessionMode === "sdk";
@@ -243,10 +242,15 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
             ) {
                 return;
             }
-            const { sessionId, count } = payload as SdkPendingRequestsChangedEvent;
+            const { sessionId, count, kind, since } = payload as SdkPendingRequestsChangedEvent;
             if (typeof sessionId !== "string" || typeof count !== "number") return;
             noteSessionBackend(sessionId, backendId);
-            store.getState().setPendingRequestCount?.(backendId, sessionId, count);
+            store.getState().setPendingRequests?.(sessionId, {
+                backendId,
+                count,
+                kind: kind ?? null,
+                since: since ?? null,
+            });
         },
     );
 

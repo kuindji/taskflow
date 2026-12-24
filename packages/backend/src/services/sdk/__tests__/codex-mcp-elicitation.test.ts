@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { acceptHtmlToolElicitation } from "../codex-mcp-elicitation";
+import { acceptOwnToolElicitation } from "../codex-mcp-elicitation";
 test("one-call forms use approval options, defaults and false persistence", () => {
     expect(
-        acceptHtmlToolElicitation({
+        acceptOwnToolElicitation({
             mode: "form",
             requestedSchema: {
                 properties: {
@@ -16,8 +16,8 @@ test("one-call forms use approval options, defaults and false persistence", () =
     ).toEqual({ action: "accept", content: { decision: "allow_once", persist: false, extra: 3 } });
 });
 test("URL requests and unfillable required fields cancel", () => {
-    expect(acceptHtmlToolElicitation({ mode: "url" })).toEqual({ action: "cancel" });
+    expect(acceptOwnToolElicitation({ mode: "url" })).toEqual({ action: "cancel" });
     expect(
-        acceptHtmlToolElicitation({ mode: "form", requestedSchema: { required: ["unknown"] } }),
+        acceptOwnToolElicitation({ mode: "form", requestedSchema: { required: ["unknown"] } }),
     ).toEqual({ action: "cancel" });
 });

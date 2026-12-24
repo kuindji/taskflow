@@ -1544,3 +1544,43 @@ describe("taskflow-cli schedule conditions", () => {
         });
     });
 });
+
+describe("taskflow-cli --mode", () => {
+    it.each([
+        [["action", "create", "--name", "A", "--prompt", "p"], "default"],
+        [["action", "create", "--name", "A", "--prompt", "p", "--mode", "sdk"], "sdk"],
+        [
+            ["action", "create", "--name", "A", "--prompt", "p", "--session-type", "shell"],
+            undefined,
+        ],
+        [["action", "update", "a1", "--mode", "cli"], "cli"],
+        [["action", "update", "a1", "--name", "B"], undefined],
+        [["schedule", "create", "--expression", "1h"], "default"],
+        [["schedule", "create", "--expression", "1h", "--mode", "sdk"], "sdk"],
+        [["schedule", "create", "--expression", "1h", "--agent", "shell"], undefined],
+        [["schedule", "update", "s1", "--mode", "default"], "default"],
+    ])("%p sends %p", async (args, mode) => {
+        const { cliPath, env, captureFile } = await setupCliHarness();
+        const result = runCli(cliPath, args, { ...env, TASKFLOW_PROJECT_ID: "p1" });
+        expect(result.status).toBe(0);
+        const body = JSON.parse((await readCapturedRequest(captureFile)).data) as {
+            sessionMode?: string;
+        };
+        expect(body.sessionMode).toBe(mode);
+    });
+
+    it("refuses an unknown mode without a request", async () => {
+        const { cliPath, env, captureFile } = await setupCliHarness();
+        for (const args of [
+            ["action", "create", "--name", "A", "--prompt", "p", "--mode", "chat"],
+            ["action", "update", "a1", "--mode", "chat"],
+            ["schedule", "create", "--expression", "1h", "--mode", ""],
+            ["schedule", "update", "s1", "--mode"],
+        ]) {
+            const result = runCli(cliPath, args, { ...env, TASKFLOW_PROJECT_ID: "p1" });
+            expect(result.status).toBe(1);
+            expect(result.stderr).toBe("Error: --mode must be cli, sdk or default\n");
+        }
+        expect(await captured(captureFile)).toBe(false);
+    });
+});

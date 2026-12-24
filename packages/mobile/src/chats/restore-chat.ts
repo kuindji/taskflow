@@ -4,6 +4,7 @@ import {
     useSdkSessionStore,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
+import type { ThemeColors } from "@taskflow/shared";
 import { create } from "zustand";
 
 import { findSessionContext } from "../lib/session-lookup";
@@ -31,21 +32,23 @@ export async function restoreChat(options: {
     transport: SdkTransport;
     backendId: string;
     sessionId: string;
+    /** What a terminal chat will be drawn with. */
+    terminalColors: ThemeColors;
 }): Promise<boolean> {
-    const { transport, backendId, sessionId } = options;
+    const { transport, backendId, sessionId, terminalColors } = options;
     if (useRestoring.getState().ids.has(sessionId)) return false;
     setRestoring(sessionId, true);
     try {
-        const { projects, tasks, refreshTasks } = useMobileStore.getState();
+        const lists = useMobileStore.getState();
         // As when it closes, which this device may have missed. Not for a chat another device
         // has restored meanwhile: it may be open here.
-        if (!findSessionContext(projects, tasks, sessionId)) {
+        if (!findSessionContext(lists, sessionId)) {
             useSdkSessionStore.getState().forgetSession(backendId, sessionId);
             forgetSessionState(makeSdkSessionKey(backendId, sessionId));
         }
-        const { outcome } = await restoreClosedChat(transport, sessionId);
+        const { outcome } = await restoreClosedChat(transport, { sessionId, terminalColors });
         if (outcome === "not-restorable") return false;
-        await refreshTasks(transport);
+        await lists.refreshTasks(transport);
         return true;
     } finally {
         setRestoring(sessionId, false);

@@ -892,10 +892,10 @@ export const SdkComposer = memo(function SdkComposer({
                 attachFiles(Array.from(event.dataTransfer.files));
             }}
             className={cn(
-                "from-card via-card/95 bg-gradient-to-t to-transparent px-3 pt-1.5 pb-3.5 sm:px-4",
+                "border-foreground/8 rounded-[32px] border bg-[color-mix(in_srgb,var(--card)_60%,transparent)] p-3.5 shadow-[0_8px_30px_rgba(0,0,0,0.16)] backdrop-blur-xl",
                 className,
             )}>
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
+            <div className="flex w-full flex-col gap-2.5">
                 {notice ? (
                     <div
                         role="status"

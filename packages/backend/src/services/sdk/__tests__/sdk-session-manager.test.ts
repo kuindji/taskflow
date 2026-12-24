@@ -81,6 +81,7 @@ const WAKE_GRACE_MS = 30;
 
 describe("SdkSessionManager", () => {
     let devServerCount: number;
+    let chosenConfigs: unknown[];
     let tempDir: string;
     let projectPath: string;
     let store: TaskStore;
@@ -122,6 +123,7 @@ describe("SdkSessionManager", () => {
         openedRequests = [];
         onRequestOpened = (sessionId, request) => openedRequests.push({ sessionId, ...request });
         onUnseenOutcome = () => {};
+        chosenConfigs = [];
         claimCalls = [];
         claimImpl = async (_sessionId, ids) =>
             ids.map((id) => ({
@@ -151,6 +153,7 @@ describe("SdkSessionManager", () => {
             countDevServers: () => devServerCount,
             onRequestOpened: (...args) => onRequestOpened(...args),
             onUnseenOutcome: (...args) => onUnseenOutcome(...args),
+            onConfigChosen: (_sessionId, choice) => chosenConfigs.push(choice),
             claimAttachments: (sessionId, ids) => {
                 claimCalls.push({ sessionId, ids });
                 return claimImpl(sessionId, ids);
@@ -161,6 +164,30 @@ describe("SdkSessionManager", () => {
     afterEach(async () => {
         await manager.stopAllSessions();
         await rm(tempDir, { recursive: true, force: true });
+    });
+
+    test("reports options chosen in a chat, and a plan mode that Claude itself leaves", async () => {
+        owners.set("s1", { taskId: "t1" });
+        const handle = new FakeHandle();
+        const reg = manager.registerLiveSession({ sessionId: "s1", agentType: "claude", handle });
+        const configure = (permissionMode: string) =>
+            reg.onEvent({ type: "session.config", config: { permissionMode } });
+        configure("default");
+        expect(chosenConfigs).toEqual([]);
+
+        await manager.setConfig("s1", { model: "sonnet" });
+        expect(chosenConfigs).toEqual([{ model: "sonnet" }]);
+
+        configure("plan");
+        configure("acceptEdits");
+        expect(chosenConfigs.slice(1)).toEqual([
+            { permissionMode: "plan" },
+            { permissionMode: "acceptEdits" },
+        ]);
+
+        handle.setConfig = () => Promise.reject(new Error("refused"));
+        await expectRejects(manager.setConfig("s1", { model: "opus" }), /refused/);
+        expect(chosenConfigs).toHaveLength(3);
     });
 
     test("coalesces deltas, splits chunks <= 64 KiB, flushes before non-deltas, and forces snapshot on generation change", async () => {
@@ -549,7 +576,12 @@ describe("SdkSessionManager", () => {
 
     describe("SDK status and unseen outcome", () => {
         const at = "2026-12-18T10:00:00.000Z";
-        type StatusPayload = { sessionId: string; status: string | null; outcome?: string | null };
+        type StatusPayload = {
+            sessionId: string;
+            status: string | null;
+            outcome?: string | null;
+            outcomeAt?: string | null;
+        };
 
         function statusEvents(sessionId: string, events: WsEvent[] = broadcasts): StatusPayload[] {
             return events
@@ -616,6 +648,26 @@ describe("SdkSessionManager", () => {
             expect(second?.outcome).not.toBe(first?.outcome);
         });
 
+        test("an outcome says when it was recorded, until it is viewed", async () => {
+            const reg = start("s-at");
+            const before = Date.now();
+            runTurn(reg, "turn-1");
+            const first = statusEvents("s-at").at(-1);
+            const recordedAt = Date.parse(first?.outcomeAt ?? "");
+            expect(recordedAt).toBeGreaterThanOrEqual(before);
+            expect(recordedAt).toBeLessThanOrEqual(Date.now());
+            expect(manager.getUnseenOutcomeTimes()).toEqual({ "s-at": first?.outcomeAt ?? "" });
+
+            await Bun.sleep(5);
+            runTurn(reg, "turn-2");
+            const second = statusEvents("s-at").at(-1);
+            expect(Date.parse(second?.outcomeAt ?? "")).toBeGreaterThan(recordedAt);
+
+            await manager.visit("s-at", second?.outcome ?? "", { clientId: "c1" });
+            expect(statusEvents("s-at").at(-1)).toMatchObject({ outcome: null, outcomeAt: null });
+            expect(manager.getUnseenOutcomeTimes()).toEqual({});
+        });
+
         describe("background work", () => {
             function startWithWork(sessionId: string) {
                 const handle = new FakeHandle();
@@ -657,8 +709,14 @@ describe("SdkSessionManager", () => {
                 runTurn(reg, "turn-1");
                 report(0);
                 expect(tray.getSessionStatus("s-bg2")).toBe("working");
+                const { "s-bg2": finishedAt } = manager.getUnseenOutcomeTimes();
+                expect(finishedAt).toBeDefined();
                 await Bun.sleep(WAKE_GRACE_MS + 30);
                 expect(tray.getSessionStatus("s-bg2")).toBe("attention");
+                expect(statusEvents("s-bg2").at(-1)).toMatchObject({
+                    status: "attention",
+                    outcomeAt: finishedAt,
+                });
             });
 
             test("a dev server is not waited for, even when registered after its command", () => {
@@ -843,6 +901,7 @@ describe("SdkSessionManager", () => {
                     message: null,
                     releaseQueue: false,
                     unread: true,
+                    unreadSince: null,
                     mayHandOff: () => true,
                 });
                 expect(outcomeOf("s-restored")).toBeString();
@@ -908,6 +967,7 @@ describe("SdkSessionManager", () => {
                 status: "attention",
                 mode: "sdk",
                 outcome: null,
+                outcomeAt: null,
             } as StatusPayload);
             reg.onEvent({
                 type: "turn.completed",
@@ -1146,6 +1206,7 @@ describe("SdkSessionManager", () => {
 
     describe("pending request kinds", () => {
         const openedAt = "2026-12-16T10:00:01.000Z";
+        const laterOpenedAt = "2026-12-16T10:05:00.000Z";
         function approvalRequest(
             requestId: string,
             requestKind: "command" | "plan",
@@ -1166,7 +1227,7 @@ describe("SdkSessionManager", () => {
             sessionId: "s-kind",
             turnId: "turn-1",
             kind: "user_input",
-            createdAt: openedAt,
+            createdAt: laterOpenedAt,
             questions: [],
         };
 
@@ -1199,12 +1260,13 @@ describe("SdkSessionManager", () => {
                 sessionId: "s-kind",
                 count: 1,
                 kind: "plan",
+                since: openedAt,
                 openedKind: "plan",
                 openedRequestId: "plan-1",
             });
         });
 
-        test("the oldest open request names the kind; the opened one rides along", async () => {
+        test("the oldest open request names the kind and the time; the opened one rides along", async () => {
             const reg = await startSession({ taskId: "t-kind" });
             reg.onEvent({ type: "request.opened", request: approvalRequest("a-1", "command") });
             reg.onEvent({ type: "request.opened", request: questionRequest });
@@ -1212,12 +1274,13 @@ describe("SdkSessionManager", () => {
                 sessionId: "s-kind",
                 count: 2,
                 kind: "approval",
+                since: openedAt,
                 openedKind: "question",
                 openedRequestId: "q-1",
             });
         });
 
-        test("resolving reports the new count and kind without an opened kind", async () => {
+        test("resolving reports the new count, kind and time without an opened kind", async () => {
             const reg = await startSession({ taskId: "t-kind" });
             reg.onEvent({ type: "request.opened", request: approvalRequest("a-1", "command") });
             reg.onEvent({ type: "request.opened", request: questionRequest });
@@ -1226,25 +1289,54 @@ describe("SdkSessionManager", () => {
                 sessionId: "s-kind",
                 count: 1,
                 kind: "question",
+                since: laterOpenedAt,
             });
             reg.onEvent({ type: "request.resolved", requestId: "q-1", decision: "allow_once" });
             expect(pendingBroadcasts().at(-1)).toEqual({ sessionId: "s-kind", count: 0 });
         });
 
-        test("getPendingRequestKinds follows the counts' mobile eligibility", async () => {
-            const reg = await startSession({ master: true });
-            reg.onEvent({ type: "request.opened", request: approvalRequest("a-1", "command") });
-            expect(manager.getPendingRequestCounts("mobile")).toEqual({});
-            expect(manager.getPendingRequestKinds("mobile")).toEqual({});
-            expect(manager.getPendingRequestKinds()).toEqual({ "s-kind": "approval" });
-        });
-
-        test("getPendingRequestKinds lists a task-owned session for mobile", async () => {
+        test("stopping a chat with an open request reports 0 without a time", async () => {
             const reg = await startSession({ taskId: "t-kind" });
             reg.onEvent({ type: "request.opened", request: questionRequest });
-            expect(manager.getPendingRequestCounts("mobile")).toEqual({ "s-kind": 1 });
-            expect(manager.getPendingRequestKinds("mobile")).toEqual({ "s-kind": "question" });
+            await manager.stopSession("s-kind");
+            expect(pendingBroadcasts().at(-1)).toEqual({ sessionId: "s-kind", count: 0 });
         });
+
+        test("a background chat is on none of the lists, times included", async () => {
+            manager.beginSessionLaunch("s-kind", { internal: true });
+            const reg = await startSession({ taskId: "t-kind" });
+            reg.onEvent({ type: "request.opened", request: questionRequest });
+            manager.reportSessionError("s-kind", "boom");
+            expect(manager.getUnseenOutcomeId("s-kind")).not.toBeNull();
+            expect([
+                manager.getPendingRequestCounts(),
+                manager.getPendingRequestKinds(),
+                manager.getPendingRequestTimes(),
+                manager.getGlobalSessionStatuses(),
+                manager.getUnseenOutcomes(),
+                manager.getUnseenOutcomeTimes(),
+            ]).toEqual([{}, {}, {}, {}, {}, {}]);
+        });
+
+        for (const owner of [{ taskId: "t-kind" }, { master: true }] as const) {
+            test(`mobile sees the requests of a session owned by ${JSON.stringify(owner)}`, async () => {
+                const reg = await startSession(owner);
+                reg.onEvent({ type: "request.opened", request: questionRequest });
+                expect(manager.getPendingRequestCounts("mobile")).toEqual({ "s-kind": 1 });
+                expect(manager.getPendingRequestKinds("mobile")).toEqual({ "s-kind": "question" });
+                expect(manager.getPendingRequestTimes("mobile")).toEqual({
+                    "s-kind": laterOpenedAt,
+                });
+                owners.delete("s-kind");
+                expect(manager.getPendingRequestCounts("mobile")).toEqual({});
+                expect(manager.getPendingRequestKinds("mobile")).toEqual({});
+                expect(manager.getPendingRequestTimes("mobile")).toEqual({});
+                expect(manager.getPendingRequestKinds()).toEqual({ "s-kind": "question" });
+                manager.reportSessionError("s-kind", "boom");
+                expect(Object.keys(manager.getUnseenOutcomeTimes())).toEqual(["s-kind"]);
+                expect(manager.getUnseenOutcomeTimes("mobile")).toEqual({});
+            });
+        }
     });
 
     test("stopSession during active turn and pending approval refuses new prompts, cancels approval, and drains writes", async () => {
@@ -1309,7 +1401,7 @@ describe("SdkSessionManager", () => {
         expect(lines.length).toBeGreaterThanOrEqual(2);
     });
 
-    test("atomic mobile pairing revocation blocks token minting, revokes live/starting tokens, and unsubscribes on move to master", async () => {
+    test("atomic mobile pairing revocation blocks token minting, revokes live/starting tokens, and keeps a phone subscribed on a move to master", async () => {
         owners.set("s-start", { taskId: "t1" });
         manager.beginSessionLaunch("s-start", { mobileSessionIds: ["mob-1"] });
         activeMobileSessions.delete("mob-1");
@@ -1336,16 +1428,14 @@ describe("SdkSessionManager", () => {
         });
         expect(handle.prompts).toEqual(["hi from phone"]);
 
-        // Moving to master unsubscribes mobile client immediately
         owners.set("s-desk", { master: true });
-        manager.onSessionOwnerChanged("s-desk", { master: true });
         unicastEvents.length = 0;
         reg.onEvent({
             type: "turn.started",
             turnId: "t-after-move",
             startedAt: "2026-12-11T10:01:00.000Z",
         });
-        expect(unicastEvents.filter((e) => e.clientId === "mob-client")).toEqual([]);
+        expect(unicastEvents.filter((e) => e.clientId === "mob-client")).not.toEqual([]);
 
         // Revoking mob-2 revokes the desktop session's sdk-agent token because mob-2 controlled it
         owners.set("s-desk", { taskId: "t1" });
@@ -1527,6 +1617,106 @@ describe("SdkSessionManager", () => {
                 htmlRender,
             });
     });
+    test("compaction keeps every key request that isn't settled, whole", () => {
+        const now = "2026-12-23T10:00:00.000Z";
+        const upsert = (item: object) =>
+            JSON.stringify({ v: 1, timestamp: now, event: { type: "item.upsert", item } });
+        const request = (id: string, state: object) =>
+            upsert({
+                id,
+                turnId: "t1",
+                createdAt: now,
+                kind: "secret_request",
+                label: "TEST_KEY",
+                reason: "why ".repeat(50),
+                ...state,
+            });
+        const answer = (delivery: string) => ({
+            status: "saved",
+            files: { value: "/tmp/made-up/file" },
+            delivery,
+        });
+        const filler = (count: number, prefix: string) =>
+            Array.from({ length: count }, (_, i) =>
+                upsert({
+                    id: `${prefix}${i}`,
+                    turnId: "t1",
+                    createdAt: now,
+                    kind: "assistant_message",
+                    text: "a".repeat(400),
+                    streaming: false,
+                }),
+            );
+        const kept = {
+            queued: request("queued", answer("queued")),
+            pending: request("pending", { status: "pending" }),
+            sending: request("sending", answer("sending")),
+            unconfirmed: request("unconfirmed", answer("unconfirmed")),
+        };
+        const settledLater = request("later", answer("sent"));
+        const lines = [
+            request("queued", { status: "pending" }),
+            ...Object.values(kept),
+            request("later", { status: "pending" }),
+            request("settled", { status: "pending" }),
+            request("settled", answer("sent")),
+            ...filler(40, "old"),
+            ...filler(20, "new"),
+            settledLater,
+        ];
+        const keepBytes = 12_000;
+        const compacted = TaskStore.compactSdkLogBuffer(
+            Buffer.from(lines.join("\n") + "\n"),
+            keepBytes,
+        );
+        expect(compacted.byteLength).toBeLessThanOrEqual(keepBytes);
+        const requests = compacted
+            .toString("utf-8")
+            .split("\n")
+            .filter((line) => line.includes('"secret_request"'));
+        expect(requests).toEqual([...Object.values(kept), settledLater]);
+    });
+
+    test("compaction keeps a key request whose line only the pinned state pushes out", () => {
+        const now = "2026-12-23T10:00:00.000Z";
+        const upsert = (item: object) =>
+            JSON.stringify({ v: 1, timestamp: now, event: { type: "item.upsert", item } });
+        const request = upsert({
+            id: "r1",
+            turnId: "t1",
+            createdAt: now,
+            kind: "secret_request",
+            label: "TEST_KEY",
+            reason: "For the test.",
+            status: "pending",
+        });
+        const message = (i: number) =>
+            upsert({
+                id: `m${i}`,
+                turnId: "t1",
+                createdAt: now,
+                kind: "assistant_message",
+                text: "a".repeat(200),
+                streaming: false,
+            });
+        const config = JSON.stringify({
+            v: 1,
+            timestamp: now,
+            event: { type: "session.config", config: { model: "m".repeat(200) } },
+        });
+        const kept = [request, ...Array.from({ length: 6 }, (_, i) => message(i))];
+        // Exactly what fits without the pinned config.
+        const keepBytes = Buffer.byteLength(kept.join("\n") + "\n");
+        const compacted = TaskStore.compactSdkLogBuffer(
+            Buffer.from([config, message(99), ...kept].join("\n") + "\n"),
+            keepBytes,
+        );
+        const lines = compacted.toString("utf-8").split("\n").filter(Boolean);
+        expect(compacted.byteLength).toBeLessThanOrEqual(keepBytes);
+        expect(lines.some((line) => line.includes('"session.config"'))).toBe(true);
+        expect(lines.filter((line) => line === request)).toHaveLength(1);
+    });
+
     test("invalid htmlRender is excluded from compaction metadata", () => {
         const line = (event: unknown) =>
             JSON.stringify({ v: 1, event, timestamp: "2026-12-18T10:00:00Z" });
@@ -2166,7 +2356,7 @@ describe("SdkSessionManager", () => {
         expect(customManager.has("s-fail-stop")).toBe(false);
         expect(customManager.activeSessionCount()).toBe(0);
 
-        // 2) Mobile read RPCs reject if pairing is revoked or owner moves to master during async lookup
+        // 2) Mobile read RPCs reject if pairing is revoked or the owner goes during async lookup
         owners.set("s-mob-race", { taskId: "t1" });
         const raceReg = customManager.registerLiveSession({
             sessionId: "s-mob-race",
@@ -2185,10 +2375,9 @@ describe("SdkSessionManager", () => {
             },
         });
 
-        // Case A: owner moves to master while subscribe's async lookup is pending
+        // Case A: the owner goes while subscribe's async lookup is pending
         onEligibilityCheck = () => {
-            owners.set("s-mob-race", { master: true });
-            customManager.onSessionOwnerChanged("s-mob-race", { master: true });
+            owners.delete("s-mob-race");
             releaseEligibility();
         };
         await expectRejects(
@@ -2218,9 +2407,9 @@ describe("SdkSessionManager", () => {
             "revoked",
         );
 
-        // Case C: owner moves to master while getHistoryPage's async lookup is pending
+        // Case C: the owner goes while getHistoryPage's async lookup is pending
         onEligibilityCheck = () => {
-            owners.set("s-mob-race", { master: true });
+            owners.delete("s-mob-race");
             releaseEligibility();
         };
         await expectRejects(
@@ -4852,6 +5041,7 @@ describe("SdkSessionManager", () => {
         });
         expect(manager.getGlobalSessionStatuses("mobile")).toEqual({
             "s-pub-work": "working",
+            "s-pub-master": "attention",
         });
 
         // Once stopSession marks session.closed = true, getGlobalSessionStatuses omits it even while draining.
@@ -4859,7 +5049,9 @@ describe("SdkSessionManager", () => {
         expect(manager.getGlobalSessionStatuses("local")).toEqual({
             "s-pub-master": "attention",
         });
-        expect(manager.getGlobalSessionStatuses("mobile")).toEqual({});
+        expect(manager.getGlobalSessionStatuses("mobile")).toEqual({
+            "s-pub-master": "attention",
+        });
 
         releaseClose();
         await stopPromise;
@@ -4876,8 +5068,8 @@ describe("SdkSessionManager", () => {
             mobileSessionId: "mob-1",
         };
 
-        function startSession(handle: SdkDriverHandle, owner: SessionOwnerRef = { taskId: "t1" }) {
-            owners.set("s-cmd", owner);
+        function startSession(handle: SdkDriverHandle) {
+            owners.set("s-cmd", { taskId: "t1" });
             return manager.registerLiveSession({
                 sessionId: "s-cmd",
                 agentType: "claude",
@@ -4952,14 +5144,15 @@ describe("SdkSessionManager", () => {
             await rejected;
         });
 
-        test("a phone can't list a master session's commands", async () => {
+        test("a phone can't list the commands of a session without an owner", async () => {
             const handle = new FakeSdkHandle();
             let calls = 0;
             handle.listCommands = async () => {
                 calls += 1;
                 return [COMPACT];
             };
-            startSession(handle, { master: true });
+            startSession(handle);
+            owners.delete("s-cmd");
             await expectRejects(
                 manager.listCommands("s-cmd", MOBILE),
                 "Session is not accessible from mobile",
@@ -4967,7 +5160,7 @@ describe("SdkSessionManager", () => {
             expect(calls).toBe(0);
         });
 
-        test("a phone gets nothing when the session moves to master meanwhile", async () => {
+        test("a phone gets nothing when the owner goes meanwhile", async () => {
             const { handle, asked, release } = heldBackHandle();
             startSession(handle);
             const rejected = expectRejects(
@@ -4975,7 +5168,7 @@ describe("SdkSessionManager", () => {
                 "Session is not accessible from mobile",
             );
             await asked;
-            owners.set("s-cmd", { master: true });
+            owners.delete("s-cmd");
             release();
             await rejected;
         });

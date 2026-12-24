@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import {
     ALL_AGENT_TYPES,
+    ALL_SESSION_MODES,
     CLAUDE_EFFORT_LEVELS,
     CLAUDE_PERMISSION_MODES,
     CODEX_APPROVAL_POLICIES,
@@ -15,6 +16,7 @@ import type {
     FlowActionEntry,
     FlowDefinition,
     FlowInputDefinition,
+    SavedSessionMode,
     Schedule,
     ScheduleCreatePayload,
     ScheduleSessionType,
@@ -41,6 +43,7 @@ interface ActionDraft {
     prompt: string;
     sessionType: SessionType;
     agentOptions?: AgentLaunchOptions;
+    sessionMode?: SavedSessionMode;
     standalone?: boolean;
 }
 
@@ -61,6 +64,7 @@ interface ScheduleDraft {
     actionId?: string;
     agentType?: ScheduleSessionType;
     agentOptions?: AgentLaunchOptions;
+    sessionMode?: SavedSessionMode;
     expression: string;
     expressionType: "cron" | "rate";
     timeout: number;
@@ -90,6 +94,7 @@ function newScheduleDraft(projectId: string): ScheduleDraft {
         projectId,
         name: "New schedule",
         prompt: "Describe the scheduled task",
+        sessionMode: "default",
         expression: "rate(1 hour)",
         expressionType: "rate",
         timeout: 30,
@@ -116,11 +121,25 @@ function validateProjectId(
     return projectId;
 }
 
+const SAVED_SESSION_MODES: readonly SavedSessionMode[] = [...ALL_SESSION_MODES, "default"];
+
+function optionalMode(value: unknown, path: string): SavedSessionMode | undefined {
+    return value === undefined ? undefined : oneOf(value, SAVED_SESSION_MODES, path);
+}
+
+/** A request without a mode keeps the stored one, so a removed key is sent as CLI. */
+function modeToSave(
+    draft: { sessionMode?: SavedSessionMode },
+    existing: { sessionMode?: SavedSessionMode } | undefined,
+): SavedSessionMode | undefined {
+    return draft.sessionMode ?? (existing?.sessionMode && "cli");
+}
+
 function parseActionDraft(source: string, context: RecordValidationContext): ActionDraft {
     const value = parseYamlMapping(source);
     exactKeys(
         value,
-        ["projectId", "name", "prompt", "sessionType", "agentOptions", "standalone"],
+        ["projectId", "name", "prompt", "sessionType", "agentOptions", "sessionMode", "standalone"],
         "action",
     );
     const sessionType = oneOf(value.sessionType, [...ALL_AGENT_TYPES, "shell"], "sessionType");
@@ -130,13 +149,14 @@ function parseActionDraft(source: string, context: RecordValidationContext): Act
         prompt: requiredString(value.prompt, "prompt"),
         sessionType,
         agentOptions: validateAgentOptions(value.agentOptions, sessionType, "agentOptions"),
+        sessionMode: optionalMode(value.sessionMode, "sessionMode"),
         standalone: optionalBoolean(value.standalone, "standalone"),
     };
 }
 
 function parseInlineAction(value: unknown, path: string): ActionInline {
     const inline = record(value, path);
-    exactKeys(inline, ["name", "prompt", "sessionType", "agentOptions"], path);
+    exactKeys(inline, ["name", "prompt", "sessionType", "agentOptions", "sessionMode"], path);
     const sessionType = oneOf(
         inline.sessionType,
         [...ALL_AGENT_TYPES, "shell"],
@@ -151,6 +171,7 @@ function parseInlineAction(value: unknown, path: string): ActionInline {
             sessionType,
             `${path}.agentOptions`,
         ),
+        sessionMode: optionalMode(inline.sessionMode, `${path}.sessionMode`),
     };
 }
 
@@ -234,6 +255,7 @@ function parseScheduleDraft(
             "actionId",
             "agentType",
             "agentOptions",
+            "sessionMode",
             "expression",
             "expressionType",
             "timeout",
@@ -276,6 +298,7 @@ function parseScheduleDraft(
         actionId,
         agentType,
         agentOptions: validateAgentOptions(value.agentOptions, agentType, "agentOptions"),
+        sessionMode: optionalMode(value.sessionMode, "sessionMode"),
         expression: requiredString(value.expression, "expression"),
         expressionType: oneOf(value.expressionType, ["cron", "rate"], "expressionType"),
         timeout: positiveNumber(value.timeout, "timeout"),
@@ -292,6 +315,7 @@ function actionRecord(
     return {
         id: existing?.id ?? metadata.uuid(),
         ...draft,
+        sessionMode: modeToSave(draft, existing),
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
     };
@@ -306,6 +330,12 @@ function flowRecord(
     return {
         id: existing?.id ?? metadata.uuid(),
         ...draft,
+        actions: draft.actions.map((entry) => {
+            if (!entry.inline) return entry;
+            const stored = existing?.actions.find(({ id }) => id === entry.id)?.inline;
+            const sessionMode = modeToSave(entry.inline, stored);
+            return { ...entry, inline: { ...entry.inline, sessionMode } };
+        }),
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
     };
@@ -327,6 +357,7 @@ function schedulePayload(
         actionId: draft.actionId ?? null,
         agentType: draft.agentType ?? null,
         agentOptions: draft.agentOptions ?? null,
+        sessionMode: modeToSave(draft, existing),
         expression: draft.expression,
         expressionType: draft.expressionType,
         timeout: draft.timeout,
@@ -336,6 +367,7 @@ function schedulePayload(
 
 const ENUM_COMMENTS = [
     `# sessionType and agentType: ${[...ALL_AGENT_TYPES, "shell"].join(", ")}`,
+    `# sessionMode: ${SAVED_SESSION_MODES.join(", ")}`,
     `# Claude permissionMode: ${CLAUDE_PERMISSION_MODES.join(", ")}`,
     `# Claude effort: ${CLAUDE_EFFORT_LEVELS.join(", ")}`,
     `# Codex reasoningEffort: ${CODEX_REASONING_EFFORTS.join(", ")}`,
@@ -349,9 +381,10 @@ function yamlWithComments(value: object, comments: readonly string[]): string {
 }
 
 function serializeAction(recordValue: ActionDraft | ActionDefinition): string {
-    const { projectId, name, prompt, sessionType, agentOptions, standalone } = recordValue;
+    const { projectId, name, prompt, sessionType, agentOptions, sessionMode, standalone } =
+        recordValue;
     return yamlWithComments(
-        { projectId, name, prompt, sessionType, agentOptions, standalone },
+        { projectId, name, prompt, sessionType, agentOptions, sessionMode, standalone },
         ENUM_COMMENTS,
     );
 }
@@ -378,6 +411,7 @@ function serializeSchedule(recordValue: ScheduleDraft | Schedule, creating: bool
         actionId,
         agentType,
         agentOptions,
+        sessionMode,
         expression,
         expressionType,
         timeout,
@@ -394,6 +428,7 @@ function serializeSchedule(recordValue: ScheduleDraft | Schedule, creating: bool
             actionId,
             agentType,
             agentOptions,
+            sessionMode,
             expression,
             expressionType,
             timeout,

@@ -12,6 +12,7 @@ import type {
     WsEvent,
 } from "@taskflow/shared";
 import { MSG, supportsSdkMode } from "@taskflow/shared";
+import { SELF_CLOSE_DELAY_MS } from "../../services/session-lifecycle";
 import type { ConversationReport, CreateSessionOpts } from "../../services/session-lifecycle";
 import { availableAgentTypes } from "../../services/runtime-detector";
 import { ForbiddenError } from "../../services/errors";
@@ -21,9 +22,6 @@ import { isUuid } from "../../utils/uuid";
 
 const HELD_NOTICE =
     "Taskflow is about to restart. The new chat starts afterwards. End your turn now instead of waiting for it.";
-
-/** Lets the answer reach a session that closes itself before its process stops. */
-const SELF_CLOSE_DELAY_MS = 300;
 
 interface SessionRouteLifecycle {
     createSession: (opts: CreateSessionOpts) => Promise<string>;

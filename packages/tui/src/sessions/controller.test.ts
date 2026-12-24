@@ -24,7 +24,9 @@ function setup() {
                 focus: () => undefined,
                 blur: () => undefined,
                 setInputEnabled: (enabled: boolean) => calls.push(`input:${String(enabled)}`),
-                resetResize: () => calls.push("resetResize"),
+                reconnect: async () => {
+                    calls.push("reconnect");
+                },
                 destroy: () => calls.push("destroy"),
             } as unknown as ControllerBridge;
             created.push({ id: session.id, bridge, calls });
@@ -68,14 +70,6 @@ describe("SessionController", () => {
             ["input:true", "attach"],
         ]);
         expect(controller.tabs.map((tab) => tab.id)).toEqual(["a", "b"]);
-    });
-
-    it("resets the remembered terminal size of every live bridge", () => {
-        const { controller, created } = setup();
-        controller.reconcile({ kind: "master" }, [ref("a"), ref("b")]);
-        for (const item of created) item.calls.length = 0;
-        controller.resetResizes();
-        expect(created.map((item) => item.calls)).toEqual([["resetResize"], ["resetResize"]]);
     });
 
     it("keeps bridge identity while metadata changes", () => {
@@ -129,15 +123,16 @@ describe("SessionController", () => {
         expect(changes.at(-1)?.activeId).toBe("b");
     });
 
-    it("reattaches every current bridge once on reconnect", async () => {
+    it("reconnects every current bridge once", async () => {
         const { controller, created } = setup();
         controller.reconcile({ kind: "master" }, [ref("a"), ref("b")]);
         await Promise.resolve();
-        controller.reattach();
+        controller.reconnect();
         await Promise.resolve();
-        expect(
-            created.map((item) => item.calls.filter((call) => call === "attach").length),
-        ).toEqual([2, 2]);
+        expect(created.map((item) => item.calls.filter((call) => call !== "input:true"))).toEqual([
+            ["attach", "reconnect"],
+            ["attach", "reconnect"],
+        ]);
     });
 
     it("activates one created session for broadcast-before-response ordering", async () => {

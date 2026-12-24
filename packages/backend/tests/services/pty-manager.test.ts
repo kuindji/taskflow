@@ -75,7 +75,7 @@ describe("PtyManager", () => {
                 onExit: () => {},
             });
 
-            manager.resize(sessionId, 80, 24);
+            manager.resize(sessionId, { cols: 80, rows: 24 });
             await new Promise((resolve) => setTimeout(resolve, 1000));
             expect(output).toContain("24 80");
         },

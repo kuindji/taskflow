@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import { MSG } from "@taskflow/shared";
@@ -9,8 +9,10 @@ import type {
     SearchReplaceAllResponse,
     SearchReplaceResponse,
 } from "@taskflow/shared";
+import { config } from "../../src/config";
 import { registerSearchHandlers } from "../../src/handlers/search";
 import { TaskStore } from "../../src/services/task-store";
+import { expectRejects } from "../expect-rejects";
 import { TestRouter } from "../test-router";
 
 describe("search handlers", () => {
@@ -80,6 +82,46 @@ describe("search handlers", () => {
         const bracket = await search("[");
         expect(bracket.totalMatches).toBe(1);
         expect(bracket.files[0].matches[0].column).toBe(9);
+    });
+
+    it("stops at its limit and says that there is more", async () => {
+        await writeFile(join(projectDir, "few.txt"), "the é\n".repeat(3));
+        expect((await search("the")).truncated).toBe(false);
+
+        await writeFile(join(projectDir, "many.txt"), "the é\n".repeat(50_000));
+        const broad = await search("the");
+        expect(broad.truncated).toBe(true);
+        expect(broad.totalMatches).toBe(2_000);
+        expect(broad.files.flatMap((f) => f.matches)).toHaveLength(2_000);
+    });
+
+    it("a file with a huge line doesn't hide the others", async () => {
+        await writeFile(join(projectDir, "a.min.js"), "the ".repeat(500_000));
+        await writeFile(join(projectDir, "b.txt"), "the end\n");
+        const { files, truncated } = await search("the");
+        expect(truncated).toBe(true);
+        expect(files.map((f) => f.path)).toContain(join(projectDir, "b.txt"));
+        const chars = files.flatMap((f) => f.matches).map((m) => m.lineContent.length);
+        expect(chars.reduce((sum, n) => sum + n, 0)).toBeLessThan(5_000_000);
+    });
+
+    it("replace all reaches every match past the search limit", async () => {
+        const filePath = join(projectDir, "many.txt");
+        await writeFile(filePath, "old\n".repeat(3_000));
+        const response = (await router.handle(MSG.SEARCH_REPLACE_ALL, {
+            path: projectDir,
+            query: "old",
+            replacement: "new",
+            ...options,
+        })) as SearchReplaceAllResponse;
+        expect(response.replacedCount).toBe(3_000);
+        expect(await readFile(filePath, "utf-8")).toBe("new\n".repeat(3_000));
+    });
+
+    it("counts columns in characters on a line with several matches", async () => {
+        await writeFile(join(projectDir, "a.txt"), "é the 😀 the é the\n");
+        const { files } = await search("the");
+        expect(files[0].matches.map((m) => m.column)).toEqual([3, 10, 16]);
     });
 
     it("answers a search that matches a line which is not UTF-8", async () => {
@@ -267,5 +309,97 @@ describe("search handlers", () => {
             expect(await replaceAll("(?<key>\\w)=(\\d)", replacement, { useRegex: true })).toBe(1);
             expect(await readFile(file, "utf-8")).toBe(expected);
         }
+    });
+
+    describe("in a project that contains Taskflow's config folder", () => {
+        const originalSecretsDir = config.secretsDir;
+        const originalCwd = process.cwd();
+        const value = "made-up-value";
+        let configDir: string;
+        let secret: string;
+
+        beforeEach(async () => {
+            // Characters that mean something in a glob.
+            configDir = join(projectDir, "[a] {b,c}!", ".config");
+            config.secretsDir = join(configDir, "secrets");
+            await mkdir(config.secretsDir, { recursive: true });
+            secret = join(config.secretsDir, "0".repeat(32));
+            await writeFile(secret, value);
+            await writeFile(join(configDir, "settings.json"), value);
+            await mkdir(join(projectDir, "secrets"));
+            await writeFile(join(projectDir, "secrets", "own.txt"), value);
+        });
+
+        afterEach(() => {
+            config.secretsDir = originalSecretsDir;
+            process.chdir(originalCwd);
+        });
+
+        const found = async (path: string, includePattern?: string) => {
+            const { result } = (await router.handle(MSG.SEARCH_QUERY, {
+                path,
+                query: value,
+                ...options,
+                includePattern,
+            })) as SearchQueryResponse;
+            return result.files.map((file) => file.path);
+        };
+
+        it("leaves out saved keys, whatever is included and wherever Taskflow runs", async () => {
+            const own = join(projectDir, "secrets", "own.txt");
+            const settings = join(configDir, "settings.json");
+            for (const cwd of ["/", tempDir, projectDir, configDir]) {
+                process.chdir(cwd);
+                expect([cwd, await found(projectDir)]).toEqual([cwd, [own]]);
+                for (const pattern of ["**", "*", ".*, **"]) {
+                    expect([cwd, pattern, (await found(projectDir, pattern)).sort()]).toEqual([
+                        cwd,
+                        pattern,
+                        [settings, own].sort(),
+                    ]);
+                }
+                expect([cwd, await found(configDir, "**")]).toEqual([cwd, [settings]]);
+            }
+        });
+
+        it("leaves them out when the project is searched through a symlink", async () => {
+            const link = join(tempDir, "project-link");
+            await symlink(projectDir, link);
+            // The project's path is the start of the link's path, too.
+            for (const cwd of ["/", tempDir, projectDir]) {
+                process.chdir(cwd);
+                expect([cwd, await found(`${link}/`, "**")]).toEqual([
+                    cwd,
+                    [
+                        join(link, "[a] {b,c}!", ".config", "settings.json"),
+                        join(link, "secrets", "own.txt"),
+                    ],
+                ]);
+            }
+        });
+
+        it("searches the folder it has checked when the path goes up through a symlink", async () => {
+            // The file system reads this as the project, joining the names as the folder above it.
+            const link = join(tempDir, "link");
+            await symlink(join(projectDir, "secrets"), link);
+            await writeFile(join(tempDir, "outside.txt"), value);
+            const path = `${link}/..`;
+            const replaceAll = { path, query: value, replacement: "x", ...options };
+            await expectRejects(found(path));
+            await expectRejects(router.handle(MSG.SEARCH_REPLACE_ALL, replaceAll));
+            expect(await readFile(join(tempDir, "outside.txt"), "utf-8")).toBe(value);
+        });
+
+        it("doesn't change them on replace all", async () => {
+            const response = (await router.handle(MSG.SEARCH_REPLACE_ALL, {
+                path: projectDir,
+                query: value,
+                replacement: "x",
+                ...options,
+                includePattern: "**",
+            })) as SearchReplaceAllResponse;
+            expect(response).toEqual({ replacedCount: 2, filesModified: 2 });
+            expect(await readFile(secret, "utf-8")).toBe(value);
+        });
     });
 });

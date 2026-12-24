@@ -1,32 +1,39 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { useMobileStore } from "@taskflow/mobile-core";
+import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, RefreshControl, StyleSheet, View } from "react-native";
 
-import { UnreachableNotice } from "../connection/UnreachableNotice";
+import { ConnectionNotices } from "../connection/ConnectionNotices";
 import { useConnection } from "../connection/useConnection";
 import { useSocketUp } from "../connection/useSocketUp";
 import type { SavedMachine } from "../lib/machines";
 import { createSwipeGroup } from "../lib/swipe-row";
-import type { PillModel, PillStatus, ProjectSection, WorkspaceModel } from "../lib/sidebar-model";
+import {
+    MASTER_WORKSPACE_ID,
+    PROJECT_WORKSPACE_PREFIX,
+    type PillModel,
+    type PillStatus,
+    type ProjectSection,
+    workspaceOwner,
+    type WorkspaceModel,
+} from "../lib/sidebar-model";
 import type { WorkspaceSelection } from "../lib/workspace-selection";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
-import { Button } from "../ui/Button";
 import { AmbientGlow, GradientEdgeHeader } from "../ui/Chrome";
 import { EnsureDropdownHost } from "../ui/Dropdown";
 import type { DropdownOption } from "../ui/dropdown-context";
 import { GlassMenuButton } from "../ui/GlassMenuButton";
 import { PenIcon } from "../ui/PenIcon";
-import { RADIUS, SPACING, TAB_HEADER } from "../ui/tokens";
+import { SPACING, TAB_HEADER } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ProjectRow } from "./ProjectRow";
 import { StatusDot } from "./StatusDot";
 import { SwipeGroupContext } from "./swipe-context";
 import { TaskCard } from "./TaskCard";
 
-type SidebarMenuAction = "new-task" | "archived-tasks" | "toggle-archived-projects";
+type SidebarMenuAction = "new-task" | "broadcast" | "archived-tasks" | "toggle-archived-projects";
 
 type SidebarItem =
     | {
@@ -38,7 +45,8 @@ type SidebarItem =
           selected: boolean;
       }
     | {
-          kind: "task";
+          /** A task, or the master workspace. */
+          kind: "workspace";
           key: string;
           workspace: WorkspaceModel;
           expanded: boolean;
@@ -53,6 +61,8 @@ type SidebarItem =
 export function SidebarScreen(props: {
     machine: SavedMachine;
     sections: readonly ProjectSection[];
+    /** Listed first; null when it isn't. */
+    master: WorkspaceModel | null;
     selection: WorkspaceSelection;
     mode: "compact" | "split";
     revealRequest?: { workspaceId: string; seq: number } | null;
@@ -63,6 +73,7 @@ export function SidebarScreen(props: {
     onToggleArchivedProjects?: () => void;
     onSettings: () => void;
     onNewTask: () => void;
+    onBroadcast: () => void;
     onArchived: () => void;
     onToggleFold: (projectId: string) => void;
     onPressWorkspace: (workspace: WorkspaceModel) => void;
@@ -74,7 +85,7 @@ export function SidebarScreen(props: {
     shown: boolean;
 }): ReactElement {
     const theme = useTheme();
-    const { state, controller, transport, refreshArchived, reloadData } = useConnection();
+    const { state, transport, refreshArchived, reloadData } = useConnection();
     const loading = useMobileStore((s) => s.loading);
     const initialLoaded = useMobileStore((s) => s.initialLoaded);
     const loadError = useMobileStore((s) => s.loadError);
@@ -106,7 +117,11 @@ export function SidebarScreen(props: {
                     props.mode === "split"
                         ? props.selection.selectedId
                         : props.selection.expandedId;
-                if (openId && !openId.startsWith("project:")) {
+                const isTask =
+                    openId !== null &&
+                    openId !== MASTER_WORKSPACE_ID &&
+                    !openId.startsWith(PROJECT_WORKSPACE_PREFIX);
+                if (isTask) {
                     await refreshArchived();
                 }
             }
@@ -124,15 +139,20 @@ export function SidebarScreen(props: {
         props.selection.expandedId,
     ]);
 
-    const handleRetryLoad = useCallback(() => {
-        if (!transport) return;
-        // Through the connection, so the machine's theme comes with the data.
-        reloadData().catch(() => {});
-    }, [transport, reloadData]);
-
     const rows = useMemo<SidebarItem[]>(() => {
         const foldedSet = new Set(props.selection.foldedProjects);
         const list: SidebarItem[] = [];
+        const addWorkspace = (workspace: WorkspaceModel) => {
+            const { id } = workspace;
+            list.push({
+                kind: "workspace",
+                key: id,
+                workspace,
+                expanded: props.mode === "compact" && props.selection.expandedId === id,
+                selected: props.mode === "split" && props.selection.selectedId === id,
+            });
+        };
+        if (props.master) addWorkspace(props.master);
         for (const section of props.sections) {
             const folded = foldedSet.has(section.projectId);
             const wsId = section.workspace.id;
@@ -145,23 +165,22 @@ export function SidebarScreen(props: {
                 selected: props.mode === "split" && props.selection.selectedId === wsId,
             });
             if (!folded) {
-                for (const task of section.tasks) {
-                    list.push({
-                        kind: "task",
-                        key: task.id,
-                        workspace: task,
-                        expanded:
-                            props.mode === "compact" && props.selection.expandedId === task.id,
-                        selected: props.mode === "split" && props.selection.selectedId === task.id,
-                    });
-                }
+                section.tasks.forEach(addWorkspace);
             }
         }
-        if (list.length === 0 && initialLoaded && !loading && !loadError) {
+        if (props.sections.length === 0 && initialLoaded && !loading && !loadError) {
             list.push({ kind: "empty", key: "empty" });
         }
         return list;
-    }, [props.sections, props.selection, props.mode, initialLoaded, loading, loadError]);
+    }, [
+        props.sections,
+        props.master,
+        props.selection,
+        props.mode,
+        initialLoaded,
+        loading,
+        loadError,
+    ]);
 
     const revealRequest = props.revealRequest;
     const onRevealHandled = props.onRevealHandled;
@@ -223,7 +242,8 @@ export function SidebarScreen(props: {
                     </View>
                 );
             }
-            if (item.kind === "task") {
+            if (item.kind === "workspace") {
+                const hasChats = closedChatOwner(workspaceOwner(item.workspace)) !== null;
                 return (
                     <View style={isUnreachable ? styles.offline : undefined}>
                         <TaskCard
@@ -233,7 +253,9 @@ export function SidebarScreen(props: {
                             onPress={() => props.onPressWorkspace(item.workspace)}
                             onOpenSession={(pill) => props.onOpenSession(item.workspace, pill)}
                             onNewSession={() => props.onNewSession(item.workspace)}
-                            onChats={onChats && (() => onChats(item.workspace))}
+                            onChats={
+                                onChats && hasChats ? () => onChats(item.workspace) : undefined
+                            }
                         />
                     </View>
                 );
@@ -258,6 +280,12 @@ export function SidebarScreen(props: {
                 icon: "plus",
                 iconColor: theme.accent,
                 disabled: !transport || !canCreateTask,
+            },
+            {
+                value: "broadcast",
+                label: "Broadcast",
+                icon: "chats",
+                disabled: !transport,
             },
             {
                 value: "archived-tasks",
@@ -287,53 +315,12 @@ export function SidebarScreen(props: {
     const handleMenuSelect = useCallback(
         (action: SidebarMenuAction) => {
             if (action === "new-task") props.onNewTask();
+            else if (action === "broadcast") props.onBroadcast();
             else if (action === "archived-tasks") props.onArchived();
             else if (action === "toggle-archived-projects") props.onToggleArchivedProjects?.();
         },
         [props],
     );
-
-    const listHeader =
-        isUnreachable || loadError ? (
-            <View>
-                {isUnreachable ? (
-                    <UnreachableNotice
-                        label={props.machine.label}
-                        retrying={state.retrying}
-                        onRetry={() => controller.retry()}
-                    />
-                ) : null}
-                {loadError ? (
-                    <View
-                        accessibilityRole="alert"
-                        style={[styles.loadErrorStrip, { backgroundColor: theme.destructiveTint }]}>
-                        <AppText
-                            weight="semibold"
-                            style={[
-                                styles.loadErrorTitle,
-                                { color: theme.destructiveTintForeground },
-                            ]}>
-                            Couldn't load everything from {props.machine.label}.
-                        </AppText>
-                        <AppText
-                            style={[
-                                styles.loadErrorMsg,
-                                { color: theme.destructiveTintForeground },
-                            ]}>
-                            {loadError}
-                        </AppText>
-                        <Button
-                            variant="subtle"
-                            size="sm"
-                            label="Try again"
-                            disabled={!transport}
-                            onPress={handleRetryLoad}
-                            style={styles.retryBtn}
-                        />
-                    </View>
-                ) : null}
-            </View>
-        ) : null;
 
     return (
         <EnsureDropdownHost style={[styles.screen, { backgroundColor: theme.background }]}>
@@ -347,7 +334,7 @@ export function SidebarScreen(props: {
                         keyExtractor={(item) => item.key}
                         renderItem={renderItem}
                         estimatedItemSize={64}
-                        ListHeaderComponent={listHeader}
+                        ListHeaderComponent={ConnectionNotices}
                         contentContainerStyle={{
                             paddingTop: headerHeight,
                             paddingBottom: tabBarClearance + SPACING.xl,
@@ -427,16 +414,6 @@ const styles = StyleSheet.create({
     },
     lineRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 3 },
     pressed: { opacity: 0.6 },
-    loadErrorStrip: {
-        marginHorizontal: SPACING.md,
-        marginBottom: 12,
-        padding: 14,
-        borderRadius: RADIUS.md,
-        gap: 4,
-    },
-    loadErrorTitle: { fontSize: TYPE.sm, lineHeight: 19 },
-    loadErrorMsg: { fontSize: TYPE.xs, lineHeight: 17 },
-    retryBtn: { marginTop: 6, alignSelf: "flex-start" },
     offline: { opacity: 0.45 },
     empty: {
         paddingHorizontal: SPACING.lg,

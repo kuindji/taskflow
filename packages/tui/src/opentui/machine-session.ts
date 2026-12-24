@@ -48,7 +48,6 @@ type SessionWorkspace = Pick<
     | "restoreSelection"
     | "showOverlay"
     | "setMachineStatus"
-    | "resetSessionResizes"
 >;
 
 type PickerView = Pick<
@@ -454,11 +453,9 @@ class MachineSession {
     }
 
     private setStatus(machine: CurrentMachine, status: MachineStatus): void {
-        const wasOnline = machine.status.state === "online";
         machine.status = status;
         machine.guard.offline = status.state !== "online";
         machine.workspace.setMachineStatus(status);
-        if (status.state === "online" && !wasOnline) machine.workspace.resetSessionResizes();
     }
 
     private async reattachOnce(machine: CurrentMachine, reattach: Reattach): Promise<boolean> {

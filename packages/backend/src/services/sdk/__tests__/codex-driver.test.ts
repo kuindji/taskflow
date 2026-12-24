@@ -601,7 +601,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
                 "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
                 "mcp_servers.taskflow.url": "http://127.0.0.1:4123/api/mcp",
                 "mcp_servers.taskflow.http_headers": { Authorization: "Bearer mcp-test" },
-                "mcp_servers.taskflow.tool_timeout_sec": 120,
+                "mcp_servers.taskflow.tool_timeout_sec": 360,
             },
         });
         expect(h.spawnOptions.argv.join(" ")).not.toContain("scoped-sdk-agent-token");
@@ -1133,7 +1133,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
                 "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
                 "mcp_servers.taskflow.url": "http://127.0.0.1:4123/api/mcp",
                 "mcp_servers.taskflow.http_headers": { Authorization: "Bearer mcp-test" },
-                "mcp_servers.taskflow.tool_timeout_sec": 120,
+                "mcp_servers.taskflow.tool_timeout_sec": 360,
             },
         });
 
@@ -1196,7 +1196,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
                 "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
                 "mcp_servers.taskflow.url": "http://127.0.0.1:4123/api/mcp",
                 "mcp_servers.taskflow.http_headers": { Authorization: "Bearer mcp-test" },
-                "mcp_servers.taskflow.tool_timeout_sec": 120,
+                "mcp_servers.taskflow.tool_timeout_sec": 360,
             },
         });
         expect(requestParams(h, "turn/start")).toEqual({
@@ -3723,7 +3723,7 @@ describe("CodexAppServerDriver tool-output images", () => {
     test("render recovery survives reverse and repeated completed notifications", async () => {
         const cases = renderCases();
         const { cb, handle, h } = await startWithMedia({ htmlRenders: cases.htmlRenders });
-        for (const tool of ["html_render", "html_preview"]) {
+        for (const tool of ["html_render", "html_preview", "request_secret"]) {
             h.sendServerRequest(tool, "mcpServer/elicitation/request", {
                 serverName: "taskflow",
                 mode: "form",
@@ -3739,14 +3739,16 @@ describe("CodexAppServerDriver tool-output images", () => {
                 result: { action: "accept", content: { decision: "approve" } },
             });
         }
-        h.sendServerRequest("other", "mcpServer/elicitation/request", {
-            serverName: "other",
-            mode: "form",
-            _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "html_render" },
-            requestedSchema: {},
-        });
-        await Bun.sleep(0);
-        expect(h.serverRequestReplies.at(-1)).toMatchObject({ kind: "error", code: -32601 });
+        for (const tool of ["html_render", "request_secret"]) {
+            h.sendServerRequest(`other-${tool}`, "mcpServer/elicitation/request", {
+                serverName: "other",
+                mode: "form",
+                _meta: { codex_approval_kind: "mcp_tool_call", tool_name: tool },
+                requestedSchema: {},
+            });
+            await Bun.sleep(0);
+            expect(h.serverRequestReplies.at(-1)).toMatchObject({ kind: "error", code: -32601 });
+        }
         await checkRenderUpserts(
             cases,
             async (id, input, output, failed) => {
@@ -6183,4 +6185,63 @@ describe("CodexAppServerDriver commands", () => {
             await handle.close();
         });
     });
+});
+
+test("a subagent's approvals reach the owner of the chat", async () => {
+    const rpcFactory = createFakeRpcFactory((method) =>
+        method === "thread/start" ? { thread: { id: "thr-main" } } : {},
+    );
+    const driver = new CodexAppServerDriver({
+        createRpcClient: rpcFactory.createRpcClient,
+        resolveExecutable: () => "/usr/local/bin/codex",
+        buildPath: () => "/usr/local/bin",
+    });
+    const cb = makeCallbacks();
+    const handle = await driver.start(makeStartCtx(), cb.callbacks);
+    const h = rpcFactory.getHarness();
+    const child = { threadId: "thr-child", turnId: "child-turn" };
+
+    h.sendServerRequest(1, "item/commandExecution/requestApproval", {
+        ...child,
+        itemId: "cmd-1",
+        startedAtMs: 1700000000000,
+        command: "bun install",
+    });
+    const command = lastOpenedRequest(cb.events);
+    expect(command).toMatchObject({
+        command: "bun install",
+        detail: "Requested by a subagent",
+        options: ["allow_once", "allow_session", "deny"],
+    });
+    expect(command.turnId).not.toBe("child-turn");
+    await handle.respondRequest({ requestId: command.requestId, decision: "allow_once" });
+
+    // The files of a change are known only from the subagent's own item.
+    const before = cb.events.length;
+    h.emitNotification("item/started", {
+        ...child,
+        item: {
+            id: "fc-1",
+            type: "fileChange",
+            status: "inProgress",
+            changes: [{ path: "/repo/a.ts", kind: { type: "add" }, diff: "x" }],
+        },
+    });
+    expect(cb.events.length).toBe(before);
+    h.sendServerRequest(2, "item/fileChange/requestApproval", {
+        ...child,
+        itemId: "fc-1",
+        startedAtMs: 1700000000000,
+    });
+    const files = lastOpenedRequest(cb.events);
+    expect(files).toMatchObject({
+        filePath: "/repo/a.ts",
+        options: ["allow_once", "allow_session", "deny"],
+    });
+    h.emitNotification("serverRequest/resolved", { threadId: "thr-child", requestId: 2 });
+    expect(cb.events.at(-1)).toMatchObject({
+        type: "request.resolved",
+        requestId: files.requestId,
+    });
+    await handle.close();
 });

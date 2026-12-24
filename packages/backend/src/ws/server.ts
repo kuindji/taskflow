@@ -4,7 +4,6 @@ import {
     backendBanner,
     MSG,
     resolveBackendHost,
-    TASK_DELETE_TIMEOUT_MS,
     WS_CLOSE_SERVICE_RESTART,
     WS_CLOSE_UNAUTHORIZED,
 } from "@taskflow/shared";
@@ -36,7 +35,7 @@ import {
 } from "./mobile-policy";
 
 export interface CreateServerOptions {
-    shouldBroadcastToMobile?: (event: WsEvent) => boolean;
+    shouldBroadcastToMobile?: (event: WsEvent, client: { clientId: string }) => boolean;
     /** The pairing is still valid (not revoked or expired). */
     isMobileSessionDispatchAllowed?: (mobileSessionId: string) => boolean;
     /** Mobile access is on and reachable right now; when false, pairings stay valid. */
@@ -45,6 +44,12 @@ export interface CreateServerOptions {
 }
 
 const SDK_BACKPRESSURE_THRESHOLD = 1_048_576;
+/**
+ * Bun drops whatever is sent beyond this, and nothing repeats a lost reply or event. So it
+ * has room for many full terminal snapshots, and a client that far behind is disconnected:
+ * it reconnects and loads everything anew. Streams hold back on their own much earlier.
+ */
+const MAX_BUFFERED_BYTES = 128 * 1024 * 1024;
 
 export interface SendToClientOptions {
     sdkSessionId?: string;
@@ -148,7 +153,10 @@ export function createServer(
     let server: Server<SocketData>;
     const clients = new Set<ServerWebSocket<SocketData>>();
     const clientsById = new Map<string, ServerWebSocket<AppSocketData>>();
-    const defaultMobileBroadcastFilter = createMobileBroadcastFilter(() => false);
+    const defaultMobileBroadcastFilter = createMobileBroadcastFilter(
+        () => false,
+        () => false,
+    );
     const broadcaster = createTerminalBroadcaster(clients, (client, event, opts) => {
         if (client.data.kind !== "app") return false;
         if (opts?.audience === "mobile" && client.data.principal !== "mobile") return false;
@@ -163,8 +171,8 @@ export function createServer(
                 return false;
             }
             return options?.shouldBroadcastToMobile
-                ? options.shouldBroadcastToMobile(event)
-                : defaultMobileBroadcastFilter(event);
+                ? options.shouldBroadcastToMobile(event, client.data)
+                : defaultMobileBroadcastFilter(event, client.data);
         }
         return true;
     });
@@ -370,32 +378,18 @@ export function createServer(
                         return;
                 }
                 if (apiRouter) {
-                    // Task deletion replies after worktree cleanup, and simulator
-                    // boot/teardown routes can outlast Bun's 10 s idle timeout.
-                    if (
-                        req.method === "POST" &&
-                        path === "/api/mcp" &&
-                        authCtx.principal === "sdk-agent"
-                    )
-                        server.timeout(req, 120);
-                    else if (req.method === "DELETE" && /^\/api\/tasks\/[^/]+$/.test(path))
-                        server.timeout(req, TASK_DELETE_TIMEOUT_MS / 1000);
-                    else if (req.method === "POST" && path === "/api/sim/tabs")
-                        server.timeout(req, 120);
-                    else if (
-                        (req.method === "DELETE" && /^\/api\/sim\/tabs\/[^/]+$/.test(path)) ||
-                        (req.method === "DELETE" && /^\/api\/projects\/[^/]+$/.test(path)) ||
-                        (req.method === "PATCH" && /^\/api\/projects\/[^/]+$/.test(path)) ||
-                        (req.method === "POST" && /^\/api\/tasks\/[^/]+\/archive$/.test(path))
-                    )
-                        server.timeout(req, 30);
+                    // Bun drops a request that is quiet for 10 s, and its caller takes the work
+                    // for failed. Changes can wait much longer for an init command, an agent's
+                    // start or a cleanup; each of those has its own limit.
+                    if (req.method !== "GET") server.timeout(req, 0);
                     const response = await apiRouter.handle(req, authCtx);
                     if (response) return response;
                 }
                 return new Response(banner, { status: 200 });
             },
             websocket: {
-                backpressureLimit: 2 * 1024 * 1024, // 2 MB
+                backpressureLimit: MAX_BUFFERED_BYTES,
+                closeOnBackpressureLimit: true,
                 open(ws) {
                     if (ws.data.kind === "unauthorized") {
                         ws.close(WS_CLOSE_UNAUTHORIZED, "unauthorized");

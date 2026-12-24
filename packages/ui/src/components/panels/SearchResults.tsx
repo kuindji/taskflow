@@ -9,6 +9,7 @@ interface SearchResultsProps {
     rootPath: string;
     results: SearchFileResult[];
     totalMatches: number;
+    truncated: boolean;
     onFileClick: (path: string, line: number) => void;
 }
 
@@ -217,7 +218,13 @@ function FileGroup({
     );
 }
 
-function SearchResults({ rootPath, results, totalMatches, onFileClick }: SearchResultsProps) {
+function SearchResults({
+    rootPath,
+    results,
+    totalMatches,
+    truncated,
+    onFileClick,
+}: SearchResultsProps) {
     if (results.length === 0) return null;
 
     return (
@@ -225,6 +232,7 @@ function SearchResults({ rootPath, results, totalMatches, onFileClick }: SearchR
             <div className="text-muted-foreground px-2 py-1 text-xs">
                 {totalMatches} result{totalMatches !== 1 ? "s" : ""} in {results.length} file
                 {results.length !== 1 ? "s" : ""}
+                {truncated && ". There are more: narrow the search to see them."}
             </div>
             <div>
                 {results.map((file) => (

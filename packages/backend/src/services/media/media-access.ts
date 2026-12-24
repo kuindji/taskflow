@@ -35,9 +35,6 @@ export class MediaError extends Error {
 
 export type MintPrincipal = { kind: "local" } | { kind: "mobile"; mobileSessionId: string };
 
-/** Who the session lookup answers for: `local` reads master sessions too, `mobile` never. */
-export type MediaAudience = MintPrincipal["kind"];
-
 export interface MediaAccessDeps {
     signer: PayloadSigner;
     store: MediaStore;
@@ -45,14 +42,11 @@ export interface MediaAccessDeps {
     forbiddenRoots: string[];
     /**
      * Live sessions (published or not) and saved transcripts alike; null when
-     * the session no longer exists or is not readable by `audience`. Its tail is
-     * a synchronous check of the session's current owner and closing state. Not
+     * the session no longer exists or its owner is being removed. Its tail is a
+     * synchronous check of the session's current owner and closing state. Not
      * `loadSdkTranscript`, which rejects live sessions.
      */
-    sessionContext(
-        sessionId: string,
-        audience: MediaAudience,
-    ): Promise<{ cwd: string | null } | null>;
+    sessionContext(sessionId: string): Promise<{ cwd: string | null } | null>;
     /** The async mobile eligibility lookup only; pairing and Mobile Access are `mobilePairingActive`. */
     mobileEligible(sessionId: string): Promise<boolean>;
     /** Synchronous: the pairing is active and Mobile Access is on. */
@@ -81,6 +75,8 @@ export interface ResolvedMedia {
     download: boolean;
     cache: "desktop" | "mobile";
     expiresAt: number;
+    /** Only for a phone, asked while its bytes are sent: false once it is unpaired. */
+    stillAllowed?: () => boolean;
 }
 
 export interface MediaAccess {
@@ -125,8 +121,7 @@ export function mediaSessionHooks(source: {
     isMobileEnabled(): boolean;
 }): MediaSessionHooks {
     return {
-        sessionContext: (sessionId, audience) =>
-            source.lifecycle.getMediaSessionContext(sessionId, audience),
+        sessionContext: (sessionId) => source.lifecycle.getMediaSessionContext(sessionId),
         mobileEligible: (sessionId) => source.lifecycle.isSessionMobileEligible(sessionId),
         mobilePairingActive: (mobileSessionId) =>
             source.isMobileSessionActive(mobileSessionId) && source.isMobileEnabled(),
@@ -235,7 +230,7 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
         msid: string | undefined,
     ): Promise<{ context: { cwd: string | null } | null; allowed: boolean }> => {
         const eligible = msid === undefined || (await deps.mobileEligible(sid));
-        const context = await deps.sessionContext(sid, msid === undefined ? "local" : "mobile");
+        const context = await deps.sessionContext(sid);
         const allowed = eligible && (msid === undefined || deps.mobilePairingActive(msid));
         return { context, allowed };
     };
@@ -414,12 +409,16 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
             }
             if (!stillAllowed) return null;
 
+            const { msid } = claims;
             return {
                 media,
                 mimeType: src.mime,
                 download: claims.dl === true,
-                cache: claims.msid === undefined ? "desktop" : "mobile",
+                cache: msid === undefined ? "desktop" : "mobile",
                 expiresAt: claims.exp,
+                ...(msid === undefined
+                    ? {}
+                    : { stillAllowed: () => deps.mobilePairingActive(msid) }),
             };
         },
     };

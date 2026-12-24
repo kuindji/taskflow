@@ -163,7 +163,12 @@ describe("GitService", () => {
 
     it("throws when the path is not a git repository", async () => {
         const nonRepoDir = await mkdtemp(join(tmpdir(), "taskflow-git-nonrepo-"));
-        expect(git.status(nonRepoDir)).rejects.toThrow();
+        // Settled before the folder goes away: git may not have started in it yet.
+        const failure = await git.status(nonRepoDir).then(
+            () => null,
+            (error: unknown) => error,
+        );
+        expect(failure).toBeInstanceOf(Error);
         await rm(nonRepoDir, { recursive: true, force: true });
     });
 

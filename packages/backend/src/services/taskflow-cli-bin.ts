@@ -5,8 +5,17 @@ import { decideAttrScope, type AttrScope } from "./attr-scope";
 import { splitAttrArgs } from "./attr-args";
 import { consumeFlags } from "./cli-flags";
 import { resolve } from "path";
-import { ACCOUNT_AGENT_TYPES, INHERIT_AGENT_ACCOUNT, MASTER_OWNER_ID } from "@taskflow/shared";
-import type { ProjectAgentAccountsPatch, SessionOwnerRef } from "@taskflow/shared";
+import {
+    ACCOUNT_AGENT_TYPES,
+    INHERIT_AGENT_ACCOUNT,
+    MASTER_OWNER_ID,
+    isSavedSessionMode,
+} from "@taskflow/shared";
+import type {
+    ProjectAgentAccountsPatch,
+    SavedSessionMode,
+    SessionOwnerRef,
+} from "@taskflow/shared";
 
 const API_URL = process.env.TASKFLOW_API_URL;
 
@@ -203,6 +212,13 @@ function parseFlags(
         process.exit(1);
     }
     return { flags, positional };
+}
+
+/** The `--mode` of an action or schedule; a create without one follows the machine's default. */
+function savedModeFlag(value: string | boolean | undefined): SavedSessionMode | undefined {
+    if (value === undefined || isSavedSessionMode(value)) return value;
+    process.stderr.write("Error: --mode must be cli, sdk or default\n");
+    process.exit(1);
 }
 
 // --- Command handlers ---
@@ -655,11 +671,13 @@ async function handleAction(args: string[]): Promise<void> {
                 name: "string",
                 prompt: "string",
                 "session-type": "string",
+                mode: "string",
                 standalone: "boolean",
             });
+            const sessionMode = savedModeFlag(flags.mode);
             if (!flags.name || !flags.prompt) {
                 process.stderr.write(
-                    "Usage: taskflow-cli action create --name <name> --prompt <prompt> [--session-type claude] [--standalone]\n",
+                    "Usage: taskflow-cli action create --name <name> --prompt <prompt> [--session-type claude] [--mode cli|sdk|default] [--standalone]\n",
                 );
                 process.exit(1);
             }
@@ -674,6 +692,7 @@ async function handleAction(args: string[]): Promise<void> {
                 updatedAt: now,
             };
             if (projectId) body.projectId = projectId;
+            if (body.sessionType !== "shell") body.sessionMode = sessionMode ?? "default";
             process.stdout.write(await api("POST", "/api/flow-actions", body));
             break;
         }
@@ -681,7 +700,7 @@ async function handleAction(args: string[]): Promise<void> {
             const actionId = subArgs[0] ?? "";
             if (!actionId) {
                 process.stderr.write(
-                    "Usage: taskflow-cli action update <id> [--name n] [--prompt p] [--session-type t] [--standalone] [--no-standalone]\n",
+                    "Usage: taskflow-cli action update <id> [--name n] [--prompt p] [--session-type t] [--mode cli|sdk|default] [--standalone] [--no-standalone]\n",
                 );
                 process.exit(1);
             }
@@ -689,13 +708,16 @@ async function handleAction(args: string[]): Promise<void> {
                 name: "string",
                 prompt: "string",
                 "session-type": "string",
+                mode: "string",
                 standalone: "boolean",
                 "no-standalone": "boolean",
             });
+            const sessionMode = savedModeFlag(flags.mode);
             const overlay: Record<string, unknown> = {};
             if (flags.name !== undefined) overlay.name = flags.name;
             if (flags.prompt !== undefined) overlay.prompt = flags.prompt;
             if (flags["session-type"] !== undefined) overlay.sessionType = flags["session-type"];
+            if (sessionMode) overlay.sessionMode = sessionMode;
             if (flags.standalone) overlay.standalone = true;
             if (flags["no-standalone"]) overlay.standalone = false;
             if (Object.keys(overlay).length === 0) {
@@ -1316,10 +1338,12 @@ async function handleSchedule(args: string[]): Promise<void> {
                 name: "string",
                 timeout: "string",
                 agent: "string",
+                mode: "string",
             });
+            const sessionMode = savedModeFlag(flags.mode);
             if (!flags.expression) {
                 process.stderr.write(
-                    "Usage: taskflow-cli schedule create --expression <expr> [--type cron|rate] [--prompt p] [--condition-script script] [--name n] [--timeout m] [--agent type]\n",
+                    "Usage: taskflow-cli schedule create --expression <expr> [--type cron|rate] [--prompt p] [--condition-script script] [--name n] [--timeout m] [--agent type] [--mode cli|sdk|default]\n",
                 );
                 process.exit(1);
             }
@@ -1341,6 +1365,7 @@ async function handleSchedule(args: string[]): Promise<void> {
                 body.timeout = t;
             }
             if (flags.agent) body.agentType = flags.agent;
+            if (flags.agent !== "shell") body.sessionMode = sessionMode ?? "default";
             process.stdout.write(await api("POST", "/api/schedules", body));
             break;
         }
@@ -1348,7 +1373,7 @@ async function handleSchedule(args: string[]): Promise<void> {
             const schedId = subArgs[0] ?? "";
             if (!schedId) {
                 process.stderr.write(
-                    "Usage: taskflow-cli schedule update <id> [--name n] [--prompt p] [--condition-script script] [--expression e] [--type cron|rate] [--timeout m] [--enable] [--disable]\n",
+                    "Usage: taskflow-cli schedule update <id> [--name n] [--prompt p] [--condition-script script] [--expression e] [--type cron|rate] [--timeout m] [--mode cli|sdk|default] [--enable] [--disable]\n",
                 );
                 process.exit(1);
             }
@@ -1359,9 +1384,11 @@ async function handleSchedule(args: string[]): Promise<void> {
                 expression: "string",
                 type: "string",
                 timeout: "string",
+                mode: "string",
                 enable: "boolean",
                 disable: "boolean",
             });
+            const sessionMode = savedModeFlag(flags.mode);
             const body: Record<string, unknown> = {};
             if (flags.name !== undefined) body.name = flags.name;
             if (flags.prompt !== undefined) body.prompt = flags.prompt;
@@ -1377,6 +1404,7 @@ async function handleSchedule(args: string[]): Promise<void> {
                 }
                 body.timeout = t;
             }
+            if (sessionMode) body.sessionMode = sessionMode;
             if (flags.enable) body.enabled = true;
             if (flags.disable) body.enabled = false;
             if (Object.keys(body).length === 0) {

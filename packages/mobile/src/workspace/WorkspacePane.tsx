@@ -1,10 +1,11 @@
-import { useMobileStore } from "@taskflow/mobile-core";
+import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
 import { useEffect, useState, type ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
 import { ChatsPanel } from "../chats/ChatsPanel";
-import { workspaceOwner, type WorkspaceModel } from "../lib/sidebar-model";
+import { findSessionContext } from "../lib/session-lookup";
+import { workspaceOwner, type PillModel, type WorkspaceModel } from "../lib/sidebar-model";
 import { confirmAndCloseSession } from "../session/close-session";
 import { SessionMenuButton } from "../session/SessionMenuButton";
 import { SessionScreen } from "../session/SessionScreen";
@@ -29,8 +30,11 @@ export function WorkspacePane(props: {
     /** A pending request card to scroll the active session to (an alert tap). */
     focusRequestId: string | null;
     onSelectTab: (sessionId: string) => void;
+    /** The session is over and has nothing left to show. */
+    onLeaveTab: (workspaceId: string, sessionId: string) => void;
     onNewSession: () => void;
-    /** The panel with the workspace's closed chats; null where they open from somewhere else. */
+    /** The panel with the workspace's closed chats; null where they open from somewhere else.
+     * Master has none, whatever this is. */
     chats: {
         open: boolean;
         mode: "beside" | "over";
@@ -41,9 +45,9 @@ export function WorkspacePane(props: {
     obscured: boolean;
 }): ReactElement {
     const theme = useTheme();
-    const { transport } = useConnection();
+    const { transport, terminalsSupported } = useConnection();
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
-    const { workspace, chats } = props;
+    const { workspace } = props;
     const [paneHeaderHeight, setPaneHeaderHeight] = useState(0);
 
     useEffect(() => {
@@ -60,19 +64,37 @@ export function WorkspacePane(props: {
         );
     }
 
-    const activePill = workspace.pills.find((pill) => pill.sessionId === props.activeSessionId);
+    const { activeSessionId } = props;
+    const chatsOwner = closedChatOwner(workspaceOwner(workspace));
+    const chats = chatsOwner && props.chats;
+    // A terminal that ended while it was shown stays, without a pill.
+    const activePill = workspace.pills.find((pill) => pill.sessionId === activeSessionId);
+    const leaveTab = (sessionId: string) => props.onLeaveTab(workspace.id, sessionId);
+
+    const closeTab = (pill: PillModel) => {
+        const session = findSessionContext(useMobileStore.getState(), pill.sessionId)?.ref;
+        if (!transport || !session) return;
+        confirmAndCloseSession({
+            transport,
+            session,
+            restorable: chatsOwner !== null,
+            refreshTasks,
+            onClosed: () => leaveTab(session.id),
+        });
+    };
 
     return (
         <View style={styles.row}>
             <EnsureDropdownHost style={[styles.pane, { backgroundColor: theme.background }]}>
-                {activePill ? (
+                {activeSessionId !== null ? (
                     <SessionScreen
-                        key={activePill.sessionId}
-                        sessionId={activePill.sessionId}
+                        key={activeSessionId}
+                        sessionId={activeSessionId}
                         focusRequestId={props.focusRequestId}
                         obscured={props.obscured || (chats?.open === true && chats.mode === "over")}
                         topInset={paneHeaderHeight}
                         topInsetReady={paneHeaderHeight > 0}
+                        onGone={() => leaveTab(activeSessionId)}
                     />
                 ) : (
                     <View style={styles.pane} />
@@ -92,10 +114,11 @@ export function WorkspacePane(props: {
                                         onPress={() => chats.onOpenChange(!chats.open)}
                                     />
                                 ) : null}
-                                {activePill?.mode === "sdk" ? (
+                                {activePill ? (
                                     <SessionMenuButton
                                         key={activePill.sessionId}
                                         sessionId={activePill.sessionId}
+                                        onClosed={() => leaveTab(activePill.sessionId)}
                                     />
                                 ) : null}
                             </>
@@ -111,28 +134,18 @@ export function WorkspacePane(props: {
                     ) : null}
                     <TabBar
                         pills={workspace.pills}
-                        activeSessionId={props.activeSessionId}
+                        activeSessionId={activeSessionId}
                         onSelectTab={props.onSelectTab}
-                        onCloseTab={
-                            transport
-                                ? (pill) =>
-                                      confirmAndCloseSession({
-                                          transport,
-                                          sessionId: pill.sessionId,
-                                          label: pill.label || pill.type,
-                                          interrupted: pill.state === "interrupted",
-                                          refreshTasks,
-                                      })
-                                : undefined
-                        }
+                        canCloseTerminals={terminalsSupported}
+                        onCloseTab={transport ? closeTab : undefined}
                         onNewSession={props.onNewSession}
                     />
                 </GradientEdgeHeader>
             </EnsureDropdownHost>
-            {chats?.open ? (
+            {chatsOwner && chats?.open ? (
                 <ChatsPanel
                     workspaceId={workspace.id}
-                    owner={workspaceOwner(workspace)}
+                    owner={chatsOwner}
                     mode={chats.mode}
                     onRestored={(sessionId) => chats.onRestored(workspace.id, sessionId)}
                     onClose={() => chats.onOpenChange(false)}

@@ -47,8 +47,7 @@ function createLatest<T>(value: T): { get: () => T; set: (next: T) => void } {
 }
 
 function anyChatOn(): boolean {
-    const { projects, tasks } = useMobileStore.getState();
-    return hasChatSetToNotify(projects, tasks);
+    return hasChatSetToNotify(useMobileStore.getState());
 }
 
 /** Opens the chat of a tapped notification, also when the tap launched the app. */
@@ -80,6 +79,7 @@ function usePushTaps(
     );
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
+    const masterSessions = useMobileStore((s) => s.masterSessions);
     const loaded = useMobileStore((s) => s.initialLoaded);
     const listLoads = useMobileStore((s) => s.listLoads);
 
@@ -87,7 +87,18 @@ function usePushTaps(
     useEffect(() => {
         ready.set(navigationReady);
         taps.advance();
-    }, [taps, ready, navigationReady, state, machines, projects, tasks, loaded, listLoads]);
+    }, [
+        taps,
+        ready,
+        navigationReady,
+        state,
+        machines,
+        projects,
+        tasks,
+        masterSessions,
+        loaded,
+        listLoads,
+    ]);
 
     useEffect(() => {
         setForegroundPushRule(shownAlerts.showPush);
@@ -141,7 +152,7 @@ export function PushProvider(props: {
     );
     const status = useSyncExternalStore(sync.subscribe, sync.getStatus);
     const alerts = useSyncExternalStore(alertSettings.subscribe, alertSettings.get);
-    const someChatNotifies = useMobileStore((s) => hasChatSetToNotify(s.projects, s.tasks));
+    const someChatNotifies = useMobileStore(hasChatSetToNotify);
     // Coming back from iOS Settings may bring another permission.
     const foreground = useForeground();
 

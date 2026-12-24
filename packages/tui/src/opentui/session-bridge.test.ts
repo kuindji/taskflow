@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, jest } from "bun:test";
 import { KeyEvent, PasteEvent, parseKeypress } from "@opentui/core";
 import { createTestRenderer } from "@opentui/core/testing";
 import { MSG } from "@taskflow/shared";
@@ -113,6 +113,10 @@ describe("SessionBridge", () => {
     };
     const count = (net: FakeNet, type: string = MSG.SESSION_SNAPSHOT) =>
         net.requests.filter((r) => r.type === type).length;
+    const olderBackend = (type: string) =>
+        type === MSG.TERMINAL_ATTACH
+            ? Promise.reject(new Error(`No handler for message type: ${type}`))
+            : undefined;
     async function recovering(clipboard?: Osc52Sink) {
         const f = await setup(40, 8, clipboard);
         f.net.responses.set(MSG.SESSION_SNAPSHOT, snapshot());
@@ -460,6 +464,7 @@ describe("SessionBridge", () => {
 
     it("keeps parsing while hidden and resizes once when activated", async () => {
         const { test, net, bridge } = await setup();
+        net.requestHandler = olderBackend;
         net.responses.set(MSG.SESSION_SNAPSHOT, {
             snapshot: "start",
             lastSequence: 1,
@@ -472,6 +477,7 @@ describe("SessionBridge", () => {
         net.emit(MSG.TERMINAL_OUTPUT, { sessionId: "s1", data: " hidden", sequence: 2 });
         bridge.setActive(true, 30, 6);
         bridge.setActive(true, 30, 6);
+        await tick();
         await test.renderOnce();
         expect(bridge.renderable.screen().text).toContain("start hidden");
         expect(
@@ -481,34 +487,6 @@ describe("SessionBridge", () => {
                     JSON.stringify(request.payload).includes('"cols":30'),
             ),
         ).toHaveLength(1);
-    });
-
-    it("resends a resize the backend never received once resizes are reset", async () => {
-        const { net, bridge } = await setup(40, 8);
-        bridge.setActive(true, 80, 24);
-        expect(
-            net.requests.filter((request) => request.type === MSG.TERMINAL_RESIZE).at(-1)?.payload,
-        ).toEqual({ sessionId: "s1", cols: 80, rows: 24 });
-
-        net.requests.length = 0;
-        net.responses.set(MSG.TERMINAL_RESIZE, {});
-        bridge.resetResize();
-        expect(net.requests).toEqual([
-            { type: MSG.TERMINAL_RESIZE, payload: { sessionId: "s1", cols: 80, rows: 24 } },
-        ]);
-    });
-
-    it("only clears the remembered size of an inactive bridge", async () => {
-        const { net, bridge } = await setup(40, 8);
-        bridge.setActive(false);
-        net.requests.length = 0;
-        bridge.resetResize();
-        expect(net.requests).toEqual([]);
-
-        bridge.setActive(true, 40, 8);
-        expect(net.requests).toEqual([
-            { type: MSG.TERMINAL_RESIZE, payload: { sessionId: "s1", cols: 40, rows: 8 } },
-        ]);
     });
 
     it("destroys subscriptions and terminal state idempotently", async () => {
@@ -834,5 +812,221 @@ describe("SessionBridge", () => {
         await test.flush();
         await test.renderOnce();
         expect(bridge.renderable.screen().text).toContain("line-0000");
+    });
+
+    describe("shared size", () => {
+        const big = { cols: 40, rows: 8 };
+        const narrow = { cols: 20, rows: 6 };
+
+        /** A shown terminal, loaded from a snapshot, that its backend draws at `grid`. */
+        async function shared(grid = narrow) {
+            const f = await setup(big.cols, big.rows);
+            const numbered = { ...grid, revision: 3 };
+            f.net.responses.set(MSG.TERMINAL_ATTACH, { grid });
+            f.net.responses.set(MSG.TERMINAL_DETACH, {});
+            f.net.responses.set(MSG.SESSION_INPUT, {});
+            f.net.responses.set(MSG.SESSION_SNAPSHOT, { ...snapshot(), grid: numbered });
+            await f.bridge.reconnect();
+            await tick();
+            f.net.requests.length = 0;
+            return {
+                ...f,
+                output: (sequence: number, data: string) =>
+                    f.net.emit(MSG.TERMINAL_OUTPUT, { sessionId: "s1", data, sequence }),
+                resize: (size: typeof big, sequence: number, revision: number) =>
+                    f.net.emit(MSG.TERMINAL_GRID, { sessionId: "s1", ...size, sequence, revision }),
+                sizes: () =>
+                    f.net.requests
+                        .filter(({ type }) => type === MSG.TERMINAL_ATTACH)
+                        .map(({ payload }) => payload),
+                size: async () => {
+                    await f.test.renderOnce();
+                    const { columns, rows } = f.bridge.renderable.screen();
+                    return { cols: columns, rows };
+                },
+                lines: async () => {
+                    await f.test.renderOnce();
+                    return f.bridge.renderable.screen().lines;
+                },
+            };
+        }
+
+        it("reports the size that fits, and no size while hidden", async () => {
+            const { bridge, net, sizes } = await shared();
+            bridge.setActive(true, 100, 30);
+            bridge.setActive(true, 100, 30);
+            bridge.setActive(false, 100, 30);
+            bridge.setActive(false, 90, 30);
+            expect(sizes()).toEqual([
+                { sessionId: "s1", cols: 100, rows: 30 },
+                { sessionId: "s1" },
+            ]);
+            expect(net.requests).toHaveLength(2);
+        });
+
+        it("draws the shared size without reporting it", async () => {
+            const f = await shared(big);
+            expect(await f.size()).toEqual(big);
+            f.resize(narrow, 4, 4);
+            expect(await f.size()).toEqual(narrow);
+            f.bridge.setActive(true, 40, 7);
+            await tick();
+            expect(await f.size()).toEqual(narrow);
+            expect(f.net.requests).toEqual([
+                { type: MSG.TERMINAL_ATTACH, payload: { sessionId: "s1", cols: 40, rows: 7 } },
+            ]);
+        });
+
+        it("ignores the size of another terminal and an older one", async () => {
+            const f = await shared();
+            f.net.emit(MSG.TERMINAL_GRID, { sessionId: "s2", ...big, sequence: 4, revision: 9 });
+            f.resize(big, 4, 3);
+            expect(await f.size()).toEqual(narrow);
+        });
+
+        for (const hidden of [false, true])
+            it(`changes size between two outputs of ${hidden ? "a hidden" : "one"} frame`, async () => {
+                const f = await shared(big);
+                if (hidden) f.bridge.setActive(false);
+                f.output(5, `\r\n${"a".repeat(19)}\x1b[1;20H\r\n\n`);
+                f.resize(narrow, 5, 4);
+                // Column 30 doesn't exist any more, so this lands in the last one.
+                f.output(6, "\x1b[4;30HX");
+                f.resize(big, 6, 5);
+                f.output(7, "\x1b[5;30HY");
+                if (hidden) f.bridge.setActive(true, big.cols, big.rows);
+                const lines = await f.lines();
+                expect(lines[3]).toBe(`${" ".repeat(19)}X`);
+                expect(lines[4]).toBe(`${" ".repeat(29)}Y`);
+            });
+
+        it("draws a snapshot at its own size, and a later size after its output", async () => {
+            const f = await shared(big);
+            const answer = deferred<SessionSnapshotResponse>();
+            f.net.requestHandler = (type) =>
+                type === MSG.SESSION_SNAPSHOT ? answer.promise : undefined;
+            f.net.emit(MSG.TERMINAL_RESYNC, { sessionIds: ["s1"] });
+            f.output(5, "\x1b[2;30HX");
+            f.resize(narrow, 5, 5);
+            f.output(6, "\x1b[3;30HY");
+            // The snapshot already has the size with revision 4.
+            answer.resolve({
+                ...snapshot("\x1b[2J\x1b[1;30HS", 4),
+                grid: { cols: 25, rows: 8, revision: 4 },
+            });
+            await tick();
+            expect(await f.size()).toEqual(narrow);
+            expect(f.sizes()).toEqual([]);
+            const sized = await shared({ cols: 25, rows: 8 });
+            sized.output(5, "\x1b[2J\x1b[1;30HS");
+            expect((await sized.lines())[0]).toBe(`${" ".repeat(24)}S`);
+        });
+
+        it("a size from after a gap loads the screen again", async () => {
+            const f = await shared(big);
+            f.net.responses.set(MSG.SESSION_SNAPSHOT, {
+                ...snapshot("through seven", 7),
+                grid: { ...narrow, revision: 4 },
+            });
+            f.resize(narrow, 7, 4);
+            await tick();
+            expect((await f.lines())[0]).toBe("through seven");
+            expect(await f.size()).toEqual(narrow);
+        });
+
+        it("asks again for the snapshot of a running terminal before its history", async () => {
+            const f = await shared(big);
+            const answers = [null, "ready"];
+            f.net.requestHandler = (type) =>
+                type === MSG.SESSION_SNAPSHOT
+                    ? Promise.resolve({ ...snapshot(), snapshot: answers.shift() ?? null })
+                    : undefined;
+            jest.useFakeTimers();
+            try {
+                f.net.emit(MSG.TERMINAL_RESYNC, { sessionIds: ["s1"] });
+                await tick();
+                expect(answers).toEqual(["ready"]);
+                jest.advanceTimersByTime(1000);
+                await tick();
+            } finally {
+                jest.useRealTimers();
+            }
+            expect(count(f.net, MSG.SESSION_HISTORY)).toBe(0);
+            expect((await f.lines())[0]).toBe("ready");
+        });
+
+        it("reports its own size again after a lost connection, not the shared one", async () => {
+            const f = await shared();
+            expect(await f.size()).toEqual(narrow);
+            f.net.responses.set(MSG.TERMINAL_ATTACH, { grid: big });
+            f.net.responses.set(MSG.SESSION_SNAPSHOT, {
+                ...snapshot(),
+                // The backend started again, so it counts from the start.
+                grid: { ...big, revision: 1 },
+            });
+            await f.bridge.reconnect();
+            expect(f.net.requests).toEqual([
+                { type: MSG.TERMINAL_ATTACH, payload: { sessionId: "s1", ...big } },
+                { type: MSG.SESSION_SNAPSHOT, payload: { sessionId: "s1" } },
+            ]);
+            expect(await f.size()).toEqual(big);
+            f.bridge.setActive(false);
+            f.net.requests.length = 0;
+            await f.bridge.reconnect();
+            expect(f.sizes()).toEqual([{ sessionId: "s1" }]);
+        });
+
+        it("a resync reports no size", async () => {
+            const f = await shared();
+            f.net.emit(MSG.TERMINAL_RESYNC, { sessionIds: ["s1"] });
+            await tick();
+            expect(f.net.requests.map(({ type }) => type)).toEqual([MSG.SESSION_SNAPSHOT]);
+        });
+
+        it("detaches once when destroyed", async () => {
+            const f = await shared();
+            f.bridge.destroy();
+            f.bridge.destroy();
+            expect(f.net.requests).toEqual([
+                { type: MSG.TERMINAL_DETACH, payload: { sessionId: "s1" } },
+            ]);
+        });
+
+        it("has the size of its pane while no process runs", async () => {
+            const f = await shared();
+            f.net.responses.set(MSG.TERMINAL_ATTACH, { grid: null });
+            f.bridge.setActive(true, 38, 7);
+            await tick();
+            expect(await f.size()).toEqual({ cols: 38, rows: 7 });
+        });
+
+        it("marks a key that looks like a cursor report, but not the report", async () => {
+            const f = await shared();
+            const bytes = new TextEncoder().encode("\x1b[1;2R");
+            f.bridge.renderable.onData?.(bytes, "input");
+            f.bridge.renderable.onData?.(bytes, "response");
+            expect(f.net.requests.map(({ payload }) => payload)).toEqual([
+                { sessionId: "s1", data: "\x1b[1;2R", typed: true },
+                { sessionId: "s1", data: "\x1b[1;2R" },
+            ]);
+        });
+
+        it("resizes an older backend as before", async () => {
+            const { net, bridge, test } = await setup();
+            await tick();
+            net.requestHandler = olderBackend;
+            net.requests.length = 0;
+            bridge.setActive(true, 30, 6);
+            await tick();
+            await test.renderOnce();
+            expect(net.requests.at(-1)).toEqual({
+                type: MSG.TERMINAL_RESIZE,
+                payload: { sessionId: "s1", cols: 30, rows: 6 },
+            });
+            expect(bridge.renderable.screen()).toMatchObject({ columns: 30, rows: 6 });
+            net.requests.length = 0;
+            await bridge.reconnect();
+            expect(net.requests.map(({ type }) => type)).toContain(MSG.TERMINAL_RESIZE);
+        });
     });
 });

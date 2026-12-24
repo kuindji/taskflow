@@ -208,6 +208,51 @@ describe("findIntermediateAssistantIds", () => {
         ]).toEqual([]);
     });
 
+    test("a sent answer to a key request starts a new part, like the owner's message", () => {
+        const items: SdkTurnItem[] = [
+            assistant("a1"),
+            {
+                ...base,
+                id: "s1",
+                kind: "secret_answer",
+                requestId: "r1",
+                label: "KEY",
+                answer: "saved",
+            },
+            command("cmd1", "completed"),
+        ];
+        expect([
+            ...findIntermediateAssistantIds(
+                items.map((i) => i.id),
+                byId(items),
+            ),
+        ]).toEqual([]);
+    });
+
+    test("a key request between narration and work changes nothing, whatever turn it is from", () => {
+        for (const turnId of ["t1", "t0", ""]) {
+            const items: SdkTurnItem[] = [
+                assistant("a1"),
+                {
+                    ...base,
+                    turnId,
+                    id: "s1",
+                    kind: "secret_request",
+                    label: "KEY",
+                    reason: "Needed.",
+                    status: "saved",
+                },
+                command("cmd1", "completed"),
+            ];
+            expect([
+                ...findIntermediateAssistantIds(
+                    items.map((i) => i.id),
+                    byId(items),
+                ),
+            ]).toEqual(["a1"]);
+        }
+    });
+
     test("provisionally mutes unclassified live turn text before and after tool calls, then promotes on settle", () => {
         const streamingNarration: SdkTurnItem = {
             ...base,

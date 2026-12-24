@@ -1,6 +1,7 @@
 import type { MobileStoreState } from "@taskflow/mobile-core";
 import {
     alertTaskTitle,
+    MASTER_WORKSPACE_TITLE,
     MSG,
     sessionAlertText,
     wantsSessionAlert,
@@ -16,7 +17,8 @@ import {
     type WsEvent,
 } from "@taskflow/shared";
 
-import { PROJECT_WORKSPACE_PREFIX } from "./sidebar-model";
+import type { SessionLists } from "./session-lookup";
+import { MASTER_WORKSPACE_ID, PROJECT_WORKSPACE_PREFIX } from "./sidebar-model";
 
 export interface MobileAlert {
     id: string;
@@ -42,7 +44,7 @@ export interface AlertDetector {
      */
     resynced(): void;
     /**
-     * The store's projects or tasks changed: a request that opened before its session's
+     * The store's projects, tasks or master sessions changed: a request that opened before its session's
      * workspace loaded alerts now, if the request is still pending.
      */
     ownersChanged(): void;
@@ -69,10 +71,8 @@ interface Owner {
     notifications?: ChatNotifications;
 }
 
-type OwnerSource = Pick<MobileStoreState, "projects" | "tasks">;
-
 interface OwnerIndex {
-    /** Sessions of the workspaces the sidebar shows: projects and top-level active tasks. */
+    /** Sessions of the workspaces the sidebar shows: master, projects and top-level active tasks. */
     visible: Map<string, Owner>;
     /** Sessions of subtasks, which the sidebar doesn't show. */
     hidden: Set<string>;
@@ -92,7 +92,7 @@ function ownerOf(ref: SessionRef, workspaceId: string, title: string): Owner {
     };
 }
 
-function buildOwnerIndex(source: OwnerSource): OwnerIndex {
+function buildOwnerIndex(source: SessionLists): OwnerIndex {
     const visible = new Map<string, Owner>();
     const hidden = new Set<string>();
     const projectIds = new Set(source.projects.map((p) => p.id));
@@ -116,6 +116,9 @@ function buildOwnerIndex(source: OwnerSource): OwnerIndex {
             );
         }
     }
+    for (const ref of source.masterSessions ?? []) {
+        visible.set(ref.id, ownerOf(ref, MASTER_WORKSPACE_ID, MASTER_WORKSPACE_TITLE));
+    }
     return { visible, hidden };
 }
 
@@ -136,7 +139,7 @@ export function createAlertDetector(deps: {
     newId: () => string;
 }): AlertDetector {
     let disposed = false;
-    let indexSource: OwnerSource | null = null;
+    let indexSource: SessionLists | null = null;
     let index: OwnerIndex = { visible: new Map(), hidden: new Set() };
     /** CLI statuses from agent hooks only (no `source: "activity"`). */
     const hookStatusBySession = new Map<string, SessionStatus>();
@@ -168,13 +171,15 @@ export function createAlertDetector(deps: {
         awaitingOwner.clear();
     };
 
-    const indexFor = (source: OwnerSource): OwnerIndex => {
+    const indexFor = (source: SessionLists): OwnerIndex => {
         if (
             indexSource === null ||
             indexSource.tasks !== source.tasks ||
-            indexSource.projects !== source.projects
+            indexSource.projects !== source.projects ||
+            indexSource.masterSessions !== source.masterSessions
         ) {
-            indexSource = { tasks: source.tasks, projects: source.projects };
+            const { tasks, projects, masterSessions } = source;
+            indexSource = { tasks, projects, masterSessions };
             index = buildOwnerIndex(source);
         }
         return index;
@@ -224,7 +229,7 @@ export function createAlertDetector(deps: {
                 ? hookStatusBySession.get(sessionId) === "attention"
                 : state.sessionStatuses[sessionId] === "attention";
         if (!waiting || (state.pendingCountsBySession[sessionId] ?? 0) > 0) return;
-        const outcome = owner.mode === "sdk" ? state.sessionOutcomes[sessionId] : null;
+        const outcome = owner.mode === "sdk" ? state.sessionOutcomes[sessionId]?.id : null;
         emit("waiting", sessionId, owner, { outcome });
     };
 

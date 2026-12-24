@@ -178,6 +178,16 @@ function parseAntigravityStreamOutput(stdout: string): {
     };
 }
 
+/** A CLI that exits before reading it all breaks the pipe; its exit code and stderr say why. */
+async function feedStdin(sink: Bun.FileSink, input: string | undefined): Promise<void> {
+    try {
+        if (input !== undefined) await sink.write(input);
+        await sink.end();
+    } catch {
+        // Reported through the exit code.
+    }
+}
+
 /** Run an agent one-shot and return its trimmed answer. Throws on failure, timeout or empty output. */
 async function runHeadlessAgent(
     request: HeadlessRunRequest,
@@ -212,8 +222,7 @@ async function runHeadlessAgent(
             stdout: "pipe",
             stderr: "pipe",
         });
-        if (stdin !== undefined) void proc.stdin.write(stdin);
-        void proc.stdin.end();
+        void feedStdin(proc.stdin, stdin);
 
         // Race the run against the timer, as captureCliOutput in runtime-detector.ts
         // does. Killing the CLI is not enough to end the wait: a child process that

@@ -26,12 +26,14 @@ import { ThemeProvider } from "./theme/ThemeProvider";
 import { mobileThemeById } from "./theme/theme";
 import { useTheme } from "./theme/useTheme";
 
-// Bundled only when EXPO_PUBLIC_PROBE=1 at bundle time: Metro inlines the variable and the
-// minifier drops the branch, so a Release build without it carries no probe code.
-const MarkdownProbe =
+// Bundled only when EXPO_PUBLIC_PROBE is set at bundle time: Metro inlines the variable and the
+// dead branches with their imports drop out of a normal bundle.
+const Probe =
     process.env.EXPO_PUBLIC_PROBE === "1"
         ? lazy(() => import("./dev/MarkdownProbe").then((m) => ({ default: m.MarkdownProbe })))
-        : null;
+        : process.env.EXPO_PUBLIC_PROBE === "terminal"
+          ? lazy(() => import("./dev/TerminalProbe").then((m) => ({ default: m.TerminalProbe })))
+          : null;
 
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
@@ -124,10 +126,10 @@ export default function App(): ReactElement {
     }, []);
     return (
         <SafeAreaProvider>
-            {MarkdownProbe ? (
+            {Probe ? (
                 <ThemeProvider theme={mobileThemeById(DEFAULT_THEME_ID)}>
                     <Suspense fallback={null}>
-                        <MarkdownProbe />
+                        <Probe />
                     </Suspense>
                 </ThemeProvider>
             ) : (

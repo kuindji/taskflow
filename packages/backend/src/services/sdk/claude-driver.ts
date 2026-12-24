@@ -1,13 +1,13 @@
 import { readToolMetadata } from "../html-render/tool-metadata";
 // Ported from t3code (MIT): apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts at 6e8a3394 (MCP wiring and render attachment).
 import {
-    HTML_PREVIEW_TOOL_NAME,
     HTML_RENDER_MCP_SERVER,
-    HTML_RENDER_TOOL_NAME,
-    isHtmlRenderToolName,
+    isOwnToolName,
+    TASKFLOW_TOOL_NAMES,
     isHtmlPreviewToolName,
 } from "@taskflow/shared";
 import { resolveToolHtmlRender } from "../html-render/tool-render";
+import { MCP_CALL_LIMIT_MS } from "../mcp/json-rpc";
 import { spawn as nodeSpawn, type ChildProcess } from "child_process";
 import { randomUUID, type UUID } from "crypto";
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "fs";
@@ -1518,7 +1518,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             callbacks.onEvent({ type: "session.usage", usage: { ...live, ...contextUsage } });
         };
 
-        const bypassPermissionsEnabledAtLaunch = mappedPermissionMode === "bypassPermissions";
+        const bypassPermissionsEnabledAtLaunch =
+            mappedPermissionMode === "bypassPermissions" || claudeOptions?.allowBypass === true;
         const availablePermissionModes: PermissionMode[] = bypassPermissionsEnabledAtLaunch
             ? ["default", "acceptEdits", "bypassPermissions", "dontAsk", "plan", "auto"]
             : ["default", "acceptEdits", "dontAsk", "plan", "auto"];
@@ -2307,8 +2308,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             input,
             callbackOptions,
         ): Promise<PermissionResult> => {
-            if (isHtmlRenderToolName(toolName) || isHtmlPreviewToolName(toolName))
-                return { behavior: "allow", updatedInput: input };
+            if (isOwnToolName(toolName)) return { behavior: "allow", updatedInput: input };
             const knownToolTurnId = callbackOptions.toolUseID
                 ? toolItemsById.get(callbackOptions.toolUseID)?.turnId
                 : undefined;
@@ -2538,10 +2538,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     type: "http",
                     url: ctx.mcp.url,
                     headers: { Authorization: ctx.mcp.authorization },
-                    timeout: 120000,
+                    timeout: MCP_CALL_LIMIT_MS,
                 },
             },
-            allowedTools: [HTML_RENDER_TOOL_NAME, HTML_PREVIEW_TOOL_NAME].map(
+            allowedTools: TASKFLOW_TOOL_NAMES.map(
                 (tool) => `mcp__${HTML_RENDER_MCP_SERVER}__${tool}`,
             ),
             abortController: queryAbortController,
@@ -3030,7 +3030,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     const existing = toolItemsById.get(toolUseId);
                     const createdAt = existing?.createdAt ?? now;
                     const preservedStatus: SdkItemStatus =
-                        existing && existing.kind !== "proposed_plan" && "status" in existing
+                        existing &&
+                        existing.kind !== "proposed_plan" &&
+                        existing.kind !== "secret_request" &&
+                        "status" in existing
                             ? existing.status
                             : "running";
                     let nextItem = buildToolItem(

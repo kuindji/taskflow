@@ -9,8 +9,8 @@ import {
     HTML_RENDER_COLUMN_WIDTH,
     HTML_RENDER_TOOL_NAME,
     HTML_PREVIEW_TOOL_NAME,
-    HTML_RENDER_MCP_SERVER,
 } from "./constants";
+import { isTaskflowToolName } from "../taskflow-tool-name";
 function readMeasuredHeights(value: unknown) {
     if (
         !Array.isArray(value) ||
@@ -117,18 +117,9 @@ export function createHtmlRenderHeightFollower() {
     };
 }
 
-function isToolName(toolName: string, name: string): boolean {
-    return [
-        name,
-        `mcp__${HTML_RENDER_MCP_SERVER}__${name}`,
-        `${HTML_RENDER_MCP_SERVER}/${name}`,
-        `${HTML_RENDER_MCP_SERVER}_${name}`,
-        `${HTML_RENDER_MCP_SERVER}.${name}`,
-    ].includes(toolName);
-}
 export function isHtmlRenderToolName(toolName: string): boolean {
-    return isToolName(toolName, HTML_RENDER_TOOL_NAME);
+    return isTaskflowToolName(toolName, HTML_RENDER_TOOL_NAME);
 }
 export function isHtmlPreviewToolName(toolName: string): boolean {
-    return isToolName(toolName, HTML_PREVIEW_TOOL_NAME);
+    return isTaskflowToolName(toolName, HTML_PREVIEW_TOOL_NAME);
 }

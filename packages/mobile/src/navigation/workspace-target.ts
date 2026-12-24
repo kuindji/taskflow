@@ -14,6 +14,13 @@ export interface WorkspaceTarget {
      * workspace and changes nothing else.
      */
     restored?: boolean;
+    /** The main tab stays as it is: a tap in the Attention tab, or a widening window. */
+    keepTab?: boolean;
+}
+
+/** Whether handling this target brings the Projects tab up. */
+export function showsProjects({ restored = false, keepTab = false }: WorkspaceTarget): boolean {
+    return !restored && !keepTab;
 }
 
 let pending: WorkspaceTarget | null = null;

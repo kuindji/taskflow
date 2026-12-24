@@ -23,6 +23,8 @@ interface SearchStore {
     excludePattern: string;
     results: SearchFileResult[];
     totalMatches: number;
+    /** The search stopped at its limit: there are more matches than the listed ones. */
+    truncated: boolean;
     searchId: string | null;
     /**
      * The machine and root the shown results came from. Their id and any replace
@@ -93,7 +95,7 @@ const SKIPPED_REASON = "changed since the search or is not UTF-8 text. Search ag
  * the results stay; otherwise which ones remain is unknown and they go.
  */
 function settleBulkReplace(replacedCount: number, filePath?: string): void {
-    const { results, removeFile } = useSearchStore.getState();
+    const { results, truncated, removeFile } = useSearchStore.getState();
     const scope = filePath ? results.filter((f) => f.path === filePath) : results;
     const shown = scope.reduce((sum, f) => sum + f.matches.length, 0);
     if (replacedCount === 0 && shown > 0) {
@@ -108,6 +110,10 @@ function settleBulkReplace(replacedCount: number, filePath?: string): void {
     if (replacedCount < shown) {
         useSearchStore.setState({
             error: `Replaced ${replacedCount} of ${shown} matches: the rest ${SKIPPED_REASON}`,
+        });
+    } else if (truncated) {
+        useSearchStore.setState({
+            error: `Replaced the ${shown} listed matches. There may be more: search again.`,
         });
     }
 }
@@ -127,6 +133,7 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
     excludePattern: "",
     results: [],
     totalMatches: 0,
+    truncated: false,
     searchId: null,
     searchBackendId: null,
     searchRoot: null,
@@ -163,6 +170,7 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
             set({
                 results: [],
                 totalMatches: 0,
+                truncated: false,
                 searchId: null,
                 searchBackendId: null,
                 searchRoot: null,
@@ -204,6 +212,7 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
             set({
                 results: response.result.files,
                 totalMatches: response.result.totalMatches,
+                truncated: response.result.truncated ?? false,
                 searchId: response.result.searchId,
                 searchBackendId: backendId,
                 searchRoot: rootPath,
@@ -366,6 +375,7 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
             replacement: "",
             results: [],
             totalMatches: 0,
+            truncated: false,
             searchId: null,
             searchBackendId: null,
             searchRoot: null,
@@ -389,6 +399,7 @@ registerBackendReset("search-store", (backendId) => {
     useSearchStore.setState({
         results: [],
         totalMatches: 0,
+        truncated: false,
         searchId: null,
         searchBackendId: null,
         searchRoot: null,

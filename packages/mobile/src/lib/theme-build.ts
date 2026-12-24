@@ -8,6 +8,7 @@ import {
     parseCssColor,
     type AnsiColors,
     type CssVariables,
+    type ThemeColors,
     type ThemeSource,
 } from "@taskflow/shared";
 
@@ -89,6 +90,8 @@ export interface MobileTheme {
     questionTint: string;
     /** For code tokens and command output. */
     ansi: AnsiColors;
+    /** What terminals are drawn with, and what the machine is told about it. */
+    terminal: ThemeColors;
 }
 
 const BLACK = "#000000";
@@ -241,12 +244,7 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         SECONDARY_TEXT_FLOOR,
         foreground,
     );
-    const cardMutedForeground = ensureContrast(
-        mutedForeground,
-        [card],
-        TEXT_FLOOR,
-        cardForeground,
-    );
+    const cardMutedForeground = ensureContrast(mutedForeground, [card], TEXT_FLOOR, cardForeground);
     const secondaryMutedForeground = ensureContrast(
         mutedForeground,
         [secondary],
@@ -394,5 +392,23 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         questionAccent,
         questionTint,
         ansi,
+        terminal: {
+            background: sourceBackground,
+            foreground: sourceForeground,
+            cursor: normalise(source.colors.cursor, sourceBackground) ?? sourceForeground,
+            cursorText: normalise(source.colors.cursorText, sourceBackground) ?? sourceBackground,
+            selection: normalise(source.colors.selection, sourceBackground) ?? sourceForeground,
+            selectionText:
+                normalise(source.colors.selectionText, sourceBackground) ?? sourceBackground,
+            ansi,
+        },
     };
+}
+
+/** Text on the warning colour. */
+export function pendingForeground(theme: MobileTheme): string {
+    return contrastRatio(theme.background, theme.warning) >=
+        contrastRatio(theme.foreground, theme.warning)
+        ? theme.background
+        : theme.foreground;
 }

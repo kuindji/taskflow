@@ -21,6 +21,9 @@ export function wantsSessionAlert(
     return wantsChat && (kind === "waiting" ? settings.finished : settings.requests);
 }
 
+/** What the phone calls the master workspace, in its sidebar and in alerts. */
+export const MASTER_WORKSPACE_TITLE = "Master Workspace";
+
 /** The longest alert text, ellipsis included: what iOS shows of a notification. */
 const ALERT_TEXT_MAX = 178;
 

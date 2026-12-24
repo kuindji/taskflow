@@ -1,4 +1,5 @@
 import type { AgentType, SessionMode } from "./agent";
+import type { ThemeColors } from "./theme";
 
 /** A chat in its task's or project's history. */
 export interface ClosedChat {
@@ -28,6 +29,8 @@ export interface ClosedChatRestorePayload {
     sessionId: string;
     cols?: number;
     rows?: number;
+    /** What the caller will draw the terminal with. */
+    terminalColors?: ThemeColors;
 }
 
 export interface ClosedChatRestoreResponse {

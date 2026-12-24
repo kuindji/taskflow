@@ -178,4 +178,23 @@ function syncOwnerTabs(args: SyncOwnerTabsArgs): WorkspaceTabState {
     return { tabsByWorkspace: nextTabs, activeTabByWorkspace: nextActive };
 }
 
-export { syncOwnerTabs, syncPaneTabs };
+/**
+ * CLI sessions that had a tab before a sync and have none after it. SDK sessions are
+ * left out: their machine lists their statuses itself.
+ */
+function removedCliSessions(
+    before: Record<string, Tab[]>,
+    after: Record<string, Tab[]>,
+): Set<string> {
+    const removed = new Set<string>();
+    if (before === after) return removed;
+    for (const tab of Object.values(before).flat()) {
+        if (tab.sessionId && tab.sessionMode !== "sdk") removed.add(tab.sessionId);
+    }
+    for (const tab of Object.values(after).flat()) {
+        if (tab.sessionId) removed.delete(tab.sessionId);
+    }
+    return removed;
+}
+
+export { removedCliSessions, syncOwnerTabs, syncPaneTabs };

@@ -29,5 +29,5 @@ await mock.module("react/jsx-dev-runtime", () => sessionUiJsxDevRuntime);
 // @ts-expect-error react act env flag
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-export const { act, createElement } = sessionUiReact;
+export const { act, createElement, useState } = sessionUiReact;
 export const { createRoot } = sessionUiReactDom;

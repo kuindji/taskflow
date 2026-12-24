@@ -1,29 +1,31 @@
-import { useMobileStore } from "@taskflow/mobile-core";
+import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
 import {
     makeSdkSessionKey,
     useSdkSessionStore,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
-import { MSG, supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
+import {
+    MSG,
+    supportsSdkMode,
+    type SdkAgentType,
+    type SessionResumePayload,
+} from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
 import { useSocketStatus } from "../connection/useSocketStatus";
-import { findSessionContext } from "../lib/session-lookup";
+import { useSessionContext } from "../lib/use-session-context";
 import { useIsRestoring } from "../chats/restore-chat";
 import { resolveSessionView, sessionErrorText, shouldReloadTranscript } from "../lib/session-view";
 import { isChatCurrent } from "../lib/session-visit";
-import type { PillModel } from "../lib/sidebar-model";
 import { sessionHold } from "../lib/subscription-plan";
+import { SavedTerminal } from "../terminal/SavedTerminal";
+import { TerminalScreen } from "../terminal/TerminalScreen";
 import { useTheme } from "../theme/useTheme";
-import { AppText } from "../ui/AppText";
-import { Button } from "../ui/Button";
-import { BottomGradientSkirt } from "../ui/Chrome";
-import { RADIUS } from "../ui/tokens";
-import { TYPE } from "../ui/type";
+import { BottomDock } from "../ui/Chrome";
+import { Banner } from "./Banner";
 import { ChatFeed } from "./ChatFeed";
-import { CliSessionCard } from "./CliSessionCard";
 import { confirmAndCloseSession } from "./close-session";
 import { Composer } from "./Composer";
 import { KeyboardAvoider } from "./KeyboardAvoider";
@@ -35,6 +37,7 @@ import { sessionUi, useSessionUi } from "./session-ui-store";
 import { StartingView } from "./StartingView";
 import { TranscriptBar, TranscriptLoadFailed } from "./TranscriptView";
 import { useSessionController } from "./useSessionController";
+import { useKeptTerminal } from "./use-kept-terminal";
 import { useSessionVisit } from "./use-session-visit";
 
 const NEW_SESSION_GRACE_MS = 3000;
@@ -67,35 +70,6 @@ function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-function Banner(props: {
-    text: string;
-    tone: "error" | "info";
-    onDismiss?: () => void;
-    onRetry?: () => void;
-}): ReactElement {
-    const theme = useTheme();
-    const textColor = props.tone === "error" ? theme.destructiveTintForeground : theme.foreground;
-    return (
-        <View
-            accessibilityRole="alert"
-            style={[
-                styles.banner,
-                {
-                    backgroundColor:
-                        props.tone === "error" ? theme.destructiveTint : theme.infoTint,
-                },
-            ]}>
-            <AppText style={[styles.bannerText, { color: textColor }]}>{props.text}</AppText>
-            {props.onRetry ? (
-                <Button size="sm" variant="subtle" label="Try again" onPress={props.onRetry} />
-            ) : null}
-            {props.onDismiss ? (
-                <Button size="sm" label="Dismiss" variant="ghost" onPress={props.onDismiss} />
-            ) : null}
-        </View>
-    );
-}
-
 /** The live chat or read-only transcript of one SDK session, with its banners and composer. */
 function SessionConversation(props: {
     sessionKey: string;
@@ -110,7 +84,6 @@ function SessionConversation(props: {
     onRetry?: () => void;
     footer?: ReactElement;
 }): ReactElement {
-    const theme = useTheme();
     const { sessionKey, sessionId, transport, readOnly } = props;
     const { actions, submit, actionError, dismissActionError, registerScroll } =
         useSessionController(sessionKey, sessionId, transport, readOnly);
@@ -135,8 +108,7 @@ function SessionConversation(props: {
                             topInsetReady={props.topInsetReady}
                             registerScroll={registerScroll}
                         />
-                        <View style={[styles.bottomDock, { backgroundColor: theme.background }]}>
-                            <BottomGradientSkirt />
+                        <BottomDock style={styles.bottomDock}>
                             {error ? (
                                 <Banner
                                     tone="error"
@@ -165,7 +137,7 @@ function SessionConversation(props: {
                                     transport={transport}
                                 />
                             )}
-                        </View>
+                        </BottomDock>
                     </KeyboardAvoider>
                 </RequestSubmitContext.Provider>
             </SessionActionsContext.Provider>
@@ -174,13 +146,14 @@ function SessionConversation(props: {
 }
 
 /**
- * Routes one session to its view: chat, interrupted transcript, starting, CLI card or gone. Used by
- * the stack route and by the iPad pane; the subscription is shared through the app's hold registry.
+ * Routes one session to its view: chat, interrupted transcript, terminal, its saved output, starting
+ * or gone. Used by the stack route and by the iPad pane; the subscription is shared through the
+ * app's hold registry.
  */
 export function SessionScreen(props: {
     sessionId: string;
     focusRequestId?: string | null;
-    /** The iPhone route pops back when the session ends; the iPad pane omits it. */
+    /** Nothing is left to show: the iPhone route pops back, the iPad pane shows another tab. */
     onGone?: () => void;
     /** A sheet covers the session, so the owner can't see it (no visits are sent). */
     obscured?: boolean;
@@ -195,24 +168,19 @@ export function SessionScreen(props: {
     const topInsetReady = props.topInsetReady ?? true;
     const { backendId, transport, state } = useConnection();
     const initialLoaded = useMobileStore((s) => s.initialLoaded);
-    const projects = useMobileStore((s) => s.projects);
-    const tasks = useMobileStore((s) => s.tasks);
     const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
     const sessionKey = backendId ? makeSdkSessionKey(backendId, sessionId) : null;
     const sdk = useSdkSessionStore((s) => (sessionKey ? s.sessions[sessionKey] : undefined));
 
-    const context = useMemo(
-        () => findSessionContext(projects, tasks, sessionId),
-        [projects, tasks, sessionId],
-    );
+    const context = useSessionContext(sessionId);
     const ref = context?.ref;
-    const view = resolveSessionView(ref, status, sdk);
+    const { view, run, onEnded } = useKeptTerminal(resolveSessionView(ref, status, sdk));
     const synced = useSessionUi(sessionKey ?? "", (ui) => ui.synced);
-    const holdKind = sessionHold(view).kind;
+    // A terminal that is starting has no chat to subscribe to.
+    const holdKind = ref?.mode === "sdk" ? sessionHold(view).kind : "none";
     const agentType: SdkAgentType | undefined =
         ref && supportsSdkMode(ref.type) ? ref.type : undefined;
-    const machineLabel = "machine" in state ? state.machine.label : "this machine";
     const socketStatus = useSocketStatus();
     const reconnecting =
         state.kind === "unreachable" ||
@@ -300,12 +268,12 @@ export function SessionScreen(props: {
         return transport.onReconnect(reloadTranscript);
     }, [transcriptFailed, transport, reloadTranscript]);
 
-    const resume = async () => {
+    const resume = async (launch?: Omit<SessionResumePayload, "sessionId">) => {
         if (!transport || resuming) return;
         setResuming(true);
         setResumeError(null);
         try {
-            await transport.sendRequest(MSG.SESSION_RESUME, { sessionId });
+            await transport.sendRequest(MSG.SESSION_RESUME, { sessionId, ...launch });
             await refreshTasks(transport);
         } catch (error) {
             setResumeError(errorMessage(error));
@@ -315,17 +283,17 @@ export function SessionScreen(props: {
     };
 
     const close = (onConfirm?: () => void) => {
-        if (!transport) return;
+        if (!transport || !ref) return;
         setResumeError(null);
         confirmAndCloseSession({
             transport,
-            sessionId,
-            label: ref?.label ?? "",
-            interrupted: ref?.state === "interrupted",
+            session: ref,
+            restorable: context !== null && closedChatOwner(context.owner) !== null,
             refreshTasks,
             onConfirm,
             onClosed: props.onGone,
-            onError: view === "transcript" ? setResumeError : undefined,
+            onError:
+                view === "transcript" || view === "saved-terminal" ? setResumeError : undefined,
         });
     };
 
@@ -338,27 +306,36 @@ export function SessionScreen(props: {
         case "gone":
             body = <SessionGone onGone={props.onGone} topInset={topInset} />;
             break;
-        case "cli": {
-            const pill: PillModel = {
-                sessionId,
-                type: ref?.type ?? "shell",
-                label: ref?.label ?? "",
-                mode: "cli",
-                state: ref?.state ?? "live",
-                status,
-                pending: 0,
-                pendingKind: null,
-            };
+        case "terminal":
             body = (
-                <CliSessionCard
-                    pill={pill}
-                    machineLabel={machineLabel}
-                    workspaceTitle={context?.workspaceTitle ?? ""}
+                <TerminalScreen
+                    key={run}
+                    sessionId={sessionId}
+                    transport={transport}
+                    obscured={props.obscured ?? false}
                     topInset={topInset}
+                    topInsetReady={topInsetReady}
+                    onEnded={onEnded}
                 />
             );
             break;
-        }
+        case "saved-terminal":
+            body = context ? (
+                <SavedTerminal
+                    session={context.ref}
+                    owner={context.owner}
+                    transport={transport}
+                    topInset={topInset}
+                    topInsetReady={topInsetReady}
+                    resuming={resuming || restoring}
+                    error={resumeError}
+                    onResume={(launch) => void resume(launch)}
+                    onClose={() => close()}
+                />
+            ) : (
+                <View style={styles.fill} />
+            );
+            break;
         case "starting":
             body = (
                 <StartingView text={`Starting ${ref?.type ?? "session"}…`} topInset={topInset} />
@@ -424,15 +401,5 @@ const styles = StyleSheet.create({
     fill: { flex: 1 },
     // Shrinks to the room below a floating header, so the composer's `/` menu gives way there.
     // Without a menu, what doesn't fit goes over the top, never under the keyboard.
-    bottomDock: { flexShrink: 1, justifyContent: "flex-end", position: "relative", zIndex: 2 },
-    banner: {
-        marginHorizontal: 12,
-        marginBottom: 8,
-        padding: 12,
-        borderRadius: RADIUS.md,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-    },
-    bannerText: { flex: 1, fontSize: TYPE.caption, lineHeight: 18 },
+    bottomDock: { flexShrink: 1, justifyContent: "flex-end" },
 });

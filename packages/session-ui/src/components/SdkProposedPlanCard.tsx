@@ -124,7 +124,7 @@ export const SdkProposedPlanCard = memo(function SdkProposedPlanCard({
         <section
             aria-label={title}
             className={cn(
-                "rounded-xl border border-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_32%,var(--border))] border-l-[3px] border-l-[var(--ansi-magenta,var(--accent))] bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_6%,var(--card))] p-4 shadow-sm",
+                "rounded-xl border border-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_32%,var(--border))] bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_6%,var(--card))] p-4 shadow-sm",
                 className,
             )}>
             <div className="flex flex-wrap items-center justify-between gap-2">

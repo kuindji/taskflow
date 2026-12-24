@@ -1,13 +1,15 @@
 import {
     app,
     BrowserWindow,
+    clipboard,
+    crashReporter,
     dialog,
     nativeTheme,
     Notification,
     powerMonitor,
     session,
 } from "electron";
-import { homedir, userInfo } from "os";
+import { freemem, homedir, release, totalmem, userInfo } from "os";
 import { join } from "path";
 
 import { createRegistry, createTunnelManager } from "@taskflow/shared/remote";
@@ -54,6 +56,7 @@ import {
     setCompactSidebarChecked,
     setFileExplorerChecked,
     setTaskInfoChecked,
+    setBroadcastEnabled,
     setWordWrapChecked,
 } from "./app-menu";
 import {
@@ -64,6 +67,7 @@ import {
 } from "./auto-updater";
 import { relaunchOptions, UPDATE_INSTALL_FAILED_ARG } from "./relaunch-options";
 import { createRestartWait } from "./restart-wait";
+import { createUiCrash } from "./ui-crash";
 import { createWindowFreeze, NOTHING_UNSAVED } from "./window-freeze";
 import { installRemoteWakeup } from "./remote-wakeup";
 import {
@@ -102,6 +106,9 @@ if (process.env.TASKFLOW_DEV) {
     app.setName(`Taskflow Dev (${devBranch})`);
     app.setPath("userData", devUserDataPath(process.env, homedir(), devBranch));
 }
+
+// Keeps a dump of every process that crashes. Nothing is sent anywhere.
+crashReporter.start({ uploadToServer: false });
 
 // --- Single instance lock ---
 
@@ -148,6 +155,37 @@ initWindowManager({
     onKeyPress: () => {
         lastKeyPressAt = Date.now();
     },
+    onRendererGone: (details) => void uiCrash.rendererGone(details),
+    onPageError: (text) => uiCrash.consoleError(text),
+});
+
+const uiCrash = createUiCrash({
+    logFile: join(app.getPath("userData"), "ui-crashes.log"),
+    describe: () => {
+        const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+        return [
+            `Version: ${app.getVersion()} (Electron ${process.versions.electron}, ${process.platform} ${release()} ${process.arch})`,
+            `Running for: ${Math.round(process.uptime() / 60)} min`,
+            `Memory: ${gb(freemem())} of ${gb(totalmem())} free, not counting caches`,
+            `Crash dumps: ${app.getPath("crashDumps")}`,
+        ];
+    },
+    reload: () => getMainWindow()?.webContents.reload(),
+    askToReload: async (report) => {
+        for (;;) {
+            const { response } = await showMessage({
+                type: "error",
+                message: "Taskflow's window keeps crashing",
+                detail: `Your agents are still running.\n\n${report}`,
+                buttons: ["Reload", "Copy Report", "Not Now"],
+                defaultId: 0,
+                cancelId: 2,
+            });
+            if (response !== 1) return response === 0;
+            await clipboard.writeText(report);
+        }
+    },
+    now: () => Date.now(),
 });
 
 initTrayManager({
@@ -333,6 +371,7 @@ registerIpcHandlers({
     setCompactSidebarChecked,
     setFileExplorerChecked,
     setTaskInfoChecked,
+    setBroadcastEnabled,
     setWordWrapChecked,
     setConfirmBeforeExit: (value) => {
         confirmBeforeExit = value;
@@ -340,6 +379,7 @@ registerIpcHandlers({
     updateController,
     restartWait,
     windowFreeze,
+    uiCrash,
     takePendingNotificationClick: () => {
         const payload = pendingNotificationClick;
         pendingNotificationClick = null;

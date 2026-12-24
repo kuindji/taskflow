@@ -37,6 +37,7 @@ function useWorkspaceKeyboardShortcuts({
     const openAgentOperationsHelp = useUIStore((s) => s.openAgentOperationsHelp);
     const toggleFlowManagement = useUIStore((s) => s.toggleFlowManagement);
     const toggleScheduleManagement = useUIStore((s) => s.toggleScheduleManagement);
+    const setBroadcastOpen = useUIStore((s) => s.setBroadcastOpen);
     const toggleAppearance = useUIStore((s) => s.toggleAppearance);
     const toggleFileExplorer = useUIStore((s) => s.toggleFileExplorer);
     const toggleSearchPanel = useUIStore((s) => s.toggleSearchPanel);
@@ -58,6 +59,7 @@ function useWorkspaceKeyboardShortcuts({
         const onOpenAppearance = isElectron ? window.taskflow?.onOpenAppearance : undefined;
         const onOpenFlows = isElectron ? window.taskflow?.onOpenFlows : undefined;
         const onOpenSchedules = isElectron ? window.taskflow?.onOpenSchedules : undefined;
+        const onOpenBroadcast = isElectron ? window.taskflow?.onOpenBroadcast : undefined;
 
         const runIfNoDialogOpen = (action: () => void) => () => {
             if (isDialogOpen()) return;
@@ -100,6 +102,9 @@ function useWorkspaceKeyboardShortcuts({
         }
         if (onOpenSchedules) {
             cleanupFns.push(onOpenSchedules(runIfNoDialogOpen(toggleScheduleManagement)));
+        }
+        if (onOpenBroadcast) {
+            cleanupFns.push(onOpenBroadcast(runIfNoDialogOpen(() => setBroadcastOpen(true))));
         }
 
         const onToggleMarkdownInput = isElectron
@@ -267,6 +272,7 @@ function useWorkspaceKeyboardShortcuts({
         toggleAppearance,
         toggleFlowManagement,
         toggleScheduleManagement,
+        setBroadcastOpen,
         toggleFileExplorer,
         toggleSearchPanel,
         toggleTaskInfo,

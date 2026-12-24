@@ -7,6 +7,8 @@ import type {
     RestartReason,
     RestartView,
     TunnelFailure,
+    UiErrorDetails,
+    UiErrorOutcome,
     UnsavedReport,
 } from "@taskflow/shared";
 import type { Bounds, HostedView } from "./browser-host/tab-host";
@@ -189,6 +191,16 @@ contextBridge.exposeInMainWorld("taskflow", {
             ipcRenderer.removeListener("toggle-task-info", listener);
         };
     },
+    onOpenBroadcast: (callback: () => void) => {
+        const listener = () => callback();
+        ipcRenderer.on("open-broadcast", listener);
+        return () => {
+            ipcRenderer.removeListener("open-broadcast", listener);
+        };
+    },
+    sendBroadcastState: (enabled: boolean) => {
+        ipcRenderer.send("broadcast-state-changed", enabled);
+    },
     sendTaskInfoState: (open: boolean) => {
         ipcRenderer.send("task-info-state-changed", open);
     },
@@ -264,6 +276,9 @@ contextBridge.exposeInMainWorld("taskflow", {
             if (coverPage === handler) coverPage = null;
         };
     },
+    reportUiError: (details: UiErrorDetails): Promise<UiErrorOutcome | null> =>
+        ipcRenderer.invoke("report-ui-error", details),
+    takeUiCrashReport: (): Promise<string | null> => ipcRenderer.invoke("take-ui-crash-report"),
     onReleaseWindow: (handler: () => void) => {
         const listener = () => handler();
         ipcRenderer.on("release-window", listener);

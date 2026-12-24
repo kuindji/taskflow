@@ -227,8 +227,8 @@ describe("session-store SDK lifecycle", () => {
         );
 
         expect(useSessionStore.getState().pendingRequestsBySession).toEqual({
-            "sdk-a1": { backendId: "a", count: 2 },
-            "sdk-b1": { backendId: "b", count: 1 },
+            "sdk-a1": { backendId: "a", count: 2, kind: null, since: null },
+            "sdk-b1": { backendId: "b", count: 1, kind: null, since: null },
         });
         expect(useSessionStore.getState().sessionStatus).toEqual({
             "sdk-a1": "attention",
@@ -255,8 +255,8 @@ describe("session-store SDK lifecycle", () => {
                 !("sdk-a-run" in useSessionStore.getState().sessionStatus),
         );
         expect(useSessionStore.getState().pendingRequestsBySession).toEqual({
-            "sdk-a3": { backendId: "a", count: 1 },
-            "sdk-b1": { backendId: "b", count: 1 },
+            "sdk-a3": { backendId: "a", count: 1, kind: null, since: null },
+            "sdk-b1": { backendId: "b", count: 1, kind: null, since: null },
         });
         expect(useSessionStore.getState().sessionStatus).toEqual({
             "sdk-a3": "attention",
@@ -266,7 +266,7 @@ describe("session-store SDK lifecycle", () => {
         // Detaching backend A drops only A's entries and keeps B's entries.
         resetBackend("a");
         expect(useSessionStore.getState().pendingRequestsBySession).toEqual({
-            "sdk-b1": { backendId: "b", count: 1 },
+            "sdk-b1": { backendId: "b", count: 1, kind: null, since: null },
         });
         expect(useSessionStore.getState().sessionStatus).toEqual({
             "sdk-b1": "attention",
@@ -289,7 +289,9 @@ describe("session-store SDK lifecycle", () => {
             tabsByWorkspace: { "task:t1": [sdkTab, cliTab] },
             activeTabByWorkspace: { "task:t1": cliTab.id },
             sessionStatus: { "sdk-attn": "attention", "cli-attn": "attention" },
-            pendingRequestsBySession: { "sdk-attn": { backendId: "a", count: 1 } },
+            pendingRequestsBySession: {
+                "sdk-attn": { backendId: "a", count: 1, kind: null, since: null },
+            },
         });
 
         useSessionStore.getState().setActiveTab("task:t1", sdkTab.id);
@@ -307,7 +309,12 @@ describe("session-store SDK lifecycle", () => {
         const sdk = makeSdkSession("sdk-move");
         useSessionStore.getState().syncWithTasks("a", [makeTask("t1", [sdk])]);
         useSessionStore.getState().setSessionStatus("sdk-move", "attention");
-        useSessionStore.getState().setPendingRequestCount("a", "sdk-move", 1);
+        useSessionStore.getState().setPendingRequests("sdk-move", {
+            backendId: "a",
+            count: 1,
+            kind: "plan",
+            since: "2026-12-23T10:00:00.000Z",
+        });
 
         // Source owner update arrives before destination owner update during MSG.SESSION_MOVE.
         useSessionStore.getState().syncWithTasks("a", [makeTask("t1", [])]);
@@ -315,6 +322,8 @@ describe("session-store SDK lifecycle", () => {
         expect(useSessionStore.getState().pendingRequestsBySession["sdk-move"]).toEqual({
             backendId: "a",
             count: 1,
+            kind: "plan",
+            since: "2026-12-23T10:00:00.000Z",
         });
 
         useSessionStore.getState().syncWithProjects("a", [{ id: "p1", sessions: [sdk] }]);
@@ -333,6 +342,125 @@ describe("session-store SDK lifecycle", () => {
         );
     });
 
+    test("SDK_PENDING_REQUESTS_CHANGED keeps why and since, and an unchanged event changes nothing", async () => {
+        const server = startTestServer("A");
+        servers.push(server);
+        await openConnection("a", server.origin);
+        const pending = () => useSessionStore.getState().pendingRequestsBySession;
+        const first = {
+            sessionId: "sdk-p",
+            count: 2,
+            kind: "question",
+            since: "2026-12-23T10:00:00.000Z",
+        };
+
+        server.broadcast(MSG.SDK_PENDING_REQUESTS_CHANGED, first);
+        await until(() => "sdk-p" in pending());
+        expect(pending()["sdk-p"]).toEqual({
+            backendId: "a",
+            count: 2,
+            kind: "question",
+            since: "2026-12-23T10:00:00.000Z",
+        });
+
+        // The same event again: the later one for another session proves it was handled.
+        let writes = 0;
+        const unsubscribe = useSessionStore.subscribe(() => writes++);
+        server.broadcast(MSG.SDK_PENDING_REQUESTS_CHANGED, first);
+        server.broadcast(MSG.SDK_PENDING_REQUESTS_CHANGED, { sessionId: "sdk-q", count: 1 });
+        await until(() => "sdk-q" in pending());
+        unsubscribe();
+        expect(writes).toBe(1);
+        // An older backend sends neither.
+        expect(pending()["sdk-q"]).toEqual({
+            backendId: "a",
+            count: 1,
+            kind: null,
+            since: null,
+        });
+
+        // The older of two requests was answered while another opened: only the time moves.
+        server.broadcast(MSG.SDK_PENDING_REQUESTS_CHANGED, {
+            ...first,
+            since: "2026-12-23T10:05:00.000Z",
+        });
+        await until(() => pending()["sdk-p"]?.since === "2026-12-23T10:05:00.000Z");
+        server.broadcast(MSG.SDK_PENDING_REQUESTS_CHANGED, {
+            ...first,
+            kind: "plan",
+            since: "2026-12-23T10:05:00.000Z",
+        });
+        await until(() => pending()["sdk-p"]?.kind === "plan");
+    });
+
+    test("SESSION_STATUS keeps when the outcome was recorded, and an unchanged event changes nothing", async () => {
+        const server = startTestServer("A");
+        servers.push(server);
+        await openConnection("a", server.origin);
+        const outcomes = () => useSessionStore.getState().sdkOutcomes;
+        const event = { sessionId: "sdk-t", status: "attention", mode: "sdk", outcome: "o1" };
+
+        server.broadcast(MSG.SESSION_STATUS, event);
+        await until(() => "sdk-t" in outcomes());
+        expect(outcomes()["sdk-t"]).toEqual({ id: "o1", at: null });
+
+        const timed = { ...event, outcomeAt: "2026-12-23T10:00:00.000Z" };
+        server.broadcast(MSG.SESSION_STATUS, timed);
+        await until(() => outcomes()["sdk-t"]?.at === "2026-12-23T10:00:00.000Z");
+
+        const before = outcomes();
+        server.broadcast(MSG.SESSION_STATUS, timed);
+        server.broadcast(MSG.SESSION_STATUS, {
+            sessionId: "sdk-u",
+            status: "working",
+            mode: "sdk",
+        });
+        await until(() => "sdk-u" in useSessionStore.getState().sessionStatus);
+        expect(outcomes()).toBe(before);
+    });
+
+    test("a reconnect restores why and since, and drops a chat dealt with meanwhile", async () => {
+        const server = startTestServer("A", (type) =>
+            type === MSG.SDK_PENDING_REQUESTS_LIST
+                ? {
+                      counts: { "sdk-wait": 1, "sdk-old": 1 },
+                      statuses: { "sdk-done": "attention" },
+                      kinds: { "sdk-wait": "approval" },
+                      since: { "sdk-wait": "2026-12-23T10:00:00.000Z" },
+                      outcomes: { "sdk-done": "o1" },
+                      outcomeTimes: { "sdk-done": "2026-12-23T11:00:00.000Z" },
+                  }
+                : {},
+        );
+        servers.push(server);
+        await openConnection("a", server.origin);
+        server.broadcast(MSG.SDK_PENDING_REQUESTS_CHANGED, { sessionId: "sdk-answered", count: 1 });
+        server.broadcast(MSG.SESSION_STATUS, {
+            sessionId: "sdk-viewed",
+            status: "attention",
+            mode: "sdk",
+            outcome: "o0",
+        });
+        await until(() => "sdk-viewed" in useSessionStore.getState().sdkOutcomes);
+        expect("sdk-answered" in useSessionStore.getState().pendingRequestsBySession).toBe(true);
+
+        await useSessionStore.getState().fetchPendingRequests("a");
+
+        expect(useSessionStore.getState().pendingRequestsBySession).toEqual({
+            "sdk-wait": {
+                backendId: "a",
+                count: 1,
+                kind: "approval",
+                since: "2026-12-23T10:00:00.000Z",
+            },
+            "sdk-old": { backendId: "a", count: 1, kind: null, since: null },
+        });
+        expect(useSessionStore.getState().sdkOutcomes).toEqual({
+            "sdk-done": { id: "o1", at: "2026-12-23T11:00:00.000Z" },
+        });
+        expect(useSessionStore.getState().sessionStatus).toEqual({ "sdk-done": "attention" });
+    });
+
     test("SESSION_STATUS carries the SDK outcome and a null status clears both", async () => {
         const server = startTestServer("A");
         servers.push(server);
@@ -344,7 +472,7 @@ describe("session-store SDK lifecycle", () => {
             mode: "sdk",
             outcome: "o1",
         });
-        await until(() => useSessionStore.getState().sdkOutcomes["sdk-o"] === "o1");
+        await until(() => useSessionStore.getState().sdkOutcomes["sdk-o"]?.id === "o1");
         expect(useSessionStore.getState().sessionStatus["sdk-o"]).toBe("attention");
 
         // An older backend sends no outcome key: the outcome stays.
@@ -354,7 +482,7 @@ describe("session-store SDK lifecycle", () => {
             mode: "sdk",
         });
         await until(() => useSessionStore.getState().sessionStatus["sdk-o"] === "working");
-        expect(useSessionStore.getState().sdkOutcomes["sdk-o"]).toBe("o1");
+        expect(useSessionStore.getState().sdkOutcomes["sdk-o"]).toEqual({ id: "o1", at: null });
 
         server.broadcast(MSG.SESSION_STATUS, {
             sessionId: "sdk-o",
@@ -385,7 +513,11 @@ describe("session-store SDK lifecycle", () => {
             ]);
         useSessionStore.setState({
             sessionStatus: { "sdk-gone": "attention", "sdk-seen": "attention" },
-            sdkOutcomes: { "sdk-gone": "o0", "sdk-seen": "o1", "other-backend": "x" },
+            sdkOutcomes: {
+                "sdk-gone": { id: "o0", at: null },
+                "sdk-seen": { id: "o1", at: null },
+                "other-backend": { id: "x", at: null },
+            },
         });
 
         await useSessionStore.getState().fetchPendingRequests("a");
@@ -395,8 +527,8 @@ describe("session-store SDK lifecycle", () => {
             "sdk-new": "attention",
         });
         expect(useSessionStore.getState().sdkOutcomes).toEqual({
-            "other-backend": "x",
-            "sdk-new": "o2",
+            "other-backend": { id: "x", at: null },
+            "sdk-new": { id: "o2", at: null },
         });
     });
 
@@ -415,7 +547,7 @@ describe("session-store SDK lifecycle", () => {
             mode: "sdk",
             outcome: "o1",
         });
-        await until(() => useSessionStore.getState().sdkOutcomes["sdk-tabless"] === "o1");
+        await until(() => useSessionStore.getState().sdkOutcomes["sdk-tabless"]?.id === "o1");
 
         await useSessionStore.getState().fetchPendingRequests("a");
 
@@ -457,7 +589,12 @@ describe("session-store SDK lifecycle", () => {
         });
         expect(useSessionStore.getState().getTaskStatus("t1")).toBe("attention");
 
-        useSessionStore.getState().setPendingRequestCount("a", "sdk-in", 1);
+        useSessionStore.getState().setPendingRequests("sdk-in", {
+            backendId: "a",
+            count: 1,
+            kind: null,
+            since: null,
+        });
         expect(useSessionStore.getState().getTaskStatus("t1")).toBe("input");
 
         // The right split pane counts too.
@@ -471,7 +608,9 @@ describe("session-store SDK lifecycle", () => {
         useSessionStore.setState({
             tabsByWorkspace: { "task:t1": [cliTab] },
             sessionStatus: { "cli-at": "attention" },
-            pendingRequestsBySession: { "cli-at": { backendId: "a", count: 2 } },
+            pendingRequestsBySession: {
+                "cli-at": { backendId: "a", count: 2, kind: null, since: null },
+            },
         });
         expect(useSessionStore.getState().getTaskStatus("t1")).toBe("attention");
     });

@@ -42,7 +42,7 @@ export function SettingsScreen(props: {
     const theme = useTheme();
     const { machines, state } = useConnection();
     const alerts = useSyncExternalStore(alertSettings.subscribe, alertSettings.get);
-    const someChatNotifies = useMobileStore((s) => hasChatSetToNotify(s.projects, s.tasks));
+    const someChatNotifies = useMobileStore(hasChatSetToNotify);
     // Without either, the kinds change nothing.
     const switches =
         alerts.enabled || someChatNotifies ? [MAIN_SWITCH, ...KIND_SWITCHES] : [MAIN_SWITCH];

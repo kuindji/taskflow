@@ -239,4 +239,30 @@ describe("SdkPendingUserInputCard", () => {
         });
         expect(submissions).toEqual([{ comment: "", tags: [] }]);
     });
+
+    test("collapses to its first question and keeps the answers", () => {
+        const container = mountCard(
+            {
+                requestId: "req-collapse",
+                sessionId: "sess-1",
+                turnId: "turn-1",
+                kind: "user_input",
+                createdAt: "2026-12-13T00:00:00.000Z",
+                questions: [{ id: "q", question: "Build now?", options: [{ label: "Yes" }] }],
+            },
+            () => {},
+        );
+        const toggle = () => container.querySelector<HTMLButtonElement>("button[aria-expanded]");
+        const option = () => container.querySelector<HTMLButtonElement>("button[aria-pressed]");
+        act(() => option()?.click());
+
+        act(() => toggle()?.click());
+        expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+        expect(toggle()?.textContent).toContain("Build now?");
+        expect(option()).toBeNull();
+        expect(container.querySelector("button[type='submit']")).toBeNull();
+
+        act(() => toggle()?.click());
+        expect(option()?.getAttribute("aria-pressed")).toBe("true");
+    });
 });

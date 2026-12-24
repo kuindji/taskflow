@@ -1,12 +1,13 @@
-import type {
-    MobilePushRegisterPayload,
-    MobilePushRegisterResponse,
-    PhoneAlertSettings,
-    PushRegistration,
+import {
+    isUnsupportedRequest,
+    MSG,
+    type MobilePushRegisterPayload,
+    type MobilePushRegisterResponse,
+    type PhoneAlertSettings,
+    type PushRegistration,
 } from "@taskflow/shared";
 
 import type { PushPermission } from "../native/push";
-import { isUnsupportedRequest } from "./unsupported-request";
 
 /** What stops alerts from arriving while the app is closed, for the line in Settings. */
 export type PushStatus =
@@ -157,7 +158,7 @@ export function createPushSync(deps: {
                 if (key === "missing") answer = "no-key";
                 else answer = lastError === null ? "ready" : { error: lastError };
             } catch (err) {
-                if (isUnsupportedRequest(err)) answer = "old-machine";
+                if (isUnsupportedRequest(err, MSG.MOBILE_PUSH_REGISTER)) answer = "old-machine";
                 else console.warn("[taskflow] couldn't register for notifications", err);
             }
             if (isStale()) return;

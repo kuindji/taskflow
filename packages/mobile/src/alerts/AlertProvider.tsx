@@ -92,7 +92,11 @@ export function AlertProvider(props: {
         });
         // A request can open before the reload lists its session's workspace.
         const offStore = useMobileStore.subscribe((state, prev) => {
-            if (state.tasks !== prev.tasks || state.projects !== prev.projects) {
+            if (
+                state.tasks !== prev.tasks ||
+                state.projects !== prev.projects ||
+                state.masterSessions !== prev.masterSessions
+            ) {
                 detector.ownersChanged();
             }
         });

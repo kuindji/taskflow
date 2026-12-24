@@ -11,12 +11,18 @@ import type {
 import type { SearchFileResult, SearchMatch } from "@taskflow/shared";
 import type { Router } from "../ws/router";
 import type { TaskStore } from "../services/task-store";
-import { assertWorkspacePath, assertMutableWorkspacePath } from "../utils/path-validation";
+import {
+    assertWorkspacePath,
+    assertMutableWorkspacePath,
+    findSecretsDirBelow,
+} from "../utils/path-validation";
 import { readFile, writeFile } from "fs/promises";
 import { spawn, type ChildProcess } from "child_process";
 import { buildShellPath } from "../services/shell-path";
 import { getRgPath } from "../services/ripgrep";
 import { randomUUID } from "crypto";
+import { StringDecoder } from "string_decoder";
+import { join, resolve as resolvePath, sep } from "path";
 
 interface SearchHandlerDeps {
     router: Router;
@@ -48,11 +54,41 @@ function toRgReplacement(replacement: string): string {
 }
 
 /**
+ * The path to search, inside a workspace. Without `..`, so that the check, rg
+ * and the pattern for the owner's keys all mean the same folder.
+ */
+async function checkSearchPath(taskStore: TaskStore, path: string): Promise<string> {
+    const searchPath = resolvePath(path);
+    await assertWorkspacePath(taskStore, searchPath);
+    return searchPath;
+}
+
+/**
+ * rg patterns that leave out exactly this folder. rg matches a pattern against
+ * the path as it is, or without its working directory when the path starts with
+ * that, even in the middle of a name (`/a/b` in `/a/b-c`).
+ */
+function toRgFolderExcludes(folder: string): string[] {
+    const toGlob = (path: string) =>
+        path
+            .split(sep)
+            .filter(Boolean)
+            .map((name) => name.replace(/[\\*?[\]{}!]/g, "\\$&"))
+            .join("/");
+    const excludes = [`!**/${toGlob(folder)}`];
+    const cwd = process.cwd();
+    // In any case: on Windows `c:` is `C:`. A pattern too many matches nothing.
+    if (folder.toLowerCase().startsWith(cwd.toLowerCase()))
+        excludes.push(`!/${toGlob(folder.slice(cwd.length))}`);
+    return excludes;
+}
+
+/**
  * rg arguments for a search. With `replacement` (a regex replace all), rg also
  * reports each match's replacement, expanded by the same PCRE2 match that
  * found it.
  */
-function buildRgArgs(payload: SearchQueryPayload, replacement?: string): string[] {
+async function buildRgArgs(payload: SearchQueryPayload, replacement?: string): Promise<string[]> {
     const args = ["--json", "--line-number", "--column", "--path-separator", "/"];
 
     if (!payload.caseSensitive) {
@@ -76,6 +112,14 @@ function buildRgArgs(payload: SearchQueryPayload, replacement?: string): string[
         for (const pattern of payload.excludePattern.split(",")) {
             const trimmed = pattern.trim();
             if (trimmed) args.push("--glob", `!${trimmed}`);
+        }
+    }
+
+    // Last, so that no include pattern brings the owner's keys back.
+    const secretsDir = await findSecretsDirBelow(payload.path);
+    if (secretsDir) {
+        for (const exclude of toRgFolderExcludes(join(payload.path, secretsDir))) {
+            args.push("--glob", exclude);
         }
     }
 
@@ -111,37 +155,73 @@ function decodeRgData(data: RgData): Buffer {
         : Buffer.from(data.bytes ?? "", "base64");
 }
 
-function parseRgOutput(stdout: string): { files: RgFileResult[]; totalMatches: number } {
+interface RgResult {
+    files: RgFileResult[];
+    totalMatches: number;
+    truncated: boolean;
+}
+
+interface RgLimits {
+    matches: number;
+    /** Of all matched lines together: each match carries its whole line, and one can be megabytes. */
+    lineChars: number;
+}
+
+/** What a search answers with. The panel draws every match, and more than this can't be read. */
+const SEARCH_LIMITS: RgLimits = { matches: 2_000, lineChars: 4_000_000 };
+const NO_LIMITS: RgLimits = { matches: Infinity, lineChars: Infinity };
+
+/** Collects rg's matches from its JSON lines, up to the limits. */
+function createRgCollector(limits: RgLimits) {
     const fileMap = new Map<string, RgSearchMatch[]>();
     let totalMatches = 0;
+    let lineChars = 0;
+    let truncated = false;
 
-    for (const line of stdout.split("\n")) {
-        if (!line) continue;
+    /** Takes one line of rg's output. Once it returns false, the rest isn't wanted. */
+    function add(line: string): boolean {
+        if (!line) return true;
         let parsed: { type: string; data: RgMatchData } | undefined;
         try {
             parsed = JSON.parse(line) as { type: string; data: RgMatchData };
         } catch {
-            continue;
+            return true;
         }
-        if (parsed.type !== "match") continue;
+        if (parsed.type !== "match") return true;
 
         const data = parsed.data;
         // A path that is not UTF-8 cannot be named back to the file system as a JS string.
-        if (data.path.text === undefined) continue;
+        if (data.path.text === undefined) return true;
         const filePath = toForwardSlash(data.path.text);
         const rawLine = decodeRgData(data.lines);
         const lineContent = rawLine.toString("utf-8").replace(/\r?\n$/, "");
 
-        let matches = fileMap.get(filePath);
-        if (!matches) {
-            matches = [];
-            fileMap.set(filePath, matches);
-        }
-
-        // Convert byte offsets from rg to character offsets for JS string operations
+        // Convert byte offsets from rg to character offsets for JS string operations. Each one
+        // from the one before: a minified line can have thousands of matches.
+        let bytes = 0;
+        let chars = 0;
+        const toChars = (offset: number) => {
+            chars += rawLine.subarray(bytes, offset).toString("utf-8").length;
+            bytes = offset;
+            return chars;
+        };
         for (const sub of data.submatches) {
-            const charStart = rawLine.subarray(0, sub.start).toString("utf-8").length;
-            const charEnd = rawLine.subarray(0, sub.end).toString("utf-8").length;
+            if (totalMatches >= limits.matches) {
+                truncated = true;
+                return false;
+            }
+            // Only this line is left out: one minified file must not hide all the others.
+            if (lineChars + lineContent.length > limits.lineChars) {
+                truncated = true;
+                break;
+            }
+            let matches = fileMap.get(filePath);
+            if (!matches) {
+                matches = [];
+                fileMap.set(filePath, matches);
+            }
+            const charStart = toChars(sub.start);
+            const charEnd = toChars(sub.end);
             matches.push({
                 line: data.line_number,
                 column: charStart + 1,
@@ -152,16 +232,58 @@ function parseRgOutput(stdout: string): { files: RgFileResult[]; totalMatches: n
                 }),
             });
             totalMatches++;
+            lineChars += lineContent.length;
         }
+        return true;
     }
 
-    const files: RgFileResult[] = [];
-    for (const [path, matches] of fileMap) {
-        files.push({ path, matches });
+    function result(): RgResult {
+        const files = [...fileMap].map(([path, matches]) => ({ path, matches }));
+        files.sort((a, b) => a.path.localeCompare(b.path));
+        return { files, totalMatches, truncated };
     }
-    files.sort((a, b) => a.path.localeCompare(b.path));
 
-    return { files, totalMatches };
+    return { add, result };
+}
+
+/** Runs rg and stops it at the limits. An rg that can't start finds nothing. */
+function runRg(
+    args: string[],
+    limits: RgLimits,
+    onStart?: (child: ChildProcess) => void,
+): Promise<RgResult> {
+    return new Promise((resolve) => {
+        const child = spawn(getRgPath(), args, {
+            env: { ...process.env, PATH: buildShellPath() },
+            stdio: ["ignore", "pipe", "ignore"],
+        });
+        onStart?.(child);
+
+        const collector = createRgCollector(limits);
+        const decoder = new StringDecoder("utf-8");
+        /** The parts of a line whose end hasn't come yet. */
+        let pending: string[] = [];
+        let isFull = false;
+
+        child.stdout.on("data", (chunk: Buffer) => {
+            if (isFull) return;
+            const [rest, ...lines] = decoder.write(chunk).split("\n");
+            pending.push(rest);
+            for (const line of lines) {
+                if (!collector.add(pending.join(""))) {
+                    isFull = true;
+                    child.kill("SIGTERM");
+                    return;
+                }
+                pending = [line];
+            }
+        });
+        child.on("close", () => {
+            if (!isFull) collector.add(pending.join(""));
+            resolve(collector.result());
+        });
+        child.on("error", () => resolve(collector.result()));
+    });
 }
 
 /** rg's matches that the user still sees, by file and position. */
@@ -235,37 +357,19 @@ export function registerSearchHandlers(deps: SearchHandlerDeps): void {
     const { router, taskStore } = deps;
 
     router.register(MSG.SEARCH_QUERY, async (payload) => {
-        const { path, query } = payload as SearchQueryPayload;
-        if (!query) return { result: { files: [], totalMatches: 0, searchId: "" } };
+        const p = payload as SearchQueryPayload;
+        if (!p.query) return { result: { files: [], totalMatches: 0, searchId: "" } };
 
-        await assertWorkspacePath(taskStore, path);
+        const path = await checkSearchPath(taskStore, p.path);
 
         const searchId = randomUUID();
-        const args = buildRgArgs(payload as SearchQueryPayload);
+        const args = await buildRgArgs({ ...p, path });
 
-        return new Promise<SearchQueryResponse>((resolve) => {
-            const child = spawn(getRgPath(), args, {
-                env: { ...process.env, PATH: buildShellPath() },
-                stdio: ["ignore", "pipe", "pipe"],
-            });
-
+        const result = await runRg(args, SEARCH_LIMITS, (child) => {
             activeSearches.set(searchId, child);
-            const chunks: Buffer[] = [];
-
-            child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-
-            child.on("close", () => {
-                activeSearches.delete(searchId);
-                const stdout = Buffer.concat(chunks).toString("utf-8");
-                const { files, totalMatches } = parseRgOutput(stdout);
-                resolve({ result: { files, totalMatches, searchId } });
-            });
-
-            child.on("error", () => {
-                activeSearches.delete(searchId);
-                resolve({ result: { files: [], totalMatches: 0, searchId } });
-            });
         });
+        activeSearches.delete(searchId);
+        return { result: { ...result, searchId } } satisfies SearchQueryResponse;
     });
 
     router.register(MSG.SEARCH_CANCEL, async (payload) => {
@@ -291,11 +395,11 @@ export function registerSearchHandlers(deps: SearchHandlerDeps): void {
 
     router.register(MSG.SEARCH_REPLACE_ALL, async (payload) => {
         const p = payload as SearchReplaceAllPayload;
-        await assertWorkspacePath(taskStore, p.path);
+        const path = await checkSearchPath(taskStore, p.path);
 
-        const args = buildRgArgs(
+        const args = await buildRgArgs(
             {
-                path: p.path,
+                path,
                 query: p.query,
                 caseSensitive: p.caseSensitive,
                 wholeWord: p.wholeWord,
@@ -306,22 +410,8 @@ export function registerSearchHandlers(deps: SearchHandlerDeps): void {
             p.useRegex ? p.replacement : undefined,
         );
 
-        const searchResult = await new Promise<ReturnType<typeof parseRgOutput>>((resolve) => {
-            const child = spawn(getRgPath(), args, {
-                env: { ...process.env, PATH: buildShellPath() },
-                stdio: ["ignore", "pipe", "pipe"],
-            });
-
-            const chunks: Buffer[] = [];
-            child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-
-            child.on("close", () => {
-                const stdout = Buffer.concat(chunks).toString("utf-8");
-                resolve(parseRgOutput(stdout));
-            });
-
-            child.on("error", () => resolve({ files: [], totalMatches: 0 }));
-        });
+        // All of them: `shown` picks from these, and rg finds its matches in any order.
+        const searchResult = await runRg(args, NO_LIMITS);
 
         const found = p.shown ? keepShown(searchResult.files, p.shown) : searchResult.files;
         const filesToProcess = p.filePath ? found.filter((f) => f.path === p.filePath) : found;

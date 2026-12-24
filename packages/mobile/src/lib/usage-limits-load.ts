@@ -1,12 +1,13 @@
 import type { MobileConnectionStatus } from "@taskflow/mobile-core";
 import {
+    isUnsupportedRequest,
+    MSG,
     withoutMovedAccounts,
     type UsageLimitAccount,
     type UsageLimitsResponse,
 } from "@taskflow/shared";
 
 import type { ConnectionState } from "./connection-controller";
-import { isUnsupportedRequest } from "./unsupported-request";
 
 export interface UsageLimitsLoad {
     /** Null before the first answer. */
@@ -72,7 +73,9 @@ export function createUsageLimitsLoader(
                 (error: unknown) =>
                     settle({
                         accounts: snapshot.accounts,
-                        status: isUnsupportedRequest(error) ? "unsupported" : "failed",
+                        status: isUnsupportedRequest(error, MSG.USAGE_LIMITS_GET)
+                            ? "unsupported"
+                            : "failed",
                     }),
             );
             inflight = run;

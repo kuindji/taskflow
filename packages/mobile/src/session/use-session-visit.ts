@@ -37,7 +37,7 @@ export function useSessionVisit(args: {
     sessionKey: string | null;
 }): void {
     const { transport, sessionId } = args;
-    const outcome = useMobileStore((s) => s.sessionOutcomes[sessionId]);
+    const outcome = useMobileStore((s) => s.sessionOutcomes[sessionId]?.id);
     const { readyEpoch } = useConnection();
     const screenFocused = useIsFocused();
     const appActive = useAppActive();

@@ -6,6 +6,7 @@ import {
     type SdkPendingApprovalRequest,
     type SdkPendingRequest,
     type SdkPendingUserInputRequest,
+    type SdkSecretRequestItem,
     type SdkTurnItem,
     type SdkUserMessageItem,
 } from "@taskflow/shared";
@@ -16,8 +17,11 @@ import {
     findIntermediateAssistantIds,
     matchPlanApprovalsToItems,
     messageMediaItems,
+    secretAnswerRow,
+    secretRequestOutcome,
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
+    workGroupCountLabels,
     type MediaItem,
     type PlanItemRef,
     type SdkSessionState,
@@ -62,9 +66,8 @@ type WorkRow = {
     kind: "work";
     id: string;
     itemIds: string[];
-    preview: string;
-    count: number;
-    counts: ReturnType<typeof summarizeWorkGroup>["counts"];
+    /** What the group does now while it runs, what it did once it is done. */
+    label: string;
 };
 
 type QueuedRow = {
@@ -91,9 +94,14 @@ export type FeedRow =
     | { kind: "error"; id: string; message: string }
     | { kind: "approval"; id: string; request: SdkPendingApprovalRequest }
     | { kind: "question"; id: string; request: SdkPendingUserInputRequest }
+    | { kind: "secret"; id: string; request: SdkSecretRequestItem }
+    | { kind: "secret-row"; id: string; label: string; text: string }
     | QueuedRow;
 
-function byCreatedAt(a: SdkPendingRequest, b: SdkPendingRequest): number {
+function byCreatedAt(
+    a: SdkPendingRequest | SdkSecretRequestItem,
+    b: SdkPendingRequest | SdkSecretRequestItem,
+): number {
     return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
 }
 
@@ -139,9 +147,9 @@ export function buildFeedRows(
                         kind: "work",
                         id: segment.groupKey,
                         itemIds: summary.stepIds,
-                        preview: summary.preview || "Thinking…",
-                        count: summary.stepIds.length,
-                        counts: summary.counts,
+                        label: running
+                            ? summary.preview || "Thinking…"
+                            : workGroupCountLabels(summary.counts).join(" · "),
                     });
                 }
             } else {
@@ -203,12 +211,40 @@ export function buildFeedRows(
             case "error":
                 rows.push({ kind: "error", id: item.id, message: item.message });
                 break;
+            // The id is prefixed, because a card has the plain one until its request is settled.
+            case "secret_request": {
+                const text = secretRequestOutcome(item, readOnly);
+                if (text !== null) {
+                    rows.push({
+                        kind: "secret-row",
+                        id: `secret-row:${item.id}`,
+                        label: item.label,
+                        text,
+                    });
+                }
+                break;
+            }
+            case "secret_answer": {
+                const { label, outcome } = secretAnswerRow(item);
+                rows.push({
+                    kind: "secret-row",
+                    id: `secret-row:${item.id}`,
+                    label,
+                    text: outcome,
+                });
+                break;
+            }
             default:
                 break;
         }
     }
 
-    for (const request of [...pendingRequests].sort(byCreatedAt)) {
+    const openSecretRequests = readOnly ? [] : state.openSecretRequests;
+    for (const request of [...pendingRequests, ...openSecretRequests].sort(byCreatedAt)) {
+        if (request.kind === "secret_request") {
+            rows.push({ kind: "secret", id: request.id, request });
+            continue;
+        }
         if (linkedRequestIds.has(request.requestId)) continue;
         rows.push(
             request.kind === "approval"
@@ -321,18 +357,11 @@ export function sameHtmlRenderRow(a: HtmlRenderRow, b: HtmlRenderRow): boolean {
     return a.id === b.id && a.itemId === b.itemId && sameHtmlRender(a.render, b.render);
 }
 
-/** `WorkGroup`'s memo comparison: equal rows draw the same preview, step list, and category chips. */
+/** `WorkGroup`'s memo comparison: equal rows draw the same line and step list. */
 export function sameWorkRow(a: WorkRow, b: WorkRow): boolean {
     return (
         a.id === b.id &&
-        a.preview === b.preview &&
-        a.count === b.count &&
-        a.counts.reads === b.counts.reads &&
-        a.counts.edits === b.counts.edits &&
-        a.counts.commands === b.counts.commands &&
-        a.counts.searches === b.counts.searches &&
-        a.counts.tools === b.counts.tools &&
-        a.counts.todos === b.counts.todos &&
+        a.label === b.label &&
         a.itemIds.length === b.itemIds.length &&
         a.itemIds.every((id, index) => id === b.itemIds[index])
     );

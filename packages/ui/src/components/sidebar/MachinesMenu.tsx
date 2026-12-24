@@ -14,6 +14,7 @@ import {
     DropdownMenuSubTrigger,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { machineName } from "@/lib/machines";
 import { cn } from "@/lib/utils";
 import { LOCAL_BACKEND_ID, useBackendStore } from "@/stores/backend-store";
 import { alert } from "@/stores/dialog-store";
@@ -39,14 +40,10 @@ interface MachineRow {
     enabled: boolean;
 }
 
-function nameOf(displayName: string, instanceId: string): string {
-    return instanceId === "main" ? displayName : `${displayName} · ${instanceId}`;
-}
-
 function labelOf(machine: MachineState): string {
     return machine.isLocal
         ? "This machine (local)"
-        : nameOf(machine.displayName, machine.instanceId);
+        : machineName(machine.displayName, machine.instanceId);
 }
 
 function statusOf(machine: MachineState, seen: boolean): string {
@@ -89,7 +86,7 @@ function buildRows(
         if (entry.saved || known.has(entry.id)) continue;
         rows.push({
             id: entry.id,
-            label: nameOf(entry.displayName, entry.instanceId),
+            label: machineName(entry.displayName, entry.instanceId),
             status: "seen",
             checked: null,
             enabled: true,

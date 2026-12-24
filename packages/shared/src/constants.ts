@@ -150,6 +150,9 @@ export const MSG = {
     TERMINAL_OUTPUT: "terminal:output",
     TERMINAL_RESYNC: "terminal:resync",
     TERMINAL_RESIZE: "terminal:resize",
+    TERMINAL_ATTACH: "terminal:attach",
+    TERMINAL_DETACH: "terminal:detach",
+    TERMINAL_GRID: "terminal:grid",
     SESSION_HISTORY: "session:history",
     SESSION_SNAPSHOT: "session:snapshot",
 
@@ -165,6 +168,7 @@ export const MSG = {
     /** The client is showing the session: mark its unseen outcome seen. */
     SDK_SESSION_VISIT: "sdk-session:visit",
     SDK_SESSION_RESPOND_REQUEST: "sdk-session:respond-request",
+    SDK_SESSION_ANSWER_SECRET: "sdk-session:answer-secret",
     SDK_SESSION_SET_CONFIG: "sdk-session:set-config",
     SDK_SESSION_ITEM_DETAIL: "sdk-session:item-detail",
     /** The commands and skills a live session's agent can run right now. */
@@ -177,6 +181,10 @@ export const MSG = {
     SDK_SESSION_QUEUE_RESUME: "sdk-session:queue-resume",
     SDK_SESSION_QUEUE_PROMOTE: "sdk-session:queue-promote",
     SDK_PENDING_REQUESTS_CHANGED: "sdk-session:pending-requests-changed",
+    /** How many chats a broadcast would reach now. */
+    SDK_BROADCAST_TARGETS: "sdk-session:broadcast-targets",
+    /** One message of the owner to every running chat they can see. */
+    SDK_BROADCAST: "sdk-session:broadcast",
 
     // Closed chats (the history of a task or project)
     CLOSED_CHAT_LIST: "closed-chat:list",

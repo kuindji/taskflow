@@ -3,7 +3,7 @@ import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "./AppText";
-import { BottomGradientSkirt } from "./Chrome";
+import { BottomDock } from "./Chrome";
 import { GlassIconButton } from "./GlassSurface";
 import { SPACING } from "./tokens";
 import { TYPE } from "./type";
@@ -57,14 +57,12 @@ interface SheetFooterProps {
     children: ReactNode;
 }
 
-/** In-flow sheet CTA footer with an upward `BottomGradientSkirt` fading scrollable content above it. */
+/** In-flow sheet CTA footer that the sheet's scrolled content fades out under. */
 export function SheetFooter({ style, children }: SheetFooterProps): ReactElement {
-    const theme = useTheme();
     return (
-        <View style={[styles.footer, { backgroundColor: theme.background }, style]}>
-            <BottomGradientSkirt />
-            {children}
-        </View>
+        <BottomDock>
+            <View style={[styles.footer, style]}>{children}</View>
+        </BottomDock>
     );
 }
 
@@ -102,8 +100,6 @@ const styles = StyleSheet.create({
         paddingHorizontal: 6,
     },
     footer: {
-        position: "relative",
-        zIndex: 2,
         paddingHorizontal: SPACING.md,
         paddingTop: 10,
         paddingBottom: 14,

@@ -13,6 +13,8 @@ interface RestartResumeEntry {
     queueHeld: boolean;
     queued: boolean;
     unread: boolean;
+    /** When that result came; absent in lists saved before this field. */
+    unreadSince?: string | null;
     startedBySessionId: string | null;
     /** Chats it started during the wait, which begin only after the restart. */
     heldChats: string[];
@@ -49,6 +51,9 @@ function isEntry(value: unknown): value is RestartResumeList["entries"][number] 
         typeof value.sessionId === "string" &&
         typeof value.label === "string" &&
         (value.startedBySessionId === null || typeof value.startedBySessionId === "string") &&
+        (value.unreadSince === undefined ||
+            value.unreadSince === null ||
+            typeof value.unreadSince === "string") &&
         [value.cutOff, value.queueHeld, value.queued, value.unread, value.tried].every(
             (flag) => typeof flag === "boolean",
         ) &&

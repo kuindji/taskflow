@@ -20,6 +20,7 @@ import { AgentOptionsPanel } from "@/components/workspace/AgentOptionsPanel";
 import { useProjectStore } from "@/stores/project-store";
 import { selectableProjectId, selectableProjects } from "@/lib/project-visibility";
 import { agentOptionsSnapshot } from "@/lib/normalize-agent-options";
+import { editedMode, savableMode } from "@/lib/saved-mode";
 
 interface ActionEditorProps {
     action: ActionDefinition | null;
@@ -59,6 +60,7 @@ function ActionEditor({
     const [projectId, setProjectId] = useState<string | undefined>(initialProjectId);
     const [sessionType, setSessionType] = useState<SessionType>(action?.sessionType ?? "claude");
     const [agentOptions, setAgentOptions] = useState(action?.agentOptions);
+    const [sessionMode, setSessionMode] = useState(editedMode(action));
     const [standalone, setStandalone] = useState(action?.standalone ?? false);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [resetCounter, setResetCounter] = useState(0);
@@ -81,11 +83,22 @@ function ActionEditor({
             prompt,
             sessionType,
             agentOptions: sessionType === "shell" ? undefined : agentOptions,
+            sessionMode: savableMode(sessionType, sessionMode),
             standalone: standalone || undefined,
             createdAt: action?.createdAt ?? now,
             updatedAt: now,
         });
-    }, [action, name, prompt, projectId, sessionType, agentOptions, standalone, onSave]);
+    }, [
+        action,
+        name,
+        prompt,
+        projectId,
+        sessionType,
+        agentOptions,
+        sessionMode,
+        standalone,
+        onSave,
+    ]);
 
     const handleAgentOptionsChange = useCallback((options: AgentLaunchOptions) => {
         setAgentOptions(options);
@@ -93,6 +106,7 @@ function ActionEditor({
 
     const handleResetAgentOptions = useCallback(() => {
         setAgentOptions(undefined);
+        setSessionMode("default");
         setResetCounter((c) => c + 1);
     }, []);
 
@@ -108,6 +122,7 @@ function ActionEditor({
                     action?.sessionType ?? "claude",
                     action?.agentOptions,
                 ),
+                sessionMode: savableMode(action?.sessionType ?? "claude", editedMode(action)),
                 standalone: action?.standalone || undefined,
             }),
         [action, initialProjectId],
@@ -118,6 +133,7 @@ function ActionEditor({
         prompt,
         sessionType,
         agentOptions: agentOptionsSnapshot(sessionType, agentOptions),
+        sessionMode: savableMode(sessionType, sessionMode),
         standalone: standalone || undefined,
     });
     const hasChanges = initialSnapshot !== currentSnapshot;
@@ -229,6 +245,10 @@ function ActionEditor({
                                     emitOnMount
                                     onChange={handleAgentOptionsChange}
                                     onReset={handleResetAgentOptions}
+                                    savedSessionMode={{
+                                        value: sessionMode,
+                                        onChange: setSessionMode,
+                                    }}
                                 />
                             </div>
                         ) : (
@@ -255,7 +275,11 @@ function ActionEditor({
                         <ConfirmDeleteDialog
                             open={confirmDelete}
                             onOpenChange={setConfirmDelete}
-                            onConfirm={onDelete}
+                            onConfirm={() => {
+                                // A refusal is shown in the editor, behind this question.
+                                setConfirmDelete(false);
+                                onDelete();
+                            }}
                             title="Delete this action?"
                         />
                     </>

@@ -70,6 +70,7 @@ interface UIStore {
     flowPanelOpen: boolean;
     flowManagementOpen: boolean;
     scheduleManagementOpen: boolean;
+    broadcastOpen: boolean;
     appearanceOpen: boolean;
     shortcutsDialogOpen: boolean;
     agentOperationsHelpOpen: boolean;
@@ -95,6 +96,7 @@ interface UIStore {
     toggleSettings(): void;
     toggleFlowManagement(): void;
     toggleScheduleManagement(): void;
+    setBroadcastOpen(open: boolean): void;
     setAppearanceOpen(open: boolean): void;
     toggleAppearance(): void;
     openShortcutsDialog(): void;
@@ -169,6 +171,7 @@ export const useUIStore = create<UIStore>((set, get) => ({
     flowPanelOpen: false,
     flowManagementOpen: false,
     scheduleManagementOpen: false,
+    broadcastOpen: false,
     appearanceOpen: false,
     shortcutsDialogOpen: false,
     agentOperationsHelpOpen: false,
@@ -226,6 +229,9 @@ export const useUIStore = create<UIStore>((set, get) => ({
     },
     toggleShortcutsDialog() {
         set((s) => ({ shortcutsDialogOpen: !s.shortcutsDialogOpen }));
+    },
+    setBroadcastOpen(open) {
+        set({ broadcastOpen: open });
     },
     openAgentOperationsHelp() {
         set({ agentOperationsHelpOpen: true });

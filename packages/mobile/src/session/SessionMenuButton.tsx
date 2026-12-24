@@ -1,4 +1,4 @@
-import { useMobileStore } from "@taskflow/mobile-core";
+import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
 import {
     makeSdkSessionKey,
     resolvePermissionFieldValue,
@@ -6,28 +6,36 @@ import {
     useSdkComposerConfigOptions,
     useSdkSessionStore,
 } from "@taskflow/session-ui/core";
-import { MSG, type ChatNotifications, type SessionSetNotificationsPayload } from "@taskflow/shared";
+import {
+    isUnsupportedRequest,
+    MSG,
+    type ChatNotifications,
+    type SessionSetNotificationsPayload,
+} from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { Keyboard } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
 import { composerMode, errorMessage } from "../lib/composer-state";
-import { findSessionContext } from "../lib/session-lookup";
+import { useSessionContext } from "../lib/use-session-context";
 import { resolveSessionView } from "../lib/session-view";
-import { isUnsupportedRequest } from "../lib/unsupported-request";
+import { terminalFontSize, useTerminalFontSize } from "../terminal/terminal-font-size-store";
 import { useTheme } from "../theme/useTheme";
 import type { DropdownOption } from "../ui/dropdown-context";
 import { GlassMenuButton } from "../ui/GlassMenuButton";
 import { confirmAndCloseSession } from "./close-session";
+import { promptRenameSession } from "./rename-session";
 import { SessionOptionsSheet, type MobileConfigPatch } from "./SessionOptionsSheet";
 import { sessionUi, useSessionUi } from "./session-ui-store";
 import { refreshStopClock, useSessionStopMode } from "./use-session-stop-mode";
 
-type SessionMenuAction = "chats" | "options" | "close" | `stop:${string}`;
+type SessionMenuAction =
+    "chats" | "options" | "smaller-text" | "larger-text" | "rename" | "close" | `stop:${string}`;
 
 /**
- * Header `…` action menu for an SDK session: Chats (where no panel has them), Session options, Stop / Force stop while a turn is
- * running, and Close session. Shared by the iPhone `NavBar` and iPad `WorkspaceHeader`.
+ * Header `…` action menu. For a chat: Chats (where no panel has them), Session options, Stop / Force
+ * stop while a turn is running, and Close session. For a terminal: Chats, text size, Rename and
+ * Close session. Shared by the iPhone `NavBar` and iPad `WorkspaceHeader`.
  */
 export function SessionMenuButton(props: {
     sessionId: string;
@@ -35,15 +43,13 @@ export function SessionMenuButton(props: {
     dismissKey?: string | number;
     /** Opens the closed chats of the session's task or project. */
     onChats?: () => void;
-    /** Called after the session closes (iPhone pops back; iPad omits it). */
+    /** Called after the session closes (iPhone pops back; iPad shows another tab). */
     onClosed?: () => void;
 }): ReactElement | null {
     const theme = useTheme();
     const { sessionId, onChats } = props;
     const hasChats = onChats !== undefined;
-    const { backendId, transport } = useConnection();
-    const projects = useMobileStore((s) => s.projects);
-    const tasks = useMobileStore((s) => s.tasks);
+    const { backendId, transport, terminalsSupported } = useConnection();
     const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
 
@@ -60,15 +66,16 @@ export function SessionMenuButton(props: {
         setOptionsError(null);
     }
 
-    const context = useMemo(
-        () => findSessionContext(projects, tasks, sessionId),
-        [projects, tasks, sessionId],
-    );
+    const context = useSessionContext(sessionId);
     const ref = context?.ref;
+    const restorable = context !== null && closedChatOwner(context.owner) !== null;
     const sessionAccount =
         ref?.agentOptions?.type === "claude" || ref?.agentOptions?.type === "codex"
             ? ref.agentOptions.account
             : undefined;
+    // An older machine refuses everything about its terminals.
+    const canControlTerminal = ref !== undefined && ref.mode !== "sdk" && terminalsSupported;
+    const textSize = useTerminalFontSize();
     const view = resolveSessionView(ref, status, sdk);
     const meta = sdk?.snapshotMeta;
     const closed = meta?.state === "closed";
@@ -117,9 +124,27 @@ export function SessionMenuButton(props: {
                 : null;
 
     const options = useMemo<DropdownOption<SessionMenuAction>[]>(() => {
-        if (!transport || ref?.mode !== "sdk") return [];
+        if (!transport || !ref) return [];
         const list: DropdownOption<SessionMenuAction>[] = [];
         if (hasChats) list.push({ value: "chats", label: "Chats", icon: "chats" });
+        if (ref.mode !== "sdk" && !canControlTerminal) return list;
+        if (canControlTerminal) {
+            list.push(
+                {
+                    value: "smaller-text",
+                    label: "Smaller text",
+                    codeWell: "A−",
+                    disabled: textSize === null || !terminalFontSize.canStep(-1),
+                },
+                {
+                    value: "larger-text",
+                    label: "Larger text",
+                    codeWell: "A+",
+                    disabled: textSize === null || !terminalFontSize.canStep(1),
+                },
+                { value: "rename", label: "Rename", icon: "notes" },
+            );
+        }
         if (canControlLive) {
             list.push({
                 value: "options",
@@ -147,8 +172,10 @@ export function SessionMenuButton(props: {
         return list;
     }, [
         transport,
-        ref?.mode,
+        ref,
         hasChats,
+        canControlTerminal,
+        textSize,
         canControlLive,
         planActive,
         stopLabel,
@@ -243,7 +270,7 @@ export function SessionMenuButton(props: {
                 .sendRequest(MSG.SESSION_SET_NOTIFICATIONS, payload)
                 .catch((failure: unknown) =>
                     setOptionsError(
-                        isUnsupportedRequest(failure)
+                        isUnsupportedRequest(failure, MSG.SESSION_SET_NOTIFICATIONS)
                             ? "Update Taskflow on this machine to use this."
                             : errorMessage(failure),
                     ),
@@ -256,6 +283,14 @@ export function SessionMenuButton(props: {
         (action: SessionMenuAction) => {
             if (action === "chats") {
                 onChats?.();
+                return;
+            }
+            if (action === "smaller-text" || action === "larger-text") {
+                terminalFontSize.step(action === "larger-text" ? 1 : -1);
+                return;
+            }
+            if (action === "rename") {
+                if (transport && ref) promptRenameSession(transport, ref);
                 return;
             }
             if (action === "options") {
@@ -272,9 +307,8 @@ export function SessionMenuButton(props: {
             if (action === "close" && transport && ref) {
                 confirmAndCloseSession({
                     transport,
-                    sessionId,
-                    label: ref.label,
-                    interrupted: ref.state === "interrupted",
+                    session: ref,
+                    restorable,
                     refreshTasks,
                     onClosed: props.onClosed,
                 });
@@ -286,13 +320,13 @@ export function SessionMenuButton(props: {
             pressStop,
             transport,
             ref,
-            sessionId,
+            restorable,
             refreshTasks,
             props.onClosed,
         ],
     );
 
-    if (!transport || ref?.mode !== "sdk") return null;
+    if (options.length === 0) return null;
 
     return (
         <>
@@ -312,7 +346,7 @@ export function SessionMenuButton(props: {
                     configOptions={configOptions}
                     modelsLoading={modelsLoading}
                     modelsError={modelsError}
-                    notifications={ref.notifications ?? null}
+                    notifications={ref?.notifications ?? null}
                     error={optionsError}
                     onRetryModels={retryModels}
                     onSetConfig={handleSetConfig}

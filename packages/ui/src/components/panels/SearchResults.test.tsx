@@ -15,22 +15,27 @@ const file = {
     ],
 };
 
-beforeEach(() => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    useSearchStore.setState({ expandedFiles: new Set([file.path]) });
-    container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
+function render(truncated: boolean) {
     act(() =>
         root.render(
             <SearchResults
                 rootPath="/repo"
                 results={[file]}
                 totalMatches={2}
+                truncated={truncated}
                 onFileClick={() => {}}
             />,
         ),
     );
+}
+
+beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    useSearchStore.setState({ expandedFiles: new Set([file.path]) });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    render(false);
 });
 
 afterEach(() => {
@@ -52,6 +57,12 @@ function hover(el: Element) {
         el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: null }));
     });
 }
+
+test("says when the search found more than it lists", () => {
+    expect(container.textContent).not.toContain("There are more");
+    render(true);
+    expect(container.textContent).toContain("There are more");
+});
 
 test("hidden row actions keep their buttons but draw no artwork until revealed", () => {
     // Every result file starts expanded, so each match row would otherwise mount its Pen icons.

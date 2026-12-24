@@ -8,7 +8,7 @@ import {
     type WsEvent,
 } from "@taskflow/shared";
 import type { SdkTransport } from "@taskflow/session-ui/core";
-import { launchSdkSession, newLaunchId } from "./session-launch";
+import { launchSession, newLaunchId } from "./session-launch";
 
 export interface TaskLaunchInput {
     projectId: string;
@@ -124,9 +124,9 @@ export function createTaskLaunchFlow(deps: TaskLaunchFlowDeps): TaskLaunchFlow {
         if (run !== runId) return;
         setState({ phase: "launching-session", task, agentType });
         try {
-            const sessionId = await launchSdkSession(transport, {
+            const sessionId = await launchSession(transport, {
                 owner: { taskId: task.id },
-                agentType,
+                target: { kind: "chat", agentType },
                 launchId,
             });
             finish(run, task.id, sessionId);

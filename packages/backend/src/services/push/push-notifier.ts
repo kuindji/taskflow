@@ -1,5 +1,6 @@
 import {
     alertTaskTitle,
+    MASTER_WORKSPACE_TITLE,
     sessionAlertText,
     wantsSessionAlert,
     type PushTestResponse,
@@ -147,8 +148,13 @@ export function createPushNotifier({
             : null;
     }
 
-    /** Null for a workspace the phone doesn't show: a subtask, Master, or one that is gone. */
-    async function workspaceTitle({ taskId, projectId }: SessionOwnerRef): Promise<string | null> {
+    /** Null for a workspace the phone doesn't show: a subtask, or one that is gone. */
+    async function workspaceTitle({
+        taskId,
+        projectId,
+        master,
+    }: SessionOwnerRef): Promise<string | null> {
+        if (master) return MASTER_WORKSPACE_TITLE;
         if (taskId) {
             const task = await taskStore.getTask(taskId);
             return task?.status === "active" && !task.parentId ? alertTaskTitle(task) : null;

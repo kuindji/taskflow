@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { expectRejects } from "../../tests/expect-rejects";
+import { NO_CONVERSATIONS } from "../../tests/fake-sdk";
+import { createFakeTerminals } from "../../tests/fake-terminals";
+import { themeColors } from "../../tests/theme-colors";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -10,11 +13,13 @@ import {
     WS_CLOSE_UNAUTHORIZED,
     type ClosedChatListResponse,
     type ClosedChatRestoreResponse,
+    type MasterSessionsListResponse,
     type Project,
     type SdkPendingRequestsListResponse,
     type SessionCreateResponse,
     type SessionRef,
     type SessionStatusEvent,
+    type TerminalGridEvent,
     type MediaUrlCreateResponse,
     type Task,
     type WsEvent,
@@ -45,6 +50,7 @@ import {
 } from "../services/tailscale-serve";
 import { createClosedChatStore, type ClosedChatStore } from "../services/closed-chat-store";
 import { registerClosedChatHandlers } from "../handlers/closed-chat";
+import { createPtyViewers, type TerminalViewers } from "../services/terminal-viewers";
 import { registerSessionHandlers } from "../handlers/session";
 import { registerTaskHandlers } from "../handlers/task";
 import { registerProjectHandlers } from "../handlers/project";
@@ -107,6 +113,12 @@ class FakePtyManager {
     }
     write(): void {}
     resize(): void {}
+    getGrid(): null {
+        return null;
+    }
+    getGridEvent(): null {
+        return null;
+    }
     has(id: string): boolean {
         return this.sessions.has(id);
     }
@@ -241,6 +253,9 @@ async function createHarness(opts?: {
     servePort?: number;
     activityTimeoutMs?: number;
     devMobileLoopbackEnabled?: boolean;
+    /** Used for terminals instead of the fake one. */
+    ptyManager?: PtyManager;
+    systemShellPath?: string;
 }): Promise<TestHarness> {
     const tempDir = await realpath(await mkdtemp(join(tmpdir(), "taskflow-mobile-e2e-")));
     const projectPath = join(tempDir, "project");
@@ -270,6 +285,7 @@ async function createHarness(opts?: {
 
     const settingsStore = new SettingsStore(join(tempDir, "settings.json"));
     const ptyManager = new FakePtyManager();
+    const usedPtyManager = opts?.ptyManager ?? (ptyManager as unknown as PtyManager);
     const tray = new TrayStateTracker({ activityTimeoutMs: opts?.activityTimeoutMs ?? 20 });
     const queue = new KeyedQueue();
     const driver = new FakeSdkDriver();
@@ -293,6 +309,7 @@ async function createHarness(opts?: {
         sdkManager?: SdkSessionManager;
         lifecycle?: ReturnType<typeof createSessionLifecycle>;
         mobileAuth?: MobileAuthService;
+        terminalViewers?: TerminalViewers;
     } = {};
 
     const isMobileEnabled = () => activeAuthority !== null || devMobileLoopbackEnabled;
@@ -325,22 +342,28 @@ async function createHarness(opts?: {
     };
 
     const server = createServer(router, 0, apiRouter, undefined, auth, IDENTITY, {
-        shouldBroadcastToMobile: createMobileBroadcastFilter((sessionId) =>
-            Boolean(refs.lifecycle?.isSessionVisibleToMobileBroadcast(sessionId)),
+        shouldBroadcastToMobile: createMobileBroadcastFilter(
+            (sessionId) => Boolean(refs.lifecycle?.isSessionVisibleToMobileBroadcast(sessionId)),
+            (clientId, sessionId) => Boolean(refs.terminalViewers?.isAttached(clientId, sessionId)),
         ),
         isMobileSessionDispatchAllowed: (mobileSessionId) =>
             mobileAuth.isSessionActive(mobileSessionId),
         isMobileAccessAvailable: isMobileEnabled,
     });
     refs.server = server;
+    const terminalViewers = createPtyViewers(usedPtyManager, server.broadcast);
+    refs.terminalViewers = terminalViewers;
+    server.onDisconnect((clientId) => terminalViewers.disconnect(clientId));
 
     let boundPort = 0;
     const lifecycle = createSessionLifecycle({
         apiToken: MASTER_TOKEN,
-        ptyManager: ptyManager as unknown as PtyManager,
+        ptyManager: usedPtyManager,
+        terminalViewers,
         taskStore: store,
         closedChats,
         nativeConversationExists: async () => null,
+        nativeSessionDiscovery: NO_CONVERSATIONS,
         settingsStore,
         broadcast: server.broadcast,
         getPort: () => boundPort,
@@ -374,6 +397,8 @@ async function createHarness(opts?: {
             isMobileEnabled,
             isMobileSessionActive: (id) => mobileAuth.touchSession(id),
             isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
+            isTerminalMobileEligible: (id) => lifecycle.isTerminalMobileEligible(id),
+            noteActivity: (clientId) => terminalViewers.noteActivity(clientId),
         }),
     );
 
@@ -406,13 +431,20 @@ async function createHarness(opts?: {
         deleteBranch: async () => {},
     } as unknown as GitService;
 
-    registerClosedChatHandlers({ router, closedChats, sessionLifecycle: lifecycle });
+    registerClosedChatHandlers({
+        router,
+        closedChats,
+        sessionLifecycle: lifecycle,
+        terminalViewers,
+    });
     registerSessionHandlers({
         router,
-        ptyManager: ptyManager as unknown as PtyManager,
+        ptyManager: usedPtyManager,
+        terminalViewers,
         taskStore: store,
         sessionLifecycle: lifecycle,
         sdkSessionManager: sdkManager,
+        systemShellPath: opts?.systemShellPath ?? null,
         mediaAccess,
     });
     registerTaskHandlers({
@@ -421,7 +453,7 @@ async function createHarness(opts?: {
         browserTabService,
         gitService: fakeGit,
         broadcast: server.broadcast,
-        closeSession: (id) => ptyManager.close(id),
+        closeSession: (id) => usedPtyManager.close(id),
         withTaskCascadeRemoval: (id, work, o) => lifecycle.withTaskCascadeRemoval(id, work, o),
     });
     registerProjectHandlers(
@@ -429,7 +461,7 @@ async function createHarness(opts?: {
         store,
         fakeGit,
         browserTabService,
-        (id) => ptyManager.close(id),
+        (id) => usedPtyManager.close(id),
         undefined,
         server.broadcast,
         (id, work) => lifecycle.withProjectRemoval(id, work),
@@ -454,7 +486,7 @@ async function createHarness(opts?: {
     registerApiRoutes({
         apiRouter,
         taskStore: store,
-        ptyManager: ptyManager as unknown as PtyManager,
+        ptyManager: usedPtyManager,
         broadcast: server.broadcast,
         settingsStore,
         flowStore: {} as FlowStore,
@@ -633,6 +665,14 @@ async function createHarness(opts?: {
             await rm(tempDir, { recursive: true, force: true });
         },
     };
+}
+
+async function until(check: () => boolean, timeoutMs = 2000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!check()) {
+        if (Date.now() > deadline) throw new Error("condition not met in time");
+        await Bun.sleep(5);
+    }
 }
 
 describe("Mobile auth, authority checks, and principal allowlists", () => {
@@ -910,7 +950,7 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
         });
     });
 
-    test("mobile WS allowlist enforces TASK_CREATE, TASK_DISABLE_FAILED_WORKTREE, SESSION_CREATE, and rejects admin/master/CLI RPCs", async () => {
+    test("mobile WS allowlist enforces TASK_CREATE, TASK_DISABLE_FAILED_WORKTREE, SESSION_CREATE, and rejects admin RPCs and chat RPCs on terminals", async () => {
         h = await createHarness({ servePort: 443 });
         const { token } = await h.pairDevice("iPhone");
         const mobile = await h.openMobileWs(token);
@@ -1013,7 +1053,7 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
         expect(archivedAfter?.worktree.enabled).toBe(false);
         expect(archivedAfter?.worktree.setupError).toBeUndefined();
 
-        // SESSION_CREATE rejects cwd, shell, editorId, filePath, line, master, cli, and unsupported agent (pi)
+        // SESSION_CREATE rejects cwd, shell, editorId, filePath, line, more or less than one owner, an editor, an unknown mode or agent, and SDK mode for Pi
         const activeTask = await h.store.createTask({
             projectId: h.projectId,
             title: "Active",
@@ -1025,15 +1065,28 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
             { taskId: activeTask.id, type: "claude", mode: "sdk", editorId: "nvim" },
             { taskId: activeTask.id, type: "claude", mode: "sdk", filePath: "/etc/passwd" },
             { taskId: activeTask.id, type: "claude", mode: "sdk", line: 10 },
-            { master: true, type: "claude", mode: "sdk" },
-            { taskId: activeTask.id, type: "claude", mode: "cli" },
+            { taskId: activeTask.id, type: "claude", mode: "cli", cwd: "/tmp" },
+            { taskId: activeTask.id, type: "shell", shell: "/bin/sh" },
+            { taskId: activeTask.id, type: "shell", mode: "sdk" },
+            { type: "shell" },
+            { taskId: activeTask.id, type: "claude" },
+            { taskId: activeTask.id, type: "claude", mode: "other" },
+            { taskId: activeTask.id, type: "editor", mode: "cli" },
+            { taskId: activeTask.id, type: "other", mode: "cli" },
+            { master: true, type: "claude", mode: "sdk", cwd: "/tmp" },
+            { master: true, type: "shell", shell: "/bin/sh" },
+            { master: true, type: "editor", mode: "cli" },
+            { master: true, taskId: activeTask.id, type: "claude", mode: "sdk" },
+            { master: true, projectId: h.projectId, type: "claude", mode: "cli" },
+            { master: "yes", type: "claude", mode: "sdk" },
+            { master: false, type: "claude", mode: "sdk" },
             { taskId: activeTask.id, type: "pi", mode: "sdk" },
         ];
         for (const payload of badSessionCreates) {
             await expectRejects(mobile.request(MSG.SESSION_CREATE, payload));
         }
 
-        // Denied desktop admin / pairing / master RPCs
+        // Denied desktop admin / pairing RPCs
         for (const deniedType of [
             MSG.SETTINGS_UPDATE,
             MSG.MOBILE_STATUS,
@@ -1050,48 +1103,30 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
             MSG.TASK_DELETE,
             MSG.TASK_ARCHIVE,
             MSG.PROJECT_ADD,
-            MSG.MASTER_SESSIONS_LIST,
-            MSG.SESSION_INPUT,
+            MSG.TERMINAL_RESIZE,
         ]) {
             await expectRejects(mobile.request(deniedType, {}), /not permitted/i);
         }
 
-        // Mobile SDK RPCs reject master SDK sessions and CLI sessions
+        // SDK messages are not for CLI sessions, wherever they are
         const local = await h.openLocalWs();
-        const masterSdk = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+        const masterCli = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
             master: true,
             type: "claude",
-            mode: "sdk",
+            mode: "cli",
         });
         const cliSession = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
             taskId: activeTask.id,
             type: "claude",
             mode: "cli",
         });
-        for (const forbiddenId of [masterSdk.sessionId, cliSession.sessionId]) {
-            await expectRejects(
-                mobile.request(MSG.SDK_SESSION_SUBSCRIBE, { sessionId: forbiddenId }),
-                /not accessible from mobile/i,
-            );
-            await expectRejects(
-                mobile.request(MSG.SESSION_RENAME, { sessionId: forbiddenId, label: "x" }),
-                /not accessible from mobile/i,
-            );
-            await expectRejects(
-                mobile.request(MSG.SESSION_SET_NOTIFICATIONS, {
-                    sessionId: forbiddenId,
-                    notifications: "on",
-                }),
-                /not accessible from mobile/i,
-            );
-            await expectRejects(
-                mobile.request(MSG.SESSION_CLOSE, { sessionId: forbiddenId }),
-                /not accessible from mobile/i,
-            );
-            await expectRejects(
-                mobile.request(MSG.SDK_SESSION_TRANSCRIPT, { sessionId: forbiddenId }),
-                /not accessible from mobile/i,
-            );
+        for (const sessionId of [masterCli.sessionId, cliSession.sessionId]) {
+            for (const type of [MSG.SDK_SESSION_SUBSCRIBE, MSG.SDK_SESSION_TRANSCRIPT]) {
+                await expectRejects(
+                    mobile.request(type, { sessionId }),
+                    /not accessible from mobile/i,
+                );
+            }
         }
     });
 
@@ -1119,12 +1154,10 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
             type: "claude",
             mode: "cli",
         });
-        for (const sessionId of [masterSdk.sessionId, cliSession.sessionId]) {
-            await expectRejects(
-                mobile.request(MSG.MEDIA_URL_CREATE, { sessionId, resource }),
-                /not accessible from mobile/i,
-            );
-        }
+        await expectRejects(
+            mobile.request(MSG.MEDIA_URL_CREATE, { sessionId: cliSession.sessionId, resource }),
+            /not accessible from mobile/i,
+        );
         await expectRejects(mobile.request(MSG.MEDIA_URL_CREATE, { resource }), /sessionId/);
 
         const sdk = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
@@ -1132,56 +1165,39 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
             type: "claude",
             mode: "sdk",
         });
-        const minted = await mobile.request<MediaUrlCreateResponse>(MSG.MEDIA_URL_CREATE, {
-            sessionId: sdk.sessionId,
-            resource,
-        });
-        const res = await fetch(`http://127.0.0.1:${h.port}${minted.url}`, {
-            headers: { Host: MAGIC_DNS },
-        });
-        expect(res.status).toBe(200);
-        expect(res.headers.get("cache-control")).toBe("private, no-store");
-        expect(await res.text()).toStartWith("GIF89a");
+        for (const { sessionId } of [sdk, masterSdk]) {
+            const minted = await mobile.request<MediaUrlCreateResponse>(MSG.MEDIA_URL_CREATE, {
+                sessionId,
+                resource,
+            });
+            const res = await fetch(`http://127.0.0.1:${h.port}${minted.url}`, {
+                headers: { Host: MAGIC_DNS },
+            });
+            expect(res.status).toBe(200);
+            expect(res.headers.get("cache-control")).toBe("private, no-store");
+            expect(await res.text()).toStartWith("GIF89a");
+        }
     });
 
-    test("move-during-request regression: moving active SDK session to master rejects in-flight rename/history, stops direct transcript delivery, and hides from SDK_PENDING_REQUESTS_LIST", async () => {
+    test("moving an open SDK session to master keeps it open on the phone, and back", async () => {
         h = await createHarness({ servePort: 443 });
         const { token } = await h.pairDevice("iPhone");
         const mobile = await h.openMobileWs(token);
-        const local = await h.openLocalWs();
-
         const task = await h.store.createTask({
             projectId: h.projectId,
-            title: "Move Race",
+            title: "Move",
             description: "d",
         });
-        const created = await mobile.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+        const { sessionId } = await mobile.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
             taskId: task.id,
             type: "claude",
             mode: "sdk",
         });
-        const sessionId = created.sessionId;
-        const driverInst = h.driver.last();
-
-        // Subscribe mobile and open a pending request so SDK_PENDING_REQUESTS_LIST includes it
+        const { callbacks } = h.driver.last();
+        const createdAt = new Date().toISOString();
         await mobile.request(MSG.SDK_SESSION_SUBSCRIBE, { sessionId });
-        driverInst.callbacks.onEvent({
-            type: "turn.started",
-            turnId: "t1",
-            startedAt: new Date().toISOString(),
-        });
-        driverInst.callbacks.onEvent({
-            type: "item.upsert",
-            item: {
-                id: "item-1",
-                turnId: "t1",
-                createdAt: new Date().toISOString(),
-                kind: "assistant_message",
-                text: "hello before move",
-                streaming: false,
-            },
-        });
-        driverInst.callbacks.onEvent({
+        callbacks.onEvent({ type: "turn.started", turnId: "t1", startedAt: createdAt });
+        callbacks.onEvent({
             type: "request.opened",
             request: {
                 requestId: "req-1",
@@ -1190,123 +1206,195 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
                 kind: "approval",
                 requestKind: "command",
                 title: "Run cmd",
-                createdAt: new Date().toISOString(),
+                createdAt,
                 options: ["allow_once", "deny"],
             },
         });
 
-        const pendingBefore = await mobile.request<{ counts: Record<string, number> }>(
-            MSG.SDK_PENDING_REQUESTS_LIST,
-        );
-        expect(pendingBefore.counts[sessionId]).toBe(1);
-
-        // Hold sessionQueue with a blocker so moveSession is deterministically queued BEFORE mobile's rename
-        const releaseQueue = deferredSignal();
-        const blockerEntered = deferredSignal();
-        const blockerPromise = h.lifecycle.sessionQueue.run(sessionId, async () => {
-            blockerEntered.resolve();
-            await releaseQueue.promise;
-        });
-        await blockerEntered.promise;
-
-        // Enqueue moveSession directly on sessionQueue first (synchronously queued behind blocker)
-        const movePromise = h.lifecycle.moveSession(sessionId, { master: true });
-
-        // Dispatch mobile rename and wait for its mobile-policy eligibility check to complete
-        // (so renameSession is queued behind moveSession on sessionQueue) BEFORE installing the history hook!
-        const origGetTask = h.store.getTask.bind(h.store);
-        const renamePolicyDone = deferredSignal();
-        h.store.getTask = async (id) => {
-            const res = await origGetTask(id);
-            if (id === task.id) {
-                renamePolicyDone.resolve();
-            }
-            return res;
-        };
-        const renameRejected = expectRejects(
-            mobile.request(MSG.SESSION_RENAME, {
-                sessionId,
-                label: "Stolen Rename",
-            }),
-            /not accessible from mobile/i,
-        );
-        await renamePolicyDone.promise;
-        // Let renameSession enqueue onto sessionQueue right after mobile-policy resolves
+        // A rename already waiting in the session's queue lands after the move.
+        const release = deferredSignal();
+        const blocker = h.lifecycle.sessionQueue.run(sessionId, () => release.promise);
+        const move = h.lifecycle.moveSession(sessionId, { master: true });
+        const rename = mobile.request(MSG.SESSION_RENAME, { sessionId, label: "Renamed" });
         await Bun.sleep(10);
+        release.resolve();
+        await Promise.all([blocker, move, rename]);
+        expect(h.store.getMasterSessions().find((ref) => ref.id === sessionId)?.label).toBe(
+            "Renamed",
+        );
 
-        // Now start an in-flight SDK_SESSION_HISTORY_PAGE while still owned by task, suspended
-        // inside getHistoryPage's post-build eligibility re-check until AFTER moveSession commits!
-        let historyCalls = 0;
-        const historyMidFlight = deferredSignal();
-        const releaseHistory = deferredSignal();
-        h.store.getTask = async (id) => {
-            if (id === task.id) {
-                historyCalls += 1;
-                // Call 1: mobile-policy dispatch check, Call 2: pre-read assertMobileReadEligible,
-                // Call 3: post-read assertMobileReadEligible right before returning payload!
-                if (historyCalls === 3) {
-                    historyMidFlight.resolve();
-                    await releaseHistory.promise;
-                }
-            }
-            return origGetTask(id);
-        };
-        const historyRejected = expectRejects(
-            mobile.request(MSG.SDK_SESSION_HISTORY_PAGE, {
+        const said = (text: string) =>
+            mobile.events.some(
+                (e) => e.type === MSG.SDK_SESSION_EVENT && JSON.stringify(e.payload).includes(text),
+            );
+        const say = (id: string, text: string) =>
+            callbacks.onEvent({
+                type: "item.upsert",
+                item: {
+                    id,
+                    turnId: "t1",
+                    createdAt,
+                    kind: "assistant_message",
+                    text,
+                    streaming: false,
+                },
+            });
+        say("item-1", "said in master");
+        await Bun.sleep(30);
+        expect(said("said in master")).toBe(true);
+        await mobile.request(MSG.SDK_SESSION_HISTORY_PAGE, { sessionId, cursor: "1" });
+        const pending = await mobile.request<SdkPendingRequestsListResponse>(
+            MSG.SDK_PENDING_REQUESTS_LIST,
+        );
+        expect(pending.counts[sessionId]).toBe(1);
+
+        await h.lifecycle.moveSession(sessionId, { taskId: task.id });
+        say("item-2", "said back in the task");
+        await Bun.sleep(30);
+        expect(said("said back in the task")).toBe(true);
+    });
+
+    test("a phone starts, lists, uses and closes a session in master", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const listMaster = async () =>
+            (await mobile.request<MasterSessionsListResponse>(MSG.MASTER_SESSIONS_LIST)).sessions;
+        expect(await listMaster()).toEqual([]);
+
+        const { sessionId } = await mobile.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            master: true,
+            type: "claude",
+            mode: "sdk",
+        });
+        expect((await listMaster()).map((ref) => ref.id)).toEqual([sessionId]);
+        const announced = mobile.events
+            .filter((e) => e.type === MSG.MASTER_SESSIONS_LIST)
+            .map((e) => (e.payload as MasterSessionsListResponse).sessions.map((ref) => ref.id));
+        expect(announced.at(-1)).toEqual([sessionId]);
+
+        const { callbacks, handle } = h.driver.last();
+        await mobile.request(MSG.SDK_SESSION_SUBSCRIBE, { sessionId });
+        await mobile.request(MSG.SDK_SESSION_PROMPT, { sessionId, text: "hello" });
+        expect(handle.prompts).toEqual(["hello"]);
+
+        const at = new Date().toISOString();
+        callbacks.onEvent({ type: "turn.started", turnId: "t1", startedAt: at });
+        callbacks.onEvent({
+            type: "request.opened",
+            request: {
+                requestId: "req-1",
                 sessionId,
-                cursor: "1",
-            }),
-            /not accessible from mobile/i,
-        );
-        await historyMidFlight.promise;
-        h.store.getTask = origGetTask;
-
-        releaseQueue.resolve();
-        await blockerPromise;
-        await movePromise;
-        releaseHistory.resolve();
-        await Promise.all([renameRejected, historyRejected]);
-
-        // Post-move history read also fails
-        await expectRejects(
-            mobile.request(MSG.SDK_SESSION_HISTORY_PAGE, { sessionId, cursor: "1" }),
-            /not accessible from mobile/i,
-        );
-
-        // Hidden from mobile's SDK_PENDING_REQUESTS_LIST (while still visible to local)
-        const pendingAfterMobile = await mobile.request<{ counts: Record<string, number> }>(
-            MSG.SDK_PENDING_REQUESTS_LIST,
-        );
-        expect(pendingAfterMobile.counts[sessionId]).toBeUndefined();
-        const pendingAfterLocal = await local.request<{ counts: Record<string, number> }>(
-            MSG.SDK_PENDING_REQUESTS_LIST,
-        );
-        expect(pendingAfterLocal.counts[sessionId]).toBe(1);
-
-        // Direct transcript events MUST NOT be delivered to mobile after move to master
-        mobile.events.length = 0;
-        driverInst.callbacks.onEvent({
-            type: "item.upsert",
-            item: {
-                id: "item-secret",
                 turnId: "t1",
-                createdAt: new Date().toISOString(),
-                kind: "assistant_message",
-                text: "master secret message",
-                streaming: false,
+                kind: "approval",
+                requestKind: "command",
+                title: "Run cmd",
+                createdAt: at,
+                options: ["allow_once", "deny"],
             },
         });
-        await Bun.sleep(30);
+        const pending = await mobile.request<SdkPendingRequestsListResponse>(
+            MSG.SDK_PENDING_REQUESTS_LIST,
+        );
+        expect(pending.counts[sessionId]).toBe(1);
+        expect(pending.statuses?.[sessionId]).toBeDefined();
+        await mobile.request(MSG.SDK_SESSION_RESPOND_REQUEST, {
+            sessionId,
+            requestId: "req-1",
+            decision: "allow_once",
+        });
+
+        // The turn still runs, so this one waits in the queue.
+        await mobile.request(MSG.SDK_SESSION_PROMPT, {
+            sessionId,
+            text: "next",
+            mode: "queue",
+        });
+        await Bun.sleep(20);
         expect(
             mobile.events.some(
                 (e) =>
-                    e.type === MSG.SDK_SESSION_EVENT &&
-                    JSON.stringify(e.payload).includes("master secret message"),
+                    e.type === MSG.SDK_SESSION_QUEUE_CHANGED &&
+                    JSON.stringify(e.payload).includes("next"),
             ),
-        ).toBe(false);
+        ).toBe(true);
+
+        await mobile.request(MSG.SESSION_RENAME, { sessionId, label: "Mine" });
+        expect((await listMaster())[0]?.label).toBe("Mine");
+        expect(await h.lifecycle.isSessionMobileEligible(sessionId)).toBe(true);
+        expect(h.sdkManager.mobileEligibleSync(sessionId)).toBe(true);
+
+        await mobile.request(MSG.SESSION_CLOSE, { sessionId });
+        expect(await listMaster()).toEqual([]);
+        expect(
+            mobile.events.some(
+                (e) =>
+                    e.type === MSG.SESSION_EXITED &&
+                    (e.payload as { sessionId: string }).sessionId === sessionId,
+            ),
+        ).toBe(true);
+        expect(h.closedChats.get(sessionId)).toBeFalsy();
     });
 
-    test("broadcast filtering suppresses master/CLI/internal events from mobile while delivering active task SDK status/exit", async () => {
+    test("a phone reads an interrupted master session's transcript and resumes it", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const sessionId = crypto.randomUUID();
+        await h.store.addMasterSession({
+            id: sessionId,
+            type: "claude",
+            mode: "sdk",
+            label: "Claude",
+            createdAt: new Date().toISOString(),
+            instance: config.instanceId,
+            state: "interrupted",
+            cwd: h.projectPath,
+            nativeSessionId: sessionId,
+        });
+        await mobile.request(MSG.SDK_SESSION_TRANSCRIPT, { sessionId });
+        await mobile.request(MSG.SESSION_RESUME, { sessionId });
+        const { sessions } = await mobile.request<MasterSessionsListResponse>(
+            MSG.MASTER_SESSIONS_LIST,
+        );
+        expect(sessions.find((ref) => ref.id === sessionId)?.state).toBe("live");
+        await mobile.request(MSG.SDK_SESSION_SUBSCRIBE, { sessionId });
+    });
+
+    test("unpairing a phone cuts off its master sessions", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token, mobileSessionId } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const { sessionId } = await mobile.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            master: true,
+            type: "claude",
+            mode: "sdk",
+        });
+        await mobile.request(MSG.SDK_SESSION_SUBSCRIBE, { sessionId });
+        const { callbacks } = h.driver.last();
+        const local = await h.openLocalWs();
+        await h.mobileAuth.revokeDevice(mobileSessionId);
+        mobile.events.length = 0;
+        callbacks.onEvent({
+            type: "turn.started",
+            turnId: "after",
+            startedAt: new Date().toISOString(),
+        });
+        await local.request(MSG.SESSION_RENAME, { sessionId, label: "after" });
+        await until(() => local.events.some((e) => e.type === MSG.MASTER_SESSIONS_LIST));
+        expect((await mobile.closed).code).toBe(4401);
+        expect(mobile.events).toEqual([]);
+        await expectRejects(
+            h.sdkManager.sendPrompt(sessionId, "after", {
+                clientId: "gone",
+                principal: "mobile",
+                mobileSessionId,
+            }),
+            /revoked/,
+        );
+    });
+
+    test("broadcast filtering suppresses internal events from mobile while delivering task and master SDK status/exit", async () => {
         h = await createHarness({ servePort: 443 });
         const { token } = await h.pairDevice("iPhone");
         const mobile = await h.openMobileWs(token);
@@ -1334,7 +1422,7 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
         mobile.events.length = 0;
         local.events.length = 0;
 
-        // Emit disallowed broadcasts + master SDK status
+        // Emit disallowed broadcasts + SDK statuses
         h.server.broadcast({
             type: MSG.TERMINAL_OUTPUT,
             payload: { sessionId: "pty-1", data: "secret", sequence: 1 },
@@ -1365,16 +1453,8 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
             .filter((e) => e.type === MSG.SESSION_STATUS)
             .map((e) => (e.payload as { sessionId: string }).sessionId);
         expect(mobileStatuses).toContain(taskSdk.sessionId);
-        expect(mobileStatuses).not.toContain(masterSdk.sessionId);
+        expect(mobileStatuses).toContain(masterSdk.sessionId);
 
-        // Local DOES see master SDK status
-        const localStatuses = local.events
-            .filter((e) => e.type === MSG.SESSION_STATUS)
-            .map((e) => (e.payload as { sessionId: string }).sessionId);
-        expect(localStatuses).toContain(masterSdk.sessionId);
-
-        // Closing master session MUST NOT broadcast SESSION_EXITED to mobile;
-        // closing task SDK session DOES broadcast SESSION_EXITED to mobile
         mobile.events.length = 0;
         await local.request(MSG.SESSION_CLOSE, { sessionId: masterSdk.sessionId });
         await local.request(MSG.SESSION_CLOSE, { sessionId: taskSdk.sessionId });
@@ -1383,7 +1463,7 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
             .filter((e) => e.type === MSG.SESSION_EXITED)
             .map((e) => (e.payload as { sessionId: string }).sessionId);
         expect(mobileExited).toContain(taskSdk.sessionId);
-        expect(mobileExited).not.toContain(masterSdk.sessionId);
+        expect(mobileExited).toContain(masterSdk.sessionId);
     });
 
     test("dispatch-time revocation closes with 4401 on revoke and expiry, and with a retryable close when access goes away", async () => {
@@ -2060,7 +2140,7 @@ describe("Revocation regression suite (queued control, pre-mint, post-mint/pre-l
     });
 });
 
-describe("Mobile sees CLI session status, read-only", () => {
+describe("Mobile sees CLI session status", () => {
     let h: TestHarness | null = null;
 
     afterEach(async () => {
@@ -2069,14 +2149,6 @@ describe("Mobile sees CLI session status, read-only", () => {
             h = null;
         }
     });
-
-    async function until(check: () => boolean, timeoutMs = 2000): Promise<void> {
-        const deadline = Date.now() + timeoutMs;
-        while (!check()) {
-            if (Date.now() > deadline) throw new Error("condition not met in time");
-            await Bun.sleep(5);
-        }
-    }
 
     function cliStatuses(events: WsEvent[], sessionId: string) {
         return events
@@ -2097,7 +2169,7 @@ describe("Mobile sees CLI session status, read-only", () => {
         return created.sessionId;
     }
 
-    test("a task CLI session is visible to the mobile broadcast filter; master is not", async () => {
+    test("task and master CLI sessions are visible to the mobile broadcast filter", async () => {
         h = await createHarness({ servePort: 443 });
         const local = await h.openLocalWs();
         const task = await h.store.createTask({
@@ -2108,9 +2180,10 @@ describe("Mobile sees CLI session status, read-only", () => {
         const taskCli = await startCli(local, { taskId: task.id });
         const masterCli = await startCli(local, { master: true });
         expect(h.lifecycle.isSessionVisibleToMobileBroadcast(taskCli)).toBe(true);
-        expect(h.lifecycle.isSessionVisibleToMobileBroadcast(masterCli)).toBe(false);
-        // Visibility is not eligibility: mobile still cannot control CLI sessions.
+        expect(h.lifecycle.isSessionVisibleToMobileBroadcast(masterCli)).toBe(true);
+        // Visible, but not for the messages of SDK sessions.
         expect(await h.lifecycle.isSessionMobileEligible(taskCli)).toBe(false);
+        expect(await h.lifecycle.isSessionMobileEligible(masterCli)).toBe(false);
     });
 
     test("a CLI session whose task is being removed is not visible", async () => {
@@ -2122,14 +2195,14 @@ describe("Mobile sees CLI session status, read-only", () => {
             description: "d",
         });
         const cli = await startCli(local, { taskId: task.id });
-        let visibleDuringRemoval: boolean | null = null;
-        await h.lifecycle.withTaskCascadeRemoval(task.id, async () => undefined, {
+        expect(h.lifecycle.isSessionVisibleToMobileBroadcast(cli)).toBe(true);
+        const removal = h.lifecycle.withTaskCascadeRemoval(task.id, async () => undefined, {
             chats: "delete",
-            beforeLocks: async () => {
-                visibleDuringRemoval = h?.lifecycle.isSessionVisibleToMobileBroadcast(cli) ?? null;
-            },
         });
-        expect(visibleDuringRemoval === false).toBe(true);
+        // Still running: the removal has only just begun.
+        expect(h.ptyManager.has(cli)).toBe(true);
+        expect(h.lifecycle.isSessionVisibleToMobileBroadcast(cli)).toBe(false);
+        await removal;
     });
 
     test("PTY output, the attention timeout and the exit reach mobile only; local sees no activity status", async () => {
@@ -2190,33 +2263,6 @@ describe("Mobile sees CLI session status, read-only", () => {
         await until(() => cliStatuses(mobile.events, cli).some((p) => p.status === "attention"));
     });
 
-    test("moving a waiting CLI session into a task sends its status to mobile", async () => {
-        h = await createHarness({ servePort: 443 });
-        const { token } = await h.pairDevice("iPhone");
-        const mobile = await h.openMobileWs(token);
-        const local = await h.openLocalWs();
-        const task = await h.store.createTask({
-            projectId: h.projectId,
-            title: "Dest",
-            description: "d",
-        });
-        const cli = await startCli(local, { master: true });
-        const hook = await fetch(`http://127.0.0.1:${h.port}/api/sessions/${cli}/status`, {
-            method: "POST",
-            headers: {
-                Authorization: `Bearer ${MASTER_TOKEN}`,
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ status: "attention" }),
-        });
-        expect(hook.status).toBe(200);
-        await Bun.sleep(30);
-        expect(cliStatuses(mobile.events, cli)).toEqual([]);
-
-        await h.lifecycle.moveSession(cli, { taskId: task.id });
-        await until(() => cliStatuses(mobile.events, cli).some((p) => p.status === "attention"));
-    });
-
     test("the pending list gives mobile working or attention CLI sessions, not idle ones", async () => {
         h = await createHarness({ servePort: 443 });
         const { token } = await h.pairDevice("iPhone");
@@ -2231,15 +2277,20 @@ describe("Mobile sees CLI session status, read-only", () => {
         const waiting = await startCli(local, { taskId: task.id });
         const master = await startCli(local, { master: true });
 
-        const hook = await fetch(`http://127.0.0.1:${h.port}/api/sessions/${waiting}/status`, {
-            method: "POST",
-            headers: {
-                Authorization: `Bearer ${MASTER_TOKEN}`,
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ status: "attention" }),
-        });
-        expect(hook.status).toBe(200);
+        for (const sessionId of [waiting, master]) {
+            const hook = await fetch(
+                `http://127.0.0.1:${h.port}/api/sessions/${sessionId}/status`,
+                {
+                    method: "POST",
+                    headers: {
+                        Authorization: `Bearer ${MASTER_TOKEN}`,
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({ status: "attention" }),
+                },
+            );
+            expect(hook.status).toBe(200);
+        }
         // The hook-driven route broadcasts to everyone, without the activity marker.
         await until(() =>
             cliStatuses(mobile.events, waiting).some((p) => p.status === "attention"),
@@ -2251,31 +2302,445 @@ describe("Mobile sees CLI session status, read-only", () => {
         );
         expect(asMobile.statuses?.[waiting]).toBe("attention");
         expect(asMobile.statuses?.[idle]).toBeUndefined();
-        expect(asMobile.statuses?.[master]).toBeUndefined();
+        expect(asMobile.statuses?.[master]).toBe("attention");
 
         const asLocal = await local.request<SdkPendingRequestsListResponse>(
             MSG.SDK_PENDING_REQUESTS_LIST,
         );
         expect(asLocal.statuses?.[waiting]).toBeUndefined();
     });
+});
 
-    test("mobile still cannot resume, close or prompt a CLI session", async () => {
-        h = await createHarness({ servePort: 443 });
-        const { token } = await h.pairDevice("iPhone");
-        const mobile = await h.openMobileWs(token);
-        const local = await h.openLocalWs();
+describe("Mobile uses terminals", () => {
+    let h: TestHarness | null = null;
+    const narrow = { cols: 54, rows: 40 };
+    const wide = { cols: 180, rows: 50 };
+    const notRunning = "This terminal isn't running";
+    const notAccessible = "not accessible from mobile";
+
+    afterEach(async () => {
+        await h?.lifecycle.drainSessionOutput();
+        await h?.cleanup();
+        h = null;
+    });
+
+    type Client = Pick<Awaited<ReturnType<TestHarness["openLocalWs"]>>, "events" | "request">;
+
+    async function setUp(systemShellPath?: string) {
+        const { ptyManager, processes } = createFakeTerminals();
+        h = await createHarness({ ptyManager, systemShellPath });
+        const { store, projectId, projectPath } = h;
+        const { id: taskId } = await store.createTask({ projectId, title: "T", description: "" });
+        const { token, mobileSessionId } = await h.pairDevice();
+        const phone = await h.openMobileWs(token);
+        const desktop = await h.openLocalWs();
+        return {
+            ...h,
+            processes,
+            taskId,
+            mobileSessionId,
+            phone,
+            desktop,
+            async start(payload: object = {}): Promise<string> {
+                const created = await desktop.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+                    ...("master" in payload || "projectId" in payload ? {} : { taskId }),
+                    type: "claude",
+                    mode: "cli",
+                    ...payload,
+                });
+                return created.sessionId;
+            },
+            /** A chat whose agent was cut off by a restart. */
+            saved: (id: string, ref: Partial<SessionRef> = {}): SessionRef => ({
+                id,
+                type: "claude",
+                label: id,
+                createdAt: "2026-12-01T10:00:00.000Z",
+                instance: config.instanceId,
+                bootId: "earlier",
+                state: "interrupted",
+                nativeSessionId: `native-${id}`,
+                cwd: projectPath,
+                ...ref,
+            }),
+        };
+    }
+
+    /** Everything a phone may send to a terminal. */
+    function useTerminal(client: Client, sessionId: string, taskId: string) {
+        return {
+            attach: () => client.request(MSG.TERMINAL_ATTACH, { sessionId, ...narrow }),
+            snapshot: () => client.request(MSG.SESSION_SNAPSHOT, { sessionId }),
+            input: () => client.request(MSG.SESSION_INPUT, { sessionId, data: "x" }),
+            history: () => client.request(MSG.SESSION_HISTORY, { sessionId, taskId }),
+        };
+    }
+
+    /** What a client got about terminals, in order. */
+    function heard(client: Client) {
+        return client.events.flatMap(({ type, payload }) => {
+            if (type === MSG.TERMINAL_OUTPUT) return [(payload as { data: string }).data];
+            if (type !== MSG.TERMINAL_GRID) return [];
+            const { cols, rows } = payload as TerminalGridEvent;
+            return [`${String(cols)}x${String(rows)}`];
+        });
+    }
+
+    test("a running terminal of a task takes everything but a resize", async () => {
+        const { phone, processes, start, taskId } = await setUp();
+        const id = await start();
+        const use = useTerminal(phone, id, taskId);
+        expect(await use.attach()).toEqual({ grid: narrow });
+        processes[0].print("hello");
+        await Bun.sleep(10);
+        expect(await use.snapshot()).toMatchObject({ snapshot: "hello", lastSequence: 1 });
+        await use.input();
+        expect(processes[0].written).toEqual(["x"]);
+        expect(await use.history()).toEqual({ data: "hello", lastSequence: 1 });
+        await phone.request(MSG.TERMINAL_DETACH, { sessionId: id });
+        await expectRejects(
+            phone.request(MSG.TERMINAL_RESIZE, { sessionId: id, ...narrow }),
+            "not permitted",
+        );
+        await expectRejects(
+            phone.request(MSG.SDK_SESSION_PROMPT, { sessionId: id, text: "x" }),
+            notAccessible,
+        );
+    });
+
+    test("a project's and master's terminals work too; SDK sessions have none", async () => {
+        const { phone, processes, projectId, start, taskId } = await setUp();
+        const ofProject = await start({ projectId });
+        await useTerminal(phone, ofProject, taskId).attach();
+        // Its own owner decides, not the one the phone names.
+        expect(await useTerminal(phone, ofProject, taskId).history()).toEqual({
+            data: "",
+            lastSequence: 0,
+        });
+
+        const ofMaster = useTerminal(phone, await start({ master: true }), taskId);
+        expect(await ofMaster.attach()).toEqual({ grid: narrow });
+        processes[1].print("hello");
+        await Bun.sleep(10);
+        expect(await ofMaster.snapshot()).toMatchObject({ snapshot: "hello" });
+        await ofMaster.input();
+        expect(processes[1].written).toEqual(["x"]);
+        expect(await ofMaster.history()).toEqual({ data: "hello", lastSequence: 1 });
+
+        const { history, ...live } = useTerminal(phone, await start({ mode: "sdk" }), taskId);
+        await expectRejects(history(), notAccessible);
+        for (const use of Object.values(live)) await expectRejects(use(), "SDK sessions");
+    });
+
+    test("a saved terminal has only its history, and none once its task is archived", async () => {
+        const { phone, processes, saved, store, taskId } = await setUp();
+        await store.updateTask(taskId, { sessions: [saved("old")] });
+        await store.appendSessionOutput(taskId, "old", 1, "before");
+        const { history, ...live } = useTerminal(phone, "old", taskId);
+        expect(await history()).toEqual({ data: "before", lastSequence: 1 });
+        for (const use of Object.values(live)) await expectRejects(use(), notRunning);
+        await phone.request(MSG.TERMINAL_DETACH, { sessionId: "old" });
+
+        // The process that starts next gets nothing of what was typed before.
+        const refused = expectRejects(live.input(), notRunning);
+        await phone.request(MSG.TERMINAL_DETACH, { sessionId: "old" });
+        await h?.lifecycle.resumeSession("old");
+        await refused;
+        expect(processes[0].written).toEqual([]);
+
+        const { id: other } = await store.createTask({
+            projectId: (await store.listProjects())[0].id,
+            title: "Archived",
+            description: "",
+        });
+        await store.updateTask(other, { sessions: [saved("gone")] });
+        await store.archiveTask(other);
+        await expectRejects(useTerminal(phone, "gone", other).history(), notAccessible);
+    });
+
+    test("input frames keep their order", async () => {
+        const { phone, processes, start, store } = await setUp();
+        const id = await start();
+        let reads = 0;
+        const slow =
+            <A extends unknown[], R>(read: (...args: A) => Promise<R>) =>
+            async (...args: A): Promise<R> => {
+                reads += 1;
+                await Bun.sleep(Math.random() * 5);
+                return read(...args);
+            };
+        store.getTask = slow(store.getTask.bind(store));
+        store.listTasks = slow(store.listTasks.bind(store));
+        store.getProject = slow(store.getProject.bind(store));
+        store.listProjects = slow(store.listProjects.bind(store));
+
+        const typed = Array.from({ length: 200 }, (_, i) => String.fromCharCode(0x4e00 + i));
+        await Promise.all(
+            typed.map((data) => phone.request(MSG.SESSION_INPUT, { sessionId: id, data })),
+        );
+        expect(processes[0].written).toEqual(typed);
+        expect(reads).toBe(0);
+    });
+
+    test("attach followed at once by detach leaves the phone detached", async () => {
+        const { phone, processes, start } = await setUp();
+        const id = await start({ cols: 180, rows: 50 });
+        const attached = phone.request(MSG.TERMINAL_ATTACH, { sessionId: id, ...narrow });
+        await phone.request(MSG.TERMINAL_DETACH, { sessionId: id });
+        await attached;
+        processes[0].print("later");
+        await Bun.sleep(20);
+        expect(heard(phone)).not.toContain("later");
+    });
+
+    test("a phone hears only the terminals it is attached to", async () => {
+        const { desktop, phone, processes, start } = await setUp();
+        const [a, b] = [await start(), await start()];
+        await desktop.request(MSG.TERMINAL_ATTACH, { sessionId: a, ...wide });
+        await desktop.request(MSG.TERMINAL_ATTACH, { sessionId: b, ...wide });
+        desktop.events.length = 0;
+        phone.events.length = 0;
+        await phone.request(MSG.TERMINAL_ATTACH, { sessionId: a, ...narrow });
+        processes[0].print("of a");
+        processes[1].print("of b");
+        await desktop.request(MSG.TERMINAL_ATTACH, { sessionId: b, cols: 170, rows: 50 });
+        await Bun.sleep(20);
+        expect(heard(phone)).toEqual(["54x40", "of a"]);
+        expect(heard(desktop).sort()).toEqual(["170x50", "54x40", "of a", "of b"]);
+    });
+
+    test("a move to master changes nothing for an attached phone, nor for what was waiting", async () => {
+        const { desktop, lifecycle, phone, processes, start, taskId } = await setUp();
+        const id = await start();
+        await desktop.request(MSG.TERMINAL_ATTACH, { sessionId: id, ...wide });
+        const use = useTerminal(phone, id, taskId);
+        await use.attach();
+        processes[0].print("before");
+        const gate = deferredSignal();
+        const blocked = lifecycle.sessionQueue.run(id, () => gate.promise);
+        const moved = lifecycle.moveSession(id, { master: true });
+        const waiting = use.history();
+        await Bun.sleep(10);
+        gate.resolve();
+        await Promise.all([blocked, moved]);
+        expect(await waiting).toEqual({ data: "before", lastSequence: 1 });
+        expect(processes[0].sizes.at(-1)).toEqual(narrow);
+        phone.events.length = 0;
+        processes[0].print("after");
+        await Bun.sleep(20);
+        expect(heard(phone)).toEqual(["after"]);
+        await use.input();
+        expect(processes[0].written).toEqual(["x"]);
+    });
+
+    test("a snapshot that was waiting when its task began to be removed fails", async () => {
+        const { ptyManager } = createFakeTerminals();
+        const answer = deferredSignal();
+        const real = ptyManager.getSnapshot.bind(ptyManager);
+        ptyManager.getSnapshot = async (...args) => {
+            await answer.promise;
+            return real(...args);
+        };
+        h = await createHarness({ ptyManager });
         const task = await h.store.createTask({
             projectId: h.projectId,
-            title: "CLI",
-            description: "d",
+            title: "T",
+            description: "",
         });
-        const cli = await startCli(local, { taskId: task.id });
-        for (const type of [MSG.SESSION_RESUME, MSG.SESSION_CLOSE, MSG.SDK_SESSION_PROMPT]) {
-            await expectRejects(
-                mobile.request(type, { sessionId: cli, text: "x" }),
-                /not accessible from mobile/i,
-            );
+        const id = await h.lifecycle.createSession({ owner: { taskId: task.id }, type: "claude" });
+        const phone = await h.openMobileWs((await h.pairDevice()).token);
+        const waiting = expectRejects(
+            phone.request(MSG.SESSION_SNAPSHOT, { sessionId: id }),
+            notAccessible,
+        );
+        await Bun.sleep(10);
+        const removal = h.lifecycle.withTaskCascadeRemoval(task.id, async () => undefined, {
+            chats: "delete",
+        });
+        answer.resolve();
+        await waiting;
+        await removal;
+    });
+
+    test("unpairing takes the phone's size away", async () => {
+        const { desktop, mobileAuth, mobileSessionId, phone, processes, start } = await setUp();
+        const id = await start();
+        await desktop.request(MSG.TERMINAL_ATTACH, { sessionId: id, ...wide });
+        await phone.request(MSG.TERMINAL_ATTACH, { sessionId: id, ...narrow });
+        await mobileAuth.revokeDevice(mobileSessionId);
+        await phone.closed;
+        phone.events.length = 0;
+        processes[0].print("secret");
+        await Bun.sleep(20);
+        expect(processes[0].sizes.at(-1)).toEqual(wide);
+        expect(heard(phone)).toEqual([]);
+    });
+
+    test("an attached phone hears that the process ended, by itself or closed on the desktop", async () => {
+        const { desktop, phone, processes, start } = await setUp();
+        const [byItself, closed] = [await start(), await start()];
+        for (const sessionId of [byItself, closed]) {
+            await phone.request(MSG.TERMINAL_ATTACH, { sessionId, ...narrow });
         }
+        processes[0].exit(3);
+        await desktop.request(MSG.SESSION_CLOSE, { sessionId: closed });
+        await Bun.sleep(20);
+        const exited = phone.events
+            .filter(({ type }) => type === MSG.SESSION_EXITED)
+            .map(({ payload }) => payload);
+        expect(exited).toEqual([
+            { sessionId: byItself, exitCode: 3 },
+            { sessionId: closed, exitCode: 129 },
+        ]);
+    });
+
+    test("a phone starts every agent as a terminal, and a shell", async () => {
+        const { phone, processes, store, taskId } = await setUp("/bin/zsh");
+        const create = (payload: object) =>
+            phone.request<SessionCreateResponse>(MSG.SESSION_CREATE, { taskId, ...payload });
+        const types = ["claude", "codex", "opencode", "pi", "kimi", "antigravity"] as const;
+        for (const type of types) expect((await create({ type, mode: "cli" })).mode).toBe("cli");
+        await create({ type: "shell" });
+        await create({ type: "shell", mode: "cli" });
+        const refs = (await store.getTask(taskId))?.sessions ?? [];
+        expect(refs.map((ref) => ref.type)).toEqual([...types, "shell", "shell"]);
+        expect(refs.every((ref) => ref.mode === "cli")).toBe(true);
+        expect(processes.slice(-2).map(({ command }) => command)).toEqual(["/bin/zsh", "/bin/zsh"]);
+    });
+
+    test("without a shell on the machine it says so", async () => {
+        const { phone, processes, taskId } = await setUp();
+        await expectRejects(
+            phone.request(MSG.SESSION_CREATE, { taskId, type: "shell" }),
+            "No shell found on this machine",
+        );
+        expect(processes).toEqual([]);
+    });
+
+    test("a terminal started from a phone gets its answers", async () => {
+        const { phone, processes, taskId } = await setUp();
+        await phone.request(MSG.SESSION_CREATE, {
+            taskId,
+            type: "claude",
+            mode: "cli",
+            terminalColors: themeColors("#102030"),
+        });
+        processes[0].print("\x1b[6n\x1b]11;?\x07");
+        await Bun.sleep(20);
+        expect(processes[0].written).toEqual(["\x1b[1;1R", "\x1b]11;rgb:1010/2020/3030\x1b\\"]);
+    });
+
+    test("a phone resumes, renames and closes terminals, those of master too", async () => {
+        const { phone, processes, saved, store, taskId } = await setUp();
+        // One from before sessions had a mode, and one from after.
+        await store.updateTask(taskId, {
+            sessions: [saved("old"), saved("new", { mode: "cli" })],
+        });
+        for (const sessionId of ["old", "new"]) {
+            await phone.request(MSG.SESSION_RENAME, { sessionId, label: "Mine" });
+            await phone.request(MSG.SESSION_RESUME, { sessionId, ...narrow });
+            expect(processes.at(-1)?.sizes).toEqual([narrow]);
+        }
+        const refs = (await store.getTask(taskId))?.sessions;
+        expect(refs?.map(({ label, state }) => [label, state])).toEqual([
+            ["Mine", "live"],
+            ["Mine", "live"],
+        ]);
+        for (const sessionId of ["old", "new"]) {
+            await phone.request(MSG.SESSION_CLOSE, { sessionId });
+        }
+        expect((await store.getTask(taskId))?.sessions).toEqual([]);
+
+        await store.addMasterSession(saved("master", { mode: "cli" }));
+        await phone.request(MSG.SESSION_RENAME, { sessionId: "master", label: "Mine" });
+        await phone.request(MSG.SESSION_RESUME, { sessionId: "master", ...narrow });
+        expect(processes.at(-1)?.sizes).toEqual([narrow]);
+        expect(store.getMasterSessions().map(({ label, state }) => [label, state])).toEqual([
+            ["Mine", "live"],
+        ]);
+        await phone.request(MSG.SESSION_CLOSE, { sessionId: "master" });
+        expect(store.getMasterSessions()).toEqual([]);
+    });
+
+    test("a phone starts terminals and shells in master", async () => {
+        const { phone, processes, store } = await setUp("/bin/zsh");
+        await phone.request(MSG.SESSION_CREATE, { master: true, type: "claude", mode: "cli" });
+        await phone.request(MSG.SESSION_CREATE, { master: true, type: "shell" });
+        expect(store.getMasterSessions().map(({ type, mode }) => [type, mode])).toEqual([
+            ["claude", "cli"],
+            ["shell", "cli"],
+        ]);
+        expect(processes.at(-1)?.command).toBe("/bin/zsh");
+    });
+
+    test("a closed agent goes into history, from where a phone restores or deletes it", async () => {
+        const { closedChats, phone, processes, projectPath, start, taskId } = await setUp();
+        const id = await start({ prompt: "hello" });
+        await phone.request(MSG.SESSION_CLOSE, { sessionId: id });
+        expect(closedChats.get(id)?.ref.type).toBe("claude");
+        expect(
+            await phone.request<ClosedChatRestoreResponse>(MSG.CLOSED_CHAT_RESTORE, {
+                sessionId: id,
+                ...narrow,
+            }),
+        ).toEqual({ sessionId: id, outcome: "resumed" });
+        expect(processes[1].sizes).toEqual([narrow]);
+        await phone.request(MSG.SESSION_CLOSE, { sessionId: id });
+        await phone.request(MSG.CLOSED_CHAT_DELETE, { sessionId: id });
+        expect(closedChats.get(id)).toBeUndefined();
+
+        await closedChats.put({
+            version: 1,
+            owner: { taskId },
+            closedAt: "2026-12-20T10:00:00.000Z",
+            ref: {
+                id: "lost",
+                type: "codex",
+                label: "Lost",
+                createdAt: "2026-12-01T10:00:00.000Z",
+                instance: config.instanceId,
+                cwd: projectPath,
+            },
+        });
+        expect(
+            await phone.request<ClosedChatRestoreResponse>(MSG.CLOSED_CHAT_RESTORE, {
+                sessionId: "lost",
+            }),
+        ).toEqual({
+            sessionId: "lost",
+            outcome: "not-restorable",
+            reason: "The agent never reported its conversation.",
+        });
+    });
+
+    test("a phone unpaired while its request waits is refused", async () => {
+        const { lifecycle, mobileAuth, mobileSessionId, processes, saved, start, store, taskId } =
+            await setUp();
+        const live = await start();
+        await store.updateTask(taskId, (task) => ({
+            sessions: [...task.sessions, saved("old")],
+        }));
+        const ctx = { clientId: "p", principal: "mobile", mobileSessionId } as const;
+        const gate = deferredSignal();
+        const blockers = [live, "old"].map((id) =>
+            lifecycle.sessionQueue.run(id, () => gate.promise),
+        );
+        const refused = [
+            lifecycle.closeClientSession(live, ctx),
+            lifecycle.renameSession(live, "x", ctx),
+            lifecycle.readSessionHistory(live, taskId, { callerCtx: ctx }),
+            lifecycle.resumeSession("old", 54, 40, ctx),
+        ].map((request) => expectRejects(request, "revoked"));
+        await mobileAuth.revokeDevice(mobileSessionId);
+        gate.resolve();
+        await Promise.all([...blockers, ...refused]);
+        expect(() => lifecycle.assertLiveTerminalForMobile(live, ctx)).toThrow("revoked");
+        await expectRejects(
+            lifecycle.createSession({ owner: { taskId }, type: "claude", callerCtx: ctx }),
+            "revoked",
+        );
+        expect(processes).toHaveLength(1);
+        expect((await store.getTask(taskId))?.sessions.map(({ id }) => id)).toEqual([live, "old"]);
     });
 });
 
@@ -2290,27 +2755,11 @@ describe("SDK status, unseen outcomes and visits", () => {
         }
     });
 
-    async function until(check: () => boolean, timeoutMs = 2000): Promise<void> {
-        const deadline = Date.now() + timeoutMs;
-        while (!check()) {
-            if (Date.now() > deadline) throw new Error("condition not met in time");
-            await Bun.sleep(5);
-        }
-    }
-
     function statuses(events: WsEvent[], sessionId: string): SessionStatusEvent[] {
         return events
             .filter((e) => e.type === MSG.SESSION_STATUS)
             .map((e) => e.payload as SessionStatusEvent)
             .filter((p) => p.sessionId === sessionId);
-    }
-
-    function pendingCounts(events: WsEvent[], sessionId: string): number[] {
-        return events
-            .filter((e) => e.type === MSG.SDK_PENDING_REQUESTS_CHANGED)
-            .map((e) => e.payload as { sessionId: string; count: number })
-            .filter((p) => p.sessionId === sessionId)
-            .map((p) => p.count);
     }
 
     async function startSdk(
@@ -2359,7 +2808,7 @@ describe("SDK status, unseen outcomes and visits", () => {
         expect(list.statuses ?? {}).not.toHaveProperty(sessionId);
     });
 
-    test("a phone cannot visit a master session", async () => {
+    test("a phone visit clears a master session's outcome", async () => {
         h = await createHarness({ servePort: 443 });
         const { token } = await h.pairDevice("iPhone");
         const mobile = await h.openMobileWs(token);
@@ -2368,46 +2817,8 @@ describe("SDK status, unseen outcomes and visits", () => {
         finishTurn(h, "turn-1");
         const outcome = h.sdkManager.getUnseenOutcomeId(sessionId);
         if (!outcome) throw new Error("expected an outcome");
-        await expectRejects(mobile.request(MSG.SDK_SESSION_VISIT, { sessionId, outcome }));
-    });
-
-    test("moving back from master sends mobile the current status and a zero pending count", async () => {
-        h = await createHarness({ servePort: 443 });
-        const { token } = await h.pairDevice("iPhone");
-        const mobile = await h.openMobileWs(token);
-        const local = await h.openLocalWs();
-        const task = await h.store.createTask({
-            projectId: h.projectId,
-            title: "SDK",
-            description: "d",
-        });
-        const sessionId = await startSdk(local, { taskId: task.id });
-        const { callbacks } = h.driver.last();
-        callbacks.onEvent({ type: "turn.started", turnId: "turn-1", startedAt: at });
-        callbacks.onEvent({
-            type: "request.opened",
-            request: {
-                requestId: "r1",
-                sessionId,
-                turnId: "turn-1",
-                kind: "approval",
-                requestKind: "command",
-                title: "Approve",
-                createdAt: at,
-                options: ["allow_once", "deny"],
-            },
-        });
-        await until(() => pendingCounts(mobile.events, sessionId).includes(1));
-
-        await h.lifecycle.moveSession(sessionId, { master: true });
-        mobile.events.length = 0;
-        callbacks.onEvent({ type: "request.resolved", requestId: "r1", decision: "allow_once" });
-        await Bun.sleep(30);
-        expect(pendingCounts(mobile.events, sessionId)).toEqual([]);
-
-        await h.lifecycle.moveSession(sessionId, { taskId: task.id });
-        await until(() => pendingCounts(mobile.events, sessionId).includes(0));
-        expect(statuses(mobile.events, sessionId).at(-1)?.status).toBe("working");
+        await mobile.request(MSG.SDK_SESSION_VISIT, { sessionId, outcome });
+        expect(h.sdkManager.getUnseenOutcomeId(sessionId)).toBeNull();
     });
 
     test("a closing SDK session cannot be moved", async () => {
@@ -2491,14 +2902,11 @@ describe("Mobile access to closed chats", () => {
         ).toEqual([{ taskId }, { taskId }]);
     });
 
-    test("refuses terminal chats, and requests without a valid target", async () => {
+    test("refuses requests without a valid target", async () => {
         const { mobile, taskId, projectId, closedChats, store } = await setUp();
-        const before = closedChats.get("cli");
         for (const type of [MSG.CLOSED_CHAT_RESTORE, MSG.CLOSED_CHAT_DELETE]) {
-            await expectRejects(mobile.request(type, { sessionId: "cli" }), /Only SDK sessions/);
             await expectRejects(mobile.request(type, {}), /"sessionId" is required/);
         }
-        expect(closedChats.get("cli")).toEqual(before);
 
         for (const payload of [{}, { taskId, projectId }]) {
             await expectRejects(

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { Terminal } from "@xterm/xterm";
 import { TimeBudgetedWriter } from "./time-budgeted-writer";
 
 type WriteCall = { data: string; callback?: () => void };
@@ -38,6 +39,55 @@ describe("TimeBudgetedWriter", () => {
             frame: () => scheduledFrame?.(0),
         };
     }
+
+    it("a size change comes after the text before it and before the text after it", async () => {
+        const { frame } = setup();
+        const term = new Terminal({ cols: 20, rows: 10, allowProposedApi: true });
+        const writer = new TimeBudgetedWriter(term);
+        // Each asks for a column that only one of the sizes has.
+        writer.write(`${"a".repeat(19)}\x1b[1;20Hb\r\n`);
+        writer.setGrid(() => term.resize(10, 10));
+        writer.write("\x1b[5;15HX");
+        const done = writer.flush();
+        expect(term.cols).toBe(20);
+        frame();
+        await done;
+        const row = (y: number) => term.buffer.active.getLine(y)?.translateToString(true);
+        expect([0, 1, 4].map(row)).toEqual(["aaaaaaaaaa", "aaaaaaaaab", "         X"]);
+        term.dispose();
+    });
+
+    it("a size change without text around it is applied, and flush waits for it", async () => {
+        const { term, writer, frame } = setup();
+        let applied = false;
+        writer.setGrid(() => {
+            applied = true;
+        });
+        let settled = false;
+        const pending = writer.flush().then(() => {
+            settled = true;
+        });
+        frame();
+        await Promise.resolve();
+        expect([applied, settled]).toEqual([false, false]);
+        for (const { callback } of term.writes) callback?.();
+        await pending;
+        expect(applied).toBe(true);
+    });
+
+    it("a disposed writer still writes its text, but changes no size", () => {
+        const { term, writer } = setup();
+        let applied = false;
+        writer.write("one");
+        writer.setGrid(() => {
+            applied = true;
+        });
+        writer.write("two");
+        writer.dispose();
+        for (const { callback } of term.writes) callback?.();
+        expect(term.writes.map(({ data }) => data).join("")).toBe("onetwo");
+        expect(applied).toBe(false);
+    });
 
     it("flush waits for xterm when the JavaScript buffer is already empty", async () => {
         const { term, writer, frame } = setup();

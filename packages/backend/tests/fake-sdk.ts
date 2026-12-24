@@ -14,7 +14,9 @@ import { createSessionLifecycle } from "../src/services/session-lifecycle";
 import type { SessionLifecycleDeps } from "../src/services/session-lifecycle";
 import { SdkSessionManager } from "../src/services/sdk/sdk-session-manager";
 import type { PtyManager } from "../src/services/pty-manager";
+import { createPtyViewers } from "../src/services/terminal-viewers";
 import { registerSessionHandlers } from "../src/handlers/session";
+import { createBroadcastService } from "../src/services/broadcast-service";
 import { TestRouter } from "./test-router";
 import type {
     SdkDriverCallbacks,
@@ -56,6 +58,9 @@ export class FakePtyManager {
         this.writes.push({ id, data });
         this.onInput?.(id, data);
     }
+    writeFromClient(id: string, data: string): void {
+        this.write(id, data);
+    }
     /** The process ends by itself. */
     exit(id: string, code: number): void {
         const s = this.sessions.get(id);
@@ -69,6 +74,12 @@ export class FakePtyManager {
         return this.held.some((held) => held.id === id);
     }
     resize(): void {}
+    getGrid(): null {
+        return null;
+    }
+    getGridEvent(): null {
+        return null;
+    }
     has(id: string): boolean {
         return this.sessions.has(id);
     }
@@ -187,6 +198,7 @@ export async function createSdkSessionHarness(
     opts: {
         mediaSinkFor?: (sessionId: string) => SdkMediaSink;
         claimAttachments?: SdkSessionManagerDeps["claimAttachments"];
+        secretRequests?: SdkSessionManagerDeps["secretRequests"];
         /** Given to the TaskStore, so deleting a session removes its media store. */
         mediaStore?: MediaStore;
         /** Reuse an earlier harness's temp dir: a backend restart over the same files. */
@@ -203,8 +215,12 @@ export async function createSdkSessionHarness(
         generateChatName?: (message: string) => Promise<string>;
         /** The first message in an agent's own files. Without it, there is none. */
         readFirstNativeMessage?: typeof readFirstNativeMessage;
+        /** Gets the work nobody awaits. */
+        track?: SessionLifecycleDeps["track"];
         /** Used for sessions instead of the fake one. */
         sdkDriver?: SdkSessionDriver;
+        /** Used for terminals instead of the fake one. */
+        ptyManager?: PtyManager;
     } = {},
 ) {
     const tempDir = opts.tempDir ?? (await realpath(await mkdtemp(join(tmpdir(), prefix))));
@@ -255,9 +271,12 @@ export async function createSdkSessionHarness(
               },
           })
         : undefined;
+    const usedPtyManager = opts.ptyManager ?? (ptyManager as unknown as PtyManager);
+    const terminalViewers = createPtyViewers(usedPtyManager, (ev) => broadcasts.push(ev));
     const lifecycle = createSessionLifecycle({
         apiToken: "master-token-secret",
-        ptyManager: ptyManager as unknown as PtyManager,
+        ptyManager: usedPtyManager,
+        terminalViewers,
         taskStore: store,
         closedChats: opts.history ? closedChats : undefined,
         settingsStore,
@@ -272,6 +291,7 @@ export async function createSdkSessionHarness(
         nativeSessionDiscovery: opts.nativeSessionDiscovery ?? NO_CONVERSATIONS,
         nativeConversationExists: opts.nativeConversationExists ?? (async () => null),
         chatNamer,
+        track: opts.track,
     });
     ptyManager.onInput = (id, data) => lifecycle.noteSessionInput(id, data);
     const sdkManager = new SdkSessionManager({
@@ -290,15 +310,24 @@ export async function createSdkSessionHarness(
         drivers: [opts.sdkDriver ?? driver],
         coalesceWindowMs: 10,
         claimAttachments: opts.claimAttachments,
+        secretRequests: opts.secretRequests,
         onUserMessage: (id, text) => chatNamer?.noteMessage(id, text),
     });
     lifecycle.setSdkSessionManager(sdkManager);
     registerSessionHandlers({
+        systemShellPath: null,
         router,
-        ptyManager: ptyManager as unknown as PtyManager,
+        ptyManager: usedPtyManager,
+        terminalViewers,
         taskStore: store,
         sessionLifecycle: lifecycle,
         sdkSessionManager: sdkManager,
+        broadcastService: createBroadcastService({
+            chats: sdkManager,
+            listResuming: () => [],
+            isMobileEligible: lifecycle.isSessionMobileEligible,
+            findLabel: async (id) => (await lifecycle.findSession(id))?.session.label ?? null,
+        }),
     });
 
     return {
@@ -308,6 +337,7 @@ export async function createSdkSessionHarness(
         closedChats,
         settingsStore,
         ptyManager,
+        terminalViewers,
         tray,
         queue,
         driver,

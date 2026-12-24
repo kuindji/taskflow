@@ -1,21 +1,25 @@
-import type { ClosedChatOwner, MobileStoreState } from "@taskflow/mobile-core";
+import type { MobileSessionOwner, MobileStoreState } from "@taskflow/mobile-core";
 import {
     aggregateDisplayStatus,
+    attentionOf,
+    attentionReasonText,
     displaySessionStatus,
     getFailedWorktreeRecovery,
     getWorktreeState,
+    MASTER_WORKSPACE_TITLE,
     sortTasksByCreatedAtDesc,
+    type Attention,
     type ChangeStats,
     type DisplaySessionStatus,
     type FailedWorktreeRecovery,
     type Project,
     type SdkPendingAttentionKind,
     type SessionRef,
-    type SessionStatus,
     type Task,
 } from "@taskflow/shared";
 
 export const PROJECT_WORKSPACE_PREFIX = "project:";
+export const MASTER_WORKSPACE_ID = "master";
 
 /** A pill's dot: `input` is an SDK session with open requests (see `displaySessionStatus`). */
 export type PillStatus = DisplaySessionStatus | "idle";
@@ -29,6 +33,8 @@ export interface PillModel {
     status: PillStatus;
     pending: number;
     pendingKind: SdkPendingAttentionKind | null;
+    /** Why the chat waits on the owner; null when it doesn't, and for CLI. */
+    attention: Attention | null;
 }
 
 export interface GitBadgeModel {
@@ -53,8 +59,9 @@ export function projectGitBadgeMode(git: GitBadgeModel | null): ProjectGitBadgeM
 
 export interface WorkspaceModel {
     id: string;
-    kind: "project" | "task";
-    projectId: string;
+    kind: "project" | "task" | "master";
+    /** Null for the master workspace. */
+    projectId: string | null;
     taskId: string | null;
     title: string;
     description: string;
@@ -64,9 +71,10 @@ export interface WorkspaceModel {
     pinnedSeparatorBefore: boolean;
 }
 
-/** The task or project a workspace's sessions belong to. */
-export function workspaceOwner(workspace: WorkspaceModel): ClosedChatOwner {
-    return workspace.kind === "project"
+/** The task, project or master workspace that a workspace's sessions belong to. */
+export function workspaceOwner(workspace: WorkspaceModel): MobileSessionOwner {
+    if (workspace.kind === "master") return { master: true };
+    return workspace.projectId !== null && workspace.kind === "project"
         ? { projectId: workspace.projectId }
         : { taskId: workspace.taskId ?? workspace.id };
 }
@@ -81,24 +89,29 @@ export interface ProjectSection {
     tasks: WorkspaceModel[];
 }
 
-type SidebarInput = Pick<
+type PillInput = Pick<
     MobileStoreState,
-    | "projects"
-    | "tasks"
-    | "archivedTasks"
-    | "changeStats"
     | "sessionStatuses"
+    | "sessionOutcomes"
     | "pendingCountsBySession"
     | "pendingKindBySession"
-> & {
-    showArchivedProjects?: boolean;
-};
+    | "pendingSinceBySession"
+>;
+
+type SidebarInput = PillInput &
+    Pick<MobileStoreState, "projects" | "tasks" | "archivedTasks" | "changeStats"> & {
+        showArchivedProjects?: boolean;
+    };
 
 function buildPills(
     sessions: readonly SessionRef[],
-    sessionStatuses: Record<string, SessionStatus>,
-    pendingCountsBySession: Record<string, number>,
-    pendingKindBySession: Record<string, SdkPendingAttentionKind>,
+    {
+        sessionStatuses,
+        sessionOutcomes,
+        pendingCountsBySession,
+        pendingKindBySession,
+        pendingSinceBySession,
+    }: PillInput,
 ): PillModel[] {
     return sessions.map((session) => {
         const mode: "sdk" | "cli" = session.mode === "sdk" ? "sdk" : "cli";
@@ -120,6 +133,13 @@ function buildPills(
             status,
             pending,
             pendingKind,
+            attention: attentionOf(session, {
+                status: sessionStatuses[session.id],
+                pendingCount: pending,
+                pendingKind,
+                pendingSince: pendingSinceBySession[session.id] ?? null,
+                outcome: sessionOutcomes[session.id],
+            }),
         };
     });
 }
@@ -195,17 +215,27 @@ export function archivedProjectIds(
     return archived;
 }
 
+/** The master workspace's row; null while its sessions aren't known (see `masterSessions`). */
+export function buildMasterWorkspace(
+    input: PillInput & Pick<MobileStoreState, "masterSessions">,
+): WorkspaceModel | null {
+    if (input.masterSessions === null) return null;
+    return {
+        id: MASTER_WORKSPACE_ID,
+        kind: "master",
+        projectId: null,
+        taskId: null,
+        title: MASTER_WORKSPACE_TITLE,
+        description: "",
+        git: null,
+        recovery: null,
+        pills: buildPills(input.masterSessions, input),
+        pinnedSeparatorBefore: false,
+    };
+}
+
 export function buildSidebar(input: SidebarInput): ProjectSection[] {
-    const {
-        projects,
-        tasks,
-        archivedTasks,
-        changeStats,
-        sessionStatuses,
-        pendingCountsBySession,
-        pendingKindBySession,
-        showArchivedProjects = false,
-    } = input;
+    const { projects, tasks, archivedTasks, changeStats, showArchivedProjects = false } = input;
 
     const topLevelActiveByProject = new Map<string, Task[]>();
     const failedSubtasksByParent = new Map<string, Task[]>();
@@ -239,12 +269,7 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
         const rawProjectTasks = topLevelActiveByProject.get(project.id) ?? [];
         const sortedTasks = sortTasksByCreatedAtDesc(rawProjectTasks);
         const projectStats = changeStats[project.id] ?? null;
-        const projectPills = buildPills(
-            project.sessions,
-            sessionStatuses,
-            pendingCountsBySession,
-            pendingKindBySession,
-        );
+        const projectPills = buildPills(project.sessions, input);
         const projectGit = buildProjectGitBadge(projectStats);
         const projectWorkspace: WorkspaceModel = {
             id: `${PROJECT_WORKSPACE_PREFIX}${project.id}`,
@@ -276,12 +301,7 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
                 description,
                 git: buildTaskGitBadge(task, stats),
                 recovery: getFailedWorktreeRecovery(task, [task], failedSubtasks),
-                pills: buildPills(
-                    task.sessions,
-                    sessionStatuses,
-                    pendingCountsBySession,
-                    pendingKindBySession,
-                ),
+                pills: buildPills(task.sessions, input),
                 pinnedSeparatorBefore: prev?.pinned === true && !task.pinned,
             };
         });
@@ -301,12 +321,14 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
     return sections;
 }
 
-/** A workspace (project or top-level task) in the sidebar, with its project's name. */
+/** A workspace (master, project or top-level task) in the sidebar, with its project's name. */
 export function findWorkspace(
     sections: readonly ProjectSection[],
+    master: WorkspaceModel | null,
     workspaceId: string | null,
 ): { workspace: WorkspaceModel; projectName: string } | null {
     if (!workspaceId) return null;
+    if (master?.id === workspaceId) return { workspace: master, projectName: "" };
     for (const section of sections) {
         if (section.workspace.id === workspaceId) {
             return { workspace: section.workspace, projectName: section.name };
@@ -323,14 +345,14 @@ export function findWorkspace(
 /** The id of the sidebar workspace that shows this session as a pill, if any. */
 export function workspaceOfSession(
     sections: readonly ProjectSection[],
+    master: WorkspaceModel | null,
     sessionId: string,
 ): string | null {
-    for (const section of sections) {
-        for (const workspace of [section.workspace, ...section.tasks]) {
-            if (workspace.pills.some((pill) => pill.sessionId === sessionId)) return workspace.id;
-        }
-    }
-    return null;
+    const workspaces = sections.flatMap((section) => [section.workspace, ...section.tasks]);
+    if (master) workspaces.push(master);
+    const shows = (workspace: WorkspaceModel) =>
+        workspace.pills.some((pill) => pill.sessionId === sessionId);
+    return workspaces.find(shows)?.id ?? null;
 }
 
 export function buildArchivedList(
@@ -351,45 +373,13 @@ export function sessionRowLabel(pill: PillModel): { text: string; tone: "warning
     if (pill.status === "working") return { text: "working", tone: "muted" };
     if (pill.status === "initializing") return { text: "starting", tone: "muted" };
     if (pill.status === "input" || pill.status === "attention") {
-        if (pill.pendingKind === "approval") return { text: "needs approval", tone: "warning" };
-        if (pill.pendingKind === "question") return { text: "has a question", tone: "warning" };
-        if (pill.pendingKind === "plan") return { text: "plan ready", tone: "warning" };
-        if (pill.status === "input") return { text: "needs input", tone: "warning" };
-        return { text: "your turn", tone: "muted" };
+        const reason = pill.pendingKind ?? (pill.status === "input" ? "input" : "finished");
+        return {
+            text: attentionReasonText(reason),
+            tone: reason === "finished" ? "muted" : "warning",
+        };
     }
     return { text: "idle", tone: "muted" };
-}
-
-/** A CLI session's live activity for its card (the sidebar tags every CLI row "terminal"). */
-export function cliActivityLabel(pill: PillModel): { text: string; tone: "warning" | "muted" } {
-    return sessionRowLabel({ ...pill, mode: "sdk" });
-}
-
-/** The CLI session card's text: this app can only show where the session runs and its state. */
-export function cliCardText(
-    pill: PillModel,
-    machineLabel: string,
-    workspaceTitle: string,
-): { heading: string; body: string; status: { text: string; tone: "warning" | "muted" } | null } {
-    if (pill.state === "interrupted") {
-        return {
-            heading: "Stopped",
-            body: `${pill.type}'s terminal closed when Taskflow on ${machineLabel} restarted. Open ${workspaceTitle} on the Mac to resume it.`,
-            status: null,
-        };
-    }
-    if (pill.state === "resuming") {
-        return {
-            heading: `Resuming on ${machineLabel}`,
-            body: `${pill.type} is starting again in a terminal tab on ${machineLabel}.`,
-            status: null,
-        };
-    }
-    return {
-        heading: `Running in a terminal on ${machineLabel}`,
-        body: `${pill.type} runs in a terminal tab on ${machineLabel}, so this app can only show its status. Open ${workspaceTitle} on the Mac to type into it.`,
-        status: cliActivityLabel(pill),
-    };
 }
 
 /** Accessible summary for a sidebar task card or project workspace, including pill statuses. */

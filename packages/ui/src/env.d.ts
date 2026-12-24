@@ -8,6 +8,8 @@ import type {
     RestartReason,
     RestartView,
     TunnelFailure,
+    UiErrorDetails,
+    UiErrorOutcome,
     UnsavedReport,
 } from "@taskflow/shared";
 
@@ -52,6 +54,7 @@ interface TaskflowBridge {
     onOpenAppearance(callback: () => void): () => void;
     onOpenFlows(callback: () => void): () => void;
     onOpenSchedules(callback: () => void): () => void;
+    onOpenBroadcast(callback: () => void): () => void;
     onToggleArchive(callback: () => void): () => void;
     sendArchiveState(showArchive: boolean): void;
     onToggleArchivedProjects(callback: () => void): () => void;
@@ -62,6 +65,7 @@ interface TaskflowBridge {
     sendFileExplorerState(open: boolean): void;
     onToggleTaskInfo(callback: () => void): () => void;
     sendTaskInfoState(open: boolean): void;
+    sendBroadcastState(enabled: boolean): void;
     onToggleSearchPanel(callback: () => void): () => void;
     onToggleMarkdownInput(callback: () => void): () => void;
     onToggleSplit(callback: () => void): () => void;
@@ -88,6 +92,10 @@ interface TaskflowBridge {
     /** `handler` stops all input and returns what a restart would lose. */
     onFreezeWindow(handler: () => Promise<UnsavedReport>): () => void;
     onReleaseWindow(handler: () => void): () => void;
+    /** Logs an error that took down the page or a part of it; a fatal one reloads the page. */
+    reportUiError(details: UiErrorDetails): Promise<UiErrorOutcome | null>;
+    /** Why the page was loaded again, if it had crashed. Given once. */
+    takeUiCrashReport(): Promise<string | null>;
     sendTrayState(status: string | null): void;
     getPathForFile(file: File): string;
     /** `url` is a file artifact's raw route on the backend that owns the run. */

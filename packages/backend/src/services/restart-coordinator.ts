@@ -301,6 +301,7 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
                 queueHeld: starting || chat.queueHeld || chat.sendUnconfirmed,
                 queued: chat.queued || chat.sendUnconfirmed,
                 unread: chat.unread,
+                unreadSince: chat.unreadSince,
                 startedBySessionId: chats.getStartedBy(sessionId),
                 heldChats: live
                     .filter(
@@ -323,7 +324,11 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
                     // and whether something held it since.
                     entry.queueHeld = earlier.queueHeld || chat.sendUnconfirmed || chat.turnFailed;
                     entry.queued ||= earlier.queued;
-                    entry.unread ||= earlier.unread;
+                    // Its own result, or one that was seen since, replaces the earlier one.
+                    if (!entry.unread && !chat.newerActivity) {
+                        entry.unread = earlier.unread;
+                        entry.unreadSince = earlier.unreadSince ?? null;
+                    }
                     entry.heldChats = [...new Set([...earlier.heldChats, ...entry.heldChats])];
                 }
             }
@@ -343,6 +348,7 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
                 queueHeld: true,
                 queued: false,
                 unread: false,
+                unreadSince: null,
                 startedBySessionId: null,
                 heldChats: [],
                 ...carried.get(sessionId),

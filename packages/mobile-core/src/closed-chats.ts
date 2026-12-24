@@ -10,10 +10,17 @@ import {
 } from "@taskflow/shared";
 import type { SdkTransport } from "@taskflow/session-ui/core";
 
+import type { MobileSessionOwner } from "./session-launch";
+
 /** The machine answers once the agent runs, whose start has several steps of up to 20 seconds. */
 const RESTORE_TIMEOUT_MS = 120_000;
 
 export type ClosedChatOwner = { taskId: string } | { projectId: string };
+
+/** Whose history a session goes into when it closes. Null in master, which keeps none. */
+export function closedChatOwner(owner: MobileSessionOwner): ClosedChatOwner | null {
+    return "master" in owner ? null : owner;
+}
 
 export type ClosedChatsState =
     | { kind: "loading" }
@@ -47,9 +54,8 @@ export async function loadClosedChats(
 
 export function restoreClosedChat(
     transport: SdkTransport,
-    sessionId: string,
+    payload: ClosedChatRestorePayload,
 ): Promise<ClosedChatRestoreResponse> {
-    const payload: ClosedChatRestorePayload = { sessionId };
     return transport.sendRequest(MSG.CLOSED_CHAT_RESTORE, payload, RESTORE_TIMEOUT_MS);
 }
 

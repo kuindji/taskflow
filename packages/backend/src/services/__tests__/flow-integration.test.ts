@@ -45,6 +45,7 @@ describe("flow lifecycle integration", () => {
         await flowStore.saveFlow(testFlow);
 
         runner = new FlowRunner({
+            hasSession: async () => true,
             flowStore,
             spawnSession: async (opts) => {
                 const sessionId = `session-${spawnedSessions.length + 1}`;

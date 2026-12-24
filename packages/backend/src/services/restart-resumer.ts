@@ -30,8 +30,9 @@ interface RestartResumerDeps {
             ctx?: ClientContext,
             opts?: {
                 startTimeoutMs?: number;
-                onSessionExited?: (sessionId: string, exitCode: number) => void;
+                onSessionExited?: (sessionId: string, exitCode: number, stopped?: boolean) => void;
                 startedBySessionId?: string;
+                continues?: boolean;
             },
         ): Promise<string>;
         /** Rejects unless this phone may resume the chat. */
@@ -39,7 +40,11 @@ interface RestartResumerDeps {
     };
     chats: Pick<
         SdkSessionManager,
-        "continueAfterRestart" | "isClosing" | "listActivity" | "restoreStartedBy"
+        | "continueAfterRestart"
+        | "isClosing"
+        | "listActivity"
+        | "restoreStartedBy"
+        | "stopWaitingToContinue"
     >;
     projectIdOfTask(taskId: string): Promise<string | null>;
     /** Saves the notification and tells the clients; the one with the same id only once. */
@@ -248,8 +253,11 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
             const resumedId = await runStep(async () => {
                 const id = await sessions.resumeSession(sessionId, cols, rows, ctx, {
                     startTimeoutMs: START_TIMEOUT_MS,
-                    onSessionExited: () => onAgentExited(chat),
+                    onSessionExited: (_id, _exitCode, stopped) => {
+                        if (!stopped) onAgentExited(chat);
+                    },
                     startedBySessionId: request.startedBySessionId,
+                    continues: true,
                 });
                 if (startedBySessionId !== null) {
                     chats.restoreStartedBy(sessionId, startedBySessionId);
@@ -306,7 +314,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
     }
 
     async function handOff(chat: ListedChat): Promise<void> {
-        const { sessionId, cutOff, queueHeld, unread, heldChats } = chat.entry;
+        const { sessionId, cutOff, queueHeld, unread, unreadSince, heldChats } = chat.entry;
         try {
             for (const id of heldChats) await listed.get(id)?.settled.promise;
             while (!chat.finished) {
@@ -323,6 +331,7 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
                         message: parts.length > 0 ? parts.join("\n\n") : null,
                         releaseQueue: !queueHeld,
                         unread,
+                        unreadSince: unreadSince ?? null,
                         mayHandOff: () => {
                             if (paused) return false;
                             chat.handedOff = true;
@@ -352,6 +361,8 @@ function createRestartResumer(deps: RestartResumerDeps): RestartResumer {
             }
         } catch (error) {
             console.error(`[restart] Couldn't continue ${sessionId}:`, error);
+            // It may have failed before the chat was asked to go on.
+            chats.stopWaitingToContinue(sessionId);
             await fail(chat);
         }
     }

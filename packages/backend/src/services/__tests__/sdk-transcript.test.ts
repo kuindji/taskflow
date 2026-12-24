@@ -111,9 +111,11 @@ describe("read-only transcript of interrupted SDK sessions", () => {
     }
 
     function transcript(sessionId: string, ctx?: ClientContext) {
-        return h.router.handle(MSG.SDK_SESSION_TRANSCRIPT, { sessionId }, ctx) as Promise<
-            SdkSessionTranscriptResponse
-        >;
+        return h.router.handle(
+            MSG.SDK_SESSION_TRANSCRIPT,
+            { sessionId },
+            ctx,
+        ) as Promise<SdkSessionTranscriptResponse>;
     }
 
     test("serves the persisted transcript as a read-only snapshot", async () => {
@@ -232,25 +234,23 @@ describe("read-only transcript of interrupted SDK sessions", () => {
         await expectRejects(transcript("nope"), "SDK session not found");
     });
 
-    test("mobile reads require an active pairing and an active task or project owner", async () => {
+    test("mobile reads require an active pairing, in a task and in master", async () => {
         await seedTaskSession("s1", baseRecords());
         expect((await transcript("s1", MOBILE)).snapshot.items).toHaveLength(3);
 
         await h.store.addMasterSession(interruptedRef("m1"));
         await h.store.appendSdkSessionEvents("master", "m1", baseRecords());
         expect((await transcript("m1")).snapshot.items).toHaveLength(3);
-        await expectRejects(transcript("m1", MOBILE), "not accessible from mobile");
-        await expectRejects(
-            h.router.handle(
-                MSG.SDK_SESSION_HISTORY_PAGE,
-                { sessionId: "m1", cursor: "3" },
-                MOBILE,
-            ),
-            "not accessible from mobile",
+        expect((await transcript("m1", MOBILE)).snapshot.items).toHaveLength(3);
+        await h.router.handle(
+            MSG.SDK_SESSION_HISTORY_PAGE,
+            { sessionId: "m1", cursor: "3" },
+            MOBILE,
         );
 
         h.activeMobileSessions.delete("mob-1");
         await expectRejects(transcript("s1", MOBILE), "revoked");
+        await expectRejects(transcript("m1", MOBILE), "revoked");
     });
 
     test("a pairing revoked while the log is read never returns the transcript", async () => {

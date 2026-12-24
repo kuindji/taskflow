@@ -241,6 +241,57 @@ describe("restoring a chat from history", () => {
             expect(driver.last().handle.prompts).toEqual([]);
         });
 
+        it("closes requests for a key, but keeps an answer that hadn't arrived", async () => {
+            const { lifecycle, sdkManager, driver, store } = harness;
+            const { sessionId } = await lifecycle.createSessionWithMeta({
+                owner: { taskId },
+                type: "claude",
+                mode: "sdk",
+            });
+            const { callbacks } = driver.last();
+            callbacks.onEvent({ type: "turn.started", turnId: "t1", startedAt: AT });
+            const states = ["pending", "queued", "sending", "unconfirmed", "sent"] as const;
+            for (const state of states) {
+                await sdkManager.openSecretRequest(sessionId, state, { label: "K", reason: "R" });
+                if (state === "pending") continue;
+                await sdkManager.changeSecretRequest(sessionId, state, (current) => ({
+                    ...current,
+                    status: "declined",
+                    delivery: state,
+                }));
+            }
+            // The agent ends by itself, so nothing settles the requests.
+            callbacks.onExit(0);
+            await settle();
+            expect(harness.closedChats.get(sessionId)).toBeDefined();
+
+            expect((await lifecycle.restoreClosedChat(sessionId)).outcome).toBe("resumed");
+            const summary = states.map((id) => {
+                const item = sdkManager.getSecretRequest(sessionId, id);
+                return [id, item?.status, item?.delivery];
+            });
+            expect(summary).toEqual([
+                ["pending", "cancelled", undefined],
+                ["queued", "declined", "unconfirmed"],
+                ["sending", "declined", "unconfirmed"],
+                ["unconfirmed", "declined", "unconfirmed"],
+                ["sent", "declined", "sent"],
+            ]);
+            const saved = (await store.readSdkSessionEvents(taskId, sessionId)).join("\n");
+            expect(saved).toContain('"status":"cancelled"');
+
+            // "Send again" on one of the cards.
+            expect(driver.last().handle.prompts).toEqual([]);
+            await sdkManager.changeSecretRequest(sessionId, "queued", (current) => ({
+                ...current,
+                delivery: "queued",
+            }));
+            await settle();
+            await settle();
+            expect(driver.last().handle.prompts).toHaveLength(1);
+            expect(driver.last().handle.prompts[0]).toStartWith("[request_secret queued]");
+        });
+
         it("starts one agent for two calls, also when the entry is gone by the second", async () => {
             const { lifecycle, closedChats } = harness;
             await addEntry();
@@ -705,7 +756,7 @@ describe("restoring a chat from history", () => {
     });
 
     describe("from mobile", () => {
-        it("restores and deletes SDK chats only", async () => {
+        it("restores and deletes chats of either kind", async () => {
             const { lifecycle, closedChats, ptyManager } = harness;
             await addEntry();
             await addEntry({ id: "s2" });
@@ -716,17 +767,13 @@ describe("restoring a chat from history", () => {
             await lifecycle.deleteClosedChat("s2", MOBILE);
             expect(closedChats.get("s2")).toBeUndefined();
 
-            const entry = closedChats.get("cli");
-            await expectRejects(
-                lifecycle.restoreClosedChat("cli", { callerCtx: MOBILE }),
-                "Only SDK sessions can be restored from mobile",
+            await addEntry({ id: "cli2", mode: undefined });
+            expect((await lifecycle.restoreClosedChat("cli", { callerCtx: MOBILE })).outcome).toBe(
+                "resumed",
             );
-            await expectRejects(
-                lifecycle.deleteClosedChat("cli", MOBILE),
-                "Only SDK sessions can be deleted from mobile",
-            );
-            expect(closedChats.get("cli")).toEqual(entry);
-            expect(ptyManager.spawns).toHaveLength(0);
+            expect(ptyManager.spawns.map(({ id }) => id)).toEqual(["cli"]);
+            await lifecycle.deleteClosedChat("cli2", MOBILE);
+            expect(closedChats.all()).toEqual([]);
         });
 
         it("refuses a pairing revoked while the call waits", async () => {

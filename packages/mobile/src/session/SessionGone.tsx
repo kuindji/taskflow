@@ -7,7 +7,7 @@ import { TYPE } from "../ui/type";
 
 const POP_AFTER_MS = 1500;
 
-/** "This session has ended." On the iPhone `onGone` pops back after 1.5 s; on two panes it is omitted. */
+/** "This session has ended." After 1.5 s `onGone` leaves the screen. */
 export function SessionGone(props: { onGone?: () => void; topInset?: number }): ReactElement {
     const theme = useTheme();
     const { onGone } = props;

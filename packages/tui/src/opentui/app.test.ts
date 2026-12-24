@@ -66,7 +66,7 @@ function fakeBridge(renderer: CliRenderer, label: string) {
     const calls: string[] = [];
     const bridge = {
         renderable,
-        attach: async () => {},
+        reconnect: async () => void calls.push("reconnect"),
         setActive: (active: boolean, cols?: number, rows?: number) =>
             calls.push(`${String(active)}:${String(cols)}x${String(rows)}`),
         focus: () => calls.push("focus"),
@@ -612,6 +612,14 @@ describe("OpenTuiApp", () => {
         expect(sessions[1]?.calls).toContain("focus");
         await test.mockMouse.click(2, 2);
         expect(app.focus).toBe("ui");
+    });
+
+    it("reconnects every terminal when the connection is back", async () => {
+        const { net, sessions } = await setup(80, 24, true);
+        for (const session of sessions) session.calls.length = 0;
+        net.emitStatus(false);
+        net.emitStatus(true);
+        for (const session of sessions) expect(session.calls).toEqual(["reconnect"]);
     });
 
     it("renders the warning over tabs and updates changing counts", async () => {

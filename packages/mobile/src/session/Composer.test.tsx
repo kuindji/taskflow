@@ -5,7 +5,13 @@ import {
     useSdkSessionStore,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
-import { bundledThemes, MSG, type SdkCommand } from "@taskflow/shared";
+import {
+    bundledThemes,
+    MSG,
+    RequestRefusedError,
+    type SdkCommand,
+    type SdkUserMessageItem,
+} from "@taskflow/shared";
 
 import type { ConnectionContextValue } from "../connection/useConnection";
 import { act, createElement, createRoot } from "../lib/test-react";
@@ -184,6 +190,7 @@ afterEach(() => {
         commandsBySession: {},
         draftsBySession: {},
         draftRevisionsBySession: {},
+        submittedBySession: {},
     });
     sessionUi.clearAll();
 });
@@ -377,6 +384,80 @@ const rowLabels = (container: HTMLElement) =>
     Array.from(container.querySelectorAll("button"))
         .map((button) => button.getAttribute("aria-label") ?? "")
         .filter((label) => label.startsWith("/"));
+
+describe("a slow or lost answer", () => {
+    /** Prompts wait for `answers`; the chat is open and in step with the backend. */
+    function openChat() {
+        const answers: PromiseWithResolvers<unknown>[] = [];
+        const transport: SdkTransport = {
+            sendRequest: async <TRes,>() => {
+                const answer = Promise.withResolvers<unknown>();
+                answers.push(answer);
+                return (await answer.promise) as TRes;
+            },
+            subscribeEvents: () => () => {},
+        };
+        const mounted = mountComposer(transport);
+        const showItems = async (...items: SdkUserMessageItem[]) => {
+            act(() =>
+                useSdkSessionStore.setState({
+                    sessions: { [mounted.sessionKey]: sdkState(items) },
+                }),
+            );
+            await settle();
+        };
+        const draft = () => useSdkSessionStore.getState().draftsBySession[mounted.sessionKey];
+        return { ...mounted, answers, showItems, draft };
+    }
+    const settleWith = async (settleAnswer: () => void) => {
+        settleAnswer();
+        await settle();
+    };
+    const said = (id: string, text: string): SdkUserMessageItem => ({
+        id,
+        turnId: "t1",
+        kind: "user_message",
+        text,
+        createdAt: "2026-12-24T00:00:00Z",
+    });
+
+    test("a message that arrived leaves the draft once the chat shows it", async () => {
+        const { container, answers, showItems, draft } = openChat();
+        const before = said("u1", "deploy it");
+        await showItems(before);
+        await type("deploy it");
+        await press(container, "Send");
+        await settleWith(() => answers[0]?.reject(new Error("connection lost")));
+        // The same words from before don't count.
+        expect(draft()).toBe("deploy it");
+        expect(container.textContent).toContain("connection lost");
+
+        await showItems(before, said("u2", "deploy it"));
+        expect(draft()).toBeUndefined();
+        expect(container.textContent).not.toContain("connection lost");
+        expect(answers).toHaveLength(1);
+    });
+
+    test("a refused message stays, even next to the same words", async () => {
+        const { container, answers, showItems, draft } = openChat();
+        await showItems();
+        await type("deploy it");
+        await press(container, "Send");
+        await settleWith(() => answers[0]?.reject(new RequestRefusedError("busy")));
+        await showItems(said("u2", "deploy it"));
+        expect(draft()).toBe("deploy it");
+    });
+
+    test("text typed while a message goes out doesn't bring that message back", async () => {
+        const { container, answers, draft } = openChat();
+        await type("first");
+        await press(container, "Send");
+        await type("first second");
+        await settleWith(() => answers[0]?.resolve({}));
+        expect(draft()).toBe("second");
+        expect(mountedInputs.at(-1)?.value).toBe("second");
+    });
+});
 
 describe("Composer slash menu", () => {
     test("lists the agent's commands and filters them with one request", async () => {
