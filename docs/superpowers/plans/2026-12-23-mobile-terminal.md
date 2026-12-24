@@ -35,14 +35,14 @@ State and facts for the next session: [handoff.md](2026-12-23-mobile-terminal/ha
 - Once a phone has been attached to a process, the backend's own terminal answers its queries until it ends, and clients' answers are dropped. The phone never answers. A session no phone has touched works as today.
 - A phone receives `TERMINAL_OUTPUT` and `TERMINAL_GRID` only for terminals it is attached to.
 - Input frames from one client reach the PTY in the order they were sent. No disk read may sit in front of a live PTY's input.
-- Phones still can't send `cwd`, `shell`, `editorId`, `filePath`, `line` or `master` on create. Add no other limits on what a phone may do.
+- Phones still can't send `cwd`, `shell`, `editorId`, `filePath` or `line` on create. Add no other limits on what a phone may do.
 - The phone asks for 2,000 lines of scrollback.
 - Terminal text: JetBrains Mono, 12 pt by default, saved per device.
 - Copy, exactly: "Sized for another device"; "Reconnecting…"; "Update Taskflow on this machine to open terminals here."; "This stops the shell and anything running in it."
 - Additive protocol only: do not bump `PROTOCOL_VERSION` or `MOBILE_PROTOCOL_VERSION`. A backend without `TERMINAL_ATTACH` gets today's behaviour from desktop and TUI. An older desktop beside a phone may draw wrong until the phone leaves; it must get its size back and never cause a second answer.
 - iOS 18.0 minimum. No new npm dependencies. The Ghostty framework is downloaded, never committed.
 - Ported files carry the header used in `packages/mobile/modules/taskflow-background-grace/ios/TaskflowBackgroundGraceSubscriber.swift`, with commit `9b5a8d8c6ef00f06512358235f32dc091738a057`.
-- Master workspace sessions stay out of reach of phones (TSK-58).
+- Master workspace sessions stay out of reach of phones (TSK-58). Lifted when `main` was merged on 2026-12-24.
 - Repo rules: `bun` only, no `as any`, no disabled lint rules, no exports nobody uses, no co-author lines in commits, stage files by name, `bun fmt <your paths>` only.
 
 ## Review Focus

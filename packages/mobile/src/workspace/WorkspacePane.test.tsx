@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import type { ComponentProps, ReactNode } from "react";
 import { useMobileStore } from "@taskflow/mobile-core";
-import { bundledThemes } from "@taskflow/shared";
+import { bundledThemes, type SessionRef, type Task } from "@taskflow/shared";
 
 import type { ConnectionContextValue } from "../connection/useConnection";
 import type { PillModel, WorkspaceModel } from "../lib/sidebar-model";
@@ -95,7 +95,10 @@ const workspace: WorkspaceModel = {
 } as unknown as WorkspaceModel;
 
 let unmount = () => {};
-afterEach(() => unmount());
+afterEach(() => {
+    unmount();
+    useMobileStore.getState().reset();
+});
 
 function chatIsObscured(chats: Chats, shownWorkspace = workspace): boolean | undefined {
     shown = [];
@@ -146,24 +149,23 @@ describe("WorkspacePane", () => {
     });
 
     test("offers no Chats in the master workspace, and closes its chats for good", () => {
-        useMobileStore.setState({
-            masterSessions: [
-                {
-                    id: "s1",
-                    type: "claude",
-                    label: "Claude",
-                    mode: "sdk",
-                    state: "live",
-                    createdAt: "2026-12-23T00:00:00Z",
-                },
-            ],
-        });
+        const session: SessionRef = {
+            id: "s1",
+            type: "claude",
+            label: "Claude",
+            mode: "sdk",
+            state: "live",
+            createdAt: "2026-12-23T00:00:00Z",
+        };
+        const task = { id: "t1", title: "Task", sessions: [session] } as unknown as Task;
+        useMobileStore.setState({ tasks: [task] });
         chatIsObscured({ ...panel, open: true, mode: "over" });
         expect(new Set(shown)).toEqual(new Set(["Chats", "panel"]));
         closeTab?.();
         expect(closing?.restorable).toBe(true);
         unmount();
 
+        useMobileStore.setState({ tasks: [], masterSessions: [session] });
         const master: WorkspaceModel = {
             ...workspace,
             kind: "master",

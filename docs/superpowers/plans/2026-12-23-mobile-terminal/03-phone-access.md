@@ -1,5 +1,7 @@
 # Section 3: phone access in the backend
 
+> Since `main` was merged on 2026-12-24, master sessions are open to phones like any other. What this section says about refusing them, and `evictPhones`, no longer holds.
+
 After this section a phone can do everything the app will need, provable over the socket. The app doesn't change.
 
 ### Task 3.1: Terminal messages and delivery

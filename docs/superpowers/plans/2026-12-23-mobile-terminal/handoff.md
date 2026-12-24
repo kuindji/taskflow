@@ -6,7 +6,7 @@
 - Plan written 2026-12-23, base `6369f437`. Approved by the owner on 2026-12-23, to run as chained Taskflow sessions.
 - Codex reviewed it three times; every finding was fixed in the plan or is an accepted limit below. The main change since the first draft: once a phone has used a terminal, the backend answers its queries, instead of the phone. The spec says the same now.
 
-**Next step:** none for an agent. All six sections are done and this is the last gate: the owner tries it (list under Section 6). Merging, the version bump and the TestFlight upload are the owner's call.
+**Next step:** none for an agent. All six sections are done and `main` was merged in on 2026-12-24 (see "Merge with main"). The owner tries it (list under Section 6). The version bump and the TestFlight upload are the owner's call.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -153,8 +153,6 @@ Commits `3d11e81e` (a mobile test with too little time on a busy machine, fixtur
 - Locking the phone while a terminal is open. Not tried, because the phone was shared with other agents. Going Home gives the size back in 0.2 s.
 - The TestFlight build and real use on mobile data.
 
-**Merging needs work:** `main` has moved on (TSK-67 and others) and 26 files conflict, among them `session.ts`, `mobile-policy.ts`, `session-launch.ts`, `workspace-selection.ts`, `HomeSplit.tsx`, `NewSessionSheet.tsx`, `SessionScreen.tsx` and `WorkspacePane.tsx`. Run the suites again after it.
-
 | Check | Result |
 |---|---|
 | 6.1 suites | Typechecks pass, no lint errors in files of this branch. Left: the known `flow-runner`, `git-service` and TUI `controller` tests. About a dozen others hit time limits at load 700 to 1000; they passed when run again, or fail now and then on the base too. `SdkSessionPane.drafts` failed one of two reruns here and none of two on the base; not looked into. After `658bde5b` only its own test file, the UI typecheck and lint ran |
@@ -173,6 +171,22 @@ Seen and left alone:
 - Shells can't be moved to another task, only agents.
 
 For testing: XCUITest waits a minute before each key, because the pulsing dots never go idle. Replacing `XCUIApplicationProcess waitForQuiescenceIncludingAnimationsIdle:isPreEvent:` with nothing makes it quick. Type with `typeKey` and send Return as `"\n"`. A new iPad simulator starts apps full screen; an old one may keep a narrow window.
+
+### Merge with main. Done 2026-12-24
+
+Commit `11094230` merges `main` (`789f818f`: master workspace, key requests, Attention tab, actions on the phone). Neon found no P1 or P2 in one round.
+
+- **Terminals and shells work in master from the phone too.** The spec left master to TSK-58, which is in now. A move to master no longer cuts a phone off, so `evictPhones` is gone.
+- **New session has both halves:** agents, Shell and Chat/Terminal, then the actions. Actions always start as chats on the phone, whatever their saved mode. Main's quick launch for a lone agent is gone, because the sheet always shows.
+- `HomeSplit` prunes on master too, so a terminal that ends there stays on the iPad pane.
+
+Checked on an iPhone simulator (Release) against a sandbox: the sheet in master, a shell there (typing, `exit 3` stays on screen), a Claude terminal there, its saved output with Resume and Close after the backend was killed. The iPad pane in master is only unit tested.
+
+Tests: all suites ran on the merged code. Left are the known TUI `controller` test and `SdkSessionPane.drafts` ("an image the message can't take…"), which fails on `main` too. `wiki-index` failed once and passed alone.
+
+Found on `main` and left alone: the phone's project list opens scrolled down by about the height of its header, so Master Workspace and the first project are hidden until you scroll up.
+
+A Release build pairs only with a Tailscale address. Let the sandbox open its own port: `settings:update` with `{"mobileAccess":{"enabled":true,"tailscalePort":8450}}`, and turn it off again before stopping it.
 
 ## Roles
 

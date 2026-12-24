@@ -946,7 +946,7 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
         });
     });
 
-    test("mobile WS allowlist enforces TASK_CREATE, TASK_DISABLE_FAILED_WORKTREE, SESSION_CREATE, and rejects admin/CLI RPCs", async () => {
+    test("mobile WS allowlist enforces TASK_CREATE, TASK_DISABLE_FAILED_WORKTREE, SESSION_CREATE, and rejects admin RPCs and chat RPCs on terminals", async () => {
         h = await createHarness({ servePort: 443 });
         const { token } = await h.pairDevice("iPhone");
         const mobile = await h.openMobileWs(token);

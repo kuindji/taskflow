@@ -228,7 +228,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
                 type,
                 mode,
                 useDefaultSessionMode: true,
-                // A phone can only show a chat, so there it fails instead.
+                // A phone starts a terminal only when the owner picks one, so there it fails instead.
                 cliFallback: ctx?.principal === "mobile" ? undefined : cliFallback,
                 label,
                 prompt,

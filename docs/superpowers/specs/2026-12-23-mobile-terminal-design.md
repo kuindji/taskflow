@@ -21,7 +21,8 @@ to mobile."
 ## Non-goals
 
 - Master workspace sessions. TSK-58 covers master access for the whole app. Nothing here should make
-  that harder.
+  that harder. (Since the merge with `main` on 2026-12-24, which brought TSK-58, terminals and shells
+  work in master too.)
 - Switching one session between CLI and SDK mode.
 - Android, several terminals side by side on one phone screen, file links, and image paste.
 - t3code's "attach visible output to a chat".
@@ -104,10 +105,11 @@ now decides, instead of the last one to resize.
   restoring or deleting closed chats for CLI sessions.
 - `TERMINAL_OUTPUT` and `TERMINAL_GRID` go to a phone only for terminals it is attached to. Desktop
   delivery is unchanged.
-- Unpairing, disabling Mobile Access or moving a session to master cuts access immediately.
+- Unpairing or disabling Mobile Access cuts access immediately. A move to master did too, until
+  phones got master.
 - `SESSION_CREATE` from a phone accepts `mode: "cli"` for agents, and type `shell`. The other fields
-  refused today (`cwd`, `shell`, `editorId`, `filePath`, `line`, `master`) stay refused: the app
-  has no use for them.
+  refused today (`cwd`, `shell`, `editorId`, `filePath`, `line`) stay refused: the app
+  has no use for them. `master` was refused too, until phones got master.
 - `SESSION_SNAPSHOT` takes an optional scrollback limit. The phone asks for 2,000 lines; the full
   50,000 is too much for a mobile connection.
 
