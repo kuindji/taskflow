@@ -22,7 +22,7 @@ When running in task context, the following commands work as is. Inside a sessio
 `taskflow-cli task unarchive` Unarchive the current task
 `taskflow-cli task delete` Delete the current task
 `taskflow-cli task delete --delete-worktree` Delete task and clean up its worktree
-`taskflow-cli task worktree --disable` Disable worktree mode for a task. (removes the worktree from disk, and deletes the local branch)
+`taskflow-cli task worktree --disable` Disable worktree mode for a task. (removes the worktree from disk, and deletes the local branch; refused while the branch is unmerged or the worktree has uncommitted changes)
 `taskflow-cli log info "discovered X"` Log info
 `taskflow-cli log warning "potential issue with Y"` Log warning
 `taskflow-cli log error "failed to do Z"` Log error

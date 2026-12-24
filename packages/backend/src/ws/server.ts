@@ -4,7 +4,6 @@ import {
     backendBanner,
     MSG,
     resolveBackendHost,
-    TASK_DELETE_TIMEOUT_MS,
     WS_CLOSE_SERVICE_RESTART,
     WS_CLOSE_UNAUTHORIZED,
 } from "@taskflow/shared";
@@ -379,29 +378,10 @@ export function createServer(
                         return;
                 }
                 if (apiRouter) {
-                    // Task deletion replies after worktree cleanup, and simulator
-                    // boot/teardown routes can outlast Bun's 10 s idle timeout. An agent's
-                    // tools have their own limits.
-                    if (
-                        req.method === "POST" &&
-                        path === "/api/mcp" &&
-                        authCtx.principal === "sdk-agent"
-                    )
-                        server.timeout(req, 0);
-                    else if (req.method === "DELETE" && /^\/api\/tasks\/[^/]+$/.test(path))
-                        server.timeout(req, TASK_DELETE_TIMEOUT_MS / 1000);
-                    // Answers once the next step's agent has started.
-                    else if (req.method === "POST" && path === "/api/flow/action-complete")
-                        server.timeout(req, 60);
-                    else if (req.method === "POST" && path === "/api/sim/tabs")
-                        server.timeout(req, 120);
-                    else if (
-                        (req.method === "DELETE" && /^\/api\/sim\/tabs\/[^/]+$/.test(path)) ||
-                        (req.method === "DELETE" && /^\/api\/projects\/[^/]+$/.test(path)) ||
-                        (req.method === "PATCH" && /^\/api\/projects\/[^/]+$/.test(path)) ||
-                        (req.method === "POST" && /^\/api\/tasks\/[^/]+\/archive$/.test(path))
-                    )
-                        server.timeout(req, 30);
+                    // Bun drops a request that is quiet for 10 s, and its caller takes the work
+                    // for failed. Changes can wait much longer for an init command, an agent's
+                    // start or a cleanup; each of those has its own limit.
+                    if (req.method !== "GET") server.timeout(req, 0);
                     const response = await apiRouter.handle(req, authCtx);
                     if (response) return response;
                 }

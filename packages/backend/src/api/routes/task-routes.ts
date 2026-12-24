@@ -1,3 +1,4 @@
+import { existsSync } from "fs";
 import type { BrowserTabService } from "../../services/browser-tab-service";
 import type { SimTabService } from "../../services/sim/sim-tab-service";
 import { isCallerStillAuthorized, type ApiRouter } from "../router";
@@ -213,6 +214,18 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                     if (!merged) {
                         return errorResponse(
                             `Branch "${task.worktree.branch}" has not been merged`,
+                            409,
+                        );
+                    }
+                }
+
+                if (task.worktree.path && existsSync(task.worktree.path)) {
+                    const { stagedFiles, unstagedFiles } = await gitService.status(
+                        task.worktree.path,
+                    );
+                    if (stagedFiles.length + unstagedFiles.length > 0) {
+                        return errorResponse(
+                            `The worktree has uncommitted changes. Commit or discard them first: ${task.worktree.path}`,
                             409,
                         );
                     }
