@@ -3,153 +3,269 @@ import type {
     DevServer,
     DevServerListResponse,
     DevServerStopResult,
+    Project,
+    SessionOwnerRef,
+    Task,
     WsEvent,
 } from "@taskflow/shared";
-import { type DevServerInput, type DevServerStore } from "./dev-server-store";
-import {
-    createProcessStopper,
-    createRegisteredProcessCheck,
-    processExists,
-} from "./process-stopper";
-import type { RegisteredProcessCheck, StopProcess } from "./process-stopper";
+import { homedir } from "os";
+import { isDeepStrictEqual } from "util";
+import type { FoundServer, SessionMark } from "./agent-servers";
+import { createProcessStopper, processExists, type StopProcess } from "./process-stopper";
+import { describeCommand, describeFolder } from "./server-label";
+import { processKey, type ServerScan, type ServerScanner } from "./server-scanner";
 
-const MAX_LABEL_LENGTH = 80;
+const SCAN_INTERVAL_MS = 10_000;
+/** A restart asks every second and gives up on an answer after two. */
+const COMMANDS_LIMIT_MS = 500;
 
-class DevServerInputError extends Error {}
+interface ServerOwner {
+    /** Neither for the master workspace. */
+    projectId?: string;
+    taskId?: string;
+    /** The folders a server's folder is shown relative to. */
+    roots: string[];
+}
 
 interface DevServerService {
+    /** Scans, then gives the list. */
     list(): Promise<DevServer[]>;
-    /** Pids of the sessions' dev servers that still run, by session id. */
-    listRunningPids(sessionIds: ReadonlySet<string>): Promise<Map<string, number[]>>;
+    /** How many of a session's background commands only keep a server running, by the last scan. */
+    countServerCommands(sessionId: string): number;
     /**
-     * How many of the session's dev servers run, going by their pids. A pid that is another
-     * process's by now is found out a moment later, and `onChange` runs.
+     * One server's pid for each of the sessions' server commands, from a new scan. Empty when it
+     * fails or takes too long, so that a restart waits.
      */
-    countRunning(sessionId: string): number;
-    add(input: DevServerInput, assertAuthorized?: () => void): Promise<DevServer>;
-    remove(id: string, assertAuthorized?: () => void): Promise<boolean>;
-    removeByPid(pid: number, assertAuthorized?: () => void): Promise<boolean>;
+    listServerCommandPids(sessionIds: ReadonlySet<string>): Promise<Map<string, number[]>>;
     stop(id: string): Promise<DevServerStopResult>;
+    dispose(): void;
 }
 
 interface DevServerServiceDeps {
-    store: DevServerStore;
-    /** Runs after every change of the list, or of what `countRunning` counts. */
-    onChange?: () => void;
+    scanner: ServerScanner;
+    /** Null for a server of another Taskflow. */
+    resolveOwner: (mark: SessionMark) => Promise<ServerOwner | null>;
+    /** False: the timer skips its scan. */
+    isNeeded: () => boolean;
     broadcast: (event: WsEvent) => void;
+    /** Runs after a change of the server commands. */
+    onChange?: () => void;
     stopProcess?: StopProcess;
-    isRunning?: RegisteredProcessCheck;
     pidExists?: (pid: number) => boolean;
 }
 
-function validate(input: DevServerInput): DevServerInput {
-    if (!Number.isInteger(input.pid) || input.pid <= 0) {
-        throw new DevServerInputError("Field 'pid' must be a positive integer");
-    }
-    const label = input.label.trim();
-    if (!label) {
-        throw new DevServerInputError("Field 'label' is required and must be a non-empty string");
-    }
-    if (label.length > MAX_LABEL_LENGTH) {
-        throw new DevServerInputError(
-            `Field 'label' must be at most ${MAX_LABEL_LENGTH} characters`,
-        );
-    }
-    return { ...input, label };
+interface Round {
+    /** The server commands it found; null when the scan failed. */
+    commands: Promise<ServerScan["serverCommands"] | null>;
+    /** Settles once the list is up to date too. Never rejects. */
+    done: Promise<void>;
 }
 
+const isoTime = (epochSec: number) => new Date(epochSec * 1000).toISOString();
+const idOf = ({ pid, startedSec }: FoundServer) => processKey(pid, startedSec);
+
 function createDevServerService(deps: DevServerServiceDeps): DevServerService {
-    const { store, broadcast } = deps;
+    const { scanner, resolveOwner, isNeeded, broadcast, onChange } = deps;
     const stopProcess = deps.stopProcess ?? createProcessStopper();
-    const isRunning = deps.isRunning ?? createRegisteredProcessCheck();
     const pidExists = deps.pidExists ?? ((pid: number) => processExists(pid));
 
-    /** As last read. */
-    let known: DevServer[] = [];
-    /** Those of `known` whose process has ended, whatever has their pid now. */
-    const ended = new WeakSet<DevServer>();
-    store.list().then(
-        (servers) => {
-            if (known.length === 0) known = servers;
-        },
-        (error: unknown) => console.warn("[dev-server] Couldn't read the dev servers:", error),
-    );
+    let servers: DevServer[] = [];
+    /** What Stop ends, by server id. */
+    let stopTargets = new Map<string, FoundServer["stop"]>();
+    let serverCommands: ServerScan["serverCommands"] = new Map();
+    /** Servers stopped since the running round began: it may still have seen them. */
+    const stopped = new Set<string>();
+    let running: Round | null = null;
+    /** Begins when `running` is done. */
+    let next: Round | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
 
-    // The store queues this read behind every write already queued, so the
-    // lists go out in mutation order and never step back.
-    async function publish(): Promise<void> {
-        known = await store.list();
-        const payload: DevServerListResponse = { devServers: known };
+    function setServers(changed: DevServer[]): void {
+        if (isDeepStrictEqual(changed, servers)) return;
+        servers = changed;
+        const payload: DevServerListResponse = { devServers: servers };
         broadcast({ type: MSG.DEV_SERVER_LIST, payload });
-        deps.onChange?.();
     }
 
+    async function toDevServer(found: ServerScan["servers"][number]): Promise<DevServer | null> {
+        const owner = await resolveOwner(found.mark);
+        if (!owner) return null;
+        const { pid, startedSec, argv, ports, mark, cwd } = found;
+        const { projectId, taskId, roots } = owner;
+        const folder = cwd === undefined ? undefined : describeFolder(cwd, roots, homedir());
+        return {
+            id: idOf(found),
+            pid,
+            ports,
+            command: describeCommand(argv, cwd),
+            ...(folder ? { folder } : {}),
+            startedAt: isoTime(startedSec),
+            sessionId: mark.sessionId,
+            ...(projectId ? { projectId } : {}),
+            ...(taskId ? { taskId } : {}),
+        };
+    }
+
+    async function updateServers(found: ServerScan["servers"]): Promise<void> {
+        const described = await Promise.all(found.map(toDevServer));
+        if (disposed) return;
+        const isStopped = (id: string) => stopped.has(id);
+        stopTargets = new Map(
+            found
+                .map((server) => [idOf(server), server.stop] as const)
+                .filter(([id]) => !isStopped(id)),
+        );
+        setServers(
+            described
+                .filter((server) => server !== null)
+                .filter((server) => !isStopped(server.id))
+                .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.pid - b.pid),
+        );
+    }
+
+    function schedule(delayMs: number): void {
+        clearTimeout(timer);
+        if (disposed) return;
+        timer = setTimeout(() => {
+            // A round that is running schedules the next one itself.
+            if (running || next) return;
+            if (isNeeded()) startRound();
+            else schedule(SCAN_INTERVAL_MS);
+        }, delayMs);
+        timer.unref?.();
+    }
+
+    async function scanOnce(): Promise<ServerScan | null> {
+        try {
+            const scan = await scanner.scan();
+            if (disposed) return null;
+            if (!isDeepStrictEqual(scan.serverCommands, serverCommands)) {
+                serverCommands = scan.serverCommands;
+                onChange?.();
+            }
+            return scan;
+        } catch (error) {
+            console.warn("[dev-server] Couldn't look for running servers:", error);
+            return null;
+        }
+    }
+
+    function startRound(): Round {
+        clearTimeout(timer);
+        stopped.clear();
+        const scanning = scanOnce();
+        const finish = async () => {
+            const scan = await scanning;
+            try {
+                if (scan) await updateServers(scan.servers);
+            } catch (error) {
+                console.warn("[dev-server] Couldn't look up whose servers run:", error);
+            }
+            running = null;
+            schedule(Math.min(SCAN_INTERVAL_MS, Math.ceil(scan?.settlesInMs ?? SCAN_INTERVAL_MS)));
+        };
+        running = {
+            commands: scanning.then((scan) => scan?.serverCommands ?? null),
+            done: finish(),
+        };
+        return running;
+    }
+
+    /** A round that begins from now on. */
+    function newRound(): Round {
+        if (next) return next;
+        if (!running) return startRound();
+        const started = running.done.then(() => {
+            next = null;
+            return startRound();
+        });
+        next = {
+            commands: started.then((round) => round.commands),
+            done: started.then((round) => round.done),
+        };
+        return next;
+    }
+
+    schedule(SCAN_INTERVAL_MS);
+
     return {
-        list: () => store.list(),
+        async list() {
+            await (running ?? next ?? startRound()).done;
+            return servers;
+        },
 
-        async listRunningPids(sessionIds) {
-            const running = new Map<string, number[]>();
-            const servers = await Promise.all(
-                (await store.list()).map(async ({ pid, registeredAt, sessionId }) =>
-                    sessionId && sessionIds.has(sessionId) && (await isRunning(pid, registeredAt))
-                        ? { pid, sessionId }
-                        : null,
-                ),
-            );
-            for (const server of servers) {
-                if (!server) continue;
-                const { pid, sessionId } = server;
-                running.set(sessionId, [...(running.get(sessionId) ?? []), pid]);
+        countServerCommands: (sessionId) =>
+            (serverCommands.get(sessionId) ?? []).filter(pidExists).length,
+
+        async listServerCommandPids(sessionIds) {
+            const limit = Promise.withResolvers<null>();
+            const limitTimer = setTimeout(() => limit.resolve(null), COMMANDS_LIMIT_MS);
+            const commands = await Promise.race([newRound().commands, limit.promise]);
+            clearTimeout(limitTimer);
+            const alive = new Map<string, number[]>();
+            for (const [sessionId, pids] of commands ?? []) {
+                const left = sessionIds.has(sessionId) ? pids.filter(pidExists) : [];
+                if (left.length > 0) alive.set(sessionId, left);
             }
-            return running;
-        },
-
-        countRunning(sessionId) {
-            const running = known.filter((server) => {
-                if (server.sessionId !== sessionId || ended.has(server)) return false;
-                if (pidExists(server.pid)) return true;
-                ended.add(server);
-                return false;
-            });
-            for (const server of running) {
-                void isRunning(server.pid, server.registeredAt).then((runs) => {
-                    if (runs || ended.has(server)) return;
-                    ended.add(server);
-                    deps.onChange?.();
-                });
-            }
-            return running.length;
-        },
-
-        async add(input, assertAuthorized) {
-            const server = await store.add(validate(input), assertAuthorized);
-            await publish();
-            return server;
-        },
-
-        async remove(id, assertAuthorized) {
-            const removed = await store.remove(id, assertAuthorized);
-            if (removed) await publish();
-            return removed;
-        },
-
-        async removeByPid(pid, assertAuthorized) {
-            const removed = await store.removeByPid(pid, assertAuthorized);
-            if (removed) await publish();
-            return removed;
+            return alive;
         },
 
         async stop(id) {
-            const server = await store.get(id);
-            if (!server) return { ok: true };
-            const outcome = await stopProcess(server.pid, server.registeredAt);
+            const target = stopTargets.get(id);
+            if (!target) return { ok: true };
+            const outcome = await stopProcess(target.pid, isoTime(target.startedSec));
             if (outcome.status === "failed") return { ok: false, error: outcome.error };
-            // Not remove(id): a re-add of the pid while the stop ran keeps the id.
-            if (await store.removeIfUnchanged(server)) await publish();
+            stopped.add(id);
+            stopTargets.delete(id);
+            setServers(servers.filter((server) => server.id !== id));
             return { ok: true };
+        },
+
+        dispose() {
+            disposed = true;
+            clearTimeout(timer);
         },
     };
 }
 
-export { createDevServerService, DevServerInputError };
+interface ServerOwnerLookupDeps {
+    getSessionOwner: (sessionId: string) => Promise<SessionOwnerRef | null>;
+    getClosedChatOwner: (sessionId: string) => SessionOwnerRef | null;
+    getTask: (id: string) => Promise<Task | null>;
+    getProject: (id: string) => Promise<Project | null>;
+}
+
+/** Whose a server is: its session's current owner, else what the process itself says. */
+function createServerOwnerLookup(deps: ServerOwnerLookupDeps) {
+    /** Owners of sessions without a mark of their own, which begin in the master workspace. */
+    const lastSeen = new Map<string, SessionOwnerRef>();
+
+    async function locate({ taskId, projectId }: SessionOwnerRef): Promise<ServerOwner | null> {
+        const task = taskId ? await deps.getTask(taskId) : null;
+        const ownerId = task?.projectId ?? projectId;
+        const project = ownerId ? await deps.getProject(ownerId) : null;
+        if (!task && !project) return null;
+        const worktree = task?.worktree.enabled ? task.worktree.path : null;
+        return {
+            ...(ownerId ? { projectId: ownerId } : {}),
+            ...(task ? { taskId: task.id } : {}),
+            roots: [worktree, project?.path].filter((root) => typeof root === "string"),
+        };
+    }
+
+    return async (mark: SessionMark): Promise<ServerOwner | null> => {
+        const { sessionId, taskId, projectId } = mark;
+        const isMarked = Boolean(taskId || projectId);
+        let owner = await deps.getSessionOwner(sessionId);
+        if (owner && !isMarked) lastSeen.set(sessionId, owner);
+        owner ??= isMarked
+            ? { taskId, projectId }
+            : (lastSeen.get(sessionId) ?? deps.getClosedChatOwner(sessionId));
+        if (!owner) return null;
+        return owner.master ? { roots: [] } : locate(owner);
+    };
+}
+
+export { createDevServerService, createServerOwnerLookup };
 export type { DevServerService };

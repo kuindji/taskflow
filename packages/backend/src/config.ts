@@ -210,12 +210,6 @@ export const config = {
     portFile: process.env.TASKFLOW_PORT_FILE ?? join(tmpdir(), `.taskflow-port-${process.pid}`),
     /** Stable, spawner-independent port file. Read over ssh when multicast is unavailable. */
     instancePortFile: join(BASE_DIR, `${instanceId}.port`),
-    /**
-     * Dev servers agents registered. Local and per instance, never in the data
-     * dir: a PID only means something on the machine that issued it, and the
-     * data dir can be moved or synced.
-     */
-    devServersFile: join(BASE_DIR, `dev-servers-${instanceId}.json`),
     /** Chats to resume after a planned restart. Local, because the data dir can be synced. */
     restartResumeFile: join(BASE_DIR, `restart-resume-${instanceId}.json`),
     browserTabsFile: join(BASE_DIR, `browser-tabs-${instanceId}.json`),

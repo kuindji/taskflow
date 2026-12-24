@@ -11,8 +11,10 @@ function devServer(id: string, changes: Partial<DevServer> = {}): DevServer {
     return {
         id,
         pid: 1000,
-        label: `server ${id}`,
-        registeredAt: "2026-10-11T10:00:00.000Z",
+        ports: [5173],
+        command: "vite",
+        startedAt: "2026-12-24T10:00:00.000Z",
+        sessionId: "s1",
         projectId: "p1",
         ...changes,
     };
@@ -99,6 +101,17 @@ describe("dev server store", () => {
         expect(keys()).toEqual(["a:new"]);
     });
 
+    test("entries of an older Taskflow, which have no ports, are left out", async () => {
+        const old = { id: "old", pid: 7, label: "UI :5173", registeredAt: "2026-10-11T10:00:00Z" };
+        const server = await attach("a", [devServer("1"), old as unknown as DevServer]);
+        expect(keys()).toEqual(["a:1"]);
+
+        server.broadcast(MSG.DEV_SERVER_LIST, { devServers: [old, devServer("2")] });
+        await until(() => !keys().includes("a:1"));
+
+        expect(keys()).toEqual(["a:2"]);
+    });
+
     test("resetting a backend drops only its rows and its stop states", async () => {
         await attach("a", [devServer("1")]);
         await attach("b", [devServer("2")]);
@@ -126,32 +139,6 @@ describe("dev server store", () => {
         expect(stops(serverA)).toEqual([]);
         expect(stops(serverB)).toEqual([{ id: "1" }]);
         expect(keys()).toEqual(["a:1"]);
-        expect(useDevServerStore.getState().stopStates).toEqual({});
-    });
-
-    test("an ok that lands after a re-registration of the same id keeps the new row", async () => {
-        let finish: ((result: DevServerStopResult) => void) | undefined;
-        const server = await attach(
-            "a",
-            [devServer("1")],
-            () =>
-                new Promise<DevServerStopResult>((resolve) => {
-                    finish = resolve;
-                }),
-        );
-        const [row] = useDevServerStore.getState().devServers;
-        const newer = "2026-10-11T11:00:00.000Z";
-
-        const stopping = useDevServerStore.getState().stopDevServer(row);
-        await until(() => finish !== undefined);
-        server.broadcast(MSG.DEV_SERVER_LIST, {
-            devServers: [devServer("1", { registeredAt: newer })],
-        });
-        await until(() => useDevServerStore.getState().devServers[0]?.registeredAt === newer);
-        finish?.({ ok: true });
-        await stopping;
-
-        expect(useDevServerStore.getState().devServers.map((d) => d.registeredAt)).toEqual([newer]);
         expect(useDevServerStore.getState().stopStates).toEqual({});
     });
 

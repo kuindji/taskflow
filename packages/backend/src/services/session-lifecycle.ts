@@ -4792,6 +4792,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return task ? { taskId: task.id, projectId: task.projectId } : { taskId: owner.taskId };
     }
 
+    function getClosedChatOwner(sessionId: string): SessionOwner | null {
+        return closedChats?.get(sessionId)?.owner ?? null;
+    }
+
     trayStateTracker.onStatusChange((sessionId, status) => {
         broadcastActivityStatus(sessionId, status);
         if (status !== "attention" || !cliLaunches.has(sessionId)) return;
@@ -4834,6 +4838,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         findChat: (sessionId: string) => sessionQueue.run(sessionId, () => findChat(sessionId)),
         reportConversation,
         getSessionOwner,
+        getClosedChatOwner,
         getLiveOrStartingOwner,
         countLiveSessionsByAgent,
         isSdkSession,

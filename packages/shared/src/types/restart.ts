@@ -24,7 +24,7 @@ export interface RestartWaitStatus {
     blockers: RestartBlocker[];
     /** Live terminals, without scheduled runs. */
     terminals: number;
-    /** Dev servers that are alive and were registered by a live chat. */
+    /** Servers that run in a live chat's background commands and stop with it. */
     devServers: number;
 }
 

@@ -52,7 +52,7 @@ interface RestartCoordinatorDeps {
     };
     scheduler: Pick<SchedulerService, "listRuns" | "setHeld">;
     scheduleName(scheduleId: string): Promise<string | null>;
-    /** Pids of the sessions' dev servers that still run, by session id. */
+    /** One pid for each background command that only keeps a server running, by session id. */
     listDevServerPids(sessionIds: ReadonlySet<string>): Promise<Map<string, number[]>>;
     /** Synchronous, for the last check. */
     isProcessAlive(pid: number): boolean;

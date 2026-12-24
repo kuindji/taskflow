@@ -704,7 +704,7 @@ describe("SdkSessionManager", () => {
                 });
             });
 
-            test("a dev server is not waited for, even when registered after its command", () => {
+            test("a dev server is not waited for, even when found after its command", () => {
                 const { reg, report } = startWithWork("s-bg3");
                 reg.onEvent({ type: "turn.started", turnId: "turn-1", startedAt: at });
                 report(1);
@@ -718,7 +718,7 @@ describe("SdkSessionManager", () => {
                 expect(tray.getSessionStatus("s-bg3")).toBe("attention");
             });
 
-            test("a dev server registered after the turn ends the wait", () => {
+            test("a dev server found after the turn ends the wait", () => {
                 const { reg, report } = startWithWork("s-bg5");
                 report(1);
                 runTurn(reg, "turn-1");
@@ -726,6 +726,21 @@ describe("SdkSessionManager", () => {
                 devServerCount = 1;
                 manager.devServersChanged();
                 expect(tray.getSessionStatus("s-bg5")).toBe("attention");
+            });
+
+            test("tells whether any agent has a background command, a hidden chat's included", () => {
+                const { report } = startWithWork("s-bg6");
+                expect(manager.hasBackgroundCommands()).toBe(false);
+                devServerCount = 1;
+                report(1);
+                expect(manager.hasBackgroundCommands()).toBe(true);
+                report(0);
+                expect(manager.hasBackgroundCommands()).toBe(false);
+
+                manager.beginSessionLaunch("s-bg7", { internal: true });
+                startWithWork("s-bg7").report(1);
+                expect(manager.listActivity().map((chat) => chat.sessionId)).toEqual(["s-bg6"]);
+                expect(manager.hasBackgroundCommands()).toBe(true);
             });
 
             test("a failed turn needs the owner whatever still runs", () => {

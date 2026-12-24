@@ -307,7 +307,7 @@ export interface SdkSessionManagerDeps {
     isSessionMobileEligibleSync?: (sessionId: string) => boolean;
     /** Reads a non-live session's persisted transcript (see `SdkTranscriptLoader`). */
     loadTranscript?: SdkTranscriptLoader;
-    /** How many dev servers the session registered that still run. */
+    /** How many of the session's background commands only keep a server running. */
     countDevServers?: (sessionId: string) => number;
     /** How long finished background work may take to wake the agent. */
     wakeGraceMs?: number;
@@ -1443,6 +1443,13 @@ export class SdkSessionManager {
         return null;
     }
 
+    /** Whether any agent reports a background command, dev servers and background chats included. */
+    hasBackgroundCommands(): boolean {
+        return [...this.liveSessions.values()].some(
+            ({ handle }) => (handle.backgroundWork?.().commands ?? 0) > 0,
+        );
+    }
+
     private isWaitingForWork(session: LiveSdkSession): boolean {
         if (session.status === "error") return false;
         return hasBackgroundWork(session.backgroundWork) || session.wakeTimer !== null;
@@ -1466,7 +1473,7 @@ export class SdkSessionManager {
         this.emitLiveEvent(session, { type: "session.background", work });
     }
 
-    /** A dev server was registered or is gone, maybe between turns. */
+    /** A scan found a new dev server or missed one, maybe between turns. */
     devServersChanged(): void {
         for (const session of this.liveSessions.values()) {
             const previous = session.backgroundWork;
@@ -2007,7 +2014,7 @@ export class SdkSessionManager {
         this.enqueuePersistRecord(session, effectiveEvent, timestamp);
         this.emitLiveEvent(session, effectiveEvent, timestamp);
         if (effectiveEvent.type === "turn.started") this.clearWakeTimer(session);
-        // A dev server is registered after its command has started.
+        // A dev server is found after its command has started.
         if (effectiveEvent.type === "turn.completed") this.syncBackgroundWork(session);
         this.updateStatusAndPendingBroadcasts(session, effectiveEvent);
         if (effectiveEvent.type === "turn.started" || effectiveEvent.type === "turn.completed") {

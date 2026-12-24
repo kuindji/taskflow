@@ -3,7 +3,6 @@ import {
     createDarwinProcessOps,
     createPosixProcessOps,
     createProcessStopper,
-    createRegisteredProcessCheck,
     createWindowsProcessOps,
 } from "../../src/services/process-stopper";
 import { darwinProcessTable } from "../../src/services/darwin-process-table";
@@ -1646,88 +1645,5 @@ describe.skipIf(process.platform === "win32")("process stopper on real processes
             await stopper(parentPid, new Date().toISOString(), { isolatedProcessGroup: true }),
         ).toEqual({ status: "stopped" });
         expect(await running([parentPid, grandchildPid])).toEqual([]);
-    });
-});
-
-describe("createRegisteredProcessCheck", () => {
-    const registeredAt = "2026-10-30T10:00:00.500Z";
-    const registeredSec = Date.parse("2026-10-30T10:00:00.000Z") / 1000;
-    const gone = Object.assign(new Error("gone"), { code: "ESRCH" });
-
-    it("tells the registered process from a missing one and from a later one with its pid", async () => {
-        const starts = new Map<number, number | null>([
-            [7, registeredSec],
-            [8, registeredSec + 1],
-            [9, null],
-        ]);
-        const isRunning = createRegisteredProcessCheck(
-            { startTime: async (pid) => starts.get(pid) ?? null },
-            (pid) => {
-                if (pid === 10) throw gone;
-            },
-        );
-        expect(await isRunning(7, registeredAt)).toBe(true);
-        expect(await isRunning(8, registeredAt)).toBe(false);
-        expect(await isRunning(9, registeredAt)).toBe(false);
-        expect(await isRunning(10, registeredAt)).toBe(false);
-    });
-
-    it("reads the start time once, and takes a process it can't read for running", async () => {
-        let reads = 0;
-        let alive = true;
-        const kill: Kill = () => {
-            if (!alive) throw gone;
-        };
-        const isRunning = createRegisteredProcessCheck(
-            {
-                startTime: async () => {
-                    reads += 1;
-                    if (reads === 1) throw new Error("ps failed");
-                    return registeredSec;
-                },
-            },
-            kill,
-        );
-        for (let i = 0; i < 4; i++) expect(await isRunning(7, registeredAt)).toBe(true);
-        expect(reads).toBe(2);
-        alive = false;
-        expect(await isRunning(7, registeredAt)).toBe(false);
-    });
-
-    it("doesn't wait for a slow look-up, and asks for it only once at a time", async () => {
-        const { promise, resolve } = Promise.withResolvers<number>();
-        let reads = 0;
-        const isRunning = createRegisteredProcessCheck(
-            {
-                startTime: () => {
-                    reads += 1;
-                    return promise;
-                },
-            },
-            () => {},
-        );
-        const begun = Date.now();
-        expect(await Promise.all([isRunning(7, registeredAt), isRunning(7, registeredAt)])).toEqual(
-            [true, true],
-        );
-        expect(await isRunning(7, registeredAt)).toBe(true);
-        expect(Date.now() - begun).toBeLessThan(1_900);
-        expect(reads).toBe(1);
-        resolve(registeredSec + 60);
-        expect(await isRunning(7, registeredAt)).toBe(false);
-    });
-
-    it("notices after a while that the pid went to another process", async () => {
-        let started = registeredSec;
-        let now = 1_000;
-        const isRunning = createRegisteredProcessCheck(
-            { startTime: async () => started },
-            () => {},
-            () => now,
-        );
-        expect(await isRunning(7, registeredAt)).toBe(true);
-        started = registeredSec + 60;
-        now += 10_000;
-        expect(await isRunning(7, registeredAt)).toBe(false);
     });
 });

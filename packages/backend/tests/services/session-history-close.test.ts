@@ -104,11 +104,13 @@ describe("closing a chat into history", () => {
             const id = await startSdkChat();
             const ref = await refOf(id);
             broadcasts.length = 0;
+            expect(lifecycle.getClosedChatOwner(id)).toBeNull();
 
             await lifecycle.closeClientSession(id);
 
             const entry = closedChats.get(id);
             expect(entry?.owner).toEqual({ taskId });
+            expect(lifecycle.getClosedChatOwner(id)).toEqual({ taskId });
             expect(entry?.ref).toMatchObject({
                 label: "Named chat",
                 nativeSessionId: id,

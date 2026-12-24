@@ -24,7 +24,7 @@ class BrowserTabStore {
             const parsed: unknown = JSON.parse(raw);
             return Array.isArray(parsed) ? (parsed as SavedBrowserTab[]) : [];
         } catch {
-            // Match DevServerStore: the next write replaces a corrupt registry.
+            // The next write replaces a corrupt registry.
             return [];
         }
     }

@@ -117,8 +117,8 @@ import { TrayStateTracker } from "./services/tray-state-tracker";
 import { NotificationStore } from "./services/notification-store";
 import { registerNotificationHandlers } from "./handlers/notification";
 import { processExists } from "./services/process-stopper";
-import { DevServerStore } from "./services/dev-server-store";
-import { createDevServerService } from "./services/dev-server-service";
+import { createDevServerService, createServerOwnerLookup } from "./services/dev-server-service";
+import { createServerScanner } from "./services/server-scanner";
 import { createRestartCoordinator } from "./services/restart-coordinator";
 import { RestartResumeFile } from "./services/restart-resume-file";
 import { createRestartResumer } from "./services/restart-resumer";
@@ -540,7 +540,7 @@ async function main() {
                         console.error(`Failed to save the options of chat ${sessionId}:`, error);
                     });
             },
-            countDevServers: (sessionId) => devServerService.countRunning(sessionId),
+            countDevServers: (sessionId) => devServerService.countServerCommands(sessionId),
             drivers: [
                 new ClaudeSdkDriver({
                     sdkStore: claudeSdkStore,
@@ -950,7 +950,14 @@ async function main() {
             broadcast: server.broadcast,
         });
         const devServerService = createDevServerService({
-            store: new DevServerStore(config.devServersFile),
+            scanner: createServerScanner(),
+            resolveOwner: createServerOwnerLookup({
+                getSessionOwner: sessionLifecycle.getSessionOwner,
+                getClosedChatOwner: sessionLifecycle.getClosedChatOwner,
+                getTask: async (id) => (await store.getTask(id)) ?? store.getArchived(id),
+                getProject: (id) => store.getProject(id),
+            }),
+            isNeeded: () => server.clientCount() > 0 || sdkSessionManager.hasBackgroundCommands(),
             broadcast: server.broadcast,
             onChange: () => sdkSessionManager.devServersChanged(),
         });
@@ -961,7 +968,7 @@ async function main() {
             scheduler: schedulerService,
             scheduleName: async (scheduleId) =>
                 (await scheduleStore.getById(scheduleId))?.name ?? null,
-            listDevServerPids: (sessionIds) => devServerService.listRunningPids(sessionIds),
+            listDevServerPids: (sessionIds) => devServerService.listServerCommandPids(sessionIds),
             isProcessAlive: (pid) => processExists(pid),
             listTerminals: () => ptyManager.list(),
             gate: dataDirGate,
@@ -1260,6 +1267,7 @@ async function main() {
             schedulerService.setHeld(true);
             const minimumPassed = Bun.sleep(minimumMs);
             providerUpdates.dispose();
+            devServerService.dispose();
             pushNotifier.dispose();
             apnsClient.dispose();
             // Immediately clear Tailscale authority & disconnect mobile WebSockets synchronously,

@@ -3,7 +3,7 @@ import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { DevServer, Project, Task } from "@taskflow/shared";
 import { useLiveBackendIds } from "@/hooks/useLiveBackendIds";
 import type { Scoped } from "@/lib/backend-scope";
-import { formatRelativeTime } from "@/lib/relative-time";
+import { formatRelativeTimeInWords } from "@/lib/relative-time";
 import { useBackendStore } from "@/stores/backend-store";
 import type { MachineState } from "@/stores/backend-store";
 import { devServerKey, useDevServerStore } from "@/stores/dev-server-store";
@@ -11,6 +11,9 @@ import { useProjectStore } from "@/stores/project-store";
 import { useTaskStore } from "@/stores/task-store";
 import { Button } from "../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
+
+/** How many ports a row names; more are counted. */
+const MAX_PORTS = 3;
 
 interface DevServerGroup {
     key: string;
@@ -30,7 +33,7 @@ function groupDevServers(
 ): DevServerGroup[] {
     const multiBackend = new Set(devServers.map((d) => d.backendId)).size > 1;
     const sorted = [...devServers].sort(
-        (a, b) => new Date(a.registeredAt).getTime() - new Date(b.registeredAt).getTime(),
+        (a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime(),
     );
     const groups = new Map<string, DevServerGroup>();
     for (const server of sorted) {
@@ -38,7 +41,7 @@ function groupDevServers(
         const task = server.taskId
             ? tasks.find((t) => t.backendId === server.backendId && t.id === server.taskId)
             : undefined;
-        const key = `${server.backendId}:${server.projectId}:${task?.id ?? ""}`;
+        const key = `${server.backendId}:${server.projectId ?? ""}:${task?.id ?? ""}`;
         let group = groups.get(key);
         if (!group) {
             const parts: string[] = [];
@@ -48,10 +51,10 @@ function groupDevServers(
                         server.backendId,
                 );
             }
-            parts.push(
-                projects.find((p) => p.backendId === server.backendId && p.id === server.projectId)
-                    ?.name ?? server.projectId,
+            const project = projects.find(
+                (p) => p.backendId === server.backendId && p.id === server.projectId,
             );
+            parts.push(project?.name ?? server.projectId ?? "Master");
             if (task) parts.push(task.title || task.description || "Untitled");
             group = { key, title: parts.join(" · "), servers: [] };
             groups.set(key, group);
@@ -59,6 +62,17 @@ function groupDevServers(
         group.servers.push(server);
     }
     return [...groups.values()];
+}
+
+/** ":8086 · apps/journal · 2 hours ago" */
+function describeServer({ ports, folder, startedAt }: DevServer): string {
+    const named = ports.slice(0, MAX_PORTS).map((port) => `:${port}`);
+    const more = ports.length - named.length;
+    return [
+        named.join(", ") + (more > 0 ? ` +${more}` : ""),
+        ...(folder ? [folder] : []),
+        formatRelativeTimeInWords(startedAt),
+    ].join(" · ");
 }
 
 /** Rows from live machines only. */
@@ -91,7 +105,7 @@ function DevServerList() {
     );
 
     if (groups.length === 0) {
-        return <div className="text-ansi-comment px-3 py-4 text-sm">No dev servers running</div>;
+        return <div className="text-ansi-comment px-3 py-4 text-sm">No servers running</div>;
     }
 
     return (
@@ -117,11 +131,10 @@ function DevServerList() {
                                         <span className="bg-success h-2 w-2 shrink-0 rounded-sm" />
                                         <div className="min-w-0 flex-1">
                                             <p className="text-foreground truncate text-sm">
-                                                {server.label}
+                                                {server.command}
                                             </p>
-                                            <p className="text-ansi-comment text-xs">
-                                                pid {server.pid} ·{" "}
-                                                {formatRelativeTime(server.registeredAt)}
+                                            <p className="text-ansi-comment truncate text-xs">
+                                                {describeServer(server)}
                                             </p>
                                         </div>
                                         <Button
@@ -152,14 +165,18 @@ function DevServerButton() {
     const [open, setOpen] = useState(false);
     const count = useLiveDevServers().length;
     const clearStopErrors = useDevServerStore((s) => s.clearStopErrors);
+    const fetchDevServers = useDevServerStore((s) => s.fetchDevServers);
+    const liveIds = useLiveBackendIds();
 
     const handleOpenChange = useCallback(
         (next: boolean) => {
             setOpen(next);
             // On open too: a stop pending at close may have failed since.
             clearStopErrors();
+            // A machine that doesn't answer keeps the list it had.
+            if (next) void Promise.allSettled(liveIds.map(fetchDevServers));
         },
-        [clearStopErrors],
+        [clearStopErrors, fetchDevServers, liveIds],
     );
 
     // Stays while open, so stopping the last server doesn't pull the popover's anchor away.
@@ -171,8 +188,8 @@ function DevServerButton() {
                 <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label="Dev servers"
-                    tooltip="Dev servers"
+                    aria-label="Running servers"
+                    tooltip="Running servers"
                     tooltipSide="right"
                     className="relative [-webkit-app-region:no-drag]">
                     <PenIcon name="server" className="h-3.5 w-3.5" />
@@ -185,7 +202,7 @@ function DevServerButton() {
             </PopoverTrigger>
             <PopoverContent side="right" align="end" sideOffset={8} className="w-80 p-0">
                 <div className="border-border border-b px-3 py-2">
-                    <span className="text-sm font-medium">Running dev servers</span>
+                    <span className="text-sm font-medium">Running servers</span>
                 </div>
                 <DevServerList />
             </PopoverContent>

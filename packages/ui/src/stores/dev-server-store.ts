@@ -30,6 +30,11 @@ function devServerKey(server: Pick<Scoped<DevServer>, "backendId" | "id">): stri
     return `${server.backendId}:${server.id}`;
 }
 
+/** An older Taskflow on another machine still sends servers that agents registered. */
+function withoutRegistered(devServers: DevServer[]): DevServer[] {
+    return devServers.filter((server) => Array.isArray(server.ports));
+}
+
 function publish(): void {
     useDevServerStore.setState({ devServers: slices.read() });
 }
@@ -57,7 +62,7 @@ const useDevServerStore = create<DevServerStoreState>((set, get) => ({
                 MSG.DEV_SERVER_LIST,
                 {},
             );
-            return devServers;
+            return withoutRegistered(devServers);
         });
         if (landed) publish();
     },
@@ -87,11 +92,9 @@ const useDevServerStore = create<DevServerStoreState>((set, get) => ({
             setStopState(key, { error: result.error });
             return;
         }
-        // The backend's broadcast removes it too; this covers an `ok` for a record it no
-        // longer held. Only that registration: a re-add of the pid keeps the id.
-        slices.apply(server.backendId, (items) =>
-            items.filter((d) => d.id !== server.id || d.registeredAt !== server.registeredAt),
-        );
+        // The backend's broadcast removes it too; this covers an `ok` for a server it no
+        // longer held.
+        slices.apply(server.backendId, (items) => items.filter((d) => d.id !== server.id));
         publish();
         setStopState(key, null);
     },
@@ -124,7 +127,7 @@ registerBackendReset("dev-server-store", (backendId) => {
 const _unsubDevServerList = onEvent(MSG.DEV_SERVER_LIST, (payload, backendId) => {
     const { devServers } = payload as DevServerListResponse;
     if (!Array.isArray(devServers)) return;
-    const scoped = devServers.map((d) => ({ ...d, backendId }));
+    const scoped = withoutRegistered(devServers).map((d) => ({ ...d, backendId }));
     slices.apply(backendId, () => scoped);
     publish();
 });
