@@ -84,6 +84,46 @@ describe("search handlers", () => {
         expect(bracket.files[0].matches[0].column).toBe(9);
     });
 
+    it("stops at its limit and says that there is more", async () => {
+        await writeFile(join(projectDir, "few.txt"), "the é\n".repeat(3));
+        expect((await search("the")).truncated).toBe(false);
+
+        await writeFile(join(projectDir, "many.txt"), "the é\n".repeat(50_000));
+        const broad = await search("the");
+        expect(broad.truncated).toBe(true);
+        expect(broad.totalMatches).toBe(2_000);
+        expect(broad.files.flatMap((f) => f.matches)).toHaveLength(2_000);
+    });
+
+    it("a file with a huge line doesn't hide the others", async () => {
+        await writeFile(join(projectDir, "a.min.js"), "the ".repeat(500_000));
+        await writeFile(join(projectDir, "b.txt"), "the end\n");
+        const { files, truncated } = await search("the");
+        expect(truncated).toBe(true);
+        expect(files.map((f) => f.path)).toContain(join(projectDir, "b.txt"));
+        const chars = files.flatMap((f) => f.matches).map((m) => m.lineContent.length);
+        expect(chars.reduce((sum, n) => sum + n, 0)).toBeLessThan(5_000_000);
+    });
+
+    it("replace all reaches every match past the search limit", async () => {
+        const filePath = join(projectDir, "many.txt");
+        await writeFile(filePath, "old\n".repeat(3_000));
+        const response = (await router.handle(MSG.SEARCH_REPLACE_ALL, {
+            path: projectDir,
+            query: "old",
+            replacement: "new",
+            ...options,
+        })) as SearchReplaceAllResponse;
+        expect(response.replacedCount).toBe(3_000);
+        expect(await readFile(filePath, "utf-8")).toBe("new\n".repeat(3_000));
+    });
+
+    it("counts columns in characters on a line with several matches", async () => {
+        await writeFile(join(projectDir, "a.txt"), "é the 😀 the é the\n");
+        const { files } = await search("the");
+        expect(files[0].matches.map((m) => m.column)).toEqual([3, 10, 16]);
+    });
+
     it("answers a search that matches a line which is not UTF-8", async () => {
         await writeFile(join(projectDir, "latin1.txt"), Buffer.from("caf\xe9 foo\n", "latin1"));
 

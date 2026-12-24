@@ -14,4 +14,6 @@ export interface SearchResult {
     files: SearchFileResult[];
     totalMatches: number;
     searchId: string;
+    /** The search stopped at its limit: there are more matches than these. */
+    truncated?: boolean;
 }

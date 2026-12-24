@@ -29,6 +29,7 @@ function SearchPanel() {
     const excludePattern = useSearchStore((s) => s.excludePattern);
     const results = useSearchStore((s) => s.results);
     const totalMatches = useSearchStore((s) => s.totalMatches);
+    const truncated = useSearchStore((s) => s.truncated);
     const searchRoot = useSearchStore((s) => s.searchRoot);
     const searchBackendId = useSearchStore((s) => s.searchBackendId);
     const searching = useSearchStore((s) => s.searching);
@@ -251,6 +252,7 @@ function SearchPanel() {
                         rootPath={searchRoot ?? workingDir}
                         results={results}
                         totalMatches={totalMatches}
+                        truncated={truncated}
                         onFileClick={handleFileClick}
                     />
                 )}
