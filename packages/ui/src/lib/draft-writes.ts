@@ -1,3 +1,4 @@
+import { parseSdkSessionKey } from "@taskflow/session-ui";
 import { findSessionTab } from "@/stores/session-store";
 import { setUnsavedWork, unsavedId } from "./unsaved-work";
 
@@ -21,13 +22,8 @@ const DRAFT_LIMIT_MS = 4_000;
 const RETRY_MS = 30_000;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-export function draftOwner(sessionKey: string): { backendId: string; sessionId: string } {
-    const colon = sessionKey.lastIndexOf(":");
-    return { backendId: sessionKey.slice(0, colon), sessionId: sessionKey.slice(colon + 1) };
-}
-
 function report(sessionKey: string): void {
-    const { backendId, sessionId } = draftOwner(sessionKey);
+    const { backendId, sessionId } = parseSdkSessionKey(sessionKey);
     const label = findSessionTab(sessionId)?.tab.label ?? "a chat";
     setUnsavedWork(
         unsavedId({ kind: "draft", backendId, sessionId }),

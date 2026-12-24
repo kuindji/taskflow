@@ -13,6 +13,7 @@ export {
     SDK_ITEM_DETAIL_CHUNK_LIMIT,
     draftTypedSince,
     makeSdkSessionKey,
+    parseSdkSessionKey,
     useSdkSessionStore,
     type SdkConnectionState,
     type SdkSessionState,
@@ -23,6 +24,8 @@ export {
 } from "./store/sdk-session-store";
 
 export { createDraftSync, type DraftSync } from "./store/draft-sync";
+
+export type { DraftSyncRecord } from "./store/draft-merge";
 
 export {
     outcomeOf,

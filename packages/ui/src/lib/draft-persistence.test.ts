@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { MSG, type SdkQueuedPrompt } from "@taskflow/shared";
-import { queuedEditImageScope, useSdkSessionStore } from "@taskflow/session-ui";
+import {
+    queuedEditImageScope,
+    useSdkSessionStore,
+    type DraftSyncRecord,
+} from "@taskflow/session-ui";
 import { useProjectStore } from "@/stores/project-store";
 import { resetBackend } from "@/stores/store-reset";
 import { useTaskStore } from "@/stores/task-store";
@@ -21,12 +25,46 @@ let server: TestServer | null = null;
 
 const chats = () => useSdkSessionStore.getState();
 const labels = () => unsavedReport().items.map(({ label }) => label);
-const stored = () => Object.keys(localStorage).map((name) => localStorage.getItem(name));
+/** The stored text; null without an entry. */
+function storedText(key = KEY): string | null {
+    const json = localStorage.getItem(`taskflow.draft-synced.${key}`);
+    return json === null ? null : (JSON.parse(json) as { text: string }).text;
+}
+const isSubmittedStored = (key = KEY) => localStorage.getItem(`taskflow.submitted.${key}`) !== null;
+/** What the backend confirmed of a text. */
+const confirmed = (text: string, revision: number): DraftSyncRecord => ({
+    draftId: "d1",
+    revision,
+    confirmedText: text,
+    pending: null,
+    editedAt: null,
+});
+
 const shown = (scope = "draft", key = KEY) =>
     composerImages(key)
         .list(scope)
         .map(({ file }) => file.name);
 const png = (name: string) => new File([new Uint8Array(4)], name, { type: "image/png" });
+
+/** Runs `check` after every change of the storage; `full`: nothing can be written. */
+function watchStorage({ check = () => {}, full = false }): () => void {
+    const storage = localStorage;
+    const watched = {
+        getItem: (name: string) => storage.getItem(name),
+        setItem(name: string, value: string) {
+            if (full) throw new DOMException("full", "QuotaExceededError");
+            storage.setItem(name, value);
+            check();
+        },
+        removeItem(name: string) {
+            storage.removeItem(name);
+            check();
+        },
+    };
+    Object.defineProperty(globalThis, "localStorage", { value: watched, configurable: true });
+    return () =>
+        Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
+}
 
 function prompt(overrides: Partial<SdkQueuedPrompt> = {}): SdkQueuedPrompt {
     return { id: "p1", revision: 3, text: "queued", createdAt: "", ...overrides };
@@ -53,6 +91,7 @@ async function relaunch(): Promise<void> {
         draftRevisionsBySession: {},
         queuedEditsBySession: {},
         submittedBySession: {},
+        draftSyncBySession: {},
     });
     stop = startDraftPersistence({ imageDb: disk.db });
     await settle();
@@ -97,11 +136,11 @@ test("text is stored a moment after the typing, and at once when the page goes a
     chats().setDraft(KEY, "typed");
     expect(localStorage.length).toBe(0);
     window.dispatchEvent(new Event("pagehide"));
-    expect(stored()).toEqual(["typed"]);
+    expect(storedText()).toBe("typed");
 
     chats().setDraft(KEY, "typed more");
     await new Promise((resolve) => setTimeout(resolve, 350));
-    expect(stored()).toEqual(["typed more"]);
+    expect(storedText()).toBe("typed more");
 });
 
 test("a sent or emptied draft doesn't come back, nor does an edit that ended", async () => {
@@ -383,4 +422,158 @@ test("drafts of chats that are gone are dropped once the machine's chats are kno
         "remote:gone",
     ]);
     expect(disk.names()).toEqual([]);
+});
+
+test("text and what the backend confirmed of it come back together", async () => {
+    chats().setDraft(KEY, "abc and more");
+    chats().setDraftSync(KEY, confirmed("abc", 5));
+    await flushDrafts();
+    await relaunch();
+    expect(chats().draftsBySession).toEqual({ [KEY]: "abc and more" });
+    expect(chats().draftSyncBySession).toEqual({ [KEY]: confirmed("abc", 5) });
+    // A change of the record alone is stored too.
+    chats().setDraftSync(KEY, confirmed("abc and more", 6));
+    await flushDrafts();
+    await relaunch();
+    expect(chats().draftSyncBySession).toEqual({ [KEY]: confirmed("abc and more", 6) });
+});
+
+test("a cleared text stays stored until the backend has confirmed it", async () => {
+    chats().setDraft(KEY, "abc");
+    chats().setDraftSync(KEY, confirmed("abc", 5));
+    await flushDrafts();
+    chats().setDraft(KEY, "");
+    // Without waiting: the app may be gone in the next moment.
+    expect(storedText()).toBe("");
+    await relaunch();
+    expect(chats().draftsBySession[KEY] ?? "").toBe("");
+    expect(chats().draftSyncBySession).toEqual({ [KEY]: confirmed("abc", 5) });
+    chats().setDraftSync(KEY, confirmed("", 6));
+    expect(localStorage.length).toBe(0);
+});
+
+test("a save is noted before it goes out", () => {
+    chats().setDraft(KEY, "abc");
+    const pending = { saveId: "save-1", text: "abc", base: null };
+    chats().setDraftSync(KEY, { ...confirmed("", 0), draftId: null, pending });
+    expect(localStorage.getItem(`taskflow.draft-synced.${KEY}`)).toContain("save-1");
+});
+
+test("the stored text never has a sent message without its note", async () => {
+    chats().setDraft(KEY, "go");
+    await flushDrafts();
+    // Not stored yet when Send is pressed.
+    chats().setDraft(KEY, "go there");
+    const seen: Array<[string | null, boolean]> = [];
+    const unwatch = watchStorage({
+        check: () => seen.push([storedText(), isSubmittedStored()]),
+    });
+    try {
+        const id = chats().beginSubmit(KEY, { text: "go there", imageIds: [], attachmentIds: [] });
+        expect(storedText()).toBe("go there");
+        chats().setDraft(KEY, "go there and back");
+        // As `SdkSessionView` does it.
+        chats().setDraft(KEY, "and back");
+        chats().endSubmit(KEY, id, "taken");
+        expect(seen.at(-1)).toEqual(["and back", false]);
+        // What came before Send is no sent text yet.
+        const sending = seen.slice(seen.findIndex(([, isSubmitted]) => isSubmitted));
+        expect(sending.length).toBeGreaterThan(1);
+        for (const [text, isSubmitted] of sending) {
+            if (text?.startsWith("go")) expect(isSubmitted).toBe(true);
+        }
+    } finally {
+        unwatch();
+    }
+});
+
+test("the note of a sent message stays while the text without it can't be stored", async () => {
+    chats().setDraft(KEY, "go");
+    const id = chats().beginSubmit(KEY, { text: "go", imageIds: [], attachmentIds: [] });
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    const unwatch = watchStorage({ full: true });
+    try {
+        chats().setDraft(KEY, "next message");
+        chats().endSubmit(KEY, id, "taken");
+        expect([storedText(), isSubmittedStored()]).toEqual(["go", true]);
+    } finally {
+        unwatch();
+        log.mockRestore();
+    }
+    await settle();
+    // There is room again.
+    await flushDrafts();
+    expect([storedText(), isSubmittedStored()]).toEqual(["next message", false]);
+});
+
+test("a text cleared while nothing can be stored doesn't come back", async () => {
+    chats().setDraft(KEY, "abc");
+    chats().setDraftSync(KEY, confirmed("abc", 5));
+    await flushDrafts();
+    const unwatch = watchStorage({ full: true });
+    try {
+        chats().setDraft(KEY, "");
+        expect(storedText()).toBeNull();
+        expect(labels()).toEqual([]);
+    } finally {
+        unwatch();
+    }
+});
+
+test("a draft from before the sync is moved to its new place", async () => {
+    stop();
+    localStorage.setItem(`taskflow.draft.${KEY}`, "from before");
+    await relaunch();
+    expect(chats().draftsBySession).toEqual({ [KEY]: "from before" });
+    // Without a record it is known as one from before.
+    expect(chats().draftSyncBySession).toEqual({});
+    await flushDrafts();
+    expect(Object.keys(localStorage)).toEqual([`taskflow.draft-synced.${KEY}`]);
+    await relaunch();
+    expect(chats().draftsBySession).toEqual({ [KEY]: "from before" });
+    expect(chats().draftSyncBySession).toEqual({});
+});
+
+test("a stored draft that isn't readable is ignored", async () => {
+    stop();
+    localStorage.setItem(`taskflow.draft-synced.${KEY}`, "{");
+    localStorage.setItem("taskflow.draft-synced.local:s2", JSON.stringify({ text: 3 }));
+    localStorage.setItem(
+        "taskflow.draft-synced.local:s3",
+        JSON.stringify({ text: "kept", sync: { revision: "x" } }),
+    );
+    await relaunch();
+    expect(chats().draftsBySession).toEqual({ "local:s3": "kept" });
+    expect(chats().draftSyncBySession).toEqual({});
+});
+
+test("files added while a message went out are in the draft once, however often it is restored", async () => {
+    chats().setDraft(KEY, "go");
+    chats().beginSubmit(KEY, { text: "go", imageIds: [], attachmentIds: [] });
+    chats().addPathsToDraft(KEY, "/a.txt");
+    await relaunch();
+    expect(chats().draftsBySession[KEY]).toBe("go /a.txt ");
+    chats().setDraftSync(KEY, confirmed("", 1));
+    await flushDrafts();
+    await relaunch();
+    expect(chats().draftsBySession[KEY]).toBe("go /a.txt ");
+    resetBackend("local");
+    await flushDrafts();
+    await relaunch();
+    expect(chats().draftsBySession[KEY]).toBe("go /a.txt ");
+});
+
+test("detaching a machine keeps the record, also of a clearing that isn't confirmed", async () => {
+    chats().setDraft("remote:s1", "abc and more");
+    chats().setDraftSync("remote:s1", confirmed("abc", 5));
+    chats().setDraft("remote:s2", "gone");
+    chats().setDraftSync("remote:s2", confirmed("gone", 2));
+    chats().setDraft("remote:s2", "");
+    resetBackend("remote");
+    const records = { "remote:s1": confirmed("abc", 5), "remote:s2": confirmed("gone", 2) };
+    expect(chats().draftSyncBySession).toEqual(records);
+    await flushDrafts();
+    await relaunch();
+    expect(chats().draftsBySession).toEqual({ "remote:s1": "abc and more" });
+    expect(chats().draftSyncBySession).toEqual(records);
 });

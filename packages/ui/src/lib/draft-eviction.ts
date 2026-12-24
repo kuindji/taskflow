@@ -7,19 +7,25 @@ let evicting = false;
  * couldn't be stored.
  */
 export function evictKeepingDrafts(evict: () => void): void {
-    const { draftsBySession, queuedEditsBySession, submittedBySession, restoreDrafts } =
-        useSdkSessionStore.getState();
+    const {
+        draftsBySession,
+        draftSyncBySession,
+        queuedEditsBySession,
+        submittedBySession,
+        restoreDrafts,
+    } = useSdkSessionStore.getState();
     evicting = true;
     try {
         evict();
-        restoreDrafts({
-            drafts: draftsBySession,
-            queuedEdits: queuedEditsBySession,
-            submitted: submittedBySession,
-        });
     } finally {
         evicting = false;
     }
+    restoreDrafts({
+        drafts: draftsBySession,
+        queuedEdits: queuedEditsBySession,
+        submitted: submittedBySession,
+        syncs: draftSyncBySession,
+    });
 }
 
 /** The drafts missing right now aren't gone. */
