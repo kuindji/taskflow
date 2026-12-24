@@ -1,5 +1,6 @@
 import {
     BackendUnauthorizedError,
+    MSG,
     RequestRefusedError,
     WS_CLOSE_UNAUTHORIZED,
 } from "@taskflow/shared";
@@ -12,6 +13,16 @@ export interface ConnectionStatus {
 
 const MAX_RECONNECT_DELAY = 60_000;
 const REQUEST_TIMEOUT = 30_000;
+/** Git runs hooks, which may lint, typecheck and test; the backend sets them no limit. */
+const GIT_HOOKS_TIMEOUT = 600_000;
+const REQUEST_TIMEOUTS: Partial<Record<string, number>> = {
+    [MSG.GIT_COMMIT]: GIT_HOOKS_TIMEOUT,
+    [MSG.GIT_PUSH]: GIT_HOOKS_TIMEOUT,
+    [MSG.GIT_PULL]: GIT_HOOKS_TIMEOUT,
+    [MSG.GIT_CREATE_PR]: GIT_HOOKS_TIMEOUT,
+    // A little over what the backend gives the agent.
+    [MSG.GIT_GENERATE_COMMIT_MSG]: 150_000,
+};
 
 interface Pending {
     resolve: (value: unknown) => void;
@@ -189,7 +200,11 @@ export class Connection {
         }, delay);
     }
 
-    sendRequest<T>(type: string, payload: unknown, timeoutMs = REQUEST_TIMEOUT): Promise<T> {
+    sendRequest<T>(
+        type: string,
+        payload: unknown,
+        timeoutMs = REQUEST_TIMEOUTS[type] ?? REQUEST_TIMEOUT,
+    ): Promise<T> {
         return new Promise<T>((resolve, reject) => {
             if (this.unauthorized) {
                 reject(new BackendUnauthorizedError());
