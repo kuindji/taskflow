@@ -7,27 +7,10 @@ const REQUEST = { device: "pairing-1", sessionId: "s1", requestId: "r1" };
 const inTrigger = (taskflow: unknown) => ({
     request: { trigger: { type: "push", payload: { aps: {}, taskflow } }, content: { data: null } },
 });
-const inContent = (taskflow: unknown) => ({
-    request: { trigger: null, content: { data: { taskflow } } },
-});
 
 describe("parsePushData", () => {
     test("reads our object from the raw payload", () => {
         expect(parsePushData(inTrigger(REQUEST))).toEqual(REQUEST);
-    });
-
-    test("reads it from the content's data", () => {
-        expect(parsePushData(inContent(REQUEST))).toEqual(REQUEST);
-    });
-
-    test("prefers the raw payload", () => {
-        const notification = {
-            request: {
-                trigger: { payload: { taskflow: REQUEST } },
-                content: { data: { taskflow: { device: "other" } } },
-            },
-        };
-        expect(parsePushData(notification)).toEqual(REQUEST);
     });
 
     test("a test notification has only the pairing", () => {

@@ -27,11 +27,9 @@ function asAlertData(value: unknown): PushAlertData | null {
 
 /**
  * What Taskflow put in a notification; null when it isn't one of ours. A push straight from Apple
- * has it in the raw payload: expo-notifications fills `content.data` only from Expo's own format.
+ * has it only in the trigger's raw payload: `content.data` is null, as that is Expo's own format.
  */
 export function parsePushData(notification: unknown): PushAlertData | null {
-    const request = field(notification, "request");
-    const payload = field(field(request, "trigger"), "payload");
-    const data = field(field(request, "content"), "data");
-    return asAlertData(field(payload, "taskflow") ?? field(data, "taskflow"));
+    const trigger = field(field(notification, "request"), "trigger");
+    return asAlertData(field(field(trigger, "payload"), "taskflow"));
 }
