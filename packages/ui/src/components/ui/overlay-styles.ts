@@ -4,8 +4,13 @@
 const slideFromTrigger =
     "motion-safe:data-[side=bottom]:slide-in-from-top-[3px] motion-safe:data-[side=left]:slide-in-from-right-[3px] motion-safe:data-[side=right]:slide-in-from-left-[3px] motion-safe:data-[side=top]:slide-in-from-bottom-[3px]";
 
-export const floatingSurface =
-    "bg-card text-card-foreground border-foreground/11 overlay-shadow z-50 rounded-lg border";
+/**
+ * The sidebar and the toolbars drag the window. Over them, macOS keeps the mouse to itself unless
+ * a surface opts out: it would be visible, but nothing in it could be hovered or clicked.
+ */
+const overDragArea = "[-webkit-app-region:no-drag]";
+
+export const floatingSurface = `${overDragArea} bg-card text-card-foreground border-foreground/11 overlay-shadow z-50 rounded-lg border`;
 
 // Opening only: closing is a fading copy (`lib/exit-ghost.ts`). The animation is tied to the open
 // state because Radix keeps a closed surface mounted if it sees its animation change.
@@ -38,8 +43,7 @@ export const tooltipSurface =
 export const dialogBackdrop =
     "data-[state=open]:animate-in fade-in-0 ease-quiet fixed inset-0 z-50 bg-black/30 duration-160 dark:bg-black/37";
 
-export const dialogSurface =
-    "bg-card text-card-foreground border-foreground/11 dialog-shadow data-[state=open]:animate-in fade-in-0 motion-safe:slide-in-from-bottom-[5px] ease-quiet z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] gap-3 rounded-[10px] border p-4 duration-180 outline-none";
+export const dialogSurface = `${overDragArea} bg-card text-card-foreground border-foreground/11 dialog-shadow data-[state=open]:animate-in fade-in-0 motion-safe:slide-in-from-bottom-[5px] ease-quiet z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] gap-3 rounded-[10px] border p-4 duration-180 outline-none`;
 
 export const dialogTitle = "text-[13px] leading-[18px] font-semibold";
 

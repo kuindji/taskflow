@@ -78,6 +78,8 @@ for (const [slot, node] of [
                 "dialog-shadow",
             ]),
         ).toEqual([]);
+        // Dialogs can lie over toolbars that drag the window.
+        expect(missing(`${slot}-content`, ["[-webkit-app-region:no-drag]"])).toEqual([]);
         expect(bySlot(`${slot}-content`).className).not.toContain("zoom-in");
         expect(missing(`${slot}-overlay`, ["bg-black/30", "dark:bg-black/37"])).toEqual([]);
         expect(missing(`${slot}-title`, ["text-[13px]"])).toEqual([]);

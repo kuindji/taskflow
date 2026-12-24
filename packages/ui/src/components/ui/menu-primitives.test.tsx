@@ -329,6 +329,29 @@ describe("DropdownMenu primitives", () => {
         });
         expect(document.activeElement?.id).toBe("fallback-input");
     });
+
+    // The sidebar drags the window, and macOS keeps the mouse of whatever lies over such an area.
+    test("the menu and its submenu opt out of window dragging", async () => {
+        await act(async () => {
+            root.render(
+                <DropdownMenu open modal={false}>
+                    <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+                    <DropdownMenuContent>
+                        <DropdownMenuSub open>
+                            <DropdownMenuSubTrigger>More</DropdownMenuSubTrigger>
+                            <DropdownMenuSubContent>
+                                <DropdownMenuItem>Item</DropdownMenuItem>
+                            </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                    </DropdownMenuContent>
+                </DropdownMenu>,
+            );
+        });
+        for (const slot of ["dropdown-menu-content", "dropdown-menu-sub-content"]) {
+            const surface = document.querySelector(`[data-slot="${slot}"]`);
+            expect(surface?.classList.contains("[-webkit-app-region:no-drag]")).toBe(true);
+        }
+    });
 });
 
 describe("ContextMenu primitives", () => {
