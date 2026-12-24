@@ -72,17 +72,9 @@ export const SdkPendingApprovalCard = memo(function SdkPendingApprovalCard({
     error,
     onRespond,
 }: SdkPendingApprovalCardProps) {
-    const [prevRequestId, setPrevRequestId] = useState(request.requestId);
     const [showReason, setShowReason] = useState(false);
     const [reason, setReason] = useState("");
     const [menuOpen, setMenuOpen] = useState(false);
-
-    if (prevRequestId !== request.requestId) {
-        setPrevRequestId(request.requestId);
-        setShowReason(false);
-        setReason("");
-        setMenuOpen(false);
-    }
 
     const { primary, overflow } = splitApprovalOptions(request.options);
     const isDisabled = disabled || isResponding;

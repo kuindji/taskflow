@@ -36,12 +36,7 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
     error,
     onSubmit,
 }: SdkPendingUserInputCardProps) {
-    const [prevRequestId, setPrevRequestId] = useState(request.requestId);
     const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>({});
-    if (prevRequestId !== request.requestId) {
-        setPrevRequestId(request.requestId);
-        setDrafts({});
-    }
     const isDisabled = disabled || isResponding;
 
     const toggleOption = (question: SdkUserInputQuestion, optionValue: string) => {

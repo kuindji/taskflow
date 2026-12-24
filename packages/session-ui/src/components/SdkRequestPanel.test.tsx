@@ -274,6 +274,13 @@ describe("SdkRequestPanel", () => {
         expect(field("KEY_c").value).toBe("made-up-value");
     });
 
+    test("a failure of a request that is already gone leaves the next one open", () => {
+        const { set, fail, open } = mountPanel([question("a", 1), approval("b", 2)]);
+        set([approval("b", 2)]);
+        fail("a", "Already answered.");
+        expect(open()).toEqual(["b"]);
+    });
+
     test("the menu closes when its request goes, and counts as being in the form", () => {
         const { header, form, fail, set, open } = mountPanel([question("a", 1), approval("b", 2)]);
         click(header("Approval b"));
@@ -312,6 +319,16 @@ describe("SdkRequestPanel", () => {
         act(() => prompt?.blur());
         set([]);
         expect(document.activeElement).toBe(document.body);
+    });
+
+    test("focus stays with a key whose form is replaced", () => {
+        const unconfirmed = key("c", 1, { status: "saved", delivery: "unconfirmed" });
+        const { form, header, set } = mountPanel([question("a", 0), unconfirmed]);
+        click(header("KEY_c"));
+        const sendAgain = form("KEY_c").querySelector<HTMLButtonElement>("button[type='submit']");
+        act(() => sendAgain?.focus());
+        set([question("a", 0), key("c", 1)]);
+        expect(document.activeElement).toBe(header("KEY_c"));
     });
 
     test("a key whose answer may be lost keeps its place with a fresh form", () => {

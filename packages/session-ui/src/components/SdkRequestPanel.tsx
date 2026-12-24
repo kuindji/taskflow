@@ -42,6 +42,10 @@ interface PanelState {
 
 const entryId = (entry: PanelEntry) => panelRequestId(entry.request);
 
+/** Changes when a request gets a fresh form. */
+const formKey = (request: PanelRequest) =>
+    request.kind === "secret_request" ? secretCardKey(request) : request.requestId;
+
 function initialState(requests: readonly PanelRequest[]): PanelState {
     return {
         requests,
@@ -116,7 +120,13 @@ export function SdkRequestPanel({
     /** Opens a request whose answer failed, unless the owner is busy in another one. */
     const showFailed = (id: string) => {
         const busyIn = formWithFocus(panelRef.current);
-        if (busyIn === null || busyIn === id) setOpen(id);
+        if (busyIn !== null && busyIn !== id) return;
+        setState((current) => {
+            const isThere = current.entries.some(
+                (entry) => entry.leaving === null && entryId(entry) === id,
+            );
+            return isThere ? { ...current, openId: id } : current;
+        });
     };
 
     const seenErrorsRef = useRef(responseErrors);
@@ -133,9 +143,11 @@ export function SdkRequestPanel({
         const seen = seenRequestsRef.current;
         seenRequestsRef.current = requests;
         const focused = lastFocusedRef.current;
+        if (focused === null) return;
         const isGone = (id: string) => !requests.some((request) => panelRequestId(request) === id);
-        if (focused === null || !isGone(focused)) return;
-        if (!seen.some((request) => panelRequestId(request) === focused)) return;
+        const before = seen.find((request) => panelRequestId(request) === focused);
+        const now = requests.find((request) => panelRequestId(request) === focused);
+        if (!before || (now && formKey(now) === formKey(before))) return;
         lastFocusedRef.current = null;
         const panel = panelRef.current;
         const active = document.activeElement;
@@ -144,7 +156,8 @@ export function SdkRequestPanel({
         const headers = Array.from(
             panel?.querySelectorAll<HTMLElement>("[data-request-header]") ?? [],
         ).filter((header) => !isGone(header.dataset.requestHeader ?? ""));
-        const next = headers.find((header) => header.dataset.requestHeader === openId);
+        const nextId = now ? focused : openId;
+        const next = headers.find((header) => header.dataset.requestHeader === nextId);
         const prompt = panel
             ?.closest("[data-sdk-chat-pane]")
             ?.querySelector<HTMLElement>("textarea[aria-label='Prompt input']");

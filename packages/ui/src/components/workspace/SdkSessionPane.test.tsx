@@ -123,6 +123,7 @@ function snapshot(overrides?: Partial<SdkSessionSnapshot>): SdkSessionSnapshot {
                 turnId: "turn-1",
                 createdAt: "2026-12-16T00:00:02.000Z",
                 kind: "assistant_message",
+                phase: "final_answer",
                 text: "Looking at [the entry](src/a.ts:12) first, then [the readme](../README.md).",
                 streaming: false,
             },

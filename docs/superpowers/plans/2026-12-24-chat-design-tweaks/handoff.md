@@ -2,7 +2,7 @@
 
 **State:** all three sections built.
 
-**Next:** one Codex review of the whole change, then the owner tries it.
+**Next:** the owner tries it.
 
 ## For whoever builds a section
 
@@ -17,3 +17,5 @@
 - **Section 1:** "feat(chat): notes between steps fold into them, replies stay visible". As planned. A proposed plan also counts as something from the agent that follows a note.
 - **Section 2:** "feat(chat): neutral Baby Sleep tints and a calmer input box (TSK-80, TSK-81)". The gear button moves left by 5px, not 6: from the edge to the paperclip it is 16.25px, from the paperclip to the gear 16.5px. A task card with its menu open uses `--row-hover`, too; the plan's table left it out. The chosen look of options is `utils/selected-row.ts`. Test page (uncommitted, delete after section 3): `packages/ui/scratch-chat.{html,tsx}`, run with `bunx vite --port 5199` in `packages/ui`.
 - **Section 3:** "feat(chat): questions, keys and approvals come out from behind the input box". The panel's side padding is 13px plus its 1px outline, so 14px to its edge. The approval's kind badge is gone (the header names the kind), and a key's access note sits under its reason. In a narrow pane the "•••" row wraps above Deny and Allow. Checked in headless Chrome in Baby Sleep, Journal Dark and Journal Light: spacing, 400px width, 420px height, opening and closing, reduced motion, focus after each answer, and that a scrolled-up chat doesn't move.
+- **Review (one Codex round) and a run with a real Claude agent** in the real UI against a sandboxed backend: marks, folding and answering a question work. Fixed: a late failure of a request that is gone no longer closes the next one; focus stays with a key whose form is replaced.
+- **Known and left:** text before a command and a question in the same Claude message folds for the seconds until its mark arrives. In chats from before the marks, text before a question folds once work follows (the spec's rule for unmarked text). An opened "Notes" group closes when its first step joins. An unfinished answer in the panel is lost when switching tabs (as before this change).
