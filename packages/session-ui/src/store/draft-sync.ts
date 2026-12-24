@@ -458,6 +458,20 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
         chat.cancelPause = schedule(() => pauseEnded(chat), wait);
     }
 
+    /** The app takes the sent text out, or adds the files that waited: the owner didn't type. */
+    function isSendSettling(
+        key: string,
+        { draftsBySession }: SdkSessionStoreState,
+        before: SdkSessionStoreState,
+    ): boolean {
+        // Still in the same moment as the end of the send.
+        if (chats.get(key)?.cancelSendEnd) return true;
+        const sent = before.submittedBySession[key];
+        if (sent?.answer !== "open") return false;
+        const textBefore = before.draftsBySession[key] ?? "";
+        return (draftsBySession[key] ?? "") === textAfterArrival(textBefore, sent);
+    }
+
     function sendStarted(key: string): void {
         const chat = chatOf(key);
         chat.cancelPause?.();
@@ -521,12 +535,7 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
         if (revisions !== before.draftRevisionsBySession) {
             for (const key of Object.keys(revisions)) {
                 if (revisions[key] === before.draftRevisionsBySession[key]) continue;
-                // The app takes a sent text out just before or after the end of the send.
-                const sent = sendsBefore[key] ?? chats.get(key)?.taken;
-                const textBefore = before.draftsBySession[key] ?? "";
-                const isTakenOut =
-                    sent && state.draftsBySession[key] === textAfterArrival(textBefore, sent);
-                edited(key, !isTakenOut);
+                edited(key, !isSendSettling(key, state, before));
             }
         }
     }

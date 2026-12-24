@@ -1009,6 +1009,59 @@ describe("leaving the chat", () => {
         });
     }
 
+    test.each(["taken", "failed"] as const)(
+        "while a message is sent holds for a file that was added, send %s",
+        async (outcome) => {
+            await connectWith("go", 1);
+            const { id, done } = send();
+            store().addPathsToDraft(KEY, "/a.txt");
+            sync.left(KEY);
+            await answer(
+                MSG.SDK_SESSION_PROMPT,
+                outcome === "taken" ? { success: true } : new RequestRefusedError("no"),
+            );
+            await done;
+            if (outcome === "taken") type("");
+            store().endSubmit(KEY, id, outcome);
+            await pass(0);
+            if (outcome === "taken") {
+                sync.changed(BACKEND, draftOf("", 2, mine({ messageId: id })));
+            }
+            await pass(1000);
+            const expected = outcome === "taken" ? "/a.txt " : "go /a.txt ";
+            expect(lastSave()).toMatchObject({ text: expected, left: true });
+        },
+    );
+
+    test("while a message is sent is over once the owner types again", async () => {
+        await connectWith("go", 1);
+        const { id, done } = send();
+        sync.left(KEY);
+        type("go on");
+        await answer(MSG.SDK_SESSION_PROMPT, { success: true, disposition: "started" });
+        await done;
+        type("on");
+        store().endSubmit(KEY, id, "taken");
+        await pass(0);
+        sync.changed(BACKEND, draftOf("", 2, mine({ messageId: id })));
+        await pass(1000);
+        expect(lastSave()).toMatchObject({ text: "on" });
+        expect(lastSave().left).toBeUndefined();
+    });
+
+    test("is over when the owner takes the words of a failed message out", async () => {
+        await connectWith("go on", 1);
+        await endSend(send("go"), "failed");
+        await pass(0);
+        sync.disconnected(BACKEND);
+        sync.left(KEY);
+        type("on");
+        await connect([draftOf("go on", 1)]);
+        await pass(1000);
+        expect(lastSave()).toMatchObject({ text: "on" });
+        expect(lastSave().left).toBeUndefined();
+    });
+
     test("with something unsaved saves it at once as left", async () => {
         await connectWith("a", 1);
         type("ab");
