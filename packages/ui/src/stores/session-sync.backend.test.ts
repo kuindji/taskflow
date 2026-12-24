@@ -211,3 +211,34 @@ describe("session store across two backends", () => {
         ]);
     });
 });
+
+describe("statuses of sessions a sync takes away", () => {
+    const task = (sessions: SessionRef[]) => ({ id: "t1", sessions }) as unknown as Task;
+
+    afterEach(() => resetBackend("b1"));
+
+    test("a terminal session closed while its machine was away leaves no status", () => {
+        const gone: SessionRef = makeSession("gone");
+        const kept: SessionRef = makeSession("kept");
+        const store = useSessionStore.getState();
+        store.syncWithTasks("b1", [task([gone, kept])]);
+        store.setSessionStatus("gone", "attention");
+        store.setSessionStatus("kept", "working");
+
+        store.syncWithTasks("b1", [task([kept])]);
+
+        expect(useSessionStore.getState().sessionStatus).toEqual({ kept: "working" });
+    });
+
+    test("an SDK chat keeps its status, which its machine's own list settles", () => {
+        const chat: SessionRef = { ...makeSession("chat"), mode: "sdk" };
+        const store = useSessionStore.getState();
+        store.syncWithTasks("b1", [task([chat])]);
+        store.setSessionStatus("chat", "working");
+
+        store.syncWithTasks("b1", [task([])]);
+
+        expect(useSessionStore.getState().sessionStatus).toEqual({ chat: "working" });
+        store.setSessionStatus("chat", undefined);
+    });
+});

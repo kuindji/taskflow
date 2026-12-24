@@ -41,7 +41,7 @@ import {
     withoutClosing,
     frontTab,
 } from "./session-helpers";
-import { syncOwnerTabs, syncPaneTabs } from "./session-sync";
+import { removedCliSessions, syncOwnerTabs, syncPaneTabs } from "./session-sync";
 import type { PendingRequests, Tab } from "./session-helpers";
 import {
     clearActivityTimer,
@@ -222,6 +222,25 @@ interface SessionStore {
     /** `projects` is that machine's whole list; other machines' workspaces are left alone. */
     syncWithProjects(backendId: string, projects: { id: string; sessions: SessionRef[] }[]): void;
     syncWithMasterSessions(backendId: string, sessions: SessionRef[]): void;
+}
+
+/**
+ * A session that ended while its machine was disconnected sent no exit here: its status
+ * goes with its tab, or the tray would show it for good.
+ */
+function withoutRemovedStatuses(
+    state: SessionStore,
+    synced: Pick<SessionStore, "tabsByWorkspace" | "activeTabByWorkspace">,
+): Partial<SessionStore> {
+    const removed = removedCliSessions(state.tabsByWorkspace, synced.tabsByWorkspace);
+    for (const sessionId of removed) forgetSession(sessionId);
+    if (![...removed].some((sessionId) => sessionId in state.sessionStatus)) return synced;
+    return {
+        ...synced,
+        sessionStatus: Object.fromEntries(
+            Object.entries(state.sessionStatus).filter(([sessionId]) => !removed.has(sessionId)),
+        ),
+    };
 }
 
 export type { Tab };
@@ -949,16 +968,19 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             tasks.map((task) => getTaskWorkspaceKey(task.id)),
         );
         set((state) =>
-            syncOwnerTabs({
-                owners: tasks,
-                keyPrefix: "task:",
-                getWorkspaceKey: getTaskWorkspaceKey,
-                ownedWorkspaceKeys,
-                pendingSessionCreates,
-                restoringChats,
-                tabsByWorkspace: state.tabsByWorkspace,
-                activeTabByWorkspace: state.activeTabByWorkspace,
-            }),
+            withoutRemovedStatuses(
+                state,
+                syncOwnerTabs({
+                    owners: tasks,
+                    keyPrefix: "task:",
+                    getWorkspaceKey: getTaskWorkspaceKey,
+                    ownedWorkspaceKeys,
+                    pendingSessionCreates,
+                    restoringChats,
+                    tabsByWorkspace: state.tabsByWorkspace,
+                    activeTabByWorkspace: state.activeTabByWorkspace,
+                }),
+            ),
         );
     },
     syncWithProjects(backendId, projects) {
@@ -968,16 +990,19 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             projects.map((project) => getProjectWorkspaceKey(project.id)),
         );
         set((state) =>
-            syncOwnerTabs({
-                owners: projects,
-                keyPrefix: "project:",
-                getWorkspaceKey: getProjectWorkspaceKey,
-                ownedWorkspaceKeys,
-                pendingSessionCreates,
-                restoringChats,
-                tabsByWorkspace: state.tabsByWorkspace,
-                activeTabByWorkspace: state.activeTabByWorkspace,
-            }),
+            withoutRemovedStatuses(
+                state,
+                syncOwnerTabs({
+                    owners: projects,
+                    keyPrefix: "project:",
+                    getWorkspaceKey: getProjectWorkspaceKey,
+                    ownedWorkspaceKeys,
+                    pendingSessionCreates,
+                    restoringChats,
+                    tabsByWorkspace: state.tabsByWorkspace,
+                    activeTabByWorkspace: state.activeTabByWorkspace,
+                }),
+            ),
         );
     },
     syncWithMasterSessions(backendId, sessions) {
@@ -1025,10 +1050,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             }
 
             if (tabs.length === 0) {
-                return {
+                return withoutRemovedStatuses(state, {
                     tabsByWorkspace: nextTabsByWorkspace,
                     activeTabByWorkspace: nextActiveTabByWorkspace,
-                };
+                });
             }
 
             const currentActiveId = state.activeTabByWorkspace[workspaceKey];
@@ -1037,10 +1062,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                 ? currentActiveId
                 : tabs[0].id;
 
-            return {
+            return withoutRemovedStatuses(state, {
                 tabsByWorkspace: nextTabsByWorkspace,
                 activeTabByWorkspace: nextActiveTabByWorkspace,
-            };
+            });
         });
     },
 }));
