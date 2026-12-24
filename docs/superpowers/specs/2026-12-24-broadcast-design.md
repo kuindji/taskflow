@@ -35,9 +35,9 @@ Left out (owner's decision):
 - Scheduled runs and other background chats. The schedule will run again.
 - Chats started by another chat that is still running. That chat gets the message and passes it on.
 
-A chat whose starter has closed does get it. In a chain of sessions each one starts the next and closes itself, so nobody is left to pass the message on. (Builder's call.)
+A visible chat gets it when its starter doesn't: the starter has closed (a chain of sessions, where each one starts the next and closes itself), or it is a scheduled run. Nobody would pass the message on. (Builder's call.)
 
-Closed chats and chats that aren't running get nothing.
+Closed chats and chats that aren't running get nothing. Chats that are still starting, such as right after Taskflow restarted, don't get it either, but the result names them.
 
 ## When a chat gets it
 
@@ -47,11 +47,13 @@ Closed chats and chats that aren't running get nothing.
 | working, Claude or Codex | it goes into the current turn |
 | working, any other agent (such as Antigravity) | it goes first in the queue and is sent when the turn ends |
 | waiting for the owner's approval or answer | it goes first in the queue and is sent when that turn ends |
+| working with a paused queue, when it can't go into the current turn (another agent, or a request is open) | it goes first in that queue and waits until the owner resumes it; the result names the chat |
 | idle with a paused queue | it is sent at once; the older queued messages stay paused |
 
 - The text is sent word for word, with nothing added.
 - While Taskflow waits to restart, messages are held as usual and go out afterwards.
 - One chat that fails doesn't stop the others.
+- A message that waits for the end of a turn is held, like any queued message, if that turn fails or the owner stops it. It is then visible in that chat's queue.
 
 ## Which machine
 
