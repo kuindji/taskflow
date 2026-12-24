@@ -53,6 +53,29 @@ describe("describeCommand", () => {
         expect(describeCommand(["bun", "--eval", "serve('secret')"], "/p")).toBe("bun");
         expect(describeCommand(["python3", "-c", "serve('secret')"], "/p")).toBe("python3");
         expect(describeCommand(["/bin/zsh", "-c", "serve secret"], "/p")).toBe("zsh");
+        expect(describeCommand(["node", "-pe", "'secret'"], "/p")).toBe("node");
+        expect(describeCommand(["node", "--eval='secret'", "secret"], "/p")).toBe("node");
+        expect(describeCommand(["python3", "-uc", "'secret'"], "/p")).toBe("python3");
+        expect(describeCommand(["python3", "-Ic", "'secret'"], "/p")).toBe("python3");
+        expect(describeCommand(["ruby", "-ne", "'secret'"], "/p")).toBe("ruby");
+        expect(describeCommand(["deno", "eval", "'secret'"], "/p")).toBe("deno eval");
+    });
+
+    it("cuts a title that begins with a path", () => {
+        expect(describeCommand(["/x/tool --key sk-1", "", ""], "/p")).toBe("tool");
+        expect(describeCommand(["/x/My Tools/tool KEY=sk-1"], "/p")).toBe("tool");
+        expect(describeCommand(["/x/tool https://u:p@h.example/x"], "/p")).toBe("tool");
+        expect(describeCommand(["/x/tool --key sk-1", "serve"], "/p")).toBe("tool serve");
+    });
+
+    it("hides the password of an address without a scheme", () => {
+        const shown = (address: string) => describeCommand(["tool", address], "/p");
+        expect(shown("user:pass@db.local/app")).toBe("tool db.local/app");
+        expect(shown("user:p@ss@tcp(db.local:3306)/app")).toBe("tool tcp(db.local:3306)/app");
+        expect(shown("h.example/mcp?token=abc")).toBe("tool h.example/mcp");
+        expect(shown("h.example/mcp#abc")).toBe("tool h.example/mcp");
+        expect(shown("@scope/server@1.2.0")).toBe("tool @scope/server@1.2.0");
+        expect(shown("npm:vite@5")).toBe("tool npm:vite@5");
     });
 
     it("shows a script by its name when the folder is unknown", () => {

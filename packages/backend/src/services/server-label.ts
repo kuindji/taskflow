@@ -20,8 +20,6 @@ const OPTIONS_WITH_VALUE = new Set([
     "-W",
     "-X",
 ]);
-/** Interpreter options followed by code, which can hold anything. */
-const CODE_OPTIONS = new Set(["-e", "--eval", "-p", "--print", "-c"]);
 
 const isOption = (argument: string) => argument.startsWith("-");
 const isAssignment = (argument: string) => /^[\w.-]+=/.test(argument);
@@ -33,8 +31,16 @@ function splitTitle(argv: string[]): string[] {
     return isTitle ? first.split(/\s+/).filter(Boolean) : argv;
 }
 
+/** Whether code follows, which can hold anything. Short options can be joined, as in `-pe`. */
+function isCodeOption(program: string, option: string): boolean {
+    if (/^--(?:eval|print)(?:=|$)/.test(option)) return true;
+    return (program.startsWith("python") ? /^-[a-z]*c/i : /^-[a-z]*[ep]/i).test(option);
+}
+
 function programName(path: string): string {
-    const name = basename(path)
+    // A title can hold everything the program was given.
+    const [bare] = path.split(/\s+(?=-|[\w.-]+=|\S*:\/\/)/);
+    const name = basename(bare)
         .replace(/^-/, "")
         .replace(/\.exe$/i, "");
     return INTERPRETER.test(name) ? name.toLowerCase() : name;
@@ -57,7 +63,11 @@ function leadingArguments(argv: string[]): string[] {
     let next = 0;
     if (INTERPRETER.test(program)) {
         const skipOptions = () => {
-            while (next < rest.length && isOption(rest[next]) && !CODE_OPTIONS.has(rest[next])) {
+            while (
+                next < rest.length &&
+                isOption(rest[next]) &&
+                !isCodeOption(program, rest[next])
+            ) {
                 if (program.startsWith("python") && rest[next] === "-m") return;
                 next += OPTIONS_WITH_VALUE.has(rest[next]) ? 2 : 1;
             }
@@ -80,6 +90,7 @@ function leadingArguments(argv: string[]): string[] {
             }
         }
     }
+    if (program === "deno" && rest[next] === "eval") return [program, "eval"];
     for (const argument of rest.slice(next)) {
         if (isOption(argument) || isAssignment(argument)) break;
         if (argument) words.push(argument);
@@ -87,7 +98,7 @@ function leadingArguments(argv: string[]): string[] {
     return words;
 }
 
-/** Scheme and host only: the rest of an address can hold a password or a key. */
+/** An address without the parts that can hold a password or a key: scheme and host only. */
 function shortenAddress(address: string): string {
     const parts = /^([a-z][\w+.-]*:\/\/)([^/?#]*)/i.exec(address);
     if (!parts) return "";
@@ -97,8 +108,15 @@ function shortenAddress(address: string): string {
     return parts[1] + (plain ? plain[1] : "");
 }
 
+function shortenArgument(argument: string, folder: string | undefined): string {
+    if (argument.includes("://")) return shortenAddress(argument);
+    const [bare] = argument.split(/[?#]/);
+    if (bare.startsWith("/")) return shortenPath(bare, folder);
+    // `user:password@host`, but not a package such as `npm:vite@5`.
+    return /^(?:npm|jsr):/.test(bare) ? bare : bare.replace(/^[^@]*:.*@/, "");
+}
+
 function shortenPath(path: string, folder: string | undefined): string {
-    if (!path.startsWith("/")) return path;
     const inside = folder && folder !== "/" ? pathInside(path, folder) : undefined;
     return inside || basename(path);
 }
@@ -112,17 +130,14 @@ function pathInside(path: string, folder: string): string | undefined {
 /** The program's name and its leading plain arguments, absolute paths as file names. */
 function plainArguments(argv: string[]): string[] {
     return leadingArguments(argv).map((word, index) =>
-        index === 0 || word.includes("://") ? word : shortenPath(word, undefined),
+        index === 0 ? word : shortenArgument(word, undefined),
     );
 }
 
 /** What the list calls a server. Shows no options, code or address details: they can hold keys. */
 function describeCommand(argv: string[], cwd: string | undefined): string {
     const text = leadingArguments(argv)
-        .map((word, index) => {
-            if (index === 0) return word;
-            return word.includes("://") ? shortenAddress(word) : shortenPath(word, cwd);
-        })
+        .map((word, index) => (index === 0 ? word : shortenArgument(word, cwd)))
         .join(" ")
         .replace(/\s+/g, " ")
         .trim();
