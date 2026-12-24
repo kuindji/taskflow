@@ -2942,7 +2942,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
             });
         });
 
-        test("doesn't link the phone that sent it to the chat", async () => {
+        test("links the phone that sent it to the chat, so that unpairing it cuts the chat off", async () => {
             startSession("ah-phone");
             manager.mintAgentToken("ah-phone");
             const phone: ClientContext = {
@@ -2951,8 +2951,6 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 mobileSessionId: "ms-1",
             };
             await send("ah-phone", "all", phone);
-            expect(manager.getLinkedPhones("ah-phone")).toEqual([]);
-            await manager.sendPrompt("ah-phone", "mine", phone, { mode: "queue" });
             expect(manager.getLinkedPhones("ah-phone")).toEqual(["ms-1"]);
         });
 

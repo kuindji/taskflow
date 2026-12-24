@@ -4039,10 +4039,7 @@ export class SdkSessionManager {
             throw new Error(`SDK session restarted: ${sessionId}`);
         }
         try {
-            // Unpairing a phone cuts off the chats it is linked to: one message to every
-            // chat must not link them all.
-            if (ahead) this.assertMobileMutationSync(sessionId, callerCtx);
-            else this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+            this.assertAndBindMobileMutationSync(sessionId, callerCtx);
             session.handle.validatePrompt?.(text, images);
         } catch (err) {
             if (images && images.length > 0) {

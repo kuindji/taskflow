@@ -430,6 +430,33 @@ export interface SdkSessionPromptResponse {
     queueRevision?: number;
 }
 
+export interface SdkBroadcastTargetsResponse {
+    count: number;
+}
+
+export interface SdkBroadcastPayload {
+    /** Chosen by the client and kept for a retry, so that no chat gets the message twice. */
+    broadcastId: string;
+    text: string;
+}
+
+interface SdkBroadcastChat {
+    sessionId: string;
+    label: string;
+}
+
+export interface SdkBroadcastResponse {
+    /** Chats that have it. */
+    sent: number;
+    /** Chats that get it when their current turn ends. */
+    queued: number;
+    /** Taskflow is about to restart: what is `queued` goes out afterwards. */
+    restarting: boolean;
+    /** It waits in a queue that is on hold. */
+    paused: SdkBroadcastChat[];
+    failed: (SdkBroadcastChat & { error: string })[];
+}
+
 export interface SdkSessionQueueEditPayload {
     sessionId: string;
     promptId: string;

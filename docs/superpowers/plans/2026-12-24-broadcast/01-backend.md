@@ -53,7 +53,6 @@ Add `ahead?: boolean` to the `opts` of `sendPrompt`: "Goes before everything tha
 | `enqueuePrompt`, not for `deliveryState: "uncertain"` | puts the entry first and passes `bypassAdmissionCap: true` |
 | the two checks after a rejected steer that decide on a fresh turn | ignore `queueHeld` and the queue's length |
 | steer rejected with `SdkDefinitivePreDeliveryError` and no fresh turn possible | queues instead of throwing |
-| `assertAndBindMobileMutationSync` | only checks (`assertMobileMutationSync`): one broadcast must not tie the phone to every chat, or unpairing it would revoke all their tokens |
 
 Nothing changes without `ahead`. `handOverAfterRestart` already puts an entry before a head that is being drained; `drainNextQueuedPrompt` notices the new head and starts over.
 
@@ -69,7 +68,7 @@ Nothing changes without `ahead`. `handOverAfterRestart` already puts an entry be
   - `steerImpl` throws `SdkSteerUnsupportedError`: `queued` and first
   - the turn completes while `steerImpl` is pending, which then throws `SdkDefinitivePreDeliveryError`: the agent gets it exactly once
   - the same with a held queue `["old"]`: the agent gets it at once, and the queue is still `["old"]` and held
-  - sent by a phone: `getLinkedPhones` of the chat stays empty (call `mintAgentToken` first, it throws without one)
+  - sent by a phone: `getLinkedPhones` names it, as for any message, so unpairing a lost phone cuts these chats off (call `mintAgentToken` first)
   - `setSendingHeld(true)`: `queued`; one delivery after release
   - the text `/compact` while working: `queued` and first
 - [ ] Run `bun test packages/backend/src/services/sdk/__tests__/sdk-session-queue.test.ts`: the new tests fail.

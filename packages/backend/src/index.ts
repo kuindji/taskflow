@@ -58,6 +58,7 @@ import { registerTaskHandlers } from "./handlers/task";
 import { registerAttributeHandlers } from "./handlers/attribute";
 import { registerClosedChatHandlers } from "./handlers/closed-chat";
 import { registerSessionHandlers } from "./handlers/session";
+import { createBroadcastService } from "./services/broadcast-service";
 import { createPtyViewers, type TerminalViewers } from "./services/terminal-viewers";
 import { registerFileHandlers } from "./handlers/file";
 import { registerGitHandlers } from "./handlers/git";
@@ -806,6 +807,14 @@ async function main() {
             restartResumer,
             systemShellPath,
             secretRequests,
+            broadcastService: createBroadcastService({
+                chats: sdkSessionManager,
+                listResuming: () =>
+                    restartResumer.unfinishedEntries().map(({ sessionId }) => sessionId),
+                isMobileEligible: sessionLifecycle.isSessionMobileEligible,
+                findLabel: async (sessionId) =>
+                    (await sessionLifecycle.findSession(sessionId))?.session.label ?? null,
+            }),
         });
         registerFileHandlers({
             router,

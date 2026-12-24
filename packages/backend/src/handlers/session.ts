@@ -2,6 +2,8 @@ import { isSessionMode, MEDIA_LIMITS, MSG } from "@taskflow/shared";
 import type {
     AttachmentUploadCreatePayload,
     MediaUrlCreatePayload,
+    SdkBroadcastPayload,
+    SdkBroadcastTargetsResponse,
     SdkMediaResource,
     SdkSessionCommandsPayload,
     SdkSessionHistoryPagePayload,
@@ -35,6 +37,7 @@ import type {
     TerminalResizePayload,
 } from "@taskflow/shared";
 import type { ClientContext, Router } from "../ws/router";
+import type { BroadcastService } from "../services/broadcast-service";
 import type { PtyManager } from "../services/pty-manager";
 import { assertTerminalGrid } from "../services/terminal-grid";
 import { viewerClientOf, type TerminalViewers } from "../services/terminal-viewers";
@@ -62,6 +65,7 @@ interface SessionHandlerDeps {
     /** What a phone's shell runs; `null` when none was found. */
     systemShellPath: string | null;
     secretRequests?: Pick<SecretRequestService, "answer">;
+    broadcastService?: BroadcastService;
 }
 
 /** At most this many ids per discard request. */
@@ -156,6 +160,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         restartResumer,
         systemShellPath,
         secretRequests,
+        broadcastService,
     } = deps;
     const sessionLaunches = createLaunchDedupe<{ sessionId: string; mode: SessionMode }>({
         ttlMs: 10 * 60_000,
@@ -170,6 +175,11 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             throw new Error("SDK session manager is not configured");
         }
         return sdkSessionManager;
+    }
+
+    function requireBroadcastService(): BroadcastService {
+        if (!broadcastService) throw new Error("Broadcasts are not configured");
+        return broadcastService;
     }
 
     function assertNotLiveSdk(sessionId: string): void {
@@ -454,6 +464,17 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             clientMessageId,
         });
     });
+
+    router.register(
+        MSG.SDK_BROADCAST_TARGETS,
+        async (_payload, ctx): Promise<SdkBroadcastTargetsResponse> => ({
+            count: await requireBroadcastService().countTargets(ctx),
+        }),
+    );
+
+    router.register(MSG.SDK_BROADCAST, async (payload, ctx) =>
+        requireBroadcastService().broadcast(payload as SdkBroadcastPayload, ctx),
+    );
 
     router.register(MSG.SDK_SESSION_QUEUE_EDIT, async (payload, ctx) => {
         const {

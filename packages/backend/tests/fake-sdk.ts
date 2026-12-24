@@ -16,6 +16,7 @@ import { SdkSessionManager } from "../src/services/sdk/sdk-session-manager";
 import type { PtyManager } from "../src/services/pty-manager";
 import { createPtyViewers } from "../src/services/terminal-viewers";
 import { registerSessionHandlers } from "../src/handlers/session";
+import { createBroadcastService } from "../src/services/broadcast-service";
 import { TestRouter } from "./test-router";
 import type {
     SdkDriverCallbacks,
@@ -321,6 +322,12 @@ export async function createSdkSessionHarness(
         taskStore: store,
         sessionLifecycle: lifecycle,
         sdkSessionManager: sdkManager,
+        broadcastService: createBroadcastService({
+            chats: sdkManager,
+            listResuming: () => [],
+            isMobileEligible: lifecycle.isSessionMobileEligible,
+            findLabel: async (id) => (await lifecycle.findSession(id))?.session.label ?? null,
+        }),
     });
 
     return {

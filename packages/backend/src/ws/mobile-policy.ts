@@ -77,6 +77,9 @@ const MOBILE_SDK_SESSION_WS_TYPES = new Set<string>([
     MSG.ATTACHMENT_DISCARD,
 ]);
 
+/** They name no session: the broadcast service leaves out the chats a phone may not open. */
+const MOBILE_BROADCAST_WS_TYPES = new Set<string>([MSG.SDK_BROADCAST_TARGETS, MSG.SDK_BROADCAST]);
+
 /** The handler checks these in the same tick in which it acts, so that input keeps its order. */
 const MOBILE_LIVE_TERMINAL_WS_TYPES = new Set<string>([
     MSG.TERMINAL_ATTACH,
@@ -212,7 +215,7 @@ export function createMobileWsGuard(
         }
         deps.noteActivity(ctx.clientId);
 
-        if (MOBILE_ALLOWED_READ_WS_TYPES.has(type)) {
+        if (MOBILE_ALLOWED_READ_WS_TYPES.has(type) || MOBILE_BROADCAST_WS_TYPES.has(type)) {
             return;
         }
 

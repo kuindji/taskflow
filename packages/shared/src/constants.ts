@@ -180,6 +180,10 @@ export const MSG = {
     SDK_SESSION_QUEUE_RESUME: "sdk-session:queue-resume",
     SDK_SESSION_QUEUE_PROMOTE: "sdk-session:queue-promote",
     SDK_PENDING_REQUESTS_CHANGED: "sdk-session:pending-requests-changed",
+    /** How many chats a broadcast would reach now. */
+    SDK_BROADCAST_TARGETS: "sdk-session:broadcast-targets",
+    /** One message of the owner to every running chat they can see. */
+    SDK_BROADCAST: "sdk-session:broadcast",
 
     // Closed chats (the history of a task or project)
     CLOSED_CHAT_LIST: "closed-chat:list",
