@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { SDK_MAX_QUEUE_BYTES, type SdkSessionPromptResponse } from "@taskflow/shared";
 import { expectRejects } from "../../../tests/expect-rejects";
 import type { ClientContext } from "../../ws/router";
@@ -181,6 +181,19 @@ describe("a repeated broadcast", () => {
         expect(sends).toHaveLength(2);
         await broadcast("something else", "b-2");
         expect(sends).toHaveLength(4);
+    });
+
+    test("reaches each chat once, also when the owner retries hours later", async () => {
+        const now = spyOn(Date, "now").mockReturnValue(0);
+        try {
+            const { broadcast, sends } = setup({ a: {} });
+            await broadcast();
+            now.mockReturnValue(12 * 60 * 60_000);
+            await broadcast();
+            expect(sends).toHaveLength(1);
+        } finally {
+            now.mockRestore();
+        }
     });
 
     test("is refused with another text", async () => {

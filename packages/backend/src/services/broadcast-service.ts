@@ -36,7 +36,8 @@ function createBroadcastService(deps: BroadcastServiceDeps): BroadcastService {
     const { chats } = deps;
     const confirmTimeoutMs = deps.confirmTimeoutMs ?? CONFIRM_TIMEOUT_MS;
     const broadcasts = createLaunchDedupe<SdkBroadcastResponse>({
-        ttlMs: 10 * 60_000,
+        // The owner may press Send again long after a lost reply.
+        ttlMs: 24 * 60 * 60_000,
         maxEntries: 50,
     });
 

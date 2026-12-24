@@ -258,6 +258,8 @@ export interface SdkQueuedPrompt {
      * without positive rejection. Held until the user sends again, edits, or removes it.
      */
     deliveryState?: "uncertain";
+    /** Went before the queue. The next such message goes behind it, so they keep their order. */
+    ahead?: true;
 }
 
 export interface SdkSessionQueueState {

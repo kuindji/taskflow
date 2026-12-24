@@ -433,7 +433,22 @@ function parsePersistedQueuedPrompt(raw: unknown): SdkQueuedPrompt | null {
             ? { clientMessageId: rec.clientMessageId }
             : {}),
         ...(rec.deliveryState === "uncertain" ? { deliveryState: "uncertain" } : {}),
+        ...(rec.ahead === true ? { ahead: true } : {}),
     };
+}
+
+/** How many messages at the front of a queue went before it and still wait. */
+function countAhead(prompts: readonly SdkQueuedPrompt[]): number {
+    const end = prompts.findIndex((p) => p.ahead !== true || p.deliveryState === "uncertain");
+    return end === -1 ? prompts.length : end;
+}
+
+function insertAhead(
+    prompts: readonly SdkQueuedPrompt[],
+    entry: SdkQueuedPrompt,
+): SdkQueuedPrompt[] {
+    const index = countAhead(prompts);
+    return [...prompts.slice(0, index), entry, ...prompts.slice(index)];
 }
 
 function createSessionState(sessionId: string, agentType: SdkAgentType): SdkSessionState {
@@ -3134,9 +3149,14 @@ export class SdkSessionManager {
             reservationOk &&
             session.stoppingCount === 0 &&
             session.pendingRequests.size === 0 &&
-            (opts?.ahead === true || !session.queueHeld) &&
+            (opts?.ahead === true ? !this.isBehindEarlierAhead(session) : !session.queueHeld) &&
             !isSdkSlashCommandPrompt(text)
         );
+    }
+
+    /** An earlier message that went before the queue is about to go out: the next one waits for it. */
+    private isBehindEarlierAhead(session: LiveSdkSession): boolean {
+        return !session.queueHeld && countAhead(session.queuedPrompts) > 0;
     }
 
     private filterUnreferencedAttachments(
@@ -4074,12 +4094,13 @@ export class SdkSessionManager {
             const entry = buildEntry(extraOpts?.deliveryState);
             const { id } = entry;
             const goesFirst = ahead && extraOpts?.deliveryState !== "uncertain";
+            if (goesFirst) entry.ahead = true;
             try {
                 await this.commitQueueChange(
                     session,
                     (cur) => ({
                         queuedPrompts: goesFirst
-                            ? [entry, ...cur.queuedPrompts]
+                            ? insertAhead(cur.queuedPrompts, entry)
                             : [...cur.queuedPrompts, entry],
                         queueHeld:
                             cur.queueHeld ||
@@ -4291,7 +4312,11 @@ export class SdkSessionManager {
         const shouldQueue =
             this.isHeld(session) ||
             postBusy ||
-            (!ahead && (queuePaused ? !isLegacyClient : session.queuedPrompts.length > 0));
+            (ahead
+                ? this.isBehindEarlierAhead(session)
+                : queuePaused
+                  ? !isLegacyClient
+                  : session.queuedPrompts.length > 0);
 
         if (shouldQueue) {
             return enqueuePrompt({ forceHold: stopRaced });

@@ -53,6 +53,7 @@ Closed chats and chats that aren't running get nothing. Chats that are still sta
 - The text is sent word for word, with nothing added.
 - While Taskflow waits to restart, messages are held as usual and go out afterwards.
 - One chat that fails doesn't stop the others.
+- While an earlier broadcast still waits in a chat's queue, a later one goes behind it, so the chat gets them in order. A paused queue doesn't hold back the later one.
 - A message that waits for the end of a turn is held, like any queued message, if that turn fails or the owner stops it. It is then visible in that chat's queue.
 
 ## Which machine

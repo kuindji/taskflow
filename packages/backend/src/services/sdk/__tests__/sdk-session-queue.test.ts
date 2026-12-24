@@ -2886,6 +2886,68 @@ describe("SdkSessionManager queued prompts and steering", () => {
             expect(texts(handle)).toEqual(["all"]);
         });
 
+        test("a second one goes behind the first, ahead of the queue", async () => {
+            const { handle, reg } = await working("ah-two");
+            await send("ah-two", "stop");
+            await send("ah-two", "go on");
+            expect((await queueStateTexts("ah-two")).queued).toEqual(["stop", "go on", "old"]);
+            let turn = 1;
+            handle.sendImpl = async (text) => {
+                handle.prompts.push({ text });
+                turn += 1;
+                startTurn(reg, `t${turn}`);
+            };
+            endTurn(reg);
+            await settle();
+            endTurn(reg, "t2");
+            await settle();
+            expect(texts(handle)).toEqual(["stop", "go on"]);
+        });
+
+        test("doesn't go into the turn while an earlier one waits for its end", async () => {
+            const { handle } = await working("ah-two-steer", { activeSteering: true });
+            handle.steerImpl = async () => {
+                throw new SdkDefinitivePreDeliveryError("not now");
+            };
+            await send("ah-two-steer", "stop");
+            handle.steerImpl = undefined;
+            expect((await send("ah-two-steer", "go on")).disposition).toBe("queued");
+            expect((await queueStateTexts("ah-two-steer")).queued).toEqual([
+                "stop",
+                "go on",
+                "old",
+            ]);
+        });
+
+        test("the order of two survives saving and loading the queue", async () => {
+            const first = await working("ah-two-saved");
+            await send("ah-two-saved", "stop");
+            const { prompts } = await queueStateOf("ah-two-saved");
+            owners.set("ah-two-loaded", { taskId: "task-1" });
+            const reg = manager.registerLiveSession({
+                sessionId: "ah-two-loaded",
+                agentType: "claude",
+                handle: new QueueFakeHandle(),
+                initialRecords: [
+                    JSON.stringify({
+                        v: 1,
+                        timestamp: new Date().toISOString(),
+                        kind: "queue.checkpoint",
+                        queuedPrompts: prompts,
+                        queueHeld: false,
+                    }),
+                ],
+            });
+            startTurn(reg);
+            await send("ah-two-loaded", "go on");
+            expect((await queueStateTexts("ah-two-loaded")).queued).toEqual([
+                "stop",
+                "go on",
+                "old",
+            ]);
+            expect(first.handle.prompts).toEqual([]);
+        });
+
         test("fits a full queue", async () => {
             const { reg } = startSession("ah-full");
             startTurn(reg);
