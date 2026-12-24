@@ -101,18 +101,17 @@ export function mergeRemoteDraft(
 
     // The backend never had a text that is too long, so no other device can have sent or cleared it.
     const confirmed = isTooLong(record.confirmedText) ? "" : record.confirmedText;
-    if (remote.emptiedAt > record.revision && confirmed !== "") {
-        if (text.startsWith(confirmed)) {
-            const added = text.slice(confirmed.length);
-            // Another device sent the first part of what both had.
-            const isRest = remote.text !== "" && confirmed.endsWith(remote.text);
-            return keep(isRest ? remote.text + added : join(added.trimStart(), remote.text));
-        }
-        // `join` put it below this device's text, and that isn't saved yet.
-        const joined = SEPARATOR + confirmed;
-        if (text.endsWith(joined)) return keep(join(text.slice(0, -joined.length), remote.text));
+    if (remote.emptiedAt > record.revision && confirmed !== "" && text.startsWith(confirmed)) {
+        const added = text.slice(confirmed.length);
+        // Another device sent the first part of what both had.
+        const isRest = remote.text !== "" && confirmed.endsWith(remote.text);
+        return keep(isRest ? remote.text + added : join(added.trimStart(), remote.text));
     }
-    return keep(join(text, remote.text));
+    // `join` put it below this device's text, and the other device has gone on with it since.
+    const joined = SEPARATOR + confirmed;
+    const isJoined = confirmed !== "" && text.endsWith(joined);
+    const own = isJoined ? text.slice(0, -joined.length) : text;
+    return keep(join(own, remote.text));
 }
 
 /** The text and the draft once this device's own send was taken; the app took the sent text out. */

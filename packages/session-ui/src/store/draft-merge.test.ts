@@ -134,6 +134,26 @@ describe("mergeRemoteDraft", () => {
         },
     );
 
+    test("the other device's text that was put below is replaced when it typed on", () => {
+        const both = mergeRemoteDraft(
+            "from phone",
+            confirmed("", 1),
+            remote("from mac", 2),
+            ME,
+            "event",
+        );
+        const longer = mergeRemoteDraft(
+            both.text,
+            both.record,
+            remote("from mac, longer", 3),
+            ME,
+            "event",
+        );
+        expect(longer.text).toBe("from phone\n\nfrom mac, longer");
+        const sent = mergeRemoteDraft(longer.text, longer.record, remote("", 4), ME, "event");
+        expect(sent.text).toBe("from phone");
+    });
+
     test("an own save coming back doesn't bring deleted words back", () => {
         const record = confirmed("hello", 1, {
             pending: {

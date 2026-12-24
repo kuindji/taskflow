@@ -570,6 +570,27 @@ describe("after a lost connection", () => {
         expect(lastSave()).toMatchObject({ text: "hello you" });
     });
 
+    test("a list that times out twice is asked for a third time", async () => {
+        const connected = sync.connected(BACKEND, transport);
+        type("a");
+        await answer(MSG.CHAT_DRAFT_LIST, new Error("timed out"));
+        await connected;
+        await pass(10_000);
+        await answer(MSG.CHAT_DRAFT_LIST, new Error("timed out"));
+        await pass(10_000);
+        await answer(MSG.CHAT_DRAFT_LIST, list([]));
+        expect(lastSave()).toMatchObject({ text: "a" });
+    });
+
+    test("a list that fails only after the connection is gone isn't asked for again", async () => {
+        const connected = sync.connected(BACKEND, transport);
+        sync.disconnected(BACKEND);
+        await answer(MSG.CHAT_DRAFT_LIST, new Error("closed"));
+        await connected;
+        await pass(60_000);
+        expect(sent).toHaveLength(1);
+    });
+
     test("nothing is asked for again once the connection is gone", async () => {
         const connected = sync.connected(BACKEND, transport);
         await answer(MSG.CHAT_DRAFT_LIST, new Error("closed"));
@@ -1012,6 +1033,29 @@ describe("leaving the chat", () => {
         expect(lastSave()).toMatchObject({ text: "ab", left: true });
     });
 
+    test.each([
+        ["refused", new RequestRefusedError("not now")],
+        ["timed out", new Error("timed out")],
+    ])("is told again when the save %s", async (_, error) => {
+        await connectWith("a", 1);
+        type("ab");
+        sync.left(KEY);
+        await answerSave(error);
+        void sync.connected(BACKEND, transport);
+        await answer(MSG.CHAT_DRAFT_LIST, list([draftOf("a", 1)]));
+        expect(saves()).toHaveLength(2);
+        expect(lastSave()).toMatchObject({ text: "ab", left: true });
+    });
+
+    test("isn't told by a stale save when the owner is still there", async () => {
+        await connectWith("a", 1);
+        type("ab");
+        await pass(800);
+        await answerSave({ status: "stale", draft: draftOf("ac", 2, { editedBy: "mac" }) });
+        expect(saves()).toHaveLength(2);
+        expect(lastSave().left).toBeUndefined();
+    });
+
     test("isn't told again when the owner typed on meanwhile", async () => {
         await connectWith("a", 1);
         type("ab");
@@ -1082,6 +1126,15 @@ test("after stop nothing is sent, and messages carry no draft", async () => {
     expect(saves()).toEqual([]);
     send();
     expect(promptPayload().draft).toBeUndefined();
+});
+
+test("stop leaves no timer", async () => {
+    const connected = sync.connected(BACKEND, transport);
+    type("a");
+    await answer(MSG.CHAT_DRAFT_LIST, new Error("timed out"));
+    await connected;
+    sync.stop();
+    expect(tasks).toEqual([]);
 });
 
 test("the record of an evicted chat goes with it", () => {
