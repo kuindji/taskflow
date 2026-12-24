@@ -335,7 +335,6 @@ export function Composer(props: {
             style={[
                 styles.wrap,
                 {
-                    backgroundColor: theme.background,
                     paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 8),
                 },
             ]}>

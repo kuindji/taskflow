@@ -19,7 +19,7 @@ import { sessionHold } from "../lib/subscription-plan";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
-import { BottomGradientSkirt } from "../ui/Chrome";
+import { BottomDock } from "../ui/Chrome";
 import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ChatFeed } from "./ChatFeed";
@@ -110,7 +110,6 @@ function SessionConversation(props: {
     onRetry?: () => void;
     footer?: ReactElement;
 }): ReactElement {
-    const theme = useTheme();
     const { sessionKey, sessionId, transport, readOnly } = props;
     const { actions, submit, actionError, dismissActionError, registerScroll } =
         useSessionController(sessionKey, sessionId, transport, readOnly);
@@ -135,8 +134,7 @@ function SessionConversation(props: {
                             topInsetReady={props.topInsetReady}
                             registerScroll={registerScroll}
                         />
-                        <View style={[styles.bottomDock, { backgroundColor: theme.background }]}>
-                            <BottomGradientSkirt />
+                        <BottomDock style={styles.bottomDock}>
                             {error ? (
                                 <Banner
                                     tone="error"
@@ -165,7 +163,7 @@ function SessionConversation(props: {
                                     transport={transport}
                                 />
                             )}
-                        </View>
+                        </BottomDock>
                     </KeyboardAvoider>
                 </RequestSubmitContext.Provider>
             </SessionActionsContext.Provider>
@@ -421,7 +419,7 @@ const styles = StyleSheet.create({
     fill: { flex: 1 },
     // Shrinks to the room below a floating header, so the composer's `/` menu gives way there.
     // Without a menu, what doesn't fit goes over the top, never under the keyboard.
-    bottomDock: { flexShrink: 1, justifyContent: "flex-end", position: "relative", zIndex: 2 },
+    bottomDock: { flexShrink: 1, justifyContent: "flex-end" },
     banner: {
         marginHorizontal: 12,
         marginBottom: 8,

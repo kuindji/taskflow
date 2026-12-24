@@ -24,7 +24,7 @@ import { requestToFocus } from "../lib/session-nav";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { TextButton } from "../ui/Button";
-import { BOTTOM_SKIRT_HEIGHT } from "../ui/Chrome";
+import { BOTTOM_DOCK_OVERLAP, BOTTOM_SKIRT_HEIGHT } from "../ui/Chrome";
 import { resolveGlassFallback, useGlassState } from "../ui/glass-surface-model";
 import { GlassSurface } from "../ui/GlassSurface";
 import { RADIUS } from "../ui/tokens";
@@ -226,7 +226,7 @@ export function ChatFeed(props: {
     return (
         <View
             // Never smaller than the header over it: the dock below must not grow under that.
-            style={[styles.fill, { minHeight: topInset }]}
+            style={[styles.fill, { minHeight: topInset + BOTTOM_DOCK_OVERLAP }]}
             onLayout={(event) => {
                 const nextWidth = event.nativeEvent.layout.width;
                 if (nextWidth > 0 && nextWidth !== layoutWidth) setLayoutWidth(nextWidth);
@@ -277,7 +277,7 @@ export function ChatFeed(props: {
                     styles.content,
                     topInset > 0 && { paddingTop: topInset + 8 },
                 ]}
-                scrollIndicatorInsets={topInset > 0 ? { top: topInset } : undefined}
+                scrollIndicatorInsets={{ top: topInset, bottom: BOTTOM_DOCK_OVERLAP }}
             />
             {atEnd ? null : (
                 <View pointerEvents="box-none" style={styles.jumpWrap}>

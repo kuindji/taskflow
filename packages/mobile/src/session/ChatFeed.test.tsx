@@ -19,7 +19,7 @@ interface CapturedLegendListProps {
     data: FeedRow[];
     extraData?: unknown;
     contentContainerStyle?: unknown;
-    scrollIndicatorInsets?: { top?: number };
+    scrollIndicatorInsets?: { top?: number; bottom?: number };
     getItemType?: (item: FeedRow, index: number) => string;
     getFixedItemSize?: (item: FeedRow, index: number, type: string) => number | undefined;
     renderItem?: (info: { item: FeedRow; index: number }) => ReactNode;
@@ -433,13 +433,13 @@ describe("ChatFeed html-render sizing", () => {
         // Before the floating header is measured, one-shot focus must not fire or be consumed.
         renderFeed(0, false);
         expect(captured.scrollCalls).toHaveLength(0);
-        expect(captured.listProps?.scrollIndicatorInsets).toBeUndefined();
+        expect(captured.listProps?.scrollIndicatorInsets).toEqual({ top: 0, bottom: 28 });
 
         // Once measured, focus fires once with viewOffset = topInset + 8 and bottom clears the skirt.
         renderFeed(96, true);
-        expect(captured.listProps?.scrollIndicatorInsets).toEqual({ top: 96 });
+        expect(captured.listProps?.scrollIndicatorInsets).toEqual({ top: 96, bottom: 28 });
         expect(captured.listProps?.contentContainerStyle).toEqual([
-            { paddingTop: 8, paddingBottom: 40 },
+            { paddingTop: 8, paddingBottom: 68 },
             { paddingTop: 104 },
         ]);
         expect(captured.scrollCalls).toEqual([
