@@ -4,7 +4,9 @@ Keep this short: it is the only state carried between sessions.
 
 ## Next step
 
-Section 4: `04-verify.md`.
+None: all sections are done, and the final review found no blocker. The chain stopped here for one decision of the owner:
+
+**Tools that clear the environment, such as Turborepo.** `turbo dev` removes `TASKFLOW_SESSION_ID` from what it starts. By the spec's rule ("if that one has no marker, it belongs to nobody") the server isn't listed, its chat stays on "Waiting", and a restart waits for it. The reviewer tried it with turbo 2.11.17; the missing row was confirmed in the code. Suggested rule: a process without a marker takes the one of its nearest marked ancestor, also when its environment can be read. A nested Taskflow's agents set their own marker, so they stay apart. It is a small change in `buildTree` (`agent-servers.ts`) plus a test and the spec's line.
 
 ## Status
 
@@ -13,7 +15,7 @@ Section 4: `04-verify.md`.
 | 1 | Reading and judging processes | done, reviewed twice | 9dc6151a, b72a44ba, 150e3b30, 5efdc977, 3a473e36, 8028e8b6, 26b4d548 |
 | 2 | Removing registration | done, reviewed once (minors only) | f54ff747, a1aa0ddb, 6fc87171 |
 | 3 | Service, wiring and popover | done, reviewed once (minors only) | 16127ff1, 5262d477 |
-| 4 | Check on real agents | not started | |
+| 4 | Check on real agents | done; final review: 1 major (owner's decision above), 3 minor (2 fixed) | d95744eb, 84c17c1c |
 
 Base commit for the final review: `d3e77a0b19f96ffe9bf3dfce2fa4e459f02c5b4c`. Other work lands on `main` in between, so review the commits listed above, not the plain range.
 
@@ -52,7 +54,30 @@ Section 3:
 - Archived tasks count as existing tasks, so their servers keep their group.
 - "2 hours ago" got its own function, `formatRelativeTimeInWords`; notifications keep "2h ago".
 
+Section 4:
+- A `nohup … &` server doesn't outlive its command in Codex and Antigravity: they end it themselves. Their servers were checked as a running command instead.
+- Codex installed with npm runs below a `node` wrapper, so its servers were missing from "N dev servers will stop" in the restart dialog. Fixed (d95744eb).
+- From the final review, fixed in 84c17c1c: a forced restart during a slow scan told a chat that only left a server to continue, and a dev backend started by an agent listed itself.
+
+## What Section 4 checked
+
+2026-12-24, sandboxed backend and the UI in a browser tab:
+- Typecheck, lint, backend, shared and UI tests pass. One queue test of the other chain failed once under load and passed 4 of 4 times alone; it sleeps a fixed 15 ms.
+- Claude chat with a server: listed 17.6 s after its start, no "Waiting", the restart status doesn't wait for it.
+- Work with a server in it, and a two-minute `bun test`: "Waiting" until they ended. Stop on the test's server left the tests running.
+- Left over: the row stays after its chat closed and after the backend restarted; Stop ends the process.
+- Codex, OpenCode, Antigravity chats and Claude in a terminal: a row for each server, none for the agents. The marker reaches Codex's shells and all of them give a command its own group.
+- 20 scans: median 25 ms, at most 47 ms; the event loop was held up for 23 ms at most.
+
+Not checked: Kimi (its CLI has no credential, also outside Taskflow), the restart dialog on screen (only the status it shows), the packaged app, a remote machine with an old version.
+
 ## For the owner, at the end
+
+- A finished chat that left a server running still shows "Working · 1 step · Running command" in its transcript, because the command does run. It was so before this work. The chat's status is right.
+- A server run by one of Apple's own programs (`/usr/bin/ruby`) leaves the list once the shell above it has ended: macOS hides whose it is. Homebrew, pyenv, Node and Bun aren't affected.
+- The restart dialog still says "dev server", the list "Running servers".
+- OpenCode's servers aren't counted in "N dev servers will stop": they run below its own `serve` process. They are listed.
+- `~/.config/taskflow/dev-servers-*.json` and `taskflow-cli-devserver-commands.md` can be deleted once the new version is installed.
 
 - An agent terminal in the master workspace that is closed within about 25 seconds of starting a server: the server isn't listed, because nobody saw whose it was in time. Chats aren't affected.
 - `POST /api/notifications` believes the session named in its header, also from an SDK chat with its own token. It was so before this work and wasn't changed.
