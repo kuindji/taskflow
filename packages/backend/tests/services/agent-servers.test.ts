@@ -580,6 +580,19 @@ describe("findServers", () => {
         });
     });
 
+    it("leaves out the backend itself when an agent started it", () => {
+        const found = scan(
+            [
+                [9, 1, 9, "bun run dev", "outer"],
+                [BACKEND, 9, 9, "bun src/index.ts", "outer"],
+                agent,
+            ],
+            { [BACKEND]: [3847] },
+        );
+        expect(found.candidates).not.toContain(BACKEND);
+        expect(found.servers).toEqual([]);
+    });
+
     it("needs a command of its own below the agent", () => {
         // A shell in the agent's own group holds the command: nothing says where it begins.
         const found = scanChat(

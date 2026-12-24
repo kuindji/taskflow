@@ -59,6 +59,8 @@ let startedBy: Map<string, string>;
 let refs: Map<string, SessionRef>;
 let runs: ReturnType<SchedulerService["listRuns"]>;
 let devServers: Map<string, number[]>;
+/** By session, from the scan before. */
+let lastServerCounts: Map<string, number>;
 /** Dev servers that exited after they were looked up. */
 let exitedPids: Set<number>;
 let terminals: string[];
@@ -165,6 +167,7 @@ beforeEach(async () => {
     refs = new Map();
     runs = [];
     devServers = new Map();
+    lastServerCounts = new Map();
     exitedPids = new Set();
     terminals = [];
     carried = [];
@@ -213,6 +216,7 @@ beforeEach(async () => {
             if (lookupFails) throw new Error("EACCES");
             return new Map([...devServers].filter(([id]) => ids.has(id)));
         },
+        countDevServers: (id) => lastServerCounts.get(id) ?? 0,
         isProcessAlive: (pid) => !exitedPids.has(pid),
         listTerminals: () => terminals,
         gate,
@@ -450,6 +454,21 @@ describe("a commit", () => {
         addChat("a");
         expect(await coordinator.commit("w1", FORCE)).toEqual({ outcome: "committed" });
         expect((await savedEntry("a")).cutOff).toBe(true);
+    });
+
+    it("doesn't send a chat that only left a server on when the scan came too late", async () => {
+        addChat("server", { background: { commands: 1, other: 0 } });
+        addChat("work", { background: { commands: 2, other: 0 } });
+        lastServerCounts = new Map([
+            ["server", 1],
+            ["work", 1],
+        ]);
+        expect((await coordinator.status()).blockers).toHaveLength(2);
+
+        await coordinator.begin("w1");
+        expect(await coordinator.commit("w1", FORCE)).toMatchObject({ outcome: "committed" });
+        expect((await savedEntry("server")).cutOff).toBe(false);
+        expect((await savedEntry("work")).cutOff).toBe(true);
     });
 
     it("sees a dev server that exits during the save", async () => {

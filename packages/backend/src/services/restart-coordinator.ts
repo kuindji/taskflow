@@ -54,6 +54,8 @@ interface RestartCoordinatorDeps {
     scheduleName(scheduleId: string): Promise<string | null>;
     /** One pid for each background command that only keeps a server running, by session id. */
     listDevServerPids(sessionIds: ReadonlySet<string>): Promise<Map<string, number[]>>;
+    /** How many of a chat's background commands only kept a server running in the last scan. */
+    countDevServers(sessionId: string): number;
     /** Synchronous, for the last check. */
     isProcessAlive(pid: number): boolean;
     /** Session ids of the live terminals. */
@@ -232,6 +234,14 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
         return hasBackgroundWork(withoutDevServers(chat.background, servers.length));
     }
 
+    /**
+     * Whether a restart cuts a chat's background work off. A scan that failed makes a restart wait,
+     * but a forced one goes on: a chat that only left a server mustn't be told to continue then.
+     */
+    function losesWork({ sessionId, background }: ChatActivity): boolean {
+        return hasBackgroundWork(withoutDevServers(background, deps.countDevServers(sessionId)));
+    }
+
     function listBlockers(lookups: Lookups): RestartBlocker[] {
         const blockers: RestartBlocker[] = [];
         for (const chat of chats.listActivity()) {
@@ -295,7 +305,7 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
                 cutOff:
                     !starting &&
                     (chat.turnActive ||
-                        isWaitingForWork(chat, lookups) ||
+                        (isWaitingForWork(chat, lookups) && losesWork(chat)) ||
                         (chat.sendUnconfirmed && chat.hasTurns)),
                 // A resume puts the queue on hold, and an unconfirmed message stays the first.
                 queueHeld: starting || chat.queueHeld || chat.sendUnconfirmed,

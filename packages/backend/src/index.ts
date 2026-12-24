@@ -969,6 +969,7 @@ async function main() {
             scheduleName: async (scheduleId) =>
                 (await scheduleStore.getById(scheduleId))?.name ?? null,
             listDevServerPids: (sessionIds) => devServerService.listServerCommandPids(sessionIds),
+            countDevServers: (sessionId) => devServerService.countServerCommands(sessionId),
             isProcessAlive: (pid) => processExists(pid),
             listTerminals: () => ptyManager.list(),
             gate: dataDirGate,

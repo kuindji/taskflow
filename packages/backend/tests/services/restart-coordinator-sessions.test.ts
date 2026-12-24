@@ -29,6 +29,7 @@ async function setUp(reuse?: string) {
         scheduler: { listRuns: () => [], setHeld: () => {} },
         scheduleName: async () => null,
         listDevServerPids: async () => new Map(),
+        countDevServers: () => 0,
         isProcessAlive: () => true,
         listTerminals: () => ptyManager.list(),
         gate,

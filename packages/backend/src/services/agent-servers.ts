@@ -305,7 +305,8 @@ function findAgentJobs(
     const candidates: AgentJob[] = [];
     for (const node of nodes.values()) {
         const { pid, startedSec, argv, mark } = node;
-        if (!mark || isPartOfAgent(node, agentGroups)) continue;
+        // An agent of another Taskflow can have started this backend.
+        if (pid === backendPid || !mark || isPartOfAgent(node, agentGroups)) continue;
         candidates.push({ pid, startedSec, argv, mark });
     }
     return { candidates, nodes };
