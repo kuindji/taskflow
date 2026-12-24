@@ -33,7 +33,7 @@ import { StatusDot } from "./StatusDot";
 import { SwipeGroupContext } from "./swipe-context";
 import { TaskCard } from "./TaskCard";
 
-type SidebarMenuAction = "new-task" | "archived-tasks" | "toggle-archived-projects";
+type SidebarMenuAction = "new-task" | "broadcast" | "archived-tasks" | "toggle-archived-projects";
 
 type SidebarItem =
     | {
@@ -73,6 +73,7 @@ export function SidebarScreen(props: {
     onToggleArchivedProjects?: () => void;
     onSettings: () => void;
     onNewTask: () => void;
+    onBroadcast: () => void;
     onArchived: () => void;
     onToggleFold: (projectId: string) => void;
     onPressWorkspace: (workspace: WorkspaceModel) => void;
@@ -281,6 +282,12 @@ export function SidebarScreen(props: {
                 disabled: !transport || !canCreateTask,
             },
             {
+                value: "broadcast",
+                label: "Broadcast",
+                icon: "chats",
+                disabled: !transport,
+            },
+            {
                 value: "archived-tasks",
                 label: "Archived tasks",
                 icon: "archive",
@@ -308,6 +315,7 @@ export function SidebarScreen(props: {
     const handleMenuSelect = useCallback(
         (action: SidebarMenuAction) => {
             if (action === "new-task") props.onNewTask();
+            else if (action === "broadcast") props.onBroadcast();
             else if (action === "archived-tasks") props.onArchived();
             else if (action === "toggle-archived-projects") props.onToggleArchivedProjects?.();
         },

@@ -39,6 +39,7 @@ import {
 } from "../lib/workspace-selection";
 import { getCachedSidebarWidth, loadSidebarWidth, saveSidebarWidth } from "../native/preferences";
 import { NewSessionSheet } from "../session/NewSessionSheet";
+import { BroadcastSheet } from "../sidebar/BroadcastSheet";
 import { NewTaskSheet } from "../sidebar/NewTaskSheet";
 import { SidebarScreen } from "../sidebar/SidebarScreen";
 import { useMasterWorkspace, useSidebarSections } from "../sidebar/useSidebarSections";
@@ -211,6 +212,7 @@ export function HomeSplit(props: {
     const [chatsOpen, setChatsOpen] = useState(false);
     const chatsMode = chatsPanelMode(splitAvailableWidth - sidebarWidth);
     const [newTaskOpen, setNewTaskOpen] = useState(false);
+    const [broadcastOpen, setBroadcastOpen] = useState(false);
     const [newSessionWorkspace, setNewSessionWorkspace] = useState<WorkspaceModel | null>(null);
     const [revealRequest, setRevealRequest] = useState<{ workspaceId: string; seq: number } | null>(
         null,
@@ -333,6 +335,7 @@ export function HomeSplit(props: {
         }
         // A sheet would cover what the tap opens.
         setNewTaskOpen(false);
+        setBroadcastOpen(false);
         setNewSessionWorkspace(null);
         if (!target.reveal) return;
         const entry = findWorkspace(sectionsRef.current, masterRef.current, target.workspaceId);
@@ -427,6 +430,7 @@ export function HomeSplit(props: {
             onToggleArchivedProjects={() => setShowArchivedProjects((prev) => !prev)}
             onSettings={props.onSettings}
             onNewTask={() => setNewTaskOpen(true)}
+            onBroadcast={() => setBroadcastOpen(true)}
             onArchived={props.onArchived}
             onToggleFold={handleToggleFold}
             onPressWorkspace={handlePressWorkspace}
@@ -518,7 +522,11 @@ export function HomeSplit(props: {
                                         workspace={selectedEntry?.workspace ?? null}
                                         projectName={selectedEntry?.projectName ?? ""}
                                         activeSessionId={activeSessionId}
-                                        obscured={newTaskOpen || newSessionWorkspace !== null}
+                                        obscured={
+                                            newTaskOpen ||
+                                            broadcastOpen ||
+                                            newSessionWorkspace !== null
+                                        }
                                         focusRequestId={
                                             paneFocus !== null &&
                                             paneFocus.sessionId === activeSessionId
@@ -569,6 +577,11 @@ export function HomeSplit(props: {
                 defaultProjectId={defaultProjectId}
                 onClose={() => setNewTaskOpen(false)}
                 onOpened={handleTaskOpened}
+            />
+            <BroadcastSheet
+                open={broadcastOpen}
+                machineLabel={props.machine.label}
+                onClose={() => setBroadcastOpen(false)}
             />
         </SafeAreaView>
     );

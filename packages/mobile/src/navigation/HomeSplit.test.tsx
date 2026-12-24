@@ -51,6 +51,7 @@ await mock.module("../chats/ChatsPanel", () => ({ ChatsPanel: () => null }));
 await mock.module("../sidebar/FailedWorktreeRecoveryBox", () => ({
     FailedWorktreeRecoveryBox: () => null,
 }));
+await mock.module("../sidebar/BroadcastSheet", () => ({ BroadcastSheet: () => null }));
 await mock.module("../sidebar/NewTaskSheet", () => ({ NewTaskSheet: () => null }));
 await mock.module("../session/NewSessionSheet", () => ({
     NewSessionSheet: (props: { workspace: WorkspaceModel | null }) => {
