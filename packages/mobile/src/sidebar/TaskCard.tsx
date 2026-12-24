@@ -76,7 +76,11 @@ export function TaskCard(props: {
                         <AppText
                             weight={isMaster ? "semibold" : "medium"}
                             numberOfLines={2}
-                            style={[styles.title, { color: titleColor }]}>
+                            style={[
+                                styles.title,
+                                isMaster && styles.masterTitle,
+                                { color: titleColor },
+                            ]}>
                             {workspace.title}
                         </AppText>
                         {showDescription ? (
@@ -127,7 +131,9 @@ const styles = StyleSheet.create({
     masterCard: { marginLeft: SIDEBAR_RAIL.blockInset },
     masterHead: { paddingLeft: SIDEBAR_RAIL.chevronWidth, paddingTop: 7 },
     masterBody: { paddingLeft: SIDEBAR_RAIL.chevronWidth },
-    masterIcon: { position: "absolute", left: 9.5, top: 9 },
+    masterIcon: { position: "absolute", left: 9.5, top: 10 },
+    // A project name's size.
+    masterTitle: { fontSize: 16, lineHeight: 21 },
     head: {
         paddingLeft: SIDEBAR_RAIL.taskPadLeft,
         paddingRight: 12,
