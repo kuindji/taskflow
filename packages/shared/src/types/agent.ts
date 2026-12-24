@@ -84,6 +84,8 @@ type ClaudeEffortLevel = (typeof CLAUDE_EFFORT_LEVELS)[number];
 interface ClaudeLaunchOptions {
     type: Extract<AgentType, "claude">;
     permissionMode?: ClaudePermissionMode;
+    /** An SDK chat launched in bypass mode is in another mode now, and may return to bypass. */
+    allowBypass?: boolean;
     model?: string;
     effort?: ClaudeEffortLevel;
     /** Account id, unique account name, or "default". Undefined inherits. */

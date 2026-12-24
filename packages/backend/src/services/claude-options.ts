@@ -42,6 +42,8 @@ function normalizeClaudeLaunchOptions(value: unknown): ClaudeLaunchOptions | und
         result.permissionMode = "bypassPermissions";
     }
 
+    if (value.allowBypass === true) result.allowBypass = true;
+
     if (value.model !== undefined) {
         if (typeof value.model !== "string") {
             throw new Error('Claude option "model" must be a string');

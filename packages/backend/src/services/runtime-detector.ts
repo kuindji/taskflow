@@ -5,14 +5,14 @@ import type {
     CodexModelInfo,
     CodexAccountStatus,
     CodexModelsResponse,
-    CodexReasoningEffort,
     KimiModelInfo,
     AntigravityModelInfo,
     OpenCodeModelInfo,
     PiModelInfo,
     PiModelsResponse,
 } from "@taskflow/shared";
-import { CODEX_REASONING_EFFORTS, supportsPiXhigh } from "@taskflow/shared";
+import { isCodexReasoningEffort } from "./codex-option-guards";
+import { supportsPiXhigh } from "@taskflow/shared";
 import {
     MODEL_LIST_TIMEOUT_MS,
     captureCliOutput,
@@ -72,12 +72,6 @@ export const AGENT_CLI_COMMANDS: Record<AgentType, string> = {
     kimi: "kimi",
     antigravity: "agy",
 };
-
-function isCodexReasoningEffort(value: unknown): value is CodexReasoningEffort {
-    return (
-        typeof value === "string" && (CODEX_REASONING_EFFORTS as readonly string[]).includes(value)
-    );
-}
 
 function normalizeCodexModels(data: unknown[]): CodexModelInfo[] {
     return data.flatMap((entry): CodexModelInfo[] => {

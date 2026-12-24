@@ -499,6 +499,16 @@ async function main() {
             loadTranscript: (sessionId, callerCtx, build) =>
                 sessionLifecycle.loadSdkTranscript(sessionId, callerCtx, build),
             onUserMessage: (sessionId, text) => chatNamer.noteMessage(sessionId, text),
+            onConfigChosen: (sessionId, choice) => {
+                dataDirGate
+                    .track(
+                        sessionLifecycle.rememberChosenConfig(sessionId, choice),
+                        "Saving a chat's options",
+                    )
+                    .catch((error: unknown) => {
+                        console.error(`Failed to save the options of chat ${sessionId}:`, error);
+                    });
+            },
             countDevServers: (sessionId) => devServerService.countRunning(sessionId),
             drivers: [
                 new ClaudeSdkDriver({

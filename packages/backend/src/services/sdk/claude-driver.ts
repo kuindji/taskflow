@@ -1518,7 +1518,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             callbacks.onEvent({ type: "session.usage", usage: { ...live, ...contextUsage } });
         };
 
-        const bypassPermissionsEnabledAtLaunch = mappedPermissionMode === "bypassPermissions";
+        const bypassPermissionsEnabledAtLaunch =
+            mappedPermissionMode === "bypassPermissions" || claudeOptions?.allowBypass === true;
         const availablePermissionModes: PermissionMode[] = bypassPermissionsEnabledAtLaunch
             ? ["default", "acceptEdits", "bypassPermissions", "dontAsk", "plan", "auto"]
             : ["default", "acceptEdits", "dontAsk", "plan", "auto"];

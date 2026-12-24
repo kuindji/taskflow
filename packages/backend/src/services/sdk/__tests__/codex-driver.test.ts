@@ -6186,3 +6186,62 @@ describe("CodexAppServerDriver commands", () => {
         });
     });
 });
+
+test("a subagent's approvals reach the owner of the chat", async () => {
+    const rpcFactory = createFakeRpcFactory((method) =>
+        method === "thread/start" ? { thread: { id: "thr-main" } } : {},
+    );
+    const driver = new CodexAppServerDriver({
+        createRpcClient: rpcFactory.createRpcClient,
+        resolveExecutable: () => "/usr/local/bin/codex",
+        buildPath: () => "/usr/local/bin",
+    });
+    const cb = makeCallbacks();
+    const handle = await driver.start(makeStartCtx(), cb.callbacks);
+    const h = rpcFactory.getHarness();
+    const child = { threadId: "thr-child", turnId: "child-turn" };
+
+    h.sendServerRequest(1, "item/commandExecution/requestApproval", {
+        ...child,
+        itemId: "cmd-1",
+        startedAtMs: 1700000000000,
+        command: "bun install",
+    });
+    const command = lastOpenedRequest(cb.events);
+    expect(command).toMatchObject({
+        command: "bun install",
+        detail: "Requested by a subagent",
+        options: ["allow_once", "allow_session", "deny"],
+    });
+    expect(command.turnId).not.toBe("child-turn");
+    await handle.respondRequest({ requestId: command.requestId, decision: "allow_once" });
+
+    // The files of a change are known only from the subagent's own item.
+    const before = cb.events.length;
+    h.emitNotification("item/started", {
+        ...child,
+        item: {
+            id: "fc-1",
+            type: "fileChange",
+            status: "inProgress",
+            changes: [{ path: "/repo/a.ts", kind: { type: "add" }, diff: "x" }],
+        },
+    });
+    expect(cb.events.length).toBe(before);
+    h.sendServerRequest(2, "item/fileChange/requestApproval", {
+        ...child,
+        itemId: "fc-1",
+        startedAtMs: 1700000000000,
+    });
+    const files = lastOpenedRequest(cb.events);
+    expect(files).toMatchObject({
+        filePath: "/repo/a.ts",
+        options: ["allow_once", "allow_session", "deny"],
+    });
+    h.emitNotification("serverRequest/resolved", { threadId: "thr-child", requestId: 2 });
+    expect(cb.events.at(-1)).toMatchObject({
+        type: "request.resolved",
+        requestId: files.requestId,
+    });
+    await handle.close();
+});
