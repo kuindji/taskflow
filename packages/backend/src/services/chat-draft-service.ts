@@ -64,6 +64,8 @@ interface ChatDraftService {
 interface StoredDraft extends Omit<ChatDraft, "listed"> {
     /** The owner left the chat after the last edit. */
     left: boolean;
+    /** The revision that last changed the text: a message that took nothing out of it doesn't. */
+    textRevision: number;
 }
 
 const NEW_DEVICE: ChatDraftDevice = { saveId: null, revision: 0, messageId: null };
@@ -94,6 +96,7 @@ function isStoredDraft(value: unknown, sessionId: string): value is StoredDraft 
         Number.isFinite(Date.parse(value.editedAt)) &&
         typeof value.editedBy === "string" &&
         typeof value.left === "boolean" &&
+        typeof value.textRevision === "number" &&
         isRecord(value.devices) &&
         Object.values(value.devices).every(isDevice)
     );
@@ -117,9 +120,9 @@ function withDevice(
 function isSentFrom(draft: StoredDraft, { deviceId, base, saveId }: ChatDraftSource): boolean {
     // The sender never had that text.
     if (draft.tooLong && draft.editedBy !== deviceId) return false;
-    if (base?.draftId === draft.draftId && base.revision === draft.revision) return true;
+    if (base?.draftId === draft.draftId && base.revision >= draft.textRevision) return true;
     const device = deviceOf(draft, deviceId);
-    return saveId !== null && device.saveId === saveId && device.revision === draft.revision;
+    return saveId !== null && device.saveId === saveId && device.revision >= draft.textRevision;
 }
 
 /** What a message leaves of the draft; null when it took nothing out of it. */
@@ -166,7 +169,7 @@ function createChatDraftService(deps: ChatDraftServiceDeps): ChatDraftService {
     }
 
     function toChatDraft(stored: StoredDraft): ChatDraft {
-        const { left: _, ...draft } = stored;
+        const { left: _left, textRevision: _textRevision, ...draft } = stored;
         return { ...draft, listed: isListed(stored) };
     }
 
@@ -236,6 +239,7 @@ function createChatDraftService(deps: ChatDraftServiceDeps): ChatDraftService {
             editedAt: new Date(now()).toISOString(),
             editedBy: deviceId,
             left: false,
+            textRevision: 0,
             devices: {},
         };
     }
@@ -313,6 +317,7 @@ function createChatDraftService(deps: ChatDraftServiceDeps): ChatDraftService {
             editedAt: new Date(editedAt).toISOString(),
             editedBy: deviceId,
             left: payload.left ?? false,
+            textRevision: revision,
             devices: withDevice(previous.devices, deviceId, { ...device, saveId, revision }),
         };
         await store(next);
@@ -341,6 +346,7 @@ function createChatDraftService(deps: ChatDraftServiceDeps): ChatDraftService {
             tooLong: rest === null && draft.tooLong,
             emptiedAt: isEmptied ? revision : draft.emptiedAt,
             left: draft.left && text !== "",
+            textRevision: rest === null ? draft.textRevision : revision,
         };
         if (source) {
             const device = deviceOf(draft, source.deviceId);

@@ -525,6 +525,42 @@ describe("a message is taken", () => {
         expect(current(service)).toMatchObject({ text: "something else", emptiedAt: 0 });
     });
 
+    test("another device's message in between took nothing out of the draft", async () => {
+        for (const isRestarted of [false, true]) {
+            for (const isAnswerKnown of [false, true]) {
+                await rm(dir, { recursive: true, force: true });
+                const first = await start();
+                const draft = await save(first, "w101");
+                const message = sent("ok", null);
+                await first.messageTaken("chat", {
+                    ...message,
+                    source: { ...message.source, deviceId: "phone" },
+                });
+                expect(current(first)).toMatchObject({ text: "w101", revision: 2, emptiedAt: 0 });
+
+                const service = isRestarted ? await start() : first;
+                const source = isAnswerKnown
+                    ? sent("w101 w103", draft)
+                    : sent("w101 w103", null, draft.devices.mac.saveId);
+                await service.messageTaken("chat", source);
+                expect(current(service)).toMatchObject({ text: "", revision: 3, emptiedAt: 3 });
+            }
+        }
+    });
+
+    test("another device's message in between took a part: the rest isn't what was sent", async () => {
+        const service = await start();
+        const known = await save(service, "Fix login and logout");
+        const message = sent("Fix login", null);
+        await service.messageTaken("chat", {
+            ...message,
+            source: { ...message.source, deviceId: "phone" },
+        });
+        expect(current(service)).toMatchObject({ text: "and logout", revision: 2 });
+        await service.messageTaken("chat", sent("Please fix it", known));
+        expect(current(service)).toMatchObject({ text: "and logout", revision: 3 });
+    });
+
     test("another device added to the text: its addition stays", async () => {
         const service = await start();
         const known = await save(service, "Fix login");
