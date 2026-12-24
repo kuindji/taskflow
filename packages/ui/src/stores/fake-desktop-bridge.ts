@@ -47,6 +47,7 @@ export const bridge: Pick<
     | "detachBackend"
     | "listBackends"
     | "getAttached"
+    | "getPathForFile"
     | "onBackendsChanged"
     | "onBackendDropped"
     | "onBackendSeen"
