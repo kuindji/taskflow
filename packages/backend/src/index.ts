@@ -323,6 +323,10 @@ async function main() {
         let requestShutdown = (_minimumMs?: number): void => {
             void stopUsageReads().finally(() => process.exit(0));
         };
+        // By default one stray rejection ends the process, and with it every terminal and chat.
+        process.on("unhandledRejection", (reason) => {
+            console.error("Unhandled rejection:", reason);
+        });
         // Installed before the server answers: a default signal exit would skip the cleanup.
         process.on("SIGINT", () => requestShutdown());
         if (process.platform !== "win32") {
@@ -765,7 +769,9 @@ async function main() {
                 sessionLifecycle.withTaskCascadeRemoval(taskId, work, opts),
             generateTitle,
             createWorktree: (taskId, nameSource, initCommand) => {
-                void createWorktree(taskId, nameSource, initCommand);
+                createWorktree(taskId, nameSource, initCommand).catch((error: unknown) => {
+                    console.error(`Failed to set up the worktree of task ${taskId}:`, error);
+                });
             },
             flowStore,
             flowRunner,

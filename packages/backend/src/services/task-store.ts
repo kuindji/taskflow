@@ -3092,6 +3092,34 @@ export class TaskStore {
     }
 
     /**
+     * Saves the worktree wherever the task's record is now: it can be archived, restored
+     * or deleted while its worktree is being set up. Returns the updated active task, or
+     * what has become of it.
+     */
+    async setWorktree(id: string, worktree: TaskWorktree): Promise<Task | "archived" | "deleted"> {
+        const orNull = async <T>(update: Promise<T>): Promise<T | null> => {
+            try {
+                return await update;
+            } catch (error) {
+                const message = error instanceof Error ? error.message : "";
+                if (/^(Archived task|Task) not found:/.test(message)) return null;
+                throw error;
+            }
+        };
+        const updates = { worktree: { ...worktree } };
+        const saveActive = () => orNull(this.updateTask(id, updates));
+        const saveArchived = async () =>
+            orNull(this.updateArchived(id, updates).then(() => "archived" as const));
+        return (
+            (await saveActive()) ??
+            (await saveArchived()) ??
+            // Restored in between.
+            (await saveActive()) ??
+            "deleted"
+        );
+    }
+
+    /**
      * Subtasks carry a copy of their parent's worktree; give every subtask
      * (active and archived) the parent's new one. Returns the updated active
      * subtasks for the caller to broadcast.
@@ -3101,34 +3129,10 @@ export class TaskStore {
             this.getSubtasks(parentId),
             this.getArchivedSubtasks(parentId),
         ]);
-        const isNotFoundError = (err: unknown): boolean =>
-            err instanceof Error &&
-            (err.message.startsWith("Task not found:") ||
-                err.message.startsWith("Archived task not found:"));
         const updated: Task[] = [];
-        for (const subtask of subtasks) {
-            try {
-                updated.push(await this.updateTask(subtask.id, { worktree: { ...worktree } }));
-            } catch (err) {
-                if (!isNotFoundError(err)) throw err;
-                try {
-                    await this.updateArchived(subtask.id, { worktree: { ...worktree } });
-                } catch (archiveErr) {
-                    if (!isNotFoundError(archiveErr)) throw archiveErr;
-                }
-            }
-        }
-        for (const subtask of archivedSubtasks) {
-            try {
-                await this.updateArchived(subtask.id, { worktree: { ...worktree } });
-            } catch (err) {
-                if (!isNotFoundError(err)) throw err;
-                try {
-                    updated.push(await this.updateTask(subtask.id, { worktree: { ...worktree } }));
-                } catch (activeErr) {
-                    if (!isNotFoundError(activeErr)) throw activeErr;
-                }
-            }
+        for (const id of new Set([...subtasks, ...archivedSubtasks].map((task) => task.id))) {
+            const saved = await this.setWorktree(id, worktree);
+            if (typeof saved !== "string") updated.push(saved);
         }
         return updated;
     }

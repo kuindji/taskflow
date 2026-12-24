@@ -45,6 +45,12 @@ export interface CreateServerOptions {
 }
 
 const SDK_BACKPRESSURE_THRESHOLD = 1_048_576;
+/**
+ * Bun drops whatever is sent beyond this, and nothing repeats a lost reply or event. So it
+ * has room for many full terminal snapshots, and a client that far behind is disconnected:
+ * it reconnects and loads everything anew. Streams hold back on their own much earlier.
+ */
+const MAX_BUFFERED_BYTES = 128 * 1024 * 1024;
 
 export interface SendToClientOptions {
     sdkSessionId?: string;
@@ -402,7 +408,8 @@ export function createServer(
                 return new Response(banner, { status: 200 });
             },
             websocket: {
-                backpressureLimit: 2 * 1024 * 1024, // 2 MB
+                backpressureLimit: MAX_BUFFERED_BYTES,
+                closeOnBackpressureLimit: true,
                 open(ws) {
                     if (ws.data.kind === "unauthorized") {
                         ws.close(WS_CLOSE_UNAUTHORIZED, "unauthorized");

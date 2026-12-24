@@ -411,3 +411,28 @@ it("headless Pi normalization uses request env and cwd without rewriting options
     expect(options.thinking).toBe("xhigh");
     expect(calls).toHaveLength(2);
 });
+
+it("reports a CLI that exits without reading a large prompt", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+        await expectRejects(
+            runHeadlessAgent(
+                { type: "claude", prompt: "x".repeat(2_000_000), env: {} },
+                {
+                    spawn: ((_cmd: string[], options: Parameters<typeof Bun.spawn>[1]) =>
+                        originalSpawn(
+                            ["/bin/sh", "-c", "echo 'not signed in' >&2; exit 1"],
+                            options,
+                        )) as typeof Bun.spawn,
+                },
+            ),
+            /not signed in/,
+        );
+        await Bun.sleep(50);
+    } finally {
+        process.off("unhandledRejection", onUnhandled);
+    }
+    expect(unhandled).toEqual([]);
+});
