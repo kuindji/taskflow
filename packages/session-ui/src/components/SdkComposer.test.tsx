@@ -1418,8 +1418,14 @@ describe("SdkComposer slash menu", () => {
     });
 
     test("a composer that opens with an unsent text has the caret at its end", async () => {
-        const { textarea } = await renderMenu({ value: "go on" });
-        expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([5, 5]);
+        // Browsers put it before the text, the test DOM doesn't.
+        const setSelection = spyOn(HTMLTextAreaElement.prototype, "setSelectionRange");
+        try {
+            await renderMenu({ value: "go on" });
+            expect(setSelection.mock.calls).toEqual([[5, 5]]);
+        } finally {
+            setSelection.mockRestore();
+        }
     });
 
     test("a text from another device leaves the caret where the owner types", async () => {

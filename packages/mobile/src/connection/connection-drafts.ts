@@ -18,7 +18,7 @@ const READ_RETRY_MS = 200;
 const MOVE_MS = 500;
 
 /** Keeps unsent texts on this device, and the same on the owner's other ones. */
-export interface ConnectionDrafts {
+interface ConnectionDrafts {
     /** Runs before the client connects; the returned function before the stores are reset. */
     attach(scope: ConnectionScope): () => void;
     /** Requests are allowed on a new socket. Settles once the stored texts are in the store. */

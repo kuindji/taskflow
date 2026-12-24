@@ -1,5 +1,5 @@
 /** Which chats the app shows, by session key. */
-export interface ShownChats {
+interface ShownChats {
     /** Called by a pane that shows the chat; the returned function when it no longer does. */
     show(sessionKey: string): () => void;
     keys(): string[];
