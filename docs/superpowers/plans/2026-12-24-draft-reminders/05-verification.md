@@ -1,0 +1,20 @@
+# Section 5: verification
+
+One sandboxed backend, desktop in headless Chrome and one iPhone simulator, as described in the [attention screen handoff](../2026-12-23-attention-screen/handoff.md). Then the iPad simulator for its own lines. Never the owner's real data, never bring an app to the front, one simulator at a time, shut down afterwards.
+
+- [ ] **Step 1: Both apps together.** Each line must hold; write what you saw into the handoff.
+  - Type on desktop, don't switch: after a minute the row is on both, with the pencil and the time.
+  - Open the chat on the phone: the text is in the input. Finish and send it there: the input is empty and the row gone on both.
+  - The same the other way round, going Home on the phone right after typing.
+  - Typing again removes the row; switching tabs brings it back at once.
+  - Phone offline (stop its port forward), both edit, reconnect: both texts are there on both.
+  - Phone offline with nothing edited, send from desktop, reconnect: the phone's input is empty.
+  - Kill the phone app right after Send: after a relaunch the text is neither listed nor in the input, and the chat has the message once.
+  - Stop and start the backend: the chat is interrupted and listed; its text shows with Copy and Clear; after Resume it is in the input.
+  - Close a chat with an unsent answer and restore it from history: no text on either.
+  - A chat with a finished turn and an unsent answer says "your turn"; after opening and leaving it says "unsent answer".
+  - iPad: the chat beside the Attention list behaves the same, and picking another chat counts as leaving.
+- [ ] **Step 2: Older versions.** Both apps against a backend built from the commit before Section 1: typing, sending and relaunching work, no error shows, no row. The old UI build against the new backend: typing and sending work.
+- [ ] **Step 3: Whole suite.** Backend, shared, session-ui, mobile-core, ui and mobile (UI and mobile one process per file), `bun run typecheck`, `bun run lint`, `bun run build:ui`. Only failures named in the attention screen handoff may remain, and each must fail the same without these changes.
+- [ ] **Step 4: Final review** by a fresh Opus agent: the whole diff, the spec, the index. Fix confirmed findings with a failing test first; repeat until none of weight is left.
+- [ ] **Step 5:** Update the handoff and tell the owner what to try. Pushing, the version bump and TestFlight wait for the owner.
