@@ -19,8 +19,11 @@ import type { SdkTransport } from "../types";
 import {
     SDK_ITEM_DETAIL_CHUNK_LIMIT,
     draftAfterSent,
+    draftTypedSince,
     makeSdkSessionKey,
+    textAfterArrival,
     useSdkSessionStore,
+    type SdkSubmittedDraft,
 } from "./sdk-session-store";
 
 interface RecordedRequest {
@@ -1387,6 +1390,29 @@ describe("a draft being sent, and file paths added to it", () => {
         store().endSubmit(KEY, id, "taken");
         expect(draft()).toBe("/a ");
     });
+});
+
+test("a draft keeps only what was typed while its message went out", () => {
+    expect(draftTypedSince("first", "first")).toBe("");
+    expect(draftTypedSince("first second", "first")).toBe("second");
+    expect(draftTypedSince("other", "first")).toBeNull();
+    // Only an image went out.
+    expect(draftTypedSince("typed since", "")).toBeNull();
+});
+
+test("a message that arrived leaves what was typed since, or a text that was changed", () => {
+    const sent: SdkSubmittedDraft = {
+        clientMessageId: "cm_1",
+        text: "Hello",
+        imageIds: [],
+        attachmentIds: [],
+        afterItemId: null,
+        answer: "unknown",
+    };
+    expect(textAfterArrival("Hello", sent)).toBe("");
+    expect(textAfterArrival("Hello /a", { ...sent, laterPaths: "/a" })).toBe("/a ");
+    expect(textAfterArrival(" \nHello again", sent)).toBe("again");
+    expect(textAfterArrival("Say hello", sent)).toBe("Say hello");
 });
 
 describe("open key requests", () => {

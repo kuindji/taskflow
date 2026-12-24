@@ -11,7 +11,6 @@ import {
     attachPhotos,
     canSendComposer,
     composerMode,
-    draftTypedSince,
     sendComposer,
     type ComposerStopState,
 } from "./composer-state";
@@ -193,14 +192,6 @@ describe("sendComposer", () => {
         expect(await send).toBe(true);
         expect(discarded).toEqual([]);
     });
-});
-
-test("a draft keeps only what was typed while its message went out", () => {
-    expect(draftTypedSince("first", "first")).toBe("");
-    expect(draftTypedSince("first second", "first")).toBe("second");
-    expect(draftTypedSince("other", "first")).toBeNull();
-    // Only an image went out.
-    expect(draftTypedSince("typed since", "")).toBeNull();
 });
 
 describe("attachPhotos", () => {

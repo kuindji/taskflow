@@ -996,6 +996,52 @@ describe("SdkSessionView", () => {
         expect(textarea2?.value).toBe("Newer draft after remount");
     });
 
+    test("typing on while a message goes out leaves only the new words", async () => {
+        let resolvePrompt!: () => void;
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({ status: "idle", activeTurnId: null, items: [] }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_PROMPT) {
+                return new Promise<void>((res) => {
+                    resolvePrompt = res;
+                });
+            }
+            return { success: true };
+        });
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        cleanups.push(() => {
+            act(() => root.unmount());
+            container.remove();
+        });
+        await act(async () => {
+            root.render(
+                <SdkSessionView backendId="local" sessionId="sess-1" transport={fake.transport} />,
+            );
+        });
+        await flushMicrotasks();
+
+        const setDraft = (value: string) =>
+            act(() => useSdkSessionStore.getState().setDraft("local:sess-1", value));
+        setDraft(" First message");
+        act(() => {
+            container.querySelector<HTMLButtonElement>("button[aria-label='Send']")?.click();
+        });
+        setDraft(" First message and more");
+        await act(async () => {
+            resolvePrompt();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(useSdkSessionStore.getState().draftsBySession["local:sess-1"]).toBe("and more");
+    });
+
     test("streams live file_search deltas and removes line-clamp after loading full output", async () => {
         const fake = createFakeTransport((type) => {
             if (type === MSG.SDK_SESSION_SUBSCRIBE) {

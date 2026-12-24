@@ -6,7 +6,7 @@ import {
 } from "@taskflow/shared";
 import type { SdkTransport } from "../types";
 import {
-    draftAfterSent,
+    textAfterArrival,
     useSdkSessionStore,
     type SdkSentMessage,
     type SdkSessionState,
@@ -137,8 +137,8 @@ export function useArrivedDraft(
         if (!submitted || !hasArrived || !queueKnown) return;
         const store = useSdkSessionStore.getState();
         onArrived(submitted);
-        const rest = draftAfterSent(store.draftsBySession[sessionKey] ?? "", submitted);
-        if (rest !== null) store.setDraft(sessionKey, rest);
+        const draft = store.draftsBySession[sessionKey] ?? "";
+        store.setDraft(sessionKey, textAfterArrival(draft, submitted));
         store.endSubmit(sessionKey, submitted.clientMessageId, "taken");
     }, [submitted, hasArrived, queueKnown, onArrived, sessionKey]);
 }

@@ -1,6 +1,7 @@
 import {
     applySlashPick,
     buildSlashMenu,
+    draftTypedSince,
     outcomeOf,
     sessionTurnKey,
     slashQuery,
@@ -49,13 +50,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
 import { prepareComposerImage } from "../lib/composer-images";
-import {
-    attachPhotos,
-    canSendComposer,
-    draftTypedSince,
-    errorMessage,
-    sendComposer,
-} from "../lib/composer-state";
+import { attachPhotos, canSendComposer, errorMessage, sendComposer } from "../lib/composer-state";
 import { composerImageDeps } from "../native/composer-image-deps";
 import { localFileHolds } from "../native/local-file-holds-store";
 import { useKeyboardVisible } from "../native/use-keyboard-visible";

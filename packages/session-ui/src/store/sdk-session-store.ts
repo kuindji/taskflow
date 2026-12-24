@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
     MSG,
     SDK_TRANSCRIPT_GENERATION,
+    type ChatDraftSource,
     type SdkAgentType,
     type SdkCommand,
     type SdkImageAttachment,
@@ -47,6 +48,7 @@ import {
     pickSdkContextUsage,
 } from "@taskflow/shared";
 import type { SdkSessionMeta, SdkTransport } from "../types";
+import type { DraftSyncRecord } from "./draft-merge";
 
 export const SDK_ITEM_DETAIL_CHUNK_LIMIT = 128 * 1024;
 
@@ -113,6 +115,20 @@ export function draftAfterSent(draft: string, sent: SdkSubmittedDraft): string |
         : null;
 }
 
+/**
+ * What a draft keeps once `sent` went out, for text typed meanwhile: locking the input would close
+ * the keyboard. Null when the draft no longer starts with what was sent.
+ */
+export function draftTypedSince(draft: string, sent: string): string | null {
+    return sent !== "" && draft.startsWith(sent) ? draft.slice(sent.length).trimStart() : null;
+}
+
+/** What stays of a draft once its message turned out to have arrived. */
+export function textAfterArrival(draft: string, sent: SdkSubmittedDraft): string {
+    // The apps trim what they send, but not the draft.
+    return draftAfterSent(draft, sent) ?? draftTypedSince(draft.trimStart(), sent.text) ?? draft;
+}
+
 /** How sending a message or saving an edit ended. */
 export type SdkSubmitOutcome = "taken" | "failed" | "unknown";
 
@@ -121,6 +137,7 @@ export interface SdkStoredDrafts {
     drafts: Record<string, string>;
     queuedEdits: Record<string, SdkStoredQueuedEdit>;
     submitted: Record<string, SdkSubmittedDraft>;
+    syncs?: Record<string, DraftSyncRecord>;
 }
 
 type SdkStoredQueuedEdit = Omit<SdkQueuedEditDraft, "editRevision" | "restored">;
@@ -186,9 +203,17 @@ export interface SdkSessionStoreState {
     draftRevisionsBySession: Record<string, number>;
     queuedEditsBySession: Record<string, SdkQueuedEditDraft>;
     submittedBySession: Record<string, SdkSubmittedDraft>;
+    /** What this device knows of the draft the backend keeps for each chat. */
+    draftSyncBySession: Record<string, DraftSyncRecord>;
+    /** ISO time of the last edit of each unsent answer the backend lists. */
+    unsentSinceBySession: Record<string, string>;
     /** What each session's agent can run, once its `/` menu has been opened. */
     commandsBySession: Record<string, SdkCommandsState>;
     setDraft: (key: string, text: string) => void;
+    /** The text from another device; not an edit. */
+    applyRemoteDraft: (key: string, text: string, record: DraftSyncRecord) => void;
+    setDraftSync: (key: string, record: DraftSyncRecord) => void;
+    setUnsentSince: (key: string, since: string | null) => void;
     /** Adds file paths to the draft; those that come while it is being sent once that has ended. */
     addPathsToDraft: (key: string, paths: string) => void;
     /** Answers with the id to send the message with. */
@@ -314,6 +339,21 @@ export function makeSdkSessionKey(backendId: string, sessionId: string): string 
     return `${backendId}:${sessionId}`;
 }
 
+export function parseSdkSessionKey(key: string): { backendId: string; sessionId: string } {
+    const colon = key.lastIndexOf(":");
+    return { backendId: key.slice(0, Math.max(0, colon)), sessionId: key.slice(colon + 1) };
+}
+
+/** Names the draft a chat's message is sent from; null when its backend keeps none. */
+type DraftSourceProvider = (sessionKey: string) => ChatDraftSource | null;
+
+let draftSourceProvider: DraftSourceProvider | null = null;
+
+/** The draft sync registers this; `sendPrompt` asks it. */
+export function setDraftSourceProvider(provider: DraftSourceProvider | null): void {
+    draftSourceProvider = provider;
+}
+
 function makeDetailTokenKey(sessionKey: string, loadKey: string): string {
     return `${sessionKey}\u0000${loadKey}`;
 }
@@ -325,11 +365,11 @@ function makeDetailLoadingKey(itemId: string, field: SdkItemDeltaField): string 
 let nextOptimisticClientId = 0;
 let nextQueuedEditRevision = 0;
 
-function makeClientMessageId(): string {
+export function makeClientId(prefix: "cm" | "save"): string {
     if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-        return `cm_${crypto.randomUUID().replace(/-/g, "")}`;
+        return `${prefix}_${crypto.randomUUID().replace(/-/g, "")}`;
     }
-    return `cm_${Date.now().toString(36)}_${(++nextOptimisticClientId).toString(36)}`;
+    return `${prefix}_${Date.now().toString(36)}_${(++nextOptimisticClientId).toString(36)}`;
 }
 
 function revokeOptimisticPreviews(entries: readonly SdkOptimisticQueuedPrompt[]): void {
@@ -978,6 +1018,23 @@ function isResyncEvent(payload: unknown): payload is SdkSessionResyncEvent {
     return Array.isArray(candidate.sessionIds);
 }
 
+type DraftSlices = Pick<SdkSessionStoreState, "draftsBySession" | "draftRevisionsBySession">;
+
+function withDraft(state: SdkSessionStoreState, key: string, text: string): DraftSlices {
+    const { draftsBySession, draftRevisionsBySession } = state;
+    if ((draftsBySession[key] ?? "") === text) return { draftsBySession, draftRevisionsBySession };
+    return {
+        draftsBySession:
+            text.length === 0
+                ? omitRecordKey(draftsBySession, key)
+                : { ...draftsBySession, [key]: text },
+        draftRevisionsBySession: {
+            ...draftRevisionsBySession,
+            [key]: (draftRevisionsBySession[key] ?? 0) + 1,
+        },
+    };
+}
+
 function disposeRuntime(key: string): SessionRuntime | undefined {
     const existing = runtimes.get(key);
     if (!existing) return undefined;
@@ -998,10 +1055,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 disposeRuntime(key);
             }
         }
-        const backendOfKey = (key: string) => {
-            const lastColon = key.lastIndexOf(":");
-            return lastColon > 0 ? key.slice(0, lastColon) : "";
-        };
+        const backendOfKey = (key: string) => parseSdkSessionKey(key).backendId;
         const evictedKeys = new Set<string>();
         set((state) => {
             const nextSessions: Record<string, SdkSessionState> = {};
@@ -1044,6 +1098,17 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 }
                 nextSubmitted[key] = submitted;
             }
+            /** The same record when nothing goes from it. */
+            const withoutEvicted = <T>(record: Record<string, T>): Record<string, T> => {
+                const kept = Object.entries(record).filter(
+                    ([key]) => !evictedKeys.has(key) && !shouldEvict(key, backendOfKey(key)),
+                );
+                return kept.length === Object.keys(record).length
+                    ? record
+                    : Object.fromEntries(kept);
+            };
+            const draftSyncBySession = withoutEvicted(state.draftSyncBySession);
+            const unsentSinceBySession = withoutEvicted(state.unsentSinceBySession);
             const nextQueuedEdits: Record<string, SdkQueuedEditDraft> = {};
             let queuedEditsChanged = false;
             for (const [key, edit] of Object.entries(state.queuedEditsBySession)) {
@@ -1068,12 +1133,16 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 !draftsChanged &&
                 !revisionsChanged &&
                 !submittedChanged &&
+                draftSyncBySession === state.draftSyncBySession &&
+                unsentSinceBySession === state.unsentSinceBySession &&
                 !queuedEditsChanged &&
                 !commandsChanged
             ) {
                 return state;
             }
             return {
+                draftSyncBySession,
+                unsentSinceBySession,
                 ...(sessionsChanged ? { sessions: nextSessions } : {}),
                 ...(draftsChanged ? { draftsBySession: nextDrafts } : {}),
                 ...(revisionsChanged ? { draftRevisionsBySession: nextRevisions } : {}),
@@ -1449,6 +1518,8 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         draftRevisionsBySession: {},
         queuedEditsBySession: {},
         submittedBySession: {},
+        draftSyncBySession: {},
+        unsentSinceBySession: {},
         commandsBySession: {},
 
         beginSubmit(key, sent) {
@@ -1460,7 +1531,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 last.attachmentIds.join() === sent.attachmentIds.join()
                     ? last
                     : null;
-            const clientMessageId = retried?.clientMessageId ?? makeClientMessageId();
+            const clientMessageId = retried?.clientMessageId ?? makeClientId("cm");
             set((state) => ({
                 submittedBySession: {
                     ...state.submittedBySession,
@@ -1630,7 +1701,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             });
         },
 
-        restoreDrafts({ drafts, queuedEdits, submitted }) {
+        restoreDrafts({ drafts, queuedEdits, submitted, syncs }) {
             const stored = { ...drafts };
             for (const [key, { answer, laterPaths }] of Object.entries(submitted)) {
                 // They waited for an answer that won't come now.
@@ -1639,6 +1710,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             }
             set((state) => ({
                 draftsBySession: { ...stored, ...state.draftsBySession },
+                draftSyncBySession: { ...syncs, ...state.draftSyncBySession },
                 queuedEditsBySession: {
                     ...Object.fromEntries(
                         Object.entries(queuedEdits).map(([key, edit]) => [
@@ -1701,25 +1773,31 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         },
 
         setDraft(key, text) {
+            set((state) =>
+                (state.draftsBySession[key] ?? "") === text ? state : withDraft(state, key, text),
+            );
+        },
+
+        applyRemoteDraft(key, text, record) {
+            set((state) => ({
+                ...withDraft(state, key, text),
+                draftSyncBySession: { ...state.draftSyncBySession, [key]: record },
+            }));
+        },
+
+        setDraftSync(key, record) {
+            set((state) => ({
+                draftSyncBySession: { ...state.draftSyncBySession, [key]: record },
+            }));
+        },
+
+        setUnsentSince(key, since) {
             set((state) => {
-                if ((state.draftsBySession[key] ?? "") === text) return state;
-                const nextRevision = (state.draftRevisionsBySession[key] ?? 0) + 1;
-                const nextRevisions = {
-                    ...state.draftRevisionsBySession,
-                    [key]: nextRevision,
-                };
-                if (text.length === 0) {
-                    return {
-                        draftsBySession: omitRecordKey(state.draftsBySession, key),
-                        draftRevisionsBySession: nextRevisions,
-                    };
-                }
+                if (state.unsentSinceBySession[key] === (since ?? undefined)) return state;
                 return {
-                    draftsBySession: {
-                        ...state.draftsBySession,
-                        [key]: text,
-                    },
-                    draftRevisionsBySession: nextRevisions,
+                    unsentSinceBySession: since
+                        ? { ...state.unsentSinceBySession, [key]: since }
+                        : omitRecordKey(state.unsentSinceBySession, key),
                 };
             });
         },
@@ -2012,7 +2090,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             // (e.g. another device started a turn right before this prompt arrived). Keep the
             // optimistic queued row conditional on predicted queueing.
             const clientMessageId =
-                options?.clientMessageId ?? (sessionKey ? makeClientMessageId() : undefined);
+                options?.clientMessageId ?? (sessionKey ? makeClientId("cm") : undefined);
 
             const optimisticEntry: SdkOptimisticQueuedPrompt | null =
                 sessionKey && clientMessageId && willLikelyQueue
@@ -2073,12 +2151,18 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 });
             }
 
+            const isDraft =
+                sessionKey !== undefined &&
+                clientMessageId !== undefined &&
+                get().submittedBySession[sessionKey]?.clientMessageId === clientMessageId;
+            const draft = isDraft ? draftSourceProvider?.(sessionKey) : null;
             const payload: SdkSessionPromptPayload = {
                 sessionId,
                 text,
                 ...(attachments && attachments.length > 0 ? { attachments } : {}),
                 ...(options?.mode ? { mode: options.mode } : {}),
                 ...(clientMessageId ? { clientMessageId } : {}),
+                ...(draft ? { draft } : {}),
             };
             try {
                 const response = await transport.sendRequest<SdkSessionPromptResponse | undefined>(

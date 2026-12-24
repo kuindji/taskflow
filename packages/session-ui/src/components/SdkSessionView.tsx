@@ -24,6 +24,7 @@ import {
     formatSdkContextUsage,
 } from "@taskflow/shared";
 import {
+    draftTypedSince,
     makeSdkSessionKey,
     useSdkSessionStore,
     type SdkOptimisticQueuedPrompt,
@@ -461,6 +462,11 @@ export const SdkSessionView = memo(function SdkSessionView({
                     ...(options?.previewImages ? { previewImages: options.previewImages } : {}),
                 });
                 store.clearDraftIfRevision(targetKey, submittedRevision);
+                // What was typed on meanwhile is the next message.
+                const { draftsBySession } = useSdkSessionStore.getState();
+                const live = (draftsBySession[targetKey] ?? "").trimStart();
+                const rest = draftTypedSince(live, text);
+                if (rest !== null) store.setDraft(targetKey, rest);
                 store.endSubmit(targetKey, clientMessageId, "taken");
             } catch (err) {
                 store.endSubmit(targetKey, clientMessageId, outcomeOf(err));
