@@ -385,6 +385,35 @@ describe("draft storage", () => {
         expect(stored()).toBeNull();
     });
 
+    test("nor by a flush while the machine is being removed", async () => {
+        const stop = await connect("m-1", FIRST);
+        full = true;
+        chats().setDraft(KEY, "for nobody");
+        await storage.flush();
+        stop();
+        chats().clearBackend(FIRST);
+        await settle();
+        full = false;
+        const removed = storage.forgetMachine("m-1");
+        await storage.flush();
+        await removed;
+        expect(stored()).toBeNull();
+    });
+
+    test("the same text typed again after its entry expired is stored", async () => {
+        const stop = await connect("m-1", FIRST);
+        chats().setDraft(KEY, "hello");
+        await storage.flush();
+        stop();
+        chats().clearBackend(FIRST);
+        clock += 31 * DAY;
+        await connect("m-1", SECOND);
+        expect(stored()).toBeNull();
+        chats().setDraft(makeSdkSessionKey(SECOND, "s1"), "hello");
+        await storage.flush();
+        expect(stored()?.text).toBe("hello");
+    });
+
     test("an entry of 31 days or an unreadable one is deleted, one of 29 days is restored", async () => {
         const entry = (days: number) =>
             JSON.stringify({ text: `${days} days`, sync: null, at: clock - days * DAY });

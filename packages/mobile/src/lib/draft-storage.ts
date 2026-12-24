@@ -178,6 +178,7 @@ export function createDraftStorage(deps: DraftStorageDeps): DraftStorage {
                     const entry = parseEntry(json);
                     if (!entry || now() - entry.at > KEEP_MS) {
                         outdated.push(name);
+                        known.delete(name);
                         continue;
                     }
                     const { at: _, ...content } = entry;
@@ -277,8 +278,10 @@ export function createDraftStorage(deps: DraftStorageDeps): DraftStorage {
         },
 
         forgetMachine(machineId) {
+            const prefix = machinePrefix(machineId);
+            // Now, so that no flush writes them after the removal.
+            forget(prefix);
             return enqueue(async () => {
-                const prefix = machinePrefix(machineId);
                 forget(prefix);
                 const names = (await storage.getAllKeys()).filter((n) => n.startsWith(prefix));
                 if (names.length > 0) await storage.multiRemove(names);
