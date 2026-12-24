@@ -71,6 +71,12 @@ describe("internal agent skill", () => {
         }
     });
 
+    it("puts the command docs into the CLI help", () => {
+        const help = getResolvedCliHelp();
+        expect(help).toContain("taskflow-cli browser open");
+        expect(help).not.toMatch(/^@taskflow-cli-/m);
+    });
+
     it("PROMPT_BASE contains the exact browser nudge", () => {
         const nudge =
             'For any browser work (research, forms, testing a site), don\'t launch your own Chrome. Open a tab with `taskflow-cli browser open "<url>" --label "<what>"` and connect to the CDP endpoint it prints (Playwright: `chromium.connectOverCDP(endpoint)`). Run `taskflow-cli browser list` to find your tabs again.';

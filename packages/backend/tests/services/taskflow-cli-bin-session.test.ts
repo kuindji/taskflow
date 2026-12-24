@@ -386,6 +386,23 @@ describe("taskflow-cli binary: browser", () => {
         ]);
     });
 
+    for (const [name, env, project] of [
+        [
+            "leaves out the task header without a task",
+            { TASKFLOW_PROJECT_ID: "project-1" },
+            "project-1",
+        ],
+        ["leaves out every context header without a context", {}, null],
+    ] as const) {
+        it(name, async () => {
+            const requests = startFakeApi();
+            const result = await runBin(["browser", "list"], env);
+            expect(result.status).toBe(0);
+            expect(requests).toHaveLength(1);
+            expect(requests[0]).toMatchObject({ project, task: null, session: null });
+        });
+    }
+
     for (const scope of ["project", "master"]) {
         it(`browser open --${scope} sends scope ${scope}`, async () => {
             const requests = startFakeApi();
@@ -485,6 +502,16 @@ describe("taskflow-cli binary: browser", () => {
         expect(result.stderr).toContain(
             `Error: POST /api/browser/tabs returned 503: ${JSON.stringify({ error: message })}`,
         );
+    });
+});
+
+describe("taskflow-cli binary: notify", () => {
+    it("refuses without a project and sends nothing", async () => {
+        const requests = startFakeApi();
+        const result = await runBin(["notify", "done"], { TASKFLOW_SESSION_ID: "s1" });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain("TASKFLOW_PROJECT_ID is not set");
+        expect(requests).toEqual([]);
     });
 });
 

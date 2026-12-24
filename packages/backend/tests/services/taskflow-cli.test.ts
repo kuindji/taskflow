@@ -282,6 +282,18 @@ describe("taskflow-cli", () => {
         });
     }
 
+    it("api_request leaves out the task header without a task", async () => {
+        const { cliPath, captureFile, env } = await setupCliHarness();
+        const result = runCli(cliPath, ["browser", "list"], {
+            ...env,
+            TASKFLOW_PROJECT_ID: "project-1",
+        });
+        expect(result.status).toBe(0);
+        expect(await readCapturedHeaders(captureFile)).toEqual([
+            "X-Taskflow-Project-Id: project-1",
+        ]);
+    });
+
     it("browser <url> (old form) posts like open", async () => {
         const { cliPath, captureFile, env } = await setupCliHarness();
         const result = runCli(
