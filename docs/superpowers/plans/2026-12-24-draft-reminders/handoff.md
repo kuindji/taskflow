@@ -1,6 +1,6 @@
 # Handoff: unsent answers
 
-**Next step:** Section 3. How to work: [chain.md](chain.md).
+**Next step:** Section 4. How to work: [chain.md](chain.md).
 
 Read the plan index, then only your section, then the parts of the spec it covers. Go by names, not line numbers.
 
@@ -75,3 +75,27 @@ Deviations from the plan:
 Open, in the backend (Section 1): see Step 0 of Section 5.
 
 Known limit: Send pressed again with more words before it is known whether the first message arrived, and the second one fails: the first words stay in the input. The store holds one `submitted` message per chat, as before.
+
+### Section 3 (2026-12-24)
+
+Commits: `c23949e6` (3.1), `f86ccef8` (3.2), `ae031873` (guard test), `f33e9aa0` and `8aae8f58` (fixes after two review rounds by Opus). The second round found nothing of weight; its two small findings are fixed in the last commit, which had no round of its own. All 189 test files of `packages/ui` passed, one process each, before those fixes; after them the tests of the files they touch, typecheck and lint were run again. `build:ui` is clean. The reviewer's random test (saves, sends, crashes, detaches) ran 15,000 sequences on `f33e9aa0` without lost or returned text.
+
+What Sections 4 and 5 need to know:
+
+- `core.ts` now also exports `parseSdkSessionKey` and `DraftSyncRecord`. `SdkSubmittedDraft` isn't exported yet.
+- Leaving is kept when the app takes the sent text out of the draft or adds files that waited: while the send is open, or in the same moment as `endSubmit`. A take-out that comes later counts as typing. So `left` during an open send reaches the backend with what was typed on.
+- A save that is repeated after a lost connection doesn't tell the leaving if its text is an older one; the save after it does.
+- `restoreDrafts` leaves a chat alone whose message is still in the store.
+- Storage rule worth copying on the phone: a save's id is stored before the save goes out. Without it, a text that arrived and was sent elsewhere comes back after a crash.
+- On desktop `CopyButton` has `showLabel`, for the text button "Copy".
+
+Deviations from the plan:
+
+- There is no exported `chatLeft`. `draftChatShown(backendId, sessionId)` in `packages/ui/src/lib/draft-sync.ts` registers a shown chat; its returned function reports leaving in a zero-delay task if no other pane shows the chat. `pagehide` reports all shown chats.
+- With an older backend the stored `sync` isn't null after an edit: the engine writes a record with `draftId: null`. It does no harm.
+- Texts under the old prefix move to the new entry at start, not only at the first change.
+
+Known limits:
+
+- Storage that is completely full and a crash right after: a cleared or sent text can come back, because neither the change nor the note of the message could be written.
+- Quitting the app stops the local backend before the window closes, so leaving isn't reported then. The one-minute rule lists the chat.
