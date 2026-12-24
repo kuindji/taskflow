@@ -235,7 +235,11 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
     function advance(chat: Chat): void {
         const { key, waiting } = chat;
         if (isBusy(chat)) return;
-        if (waiting && (!chat.taken || hasTaken(waiting.draft, chat.taken))) {
+        // A text that lost words meanwhile couldn't be compared with the message any more.
+        const { submitted } = read(key);
+        const isUnsure = submitted?.answer === "unknown" && chat.listAfter !== null;
+        const sent = chat.taken ?? (isUnsure ? submitted : null);
+        if (waiting && (!sent || hasTaken(waiting.draft, sent))) {
             chat.waiting = null;
             merge(chat, waiting);
         }

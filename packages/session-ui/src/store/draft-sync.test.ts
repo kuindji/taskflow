@@ -859,6 +859,36 @@ describe("an answer to a send that was lost", () => {
         expect(arrived).toEqual([]);
     });
 
+    test("arrived, while the other device sent its first words: nothing of it stays", async () => {
+        await connectWith("A", 1);
+        type("A B");
+        const message = send();
+        sync.changed(BACKEND, draftOf("", 2));
+        await endSend(message, "unknown");
+        await pass(0);
+        // Until the list tells, the message's words stay together.
+        expect(text()).toBe("A B");
+        await answer(
+            MSG.CHAT_DRAFT_LIST,
+            list([draftOf("", 3, { emptiedAt: 3, ...mine({ messageId: message.id }) })]),
+        );
+        expect(text()).toBe("");
+        expect(store().submittedBySession[KEY]).toBeUndefined();
+        expect(count(MSG.CHAT_DRAFT_SAVE)).toBe(0);
+    });
+
+    test("not arrived, while the other device sent its first words: the rest is saved", async () => {
+        await connectWith("A", 1);
+        type("A B");
+        const message = send();
+        sync.changed(BACKEND, draftOf("", 2));
+        await endSend(message, "unknown");
+        await pass(0);
+        await answer(MSG.CHAT_DRAFT_LIST, list([draftOf("", 2)]));
+        expect(text()).toBe("B");
+        expect(lastSave()).toMatchObject({ text: "B", base: { draftId: "d1", revision: 2 } });
+    });
+
     test("a list asked for before the answer was lost doesn't tell", async () => {
         await connectWith("hel", 1);
         const reconnected = sync.connected(BACKEND, transport);
