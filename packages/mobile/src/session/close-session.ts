@@ -7,6 +7,8 @@ type ClosingSession = Pick<SessionRef, "id" | "type" | "label" | "mode" | "state
 export interface CloseSessionOptions {
     transport: SdkTransport;
     session: ClosingSession;
+    /** Whether its workspace keeps closed chats (see `closedChatOwner`). */
+    restorable: boolean;
     refreshTasks: (transport: SdkTransport) => Promise<void>;
     onConfirm?: () => void;
     onClosed?: () => void;
@@ -19,7 +21,10 @@ function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-function closeSessionMessage(session: Omit<ClosingSession, "id">): string | undefined {
+function closeSessionMessage(
+    session: Omit<ClosingSession, "id">,
+    restorable: boolean,
+): string | undefined {
     const isInterrupted = session.state === "interrupted";
     if (!isAgentType(session.type)) {
         if (isInterrupted) return undefined;
@@ -29,20 +34,28 @@ function closeSessionMessage(session: Omit<ClosingSession, "id">): string | unde
     }
     // A terminal nothing was sent in doesn't become a closed chat.
     const isKept = session.mode === "sdk" || session.messaged !== false;
-    if (isInterrupted) return isKept ? "You can restore it from Chats for 30 days." : undefined;
+    const gone = "The master workspace keeps no closed chats, so you can't restore it.";
+    if (isInterrupted) {
+        if (!isKept) return undefined;
+        return restorable ? "You can restore it from Chats for 30 days." : gone;
+    }
     const name = session.mode === "sdk" ? "the agent" : AGENT_DISPLAY_NAMES[session.type];
     const stops = `This stops ${name}.`;
-    return isKept ? `${stops} You can restore the chat from Chats for 30 days.` : stops;
+    if (!isKept) return stops;
+    return `${stops} ${restorable ? "You can restore the chat from Chats for 30 days." : gone}`;
 }
 
 /** What the owner is asked before a session closes. */
-export function closeSessionAlertCopy(session: Omit<ClosingSession, "id">): {
+export function closeSessionAlertCopy(
+    session: Omit<ClosingSession, "id">,
+    restorable: boolean,
+): {
     title: string;
     message: string | undefined;
 } {
     return {
         title: `Close ${session.label.trim() || "this session"}?`,
-        message: closeSessionMessage(session),
+        message: closeSessionMessage(session, restorable),
     };
 }
 
@@ -73,7 +86,7 @@ export async function executeCloseSession(options: CloseSessionOptions): Promise
 /** Prompts for confirmation before closing a session on the connected machine. */
 export function confirmAndCloseSession(options: CloseSessionOptions): void {
     if (closingSessionIds.has(options.session.id)) return;
-    const { title, message } = closeSessionAlertCopy(options.session);
+    const { title, message } = closeSessionAlertCopy(options.session, options.restorable);
     Alert.alert(title, message, [
         { text: "Cancel", style: "cancel" },
         {

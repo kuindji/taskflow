@@ -4,6 +4,7 @@ import { join, relative } from "path";
 import {
     MSG,
     type SdkCommand,
+    type SdkPendingRequestsListResponse,
     type SessionCreateResponse,
     type SessionRef,
     type Task,
@@ -208,6 +209,67 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         expect(broadcasts).toEqual([]);
         const log = await store.readSdkSessionEvents(task.id, sessionId);
         expect(log.join("\n")).not.toContain("compact");
+    });
+
+    test("the pending list says since when chats wait, Master chats included, for mobile too", async () => {
+        const task = await store.createTask({ projectId, title: "Waiting", description: "" });
+        const startedAt = "2026-12-23T10:00:00.000Z";
+        const openedAt = "2026-12-23T10:01:00.000Z";
+        const create = async (owner: { taskId: string } | { master: true }, waits: boolean) => {
+            const { sessionId } = (await router.handle(MSG.SESSION_CREATE, {
+                ...owner,
+                type: "claude",
+                mode: "sdk",
+            })) as SessionCreateResponse;
+            const { callbacks } = driver.last();
+            callbacks.onEvent({ type: "turn.started", turnId: "t1", startedAt });
+            if (waits) {
+                callbacks.onEvent({
+                    type: "request.opened",
+                    request: {
+                        requestId: `r-${sessionId}`,
+                        sessionId,
+                        turnId: "t1",
+                        kind: "user_input",
+                        createdAt: openedAt,
+                        questions: [],
+                    },
+                });
+            } else {
+                callbacks.onEvent({
+                    type: "turn.completed",
+                    turnId: "t1",
+                    status: "completed",
+                    finishedAt: openedAt,
+                });
+            }
+            return sessionId;
+        };
+        const before = Date.now();
+        const waiting = await create({ taskId: task.id }, true);
+        const finished = await create({ taskId: task.id }, false);
+        const master = await create({ master: true }, true);
+        const masterFinished = await create({ master: true }, false);
+
+        const local = (await router.handle(
+            MSG.SDK_PENDING_REQUESTS_LIST,
+            {},
+        )) as SdkPendingRequestsListResponse;
+        expect(local.since).toEqual({ [waiting]: openedAt, [master]: openedAt });
+        expect(Object.keys(local.outcomeTimes ?? {}).sort()).toEqual(
+            [finished, masterFinished].sort(),
+        );
+        for (const at of Object.values(local.outcomeTimes ?? {})) {
+            expect(Date.parse(at)).toBeGreaterThanOrEqual(before);
+            expect(Date.parse(at)).toBeLessThanOrEqual(Date.now());
+        }
+        const mobile = (await router.handle(
+            MSG.SDK_PENDING_REQUESTS_LIST,
+            {},
+            { clientId: "m1", principal: "mobile", mobileSessionId: "mob-1" },
+        )) as SdkPendingRequestsListResponse;
+        expect(mobile.since).toEqual(local.since);
+        expect(mobile.outcomeTimes).toEqual(local.outcomeTimes);
     });
 
     test("worktree init-timeout and nonzero-exit set setupError, block CLI+SDK launches, cancel pending starts, and support atomic + partial-failure retry disable", async () => {
@@ -444,6 +506,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
                 defaultModel: "claude-newer-model",
                 defaultEffort: "max",
                 permissionMode: "plan",
+                autoCompactTokens: 200_000,
             },
         });
 
@@ -499,6 +562,9 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         const resumedInst = driver.last();
         // Saved agentOptions restored verbatim without re-merging newer defaultEffort: "max"
         expect(resumedInst.ctx.agentOptions).toEqual(savedOptions);
+        // The auto-compact limit isn't part of the chat: a resume takes the current one.
+        expect(firstInst.ctx.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+        expect(resumedInst.ctx.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("200000");
         const agentToken = resumedInst.ctx.env.TASKFLOW_API_TOKEN;
         expect(rebootSdkManager.verifyAgentToken(agentToken)).not.toBeNull();
 

@@ -2,12 +2,13 @@ import { expect, test } from "bun:test";
 import type { SdkTransport } from "@taskflow/session-ui/core";
 import { bundledThemes, MSG } from "@taskflow/shared";
 
-import { launchSession, type LaunchTarget } from "./session-launch";
+import { closedChatOwner } from "./closed-chats";
+import { launchSession, type LaunchRequest, type LaunchTarget } from "./session-launch";
 
 const terminalColors = bundledThemes[0].source.colors;
 
 /** What the machine is asked for when `target` is started with these colours at hand. */
-async function request(target: LaunchTarget): Promise<unknown> {
+async function request(target: LaunchTarget, more: Partial<LaunchRequest> = {}): Promise<unknown> {
     const sent: { type: string; payload: unknown }[] = [];
     const transport: SdkTransport = {
         sendRequest: async <TRes>(type: string, payload: unknown) => {
@@ -16,8 +17,13 @@ async function request(target: LaunchTarget): Promise<unknown> {
         },
         subscribeEvents: () => () => {},
     };
-    const owner = { taskId: "t1" };
-    const launch = { owner, target, launchId: "l1", terminalColors };
+    const launch = {
+        owner: { taskId: "t1" },
+        target,
+        launchId: "l1",
+        terminalColors,
+        ...more,
+    };
     expect(await launchSession(transport, launch)).toBe("s1");
     expect(sent.map(({ type }) => type)).toEqual([MSG.SESSION_CREATE]);
     return sent[0]?.payload;
@@ -49,4 +55,20 @@ test("a shell has neither a mode nor a path: the machine picks its shell", async
         launchId: "l1",
         terminalColors,
     });
+});
+
+test("a launch in master names master as its only owner", async () => {
+    const owner = { master: true } as const;
+    expect(await request({ kind: "chat", agentType: "claude" }, { owner })).toEqual({
+        master: true,
+        type: "claude",
+        mode: "sdk",
+        launchId: "l1",
+    });
+});
+
+test("only a task's or project's chats go into history", () => {
+    expect(closedChatOwner({ taskId: "t1" })).toEqual({ taskId: "t1" });
+    expect(closedChatOwner({ projectId: "p1" })).toEqual({ projectId: "p1" });
+    expect(closedChatOwner({ master: true })).toBeNull();
 });

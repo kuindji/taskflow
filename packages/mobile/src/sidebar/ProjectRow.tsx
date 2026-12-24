@@ -65,9 +65,7 @@ export function ProjectRow(props: {
                             turn={folded ? undefined : "down"}
                         />
                         {folded && hasAnyPills ? (
-                            <View style={styles.foldedDot}>
-                                <StatusDot status={section.aggregate} size={7} />
-                            </View>
+                            <StatusDot status={section.aggregate} size={7} />
                         ) : null}
                     </Pressable>
                     <Pressable
@@ -145,16 +143,13 @@ const styles = StyleSheet.create({
         paddingLeft: 9.5,
         paddingTop: 7,
         paddingBottom: 7,
-        alignItems: "flex-start",
-        justifyContent: "center",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 3.5,
     },
     chevronBtnWithPills: {
         paddingTop: 6,
         paddingBottom: 3,
-    },
-    foldedDot: {
-        position: "absolute",
-        right: 5,
     },
     hit: {
         flex: 1,
@@ -169,7 +164,7 @@ const styles = StyleSheet.create({
         paddingBottom: 3,
     },
     line: { flexDirection: "row", alignItems: "center", gap: 6 },
-    name: { fontSize: 14.5, lineHeight: 19, flexShrink: 1 },
+    name: { fontSize: 16, lineHeight: 21, flexShrink: 1 },
     branch: { fontSize: 11.5, lineHeight: 16, flexShrink: 1 },
     gitWrap: { marginLeft: "auto", flexShrink: 0 },
     pills: {

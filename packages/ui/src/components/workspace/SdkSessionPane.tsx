@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
     DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
     supportsSdkMode,
@@ -20,12 +20,17 @@ import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useBackendStore } from "@/stores/backend-store";
 import { useRestartStore } from "@/stores/restart-store";
+import { useUIStore } from "@/stores/ui-store";
 import { useIsLocalBackend } from "@/hooks/useIsLocalBackend";
 import { composerImages } from "@/lib/draft-images";
 import { desktopSdkTransport } from "@/lib/sdk-transport";
 import { openFileInApp } from "@/lib/open-file";
 import { isAbsolutePath, resolveFrom, type PathFlavour } from "@/lib/path-flavour";
-import { backendPathFlavour, openExternalUrl } from "@/components/panes/terminal/terminal-links";
+import {
+    backendPathFlavour,
+    droppedPaths,
+    openExternalUrl,
+} from "@/components/panes/terminal/terminal-links";
 import { Button } from "@/components/ui/button";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { openSingletonTab } from "./open-singleton-tab";
@@ -59,6 +64,8 @@ interface SdkSessionPaneProps {
     projectId?: string;
     /** Agent account used at launch, when applicable (e.g. Codex). */
     account?: string;
+    /** False for the split pane that is not the active one: its input must not take focus. */
+    paneFocused?: boolean;
     onClose: () => void;
 }
 
@@ -95,6 +102,7 @@ function SdkSessionPane({
     workingDir,
     projectId,
     account,
+    paneFocused = true,
     onClose,
 }: SdkSessionPaneProps) {
     const backendId = useWorkspaceBackend();
@@ -141,8 +149,22 @@ function SdkSessionPane({
             },
             // The system browser, not an app window.
             onOpenExternalUrl: openExternalUrl,
+            // A dropped or picked file is on this machine; an agent elsewhere can't open it.
+            filePathText:
+                isLocal && window.taskflow
+                    ? (files) => {
+                          const paths = files.map((file) => window.taskflow?.getPathForFile(file));
+                          if (!paths.every((path) => path)) return null;
+                          return droppedPaths(
+                              paths.flatMap((path) => path ?? []),
+                              sessionId,
+                              undefined,
+                              projectId,
+                          );
+                      }
+                    : undefined,
         };
-    }, [backendId, cwd, workspaceKey, media]);
+    }, [backendId, cwd, workspaceKey, media, isLocal, sessionId, projectId]);
 
     const interrupted = tab.sessionState === "interrupted" || tab.sessionState === "resuming";
     const snapshotMeta = useSdkSessionStore((s) =>
@@ -160,6 +182,26 @@ function SdkSessionPane({
         account,
         enabled: optionsOpen && !interrupted,
     });
+    /** Not there until the chat has loaded. */
+    const [composerInput, setComposerInput] = useState<HTMLTextAreaElement | null>(null);
+    // Not a reason to focus by itself: a click that activates this pane goes to what it hit.
+    const paneFocusedRef = useRef(paneFocused);
+    useEffect(() => {
+        paneFocusedRef.current = paneFocused;
+    }, [paneFocused]);
+    const panelActive = useUIStore((s) => s.focusedPanel === "workspace" && !s.navigationMode);
+    // A chat that is started or switched to is ready to type in.
+    useEffect(() => {
+        if (!composerInput || !panelActive || !paneFocusedRef.current) return;
+        // After the menu or dialog that started it has given the focus back.
+        const frame = requestAnimationFrame(() => {
+            // The click that activated the panel went to an answer field or a button in the chat.
+            const chat = composerInput.closest("[data-sdk-chat-pane]");
+            if (!chat?.contains(document.activeElement)) composerInput.focus();
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [composerInput, panelActive]);
+
     // Viewing a live, connected session marks its outcome seen (when the window has focus).
     useEffect(() => {
         if (!backendId || interrupted || !conversationShowing) return;
@@ -204,6 +246,7 @@ function SdkSessionPane({
                 readOnly={interrupted}
                 media={media}
                 composerImages={composerImages(sessionKey)}
+                onComposerInputChange={setComposerInput}
                 composerNotice={isLocal && restartWaiting ? RESTART_NOTICE : null}
                 hideWorkDetails={chatSettings?.hideWorkDetails ?? false}
                 followUpBehavior={chatSettings?.followUpBehavior ?? DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR}

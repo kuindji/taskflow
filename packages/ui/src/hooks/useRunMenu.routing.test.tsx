@@ -224,23 +224,33 @@ test("lazy first open and reopen gate stale scripts synchronously while fetching
     await act(async () => lazyRoot.unmount());
 });
 
-test("saved actions and agent commands always launch in CLI mode", async () => {
+test("a saved action launches in its own mode, an agent command as CLI", async () => {
     const sessionCreates = () =>
         b.received.filter((r) => r.type === MSG.SESSION_CREATE).map((r) => r.payload);
     const before = sessionCreates().length;
-    await act(async () =>
-        menu?.callbacks.onRunAction({
-            id: "act-1",
-            name: "Review",
-            prompt: "/review",
-            sessionType: "opencode",
-            createdAt: "2026-12-16T00:00:00.000Z",
-            updatedAt: "2026-12-16T00:00:00.000Z",
-        }),
-    );
+    const review: ActionDefinition = {
+        id: "act-1",
+        name: "Review",
+        prompt: "/review",
+        sessionType: "opencode",
+        createdAt: "2026-12-16T00:00:00.000Z",
+        updatedAt: "2026-12-16T00:00:00.000Z",
+    };
+    for (const sessionMode of [undefined, "sdk", "default"] as const) {
+        await act(async () => menu?.callbacks.onRunAction({ ...review, sessionMode }));
+    }
     await act(async () => menu?.callbacks.onRunAgentCommand({ name: "deploy", source: "project" }));
-    await act(() => until(() => sessionCreates().length >= before + 2));
+    await act(() => until(() => sessionCreates().length >= before + 4));
 
-    const launched = sessionCreates().slice(before);
-    expect(launched.map((p) => (p as { mode?: string }).mode)).toEqual(["cli", "cli"]);
+    const launched = sessionCreates().slice(before) as {
+        prompt: string;
+        mode?: string;
+        cliFallback?: boolean;
+    }[];
+    expect(launched.map(({ prompt, mode, cliFallback }) => [prompt, mode, cliFallback])).toEqual([
+        ["/review", "cli", undefined],
+        ["/review", "sdk", true],
+        ["/review", undefined, undefined],
+        ["/deploy", "cli", undefined],
+    ]);
 });

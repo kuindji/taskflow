@@ -1,4 +1,4 @@
-import type { SessionMode, SessionRef } from "@taskflow/shared";
+import type { SdkPendingAttentionKind, SessionMode, SessionRef } from "@taskflow/shared";
 import { isAgentType } from "@taskflow/shared";
 import { useTaskStore } from "./task-store";
 import { useUIStore } from "./ui-store";
@@ -49,6 +49,16 @@ interface Tab {
     history?: string[];
     /** markdown tabs only — index into `history` of the currently shown file. */
     historyIndex?: number;
+}
+
+/** An SDK session's open requests. */
+interface PendingRequests {
+    backendId: string;
+    count: number;
+    /** The kind of the oldest one; null when the backend didn't send it. */
+    kind: SdkPendingAttentionKind | null;
+    /** ISO time the oldest one was opened; null when the backend didn't send it. */
+    since: string | null;
 }
 
 function getDefaultSessionLabel(type: Tab["type"]): string {
@@ -233,8 +243,25 @@ function stepHistory(tab: Tab, delta: -1 | 1): Tab {
     };
 }
 
-export type { Tab };
+/** The tabs that are shown: the ones being closed are not. */
+function withoutClosing(tabs: Tab[], closingTabs: Record<string, true>): Tab[] {
+    return tabs.filter((tab) => !closingTabs[tab.id]);
+}
+
+/** The tab in front of `shown`. A sync knows nothing of closing, and can activate such a tab. */
+function frontTab(
+    shown: Tab[],
+    closingTabs: Record<string, true>,
+    activeTabId: string | undefined,
+): Tab | undefined {
+    if (activeTabId !== undefined && closingTabs[activeTabId]) return shown.at(-1);
+    return shown.find((tab) => tab.id === activeTabId);
+}
+
+export type { PendingRequests, Tab };
 export {
+    withoutClosing,
+    frontTab,
     pushHistory,
     stepHistory,
     getDefaultSessionLabel,

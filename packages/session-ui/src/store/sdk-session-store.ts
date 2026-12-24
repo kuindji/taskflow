@@ -9,6 +9,8 @@ import {
     type SdkPendingRequest,
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
+    type SdkSecretRequestItem,
+    type SdkSessionAnswerSecretPayload,
     type SdkSessionCommandsPayload,
     type SdkSessionCommandsResponse,
     type SdkSessionConfig,
@@ -41,6 +43,7 @@ import {
     type SdkTurnItem,
     type SdkTurnStatus,
     type WsEvent,
+    isOpenSecretRequest,
     pickSdkContextUsage,
 } from "@taskflow/shared";
 import type { SdkSessionMeta, SdkTransport } from "../types";
@@ -93,6 +96,21 @@ interface SdkSubmittedDraft extends SdkSentMessage {
     clientMessageId: string;
     /** `unknown`: the connection broke or the app closed before the answer. */
     answer: "open" | "failed" | "unknown";
+    /** Paths of files added since. While the answer is open, the draft doesn't have them yet. */
+    laterPaths?: string;
+}
+
+function joinWords(...words: Array<string | undefined>): string {
+    return words.flatMap((word) => word?.trim() || []).join(" ");
+}
+
+/** What a draft that still has the sent text keeps for the next message; null when it was edited. */
+export function draftAfterSent(draft: string, sent: SdkSubmittedDraft): string | null {
+    if (draft.trim() === sent.text) return "";
+    const { laterPaths } = sent;
+    return laterPaths && draft.trim() === joinWords(sent.text, laterPaths)
+        ? `${laterPaths} `
+        : null;
 }
 
 /** How sending a message or saving an edit ended. */
@@ -139,6 +157,8 @@ export interface SdkSessionState {
     fileSearchFullOutputByItemId: Record<string, string>;
     fileSearchStreamOutputByItemId: Record<string, string>;
     pendingRequests: SdkPendingRequest[];
+    /** An agent's requests for a key that need the owner, oldest first. They never block sending. */
+    openSecretRequests: SdkSecretRequestItem[];
     queuedPrompts: SdkQueuedPrompt[];
     queueHeld: boolean;
     queueRevision: number;
@@ -169,6 +189,8 @@ export interface SdkSessionStoreState {
     /** What each session's agent can run, once its `/` menu has been opened. */
     commandsBySession: Record<string, SdkCommandsState>;
     setDraft: (key: string, text: string) => void;
+    /** Adds file paths to the draft; those that come while it is being sent once that has ended. */
+    addPathsToDraft: (key: string, paths: string) => void;
     /** Answers with the id to send the message with. */
     beginSubmit: (key: string, sent: Omit<SdkSentMessage, "afterItemId">) => string;
     endSubmit: (key: string, clientMessageId: string, outcome: SdkSubmitOutcome) => void;
@@ -246,6 +268,11 @@ export interface SdkSessionStoreState {
     respondRequest: (
         transport: SdkTransport,
         payload: SdkSessionRespondRequestPayload,
+    ) => Promise<void>;
+    /** The payload may hold a key: it is sent, and never kept. */
+    answerSecretRequest: (
+        transport: SdkTransport,
+        payload: SdkSessionAnswerSecretPayload,
     ) => Promise<void>;
     setConfig: (transport: SdkTransport, payload: SdkSessionSetConfigPayload) => Promise<void>;
     loadItemDetail: (
@@ -446,6 +473,7 @@ function buildSnapshotMeta(snapshot: SdkSessionSnapshot, agentType?: SdkAgentTyp
         error: derivedError,
         ...(snapshot.imageInput ? { imageInput: true } : {}),
         ...(snapshot.activeSteering ? { activeSteering: true } : {}),
+        ...(snapshot.backgroundWork ? { backgroundWork: snapshot.backgroundWork } : {}),
     };
 }
 
@@ -475,6 +503,7 @@ function createInitialSessionState(
         fileSearchFullOutputByItemId: {},
         fileSearchStreamOutputByItemId: {},
         pendingRequests: [],
+        openSecretRequests: [],
         queuedPrompts: [],
         queueHeld: false,
         queueRevision: 0,
@@ -534,6 +563,7 @@ function applySnapshotToState(
         fileSearchFullOutputByItemId: {},
         fileSearchStreamOutputByItemId: {},
         pendingRequests: [...snapshot.pendingRequests],
+        openSecretRequests: [...(snapshot.openSecretRequests ?? [])],
         queuedPrompts,
         queueHeld: snapshot.queueHeld === true,
         queueRevision,
@@ -724,6 +754,15 @@ function mergeConfigIntoMeta(meta: SdkSessionMeta, config: SdkSessionConfig): Sd
     };
 }
 
+function withSecretRequest(
+    open: SdkSecretRequestItem[],
+    item: SdkSecretRequestItem,
+): SdkSecretRequestItem[] {
+    const others = open.filter(({ id }) => id !== item.id);
+    if (!isOpenSecretRequest(item)) return others;
+    return [...others, item].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+
 function applyStreamEvent(
     state: SdkSessionState,
     event: SdkStreamEvent,
@@ -791,6 +830,14 @@ function applyStreamEvent(
                 },
                 fileSearchFullOutputByItemId: nextFileSearchOutput,
                 fileSearchStreamOutputByItemId: nextFileSearchStream,
+                ...(event.item.kind === "secret_request"
+                    ? {
+                          openSecretRequests: withSecretRequest(
+                              state.openSecretRequests,
+                              event.item,
+                          ),
+                      }
+                    : {}),
             };
         }
         case "item.delta": {
@@ -898,6 +945,12 @@ function applyStreamEvent(
                     ...state.snapshotMeta,
                     usage: { ...state.snapshotMeta.usage, ...event.usage },
                 },
+            };
+        case "session.background":
+            return {
+                ...state,
+                lastSequence: sequence,
+                snapshotMeta: { ...state.snapshotMeta, backgroundWork: event.work },
             };
         default:
             return {
@@ -1415,6 +1468,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         },
 
         endSubmit(key, clientMessageId, outcome) {
+            const ended = get().submittedBySession[key];
             set((state) => {
                 const submitted = state.submittedBySession[key];
                 if (submitted?.clientMessageId !== clientMessageId) return state;
@@ -1428,6 +1482,9 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                               },
                 };
             });
+            if (ended?.clientMessageId !== clientMessageId || ended.answer !== "open") return;
+            if (!ended.laterPaths) return;
+            get().setDraft(key, `${joinWords(get().draftsBySession[key], ended.laterPaths)} `);
         },
 
         beginEditSave(key, sent) {
@@ -1564,8 +1621,14 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         },
 
         restoreDrafts({ drafts, queuedEdits, submitted }) {
+            const stored = { ...drafts };
+            for (const [key, { answer, laterPaths }] of Object.entries(submitted)) {
+                // They waited for an answer that won't come now.
+                if (answer !== "open" || !laterPaths) continue;
+                stored[key] = `${joinWords(stored[key], laterPaths)} `;
+            }
             set((state) => ({
-                draftsBySession: { ...drafts, ...state.draftsBySession },
+                draftsBySession: { ...stored, ...state.draftsBySession },
                 queuedEditsBySession: {
                     ...Object.fromEntries(
                         Object.entries(queuedEdits).map(([key, edit]) => [
@@ -1649,6 +1712,21 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                     draftRevisionsBySession: nextRevisions,
                 };
             });
+        },
+
+        addPathsToDraft(key, paths) {
+            const submitted = get().submittedBySession[key];
+            if (submitted && submitted.answer !== "failed") {
+                const laterPaths = joinWords(submitted.laterPaths, paths);
+                set((state) => ({
+                    submittedBySession: {
+                        ...state.submittedBySession,
+                        [key]: { ...submitted, laterPaths },
+                    },
+                }));
+                if (submitted.answer === "open") return;
+            }
+            get().setDraft(key, `${joinWords(get().draftsBySession[key], paths)} `);
         },
 
         clearDraftIfRevision(key, expectedRevision) {
@@ -2077,6 +2155,10 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
 
         async respondRequest(transport, payload) {
             await transport.sendRequest(MSG.SDK_SESSION_RESPOND_REQUEST, payload);
+        },
+
+        async answerSecretRequest(transport, payload) {
+            await transport.sendRequest(MSG.SDK_SESSION_ANSWER_SECRET, payload);
         },
 
         async setConfig(transport, payload) {

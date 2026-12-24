@@ -241,6 +241,57 @@ describe("restoring a chat from history", () => {
             expect(driver.last().handle.prompts).toEqual([]);
         });
 
+        it("closes requests for a key, but keeps an answer that hadn't arrived", async () => {
+            const { lifecycle, sdkManager, driver, store } = harness;
+            const { sessionId } = await lifecycle.createSessionWithMeta({
+                owner: { taskId },
+                type: "claude",
+                mode: "sdk",
+            });
+            const { callbacks } = driver.last();
+            callbacks.onEvent({ type: "turn.started", turnId: "t1", startedAt: AT });
+            const states = ["pending", "queued", "sending", "unconfirmed", "sent"] as const;
+            for (const state of states) {
+                await sdkManager.openSecretRequest(sessionId, state, { label: "K", reason: "R" });
+                if (state === "pending") continue;
+                await sdkManager.changeSecretRequest(sessionId, state, (current) => ({
+                    ...current,
+                    status: "declined",
+                    delivery: state,
+                }));
+            }
+            // The agent ends by itself, so nothing settles the requests.
+            callbacks.onExit(0);
+            await settle();
+            expect(harness.closedChats.get(sessionId)).toBeDefined();
+
+            expect((await lifecycle.restoreClosedChat(sessionId)).outcome).toBe("resumed");
+            const summary = states.map((id) => {
+                const item = sdkManager.getSecretRequest(sessionId, id);
+                return [id, item?.status, item?.delivery];
+            });
+            expect(summary).toEqual([
+                ["pending", "cancelled", undefined],
+                ["queued", "declined", "unconfirmed"],
+                ["sending", "declined", "unconfirmed"],
+                ["unconfirmed", "declined", "unconfirmed"],
+                ["sent", "declined", "sent"],
+            ]);
+            const saved = (await store.readSdkSessionEvents(taskId, sessionId)).join("\n");
+            expect(saved).toContain('"status":"cancelled"');
+
+            // "Send again" on one of the cards.
+            expect(driver.last().handle.prompts).toEqual([]);
+            await sdkManager.changeSecretRequest(sessionId, "queued", (current) => ({
+                ...current,
+                delivery: "queued",
+            }));
+            await settle();
+            await settle();
+            expect(driver.last().handle.prompts).toHaveLength(1);
+            expect(driver.last().handle.prompts[0]).toStartWith("[request_secret queued]");
+        });
+
         it("starts one agent for two calls, also when the entry is gone by the second", async () => {
             const { lifecycle, closedChats } = harness;
             await addEntry();

@@ -117,7 +117,7 @@ const styles = StyleSheet.create({
         borderRadius: RADIUS.pill,
     },
     code: {
-        fontSize: 11,
-        lineHeight: 14,
+        fontSize: 9.5,
+        lineHeight: 13,
     },
 });

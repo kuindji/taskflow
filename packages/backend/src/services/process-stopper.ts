@@ -1,3 +1,5 @@
+import { darwinProcessTable, type DarwinProcessTable } from "./darwin-process-table";
+
 type StopOutcome =
     | { status: "stopped" }
     | { status: "gone" }
@@ -281,8 +283,33 @@ function createWindowsProcessOps(run: CommandRunner = runCommand): ProcessOps {
     };
 }
 
+/** POSIX, but reads the process table itself; `ps` only answers when that fails. */
+function createDarwinProcessOps(
+    table: DarwinProcessTable = darwinProcessTable,
+    posix: ProcessOps = createPosixProcessOps(),
+): ProcessOps {
+    return {
+        ...posix,
+        async startTime(pid) {
+            try {
+                return table.startTime(pid);
+            } catch {
+                return posix.startTime(pid);
+            }
+        },
+        async processes() {
+            try {
+                return table.processes();
+            } catch {
+                return posix.processes();
+            }
+        },
+    };
+}
+
 function defaultProcessOps(): ProcessOps {
-    return process.platform === "win32" ? createWindowsProcessOps() : createPosixProcessOps();
+    if (process.platform === "win32") return createWindowsProcessOps();
+    return process.platform === "darwin" ? createDarwinProcessOps() : createPosixProcessOps();
 }
 
 /** Long enough for repeated questions, too short for a pid to come round again. */
@@ -1273,6 +1300,7 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
 }
 
 export {
+    createDarwinProcessOps,
     createPosixProcessOps,
     createProcessStopper,
     createRegisteredProcessCheck,

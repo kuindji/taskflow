@@ -85,13 +85,18 @@ import { ensureCliScript } from "./services/internal-agent-skill";
 import { FlowStore } from "./services/flow-store";
 import { runScheduleCondition } from "./services/schedule-condition";
 import { buildShellPath } from "./services/shell-path";
-import { resolveScheduleLaunch } from "./services/schedule-launch";
 import { createBuiltinActions } from "./services/builtin-actions";
 import { createBuiltinActionRunner } from "./services/builtin-action-runner";
 import { createScheduleNameGenerator } from "./services/schedule-name";
 import { FlowRunner } from "./services/flow-runner";
+import { flowSessions, scheduleSessions } from "./services/background-sessions";
 import { createSessionLifecycle } from "./services/session-lifecycle";
 import { SdkSessionManager } from "./services/sdk/sdk-session-manager";
+import { createSecretFiles } from "./services/secrets/secret-files";
+import {
+    createSecretRequestService,
+    secretWaitMs,
+} from "./services/secrets/secret-request-service";
 import { ClaudeSdkDriver } from "./services/sdk/claude-driver";
 import { createClaudeSdkStore } from "./services/sdk/claude-sdk-store";
 import { CodexAppServerDriver } from "./services/sdk/codex-driver";
@@ -100,7 +105,7 @@ import { KeyedQueue } from "./services/keyed-queue";
 import { registerFlowHandlers } from "./handlers/flow";
 import { registerBuiltinActionHandlers } from "./handlers/builtin-action";
 import { ScheduleStore } from "./services/schedule-store";
-import { SchedulerService, SYSTEM_PROMPT_ADDON } from "./services/scheduler-service";
+import { SchedulerService } from "./services/scheduler-service";
 import { registerScheduleHandlers } from "./handlers/schedule";
 import { TrayStateTracker } from "./services/tray-state-tracker";
 import { NotificationStore } from "./services/notification-store";
@@ -416,6 +421,12 @@ async function main() {
         mobileRefs.tailscaleServe = tailscaleServe;
 
         const sessionQueue = new KeyedQueue();
+        /** What a session's end leaves to do, and nobody awaits. */
+        const trackSessionWork = (work: Promise<void>): void => {
+            dataDirGate.track(work, "Ending a session").catch((error: unknown) => {
+                console.error("[session] Failed to finish ending a session:", error);
+            });
+        };
         const chatNamer = createChatNamer({
             findChat: (sessionId) => sessionLifecycle.findChat(sessionId),
             applyLabel: (sessionId, label) =>
@@ -441,6 +452,7 @@ async function main() {
             mediaSinkFor: (sessionId) =>
                 createToolImageSink(mediaStore, sessionId, htmlRenderService.previewImages),
             chatNamer,
+            track: trackSessionWork,
         });
         mobileRefs.sessionLifecycle = sessionLifecycle;
         const claudeSdkStore = createClaudeSdkStore({
@@ -455,7 +467,21 @@ async function main() {
         };
         // The attachment store needs the manager (uploadTarget), so it is built after it.
         const attachmentsRef: { current?: AttachmentStore } = {};
+        const secretFiles = createSecretFiles({ dir: config.secretsDir });
+        const secretRequests = createSecretRequestService({
+            files: secretFiles,
+            // The manager calls the service, too, so it is built after it.
+            chats: {
+                openSecretRequest: (...args) => sdkSessionManager.openSecretRequest(...args),
+                getSecretRequest: (...args) => sdkSessionManager.getSecretRequest(...args),
+                changeSecretRequest: (...args) => sdkSessionManager.changeSecretRequest(...args),
+                stopState: (sessionId) => sdkSessionManager.stopState(sessionId),
+            },
+            gate: dataDirGate,
+            waitMs: (sessionId) => secretWaitMs(sdkSessionManager.agentTypeOf(sessionId)),
+        });
         const sdkSessionManager = new SdkSessionManager({
+            secretRequests: secretRequests.hooks,
             taskStore: store,
             trayStateTracker,
             broadcast: server.broadcast,
@@ -469,6 +495,7 @@ async function main() {
             loadTranscript: (sessionId, callerCtx, build) =>
                 sessionLifecycle.loadSdkTranscript(sessionId, callerCtx, build),
             onUserMessage: (sessionId, text) => chatNamer.noteMessage(sessionId, text),
+            countDevServers: (sessionId) => devServerService.countRunning(sessionId),
             drivers: [
                 new ClaudeSdkDriver({
                     sdkStore: claudeSdkStore,
@@ -554,6 +581,7 @@ async function main() {
             });
         }, ATTACHMENT_SWEEP_INTERVAL_MS);
         attachmentSweep.unref();
+        const stopSecretSweep = secretFiles.start();
         const purgeClosedChats = () => {
             dataDirGate
                 .tryRun(() => sessionLifecycle.purgeClosedChats(), "Deleting expired chats")
@@ -583,7 +611,7 @@ async function main() {
         const connectivityReady = connectivityService.init();
 
         const scheduleStore = new ScheduleStore(config.schedulesFile);
-        const schedulerService = new SchedulerService({
+        const schedulerService: SchedulerService = new SchedulerService({
             scheduleStore,
             checkCondition: async (schedule, signal) => {
                 const project = await store.getProject(schedule.projectId);
@@ -602,35 +630,18 @@ async function main() {
                     },
                 });
             },
-            spawnSession: async (schedule) => {
-                const { prompt, sessionType, agentOptions } = await resolveScheduleLaunch(
-                    schedule,
-                    {
-                        getActions: () => flowStore.getActions(),
-                        getSettings: () => settingsStore.get(),
-                    },
-                );
-                const isShell = sessionType === "shell";
-
-                const sessionId = await sessionLifecycle.createSession({
-                    owner: { projectId: schedule.projectId },
-                    type: sessionType,
-                    shell: isShell ? (systemShellPath ?? undefined) : undefined,
-                    label: `[Scheduled] ${schedule.name}`,
-                    prompt,
-                    systemPrompt: isShell ? undefined : SYSTEM_PROMPT_ADDON,
-                    agentOptions,
-                    internal: true,
-                    onSessionExited: (sessionId, exitCode) => {
-                        void schedulerService.handleSessionExit(sessionId, exitCode);
-                    },
-                });
-
-                return { sessionId, isShell };
-            },
-            closeSession: (sessionId) => {
-                ptyManager.close(sessionId);
-            },
+            ...scheduleSessions({
+                lifecycle: sessionLifecycle,
+                track: trackSessionWork,
+                shellPath: systemShellPath ?? undefined,
+                onExit: (sessionId, exitCode) =>
+                    schedulerService.handleSessionExit(sessionId, exitCode),
+                onTurnFailed: (sessionId, error) =>
+                    schedulerService.handleTurnFailed(sessionId, error),
+                getActions: () => flowStore.getActions(),
+                getSettings: () => settingsStore.get(),
+            }),
+            track: trackSessionWork,
             broadcast: server.broadcast,
             isOnline: () => connectivityService.isOnline,
             enabled: config.instanceId === "main",
@@ -676,38 +687,17 @@ async function main() {
         const createWorktree: typeof worktreeSetup.createWorktreeForTask = (...args) =>
             dataDirGate.track(worktreeSetup.createWorktreeForTask(...args), "Creating a worktree");
 
-        // FlowRunner is referenced inside its own spawnSession callback (for
-        // handleSessionExit) — the closure captures the variable, not the value,
+        // FlowRunner is referenced inside its own onExit callback — the closure captures the variable, not the value,
         // so `const` is safe here since the callback is only invoked later.
-        const flowRunner = new FlowRunner({
+        const flowRunner: FlowRunner = new FlowRunner({
             flowStore,
-            spawnSession: async (opts) => {
-                const owner = opts.owner.taskId
-                    ? { taskId: opts.owner.taskId }
-                    : opts.owner.master
-                      ? { master: true as const }
-                      : { projectId: opts.owner.projectId };
-                return sessionLifecycle.createSession({
-                    owner,
-                    type: opts.sessionType,
-                    label: opts.label,
-                    prompt: opts.prompt,
-                    systemPrompt: opts.systemPrompt,
-                    shell:
-                        opts.sessionType === "shell" ? (systemShellPath ?? undefined) : undefined,
-                    agentOptions: opts.agentOptions,
-                    flow: {
-                        flowId: opts.flowId,
-                        actionEntryId: opts.actionEntryId,
-                    },
-                    onSessionExited: (sessionId, exitCode) => {
-                        void flowRunner.handleSessionExit(sessionId, exitCode);
-                    },
-                });
-            },
-            closeSession: (sessionId) => {
-                ptyManager.close(sessionId);
-            },
+            ...flowSessions({
+                lifecycle: sessionLifecycle,
+                track: trackSessionWork,
+                shellPath: systemShellPath ?? undefined,
+                onExit: (sessionId, exitCode) => flowRunner.handleSessionExit(sessionId, exitCode),
+            }),
+            track: trackSessionWork,
             broadcast: server.broadcast,
             getOwnerDescription: async (owner) => {
                 if (owner.taskId) {
@@ -745,7 +735,7 @@ async function main() {
             flowRunner.prepareInterruptedSessionResume(session),
         );
         sessionLifecycle.setRecoveredSessionExitHandler((_session, _owner, exitCode) => {
-            void flowRunner.handleSessionExit(_session.id, exitCode);
+            trackSessionWork(flowRunner.handleSessionExit(_session.id, exitCode));
         });
 
         registerProjectHandlers(
@@ -796,6 +786,7 @@ async function main() {
             projectIdOfTask: async (taskId) => (await store.getTask(taskId))?.projectId ?? null,
             notify: (notification) => notify(notificationStore, server.broadcast, notification),
         });
+        await sessionLifecycle.retireStaleInternalChats();
         // Before the server listens, so that an early Resume already goes by the list.
         await restartResumer.load();
         await useBuiltInClaudeSdk();
@@ -814,6 +805,7 @@ async function main() {
             attachments,
             restartResumer,
             systemShellPath,
+            secretRequests,
         });
         registerFileHandlers({
             router,
@@ -890,6 +882,7 @@ async function main() {
         const devServerService = createDevServerService({
             store: new DevServerStore(config.devServersFile),
             broadcast: server.broadcast,
+            onChange: () => sdkSessionManager.devServersChanged(),
         });
         registerDevServerHandlers({ router, devServerService });
         const restartCoordinator = createRestartCoordinator({
@@ -1041,6 +1034,7 @@ async function main() {
             connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
             mediaAccess,
             htmlRenderService,
+            secretRequests,
             attachments,
         });
 
@@ -1190,6 +1184,8 @@ async function main() {
             if (shuttingDown) return;
             shuttingDown = true;
             restartCoordinator.onShutdownRequest();
+            // No session can start any more; an overdue schedule stays due for the next start.
+            schedulerService.setHeld(true);
             const minimumPassed = Bun.sleep(minimumMs);
             providerUpdates.dispose();
             // Immediately clear Tailscale authority & disconnect mobile WebSockets synchronously,
@@ -1215,6 +1211,7 @@ async function main() {
             schedulerService.shutdown();
             clearInterval(attachmentSweep);
             clearInterval(closedChatPurge);
+            stopSecretSweep();
             changeTracker.dispose();
             ptyManager.closeAll();
             simTeardownActive = true;

@@ -9,18 +9,26 @@ import {
 } from "@taskflow/shared";
 import type { SdkTransport } from "@taskflow/session-ui/core";
 
+import type { ClosedChatOwner } from "./closed-chats";
+
+/** Where a session of this machine lives: a task, a project or the master workspace. */
+export type MobileSessionOwner = ClosedChatOwner | { master: true };
+
 export type LaunchTarget =
     | { kind: "chat"; agentType: SdkAgentType }
     | { kind: "terminal"; agentType: AgentType }
     | { kind: "shell" };
 
 export interface LaunchRequest {
-    owner: { taskId: string } | { projectId: string };
+    owner: MobileSessionOwner;
     target: LaunchTarget;
+    agentOptions?: AgentLaunchOptions;
+    label?: string;
+    /** Sent as the first message. */
+    prompt?: string;
 }
 
 interface LaunchSessionParams extends LaunchRequest {
-    agentOptions?: AgentLaunchOptions;
     /**
      * Reuse the same id when retrying a launch whose outcome is unknown (dropped connection,
      * lost reply). The backend then returns the session the first attempt created, or joins it
@@ -50,13 +58,15 @@ export async function launchSession(
     transport: SdkTransport,
     params: LaunchSessionParams,
 ): Promise<string> {
-    const { owner, target, launchId, agentOptions, terminalColors } = params;
-    // Mobile never passes cwd; backend resolves cwd from the active task/project owner.
+    const { owner, target, launchId, agentOptions, label, prompt, terminalColors } = params;
+    // Mobile never passes cwd; backend resolves cwd from the owner.
     const payload: SessionCreatePayload = {
         ...owner,
         ...sessionKind(target),
         launchId,
         ...(agentOptions ? { agentOptions } : {}),
+        ...(label ? { label } : {}),
+        ...(prompt ? { prompt } : {}),
         ...(terminalColors && target.kind !== "chat" ? { terminalColors } : {}),
     };
     const created = await transport.sendRequest<SessionCreateResponse>(MSG.SESSION_CREATE, payload);

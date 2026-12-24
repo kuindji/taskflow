@@ -114,6 +114,7 @@ beforeEach(async () => {
     await flowStore.saveFlow(loopFlow);
 
     runner = new FlowRunner({
+        hasSession: async () => true,
         flowStore,
         spawnSession: async (opts) => {
             if (spawnError) {
@@ -165,7 +166,7 @@ describe("startFlow", () => {
     test("pauses and marks the action failed if session launch fails", async () => {
         spawnError = new Error("spawn failed");
 
-        expect(runner.startFlow(taskOwner, testFlow)).rejects.toThrow("spawn failed");
+        await expectRejects(runner.startFlow(taskOwner, testFlow), "spawn failed");
 
         const run = await flowStore.getFlowRun("task-1", "flow-1");
         expect(run).not.toBeNull();
@@ -585,6 +586,7 @@ describe("handleSessionExit", () => {
 
     test("a session that exits before its launch registers it still fails the action", async () => {
         const earlyRunner: FlowRunner = new FlowRunner({
+            hasSession: async () => true,
             flowStore,
             spawnSession: async () => {
                 // The PTY exits while the lifecycle is still persisting the session.

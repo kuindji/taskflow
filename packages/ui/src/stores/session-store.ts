@@ -11,6 +11,7 @@ import type {
     SessionCreateResponse,
     SessionResumeResponse,
     TerminalGrid,
+    UnseenOutcome,
 } from "@taskflow/shared";
 import { aggregateDisplayStatus, displaySessionStatus, isAgentType, MSG } from "@taskflow/shared";
 import { useSdkSessionStore } from "@taskflow/session-ui";
@@ -37,9 +38,11 @@ import {
     isSessionExited,
     pushHistory,
     stepHistory,
+    withoutClosing,
+    frontTab,
 } from "./session-helpers";
 import { syncOwnerTabs, syncPaneTabs } from "./session-sync";
-import type { Tab } from "./session-helpers";
+import type { PendingRequests, Tab } from "./session-helpers";
 import {
     clearActivityTimer,
     forgetSession,
@@ -153,10 +156,12 @@ function isRecorded(sessionId: string): boolean {
 interface SessionStore {
     tabsByWorkspace: Record<string, Tab[]>;
     activeTabByWorkspace: Record<string, string>;
+    /** Tabs being closed, by id: still in `tabsByWorkspace`, but not shown. */
+    closingTabs: Record<string, true>;
     sessionStatus: Partial<Record<string, SessionStatus>>;
-    pendingRequestsBySession: Record<string, { backendId: string; count: number }>;
-    /** SDK session ID → the id of its outcome (finished turn or error) nobody has viewed yet. */
-    sdkOutcomes: Record<string, string>;
+    pendingRequestsBySession: Record<string, PendingRequests>;
+    /** SDK session ID → its outcome (finished turn or error) nobody has viewed yet. */
+    sdkOutcomes: Record<string, UnseenOutcome>;
     lastTerminalSize: TerminalGrid | null;
     /**
      * `owner.backendId` names the owner's machine; without it the machine is
@@ -173,6 +178,8 @@ interface SessionStore {
         cwd?: string,
         targetWorkspaceKey?: string,
         mode?: SessionMode,
+        /** Run as CLI when the options rule SDK out, instead of failing. */
+        cliFallback?: true,
     ): Promise<string>;
     closeSession(sessionId: string): Promise<void>;
     resumeSession(sessionId: string, cols?: number, rows?: number): Promise<void>;
@@ -181,18 +188,20 @@ interface SessionStore {
     /** The size that fits a terminal's pane, which new ones start with. */
     noteTerminalSize(sessionId: string, size: TerminalGrid): void;
     addTab(workspaceKey: string, tab: Tab): void;
+    /** Hides the tab at once; it comes back, with a rejection, when its machine refuses. */
     closeTab(workspaceKey: string, tabId: string): Promise<void>;
     setActiveTab(workspaceKey: string, tabId: string): void;
     /**
      * A falsy `status` drops the entry. `outcome`: `null` drops the SDK outcome, `undefined`
-     * leaves it as it is, a string sets it.
+     * leaves it as it is, a value sets it.
      */
     setSessionStatus(
         sessionId: string,
         status?: SessionStatus | null,
-        outcome?: string | null,
+        outcome?: UnseenOutcome | null,
     ): void;
-    setPendingRequestCount(backendId: string, sessionId: string, count: number): void;
+    /** A count of zero drops the entry. */
+    setPendingRequests(sessionId: string, pending: PendingRequests): void;
     fetchPendingRequests(backendId: string): Promise<void>;
     getTaskStatus(taskId: string): DisplaySessionStatus | undefined;
     /** Shows the name at once. Takes it back and rejects when the machine can't save it. */
@@ -221,6 +230,7 @@ export { isSessionExited };
 export const useSessionStore = create<SessionStore>((set, get) => ({
     tabsByWorkspace: {},
     activeTabByWorkspace: {},
+    closingTabs: {},
     sessionStatus: {},
     pendingRequestsBySession: {},
     sdkOutcomes: {},
@@ -236,6 +246,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         cwd,
         targetWorkspaceKey,
         mode,
+        cliFallback,
     ) {
         const { backendId: ownerBackendId, ...ownerIds } = owner;
         const ownerId = owner.taskId ?? owner.projectId;
@@ -275,6 +286,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                     ...ownerIds,
                     type,
                     ...(mode && { mode }),
+                    ...(cliFallback && { cliFallback }),
                     label,
                     prompt,
                     shell,
@@ -314,6 +326,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         // A create aimed at a pane holds off the broadcast that carries the
         // session's cwd, so the owner's records are fetched again for it.
         await refetchRecords(backendId, records);
+        useProjectStore.getState().followOutOfArchive(owner);
         return sessionId;
     },
     async closeSession(sessionId) {
@@ -407,6 +420,36 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         const tab = (get().tabsByWorkspace[workspaceKey] ?? []).find((entry) => entry.id === tabId);
         const running = tab?.sessionId ? closingSessions.get(tab.sessionId) : undefined;
         if (running) return running;
+        const hide = () =>
+            set((s) => {
+                const isActive = s.activeTabByWorkspace[workspaceKey] === tabId;
+                const closingTabs = { ...s.closingTabs, [tabId]: true as const };
+                const next = withoutClosing(s.tabsByWorkspace[workspaceKey] ?? [], closingTabs).at(
+                    -1,
+                );
+                return {
+                    closingTabs,
+                    activeTabByWorkspace: isActive
+                        ? { ...s.activeTabByWorkspace, [workspaceKey]: next?.id ?? "" }
+                        : s.activeTabByWorkspace,
+                };
+            });
+        /** Shows the tab again, if there still is one: refused, or a restored chat's. */
+        const unhide = () => {
+            if (!get().closingTabs[tabId]) return;
+            set((s) => {
+                const { [tabId]: _, ...closingTabs } = s.closingTabs;
+                const tabs = s.tabsByWorkspace[workspaceKey] ?? [];
+                const isBack = tabs.some(({ id }) => id === tabId);
+                return {
+                    closingTabs,
+                    activeTabByWorkspace:
+                        isBack && !s.activeTabByWorkspace[workspaceKey]
+                            ? { ...s.activeTabByWorkspace, [workspaceKey]: tabId }
+                            : s.activeTabByWorkspace,
+                };
+            });
+        };
         const close = async (): Promise<void> => {
             if (tab?.browserTabId) {
                 const backendId = workspaceBackendId(workspaceKey);
@@ -462,14 +505,19 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         const stopWatching: () => void = useSessionStore.subscribe(() => {
             if (!tab?.sessionId || findSessionTab(tab.sessionId)) return;
             isGone = true;
+            unhide();
             // A tab with this id from now on is a restored chat's, closed by itself.
             forget(tab.sessionId);
         });
         const forget = (sessionId: string) => {
             if (closingSessions.get(sessionId) === closing) closingSessions.delete(sessionId);
         };
+        if (tab) hide();
         const closing: Promise<void> = close()
-            .finally(stopWatching)
+            .finally(() => {
+                stopWatching();
+                unhide();
+            })
             .then(() => {
                 if (!backendId || !tab?.sessionId || !isRecorded(tab.sessionId)) return;
                 // Another client restored the chat meanwhile: it gets a new tab. This one had to
@@ -486,6 +534,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         return closing;
     },
     setActiveTab(workspaceKey, tabId) {
+        // It isn't shown, so the pane would be blank.
+        if (get().closingTabs[tabId]) return;
         set((s) => {
             const next = {
                 activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspaceKey]: tabId },
@@ -524,29 +574,38 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                     const { [sessionId]: _, ...nextOutcomes } = sdkOutcomes;
                     sdkOutcomes = nextOutcomes;
                 }
-            } else if (outcome !== undefined && sdkOutcomes[sessionId] !== outcome) {
-                sdkOutcomes = { ...sdkOutcomes, [sessionId]: outcome };
+            } else if (outcome !== undefined) {
+                const existing = sdkOutcomes[sessionId];
+                if (existing?.id !== outcome.id || existing.at !== outcome.at) {
+                    sdkOutcomes = { ...sdkOutcomes, [sessionId]: outcome };
+                }
             }
 
             if (sessionStatus === s.sessionStatus && sdkOutcomes === s.sdkOutcomes) return s;
             return { sessionStatus, sdkOutcomes };
         });
     },
-    setPendingRequestCount(backendId, sessionId, count) {
+    setPendingRequests(sessionId, pending) {
         set((s) => {
             const existing = s.pendingRequestsBySession[sessionId];
-            if (count <= 0) {
+            if (pending.count <= 0) {
                 if (!existing) return s;
                 const { [sessionId]: _, ...rest } = s.pendingRequestsBySession;
                 return { pendingRequestsBySession: rest };
             }
-            if (existing && existing.backendId === backendId && existing.count === count) {
+            if (
+                existing &&
+                existing.backendId === pending.backendId &&
+                existing.count === pending.count &&
+                existing.kind === pending.kind &&
+                existing.since === pending.since
+            ) {
                 return s;
             }
             return {
                 pendingRequestsBySession: {
                     ...s.pendingRequestsBySession,
-                    [sessionId]: { backendId, count },
+                    [sessionId]: pending,
                 },
             };
         });
@@ -563,7 +622,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         const statuses = response?.statuses;
         const outcomes = response?.outcomes ?? {};
         set((s) => {
-            const nextPending: Record<string, { backendId: string; count: number }> = {};
+            const nextPending: Record<string, PendingRequests> = {};
             for (const [sessionId, entry] of Object.entries(s.pendingRequestsBySession)) {
                 if (entry.backendId !== backendId) {
                     nextPending[sessionId] = entry;
@@ -572,7 +631,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             for (const [sessionId, count] of Object.entries(counts)) {
                 if (typeof count === "number" && count > 0) {
                     noteSessionBackend(sessionId, backendId);
-                    nextPending[sessionId] = { backendId, count };
+                    nextPending[sessionId] = {
+                        backendId,
+                        count,
+                        kind: response.kinds?.[sessionId] ?? null,
+                        since: response.since?.[sessionId] ?? null,
+                    };
                 }
             }
 
@@ -620,11 +684,15 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             sdkStatusSessionsByBackend.set(backendId, nextTracked);
 
             // This machine's SDK outcomes are replaced by the list's.
-            const nextOutcomes: Record<string, string> = Object.fromEntries(
+            const nextOutcomes: Record<string, UnseenOutcome> = Object.fromEntries(
                 Object.entries(s.sdkOutcomes).filter(([id]) => !backendSdkIds.has(id)),
             );
             for (const [sessionId, outcome] of Object.entries(outcomes)) {
-                if (typeof outcome === "string") nextOutcomes[sessionId] = outcome;
+                if (typeof outcome !== "string") continue;
+                nextOutcomes[sessionId] = {
+                    id: outcome,
+                    at: response.outcomeTimes?.[sessionId] ?? null,
+                };
             }
 
             return {
@@ -810,8 +878,9 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         return get().tabsByWorkspace[workspaceKey] ?? [];
     },
     getActiveTab(workspaceKey) {
-        const tabs = get().getTabs(workspaceKey);
-        return tabs.find((t) => t.id === get().activeTabByWorkspace[workspaceKey]);
+        const { closingTabs, activeTabByWorkspace } = get();
+        const shown = withoutClosing(get().getTabs(workspaceKey), closingTabs);
+        return frontTab(shown, closingTabs, activeTabByWorkspace[workspaceKey]);
     },
     mergeSplitTabs(workspaceKey) {
         set((s) => {

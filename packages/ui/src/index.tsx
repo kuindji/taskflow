@@ -2,6 +2,7 @@
 import "@/lib/input-block";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { startDraftPersistence } from "@/lib/draft-persistence";
 import { startUnsavedInputs } from "@/lib/unsaved-inputs";
 import { sendUnsavedWork } from "@/lib/unsaved-work";
@@ -17,4 +18,8 @@ sendUnsavedWork();
 startWindowFreeze();
 startRestartSync();
 const root = createRoot(container);
-root.render(<App />);
+root.render(
+    <ErrorBoundary fallbackLabel="Taskflow" wholePage>
+        <App />
+    </ErrorBoundary>,
+);

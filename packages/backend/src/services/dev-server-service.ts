@@ -6,7 +6,11 @@ import type {
     WsEvent,
 } from "@taskflow/shared";
 import { type DevServerInput, type DevServerStore } from "./dev-server-store";
-import { createProcessStopper, createRegisteredProcessCheck } from "./process-stopper";
+import {
+    createProcessStopper,
+    createRegisteredProcessCheck,
+    processExists,
+} from "./process-stopper";
 import type { RegisteredProcessCheck, StopProcess } from "./process-stopper";
 
 const MAX_LABEL_LENGTH = 80;
@@ -17,6 +21,11 @@ interface DevServerService {
     list(): Promise<DevServer[]>;
     /** Pids of the sessions' dev servers that still run, by session id. */
     listRunningPids(sessionIds: ReadonlySet<string>): Promise<Map<string, number[]>>;
+    /**
+     * How many of the session's dev servers run, going by their pids. A pid that is another
+     * process's by now is found out a moment later, and `onChange` runs.
+     */
+    countRunning(sessionId: string): number;
     add(input: DevServerInput, assertAuthorized?: () => void): Promise<DevServer>;
     remove(id: string, assertAuthorized?: () => void): Promise<boolean>;
     removeByPid(pid: number, assertAuthorized?: () => void): Promise<boolean>;
@@ -25,9 +34,12 @@ interface DevServerService {
 
 interface DevServerServiceDeps {
     store: DevServerStore;
+    /** Runs after every change of the list, or of what `countRunning` counts. */
+    onChange?: () => void;
     broadcast: (event: WsEvent) => void;
     stopProcess?: StopProcess;
     isRunning?: RegisteredProcessCheck;
+    pidExists?: (pid: number) => boolean;
 }
 
 function validate(input: DevServerInput): DevServerInput {
@@ -50,12 +62,26 @@ function createDevServerService(deps: DevServerServiceDeps): DevServerService {
     const { store, broadcast } = deps;
     const stopProcess = deps.stopProcess ?? createProcessStopper();
     const isRunning = deps.isRunning ?? createRegisteredProcessCheck();
+    const pidExists = deps.pidExists ?? ((pid: number) => processExists(pid));
+
+    /** As last read. */
+    let known: DevServer[] = [];
+    /** Those of `known` whose process has ended, whatever has their pid now. */
+    const ended = new WeakSet<DevServer>();
+    store.list().then(
+        (servers) => {
+            if (known.length === 0) known = servers;
+        },
+        (error: unknown) => console.warn("[dev-server] Couldn't read the dev servers:", error),
+    );
 
     // The store queues this read behind every write already queued, so the
     // lists go out in mutation order and never step back.
     async function publish(): Promise<void> {
-        const payload: DevServerListResponse = { devServers: await store.list() };
+        known = await store.list();
+        const payload: DevServerListResponse = { devServers: known };
         broadcast({ type: MSG.DEV_SERVER_LIST, payload });
+        deps.onChange?.();
     }
 
     return {
@@ -76,6 +102,23 @@ function createDevServerService(deps: DevServerServiceDeps): DevServerService {
                 running.set(sessionId, [...(running.get(sessionId) ?? []), pid]);
             }
             return running;
+        },
+
+        countRunning(sessionId) {
+            const running = known.filter((server) => {
+                if (server.sessionId !== sessionId || ended.has(server)) return false;
+                if (pidExists(server.pid)) return true;
+                ended.add(server);
+                return false;
+            });
+            for (const server of running) {
+                void isRunning(server.pid, server.registeredAt).then((runs) => {
+                    if (runs || ended.has(server)) return;
+                    ended.add(server);
+                    deps.onChange?.();
+                });
+            }
+            return running.length;
         },
 
         async add(input, assertAuthorized) {

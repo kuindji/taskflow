@@ -10,6 +10,7 @@ import {
 import { useMobileStore } from "@taskflow/mobile-core";
 import {
     DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    formatBackgroundWork,
     formatSdkContextUsage,
     isSdkSlashCommandPrompt,
     MEDIA_LIMITS,
@@ -104,6 +105,7 @@ export function Composer(props: {
 
     const turnKey = sessionTurnKey(meta);
     const contextLabel = formatSdkContextUsage(meta?.usage);
+    const waitingLabel = turnKey === null ? formatBackgroundWork(meta?.backgroundWork) : null;
     // Dragging the feed also hides it, but a short chat on an iPad has little to drag.
     const showHideKeyboard = keyboardVisible && Platform.OS === "ios" && Platform.isPad;
     const mode = useSessionStopMode(sessionKey, turnKey);
@@ -308,19 +310,18 @@ export function Composer(props: {
             style={[
                 styles.wrap,
                 {
-                    backgroundColor: theme.background,
                     paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 8),
                 },
             ]}>
-            {turnKey !== null || planActive || contextLabel || showHideKeyboard ? (
+            {turnKey !== null || waitingLabel || planActive || contextLabel || showHideKeyboard ? (
                 <View style={styles.statusRow}>
-                    {turnKey !== null ? (
+                    {turnKey !== null || waitingLabel ? (
                         <View style={styles.whisper} accessibilityLiveRegion="polite">
                             <StatusDot status={isStopping ? "attention" : "working"} size={7} />
                             <AppText
                                 weight="medium"
                                 style={[styles.whisperText, { color: theme.mutedForeground }]}>
-                                {isStopping ? "Stopping…" : "Working…"}
+                                {waitingLabel ?? (isStopping ? "Stopping…" : "Working…")}
                             </AppText>
                         </View>
                     ) : null}

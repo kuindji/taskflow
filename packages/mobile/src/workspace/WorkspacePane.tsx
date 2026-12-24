@@ -1,4 +1,4 @@
-import { useMobileStore } from "@taskflow/mobile-core";
+import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
 import { useEffect, useState, type ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -33,7 +33,8 @@ export function WorkspacePane(props: {
     /** The session is over and has nothing left to show. */
     onLeaveTab: (workspaceId: string, sessionId: string) => void;
     onNewSession: () => void;
-    /** The panel with the workspace's closed chats; null where they open from somewhere else. */
+    /** The panel with the workspace's closed chats; null where they open from somewhere else.
+     * Master has none, whatever this is. */
     chats: {
         open: boolean;
         mode: "beside" | "over";
@@ -46,7 +47,7 @@ export function WorkspacePane(props: {
     const theme = useTheme();
     const { transport, terminalsSupported } = useConnection();
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
-    const { workspace, chats } = props;
+    const { workspace } = props;
     const [paneHeaderHeight, setPaneHeaderHeight] = useState(0);
 
     useEffect(() => {
@@ -64,17 +65,19 @@ export function WorkspacePane(props: {
     }
 
     const { activeSessionId } = props;
+    const chatsOwner = closedChatOwner(workspaceOwner(workspace));
+    const chats = chatsOwner && props.chats;
     // A terminal that ended while it was shown stays, without a pill.
     const activePill = workspace.pills.find((pill) => pill.sessionId === activeSessionId);
     const leaveTab = (sessionId: string) => props.onLeaveTab(workspace.id, sessionId);
 
     const closeTab = (pill: PillModel) => {
-        const { projects, tasks } = useMobileStore.getState();
-        const session = findSessionContext(projects, tasks, pill.sessionId)?.ref;
+        const session = findSessionContext(useMobileStore.getState(), pill.sessionId)?.ref;
         if (!transport || !session) return;
         confirmAndCloseSession({
             transport,
             session,
+            restorable: chatsOwner !== null,
             refreshTasks,
             onClosed: () => leaveTab(session.id),
         });
@@ -139,10 +142,10 @@ export function WorkspacePane(props: {
                     />
                 </GradientEdgeHeader>
             </EnsureDropdownHost>
-            {chats?.open ? (
+            {chatsOwner && chats?.open ? (
                 <ChatsPanel
                     workspaceId={workspace.id}
-                    owner={workspaceOwner(workspace)}
+                    owner={chatsOwner}
                     mode={chats.mode}
                     onRestored={(sessionId) => chats.onRestored(workspace.id, sessionId)}
                     onClose={() => chats.onOpenChange(false)}

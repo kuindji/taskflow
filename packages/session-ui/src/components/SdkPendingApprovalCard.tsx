@@ -109,7 +109,7 @@ export const SdkPendingApprovalCard = memo(function SdkPendingApprovalCard({
         <section
             aria-label={request.title}
             className={cn(
-                "rounded-xl border border-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_34%,var(--border))] border-l-[3px] border-l-[var(--ansi-yellow,var(--warning))] bg-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_6%,var(--card))] p-3.5 shadow-sm",
+                "rounded-xl border border-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_34%,var(--border))] bg-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_6%,var(--card))] p-3.5 shadow-sm",
                 className,
             )}>
             <div className="flex flex-wrap items-center justify-between gap-2">

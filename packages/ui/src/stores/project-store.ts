@@ -36,6 +36,8 @@ interface ProjectStore {
     addProject(backendId: string, path: string): Promise<Scoped<Project>>;
     updateProject(project: Scoped<Project>, updates: ProjectUpdate): Promise<Scoped<Project>>;
     setShowArchivedProjects(show: boolean): void;
+    /** A chat started or restored there took its project out of the archive: shows that list. */
+    followOutOfArchive(owner: { projectId?: string; taskId?: string }): void;
     archiveProject(project: Scoped<Project>): Promise<void>;
     unarchiveProject(project: Scoped<Project>): Promise<void>;
     removeProject(project: Scoped<Project>): Promise<void>;
@@ -125,6 +127,16 @@ export const useProjectStore = create<ProjectStore>((set) => ({
     },
     setShowArchivedProjects(show) {
         set({ showArchivedProjects: show });
+    },
+    followOutOfArchive({ projectId, taskId }) {
+        const { projects, showArchivedProjects } = useProjectStore.getState();
+        if (!showArchivedProjects) return;
+        const id =
+            projectId ??
+            useTaskStore.getState().tasks.find((task) => task.id === taskId)?.projectId;
+        if (projects.some((project) => project.id === id && !project.hidden)) {
+            set({ showArchivedProjects: false });
+        }
     },
     async archiveProject(project) {
         const updated = await sendRequest<Project>(project.backendId, MSG.PROJECT_UPDATE, {

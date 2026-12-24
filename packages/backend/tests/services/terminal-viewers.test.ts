@@ -296,13 +296,4 @@ describe("processes", () => {
         f.viewers.started("s1");
         expect(f.answering).toEqual([]);
     });
-    it("a phone that may no longer see the terminal is removed, and gives the size back", () => {
-        const f = fixture();
-        f.viewers.attach(desktop, "s1", big);
-        f.viewers.attach(phone, "s1", narrow);
-        f.viewers.evictPhones("s1");
-        expect(f.viewers.isAttached("phone", "s1")).toBe(false);
-        expect(f.viewers.isAttached("desktop", "s1")).toBe(true);
-        expect(f.grids.at(-1)).toEqual(big);
-    });
 });

@@ -54,7 +54,8 @@ test("a restored chat can be opened once the tasks are here, read-only too", asy
     for (const outcome of ["resumed", "read-only"] as const) {
         const { sent, options } = machine(outcome);
         expect(await restoreChat(options)).toBe(true);
-        expect(sent).toEqual([MSG.CLOSED_CHAT_RESTORE, MSG.TASK_LIST]);
+        expect(sent[0]).toBe(MSG.CLOSED_CHAT_RESTORE);
+        expect(sent.slice(1).sort()).toEqual([MSG.MASTER_SESSIONS_LIST, MSG.TASK_LIST].sort());
     }
 });
 

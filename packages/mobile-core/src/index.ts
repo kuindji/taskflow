@@ -15,6 +15,7 @@ export {
     newLaunchId,
     type LaunchRequest,
     type LaunchTarget,
+    type MobileSessionOwner,
 } from "./session-launch";
 export { forgetEndedSdkSession, mobileBackendId } from "./sdk-session-cache";
 export {
@@ -39,6 +40,7 @@ export {
 } from "./pairing";
 export { checkMobileProtocol, type MobileProtocolVerdict } from "./protocol";
 export {
+    closedChatOwner,
     createClosedChatsLoader,
     deleteClosedChat,
     restoreClosedChat,

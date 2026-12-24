@@ -2,12 +2,9 @@ import { readToolMetadata } from "../html-render/tool-metadata";
 import { PREVIEW_ID } from "../media/html-preview-images";
 import { isMcpRawOutputError, type AcpProtocolAgentType } from "./acp-protocol";
 // Ported from t3code (MIT): packages/provider-acp/src/server/adapter.ts at 6e8a3394 (MCP wiring and render attachment).
-import {
-    HTML_RENDER_MCP_SERVER,
-    isHtmlRenderToolName,
-    isHtmlPreviewToolName,
-} from "@taskflow/shared";
+import { HTML_RENDER_MCP_SERVER, isOwnToolName } from "@taskflow/shared";
 import { resolveToolHtmlRender } from "../html-render/tool-render";
+import { MCP_CALL_LIMIT_MS } from "../mcp/json-rpc";
 import { mcpBridgeCommand } from "../mcp/self-invocation";
 // Adapted in part from t3code (MIT, https://github.com/pingdotgg/t3code, 33ee8713):
 //   packages/effect-acp/src/client.ts
@@ -1774,6 +1771,7 @@ export class AcpDriver implements SdkSessionDriver {
         }
         if (this.agentType === "kimi") {
             childEnv.KIMI_CODE_NO_AUTO_UPDATE = "1";
+            childEnv.KIMI_MCP_TOOL_TIMEOUT_MS ??= String(MCP_CALL_LIMIT_MS);
         }
 
         let systemPromptInjected = false;
@@ -3754,18 +3752,18 @@ export class AcpDriver implements SdkSessionDriver {
             }
 
             const candidateName = normalized.toolName ?? rawToolCall?.title ?? trackedTool?.title;
-            const autoHtml =
+            // Antigravity's titles can be made up by a command, so only the call itself counts.
+            const calledName =
                 this.agentType === "antigravity"
-                    ? normalized.mcpTool?.server === HTML_RENDER_MCP_SERVER &&
-                      (normalized.mcpTool.tool === "html_render" ||
-                          normalized.mcpTool.tool === "html_preview")
-                    : typeof candidateName === "string" &&
-                      (isHtmlRenderToolName(candidateName) || isHtmlPreviewToolName(candidateName));
+                    ? normalized.mcpTool &&
+                      `${normalized.mcpTool.server}/${normalized.mcpTool.tool}`
+                    : candidateName;
             if (
                 normalized.requestKind === "tool" &&
                 !normalized.hasExplicitCommand &&
                 !normalized.userInput &&
-                autoHtml
+                typeof calledName === "string" &&
+                isOwnToolName(calledName)
             ) {
                 const optionId = selectAutoApproveOptionId(normalized.optionIds);
                 if (optionId !== undefined) {

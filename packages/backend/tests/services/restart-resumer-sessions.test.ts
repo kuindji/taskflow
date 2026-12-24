@@ -97,6 +97,31 @@ it("resumes chats with their queue, gives a slow agent more time and restores th
     expect(await t.notifications.list()).toEqual([]);
 });
 
+it("tells a chat to go on before it gets a late answer to a key request", async () => {
+    const before = await boot();
+    const task = await addTask(before);
+    const chat = await before.create({ taskId: task.id }, "Chat");
+    const { onEvent } = before.driver.last().callbacks;
+    onEvent({ type: "turn.started", turnId: "t1", startedAt: new Date().toISOString() });
+    await before.sdkManager.openSecretRequest(chat, "r1", { label: "TEST_KEY", reason: "Why" });
+    await before.sdkManager.changeSecretRequest(chat, "r1", (request) => ({
+        ...request,
+        status: "declined",
+        delivery: "queued",
+    }));
+    await before.lifecycle.prepareForShutdown();
+    await before.saveList([{ sessionId: chat, cutOff: true }]);
+
+    const t = await boot(before.tempDir);
+    await t.resumer.start();
+    const { prompts } = t.driver.last().handle;
+    const deadline = Date.now() + 2_000;
+    while (prompts.length < 2 && Date.now() < deadline) await Bun.sleep(5);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toStartWith("Taskflow restarted");
+    expect(prompts[1]).toStartWith("[request_secret r1] TEST_KEY: declined");
+});
+
 it("names a Master chat that doesn't start, and leaves it to be resumed by hand", async () => {
     const before = await boot();
     const sessionId = await before.create({ master: true }, "Master chat");

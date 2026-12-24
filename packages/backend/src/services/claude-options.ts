@@ -70,4 +70,14 @@ function normalizeClaudeLaunchOptions(value: unknown): ClaudeLaunchOptions | und
     return result;
 }
 
-export { isClaudePermissionMode, isClaudeEffortLevel, normalizeClaudeLaunchOptions };
+/** What makes a Claude process, terminal or SDK, compact at the limit from Settings. */
+function claudeAutoCompactEnv(tokens: number | undefined): Record<string, string> {
+    return tokens === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(tokens) };
+}
+
+export {
+    claudeAutoCompactEnv,
+    isClaudePermissionMode,
+    isClaudeEffortLevel,
+    normalizeClaudeLaunchOptions,
+};

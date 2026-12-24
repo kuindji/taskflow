@@ -94,6 +94,22 @@ export interface WorkGroupCounts {
     todos: number;
 }
 
+function countLabel(count: number, one: string, many = `${one}s`): string | null {
+    return count === 0 ? null : `${count} ${count === 1 ? one : many}`;
+}
+
+/** What a finished work group did, e.g. `["3 reads", "1 command"]`. */
+export function workGroupCountLabels(counts: WorkGroupCounts): string[] {
+    return [
+        countLabel(counts.reads, "read"),
+        countLabel(counts.searches, "search", "searches"),
+        countLabel(counts.edits, "edit"),
+        countLabel(counts.commands, "command"),
+        countLabel(counts.tools, "tool"),
+        countLabel(counts.todos, "checklist"),
+    ].flatMap((label) => label ?? []);
+}
+
 export interface WorkGroupSummary {
     /** The steps a work group lists: everything but reasoning, whose text the chat never shows. */
     stepIds: string[];
@@ -233,10 +249,13 @@ export function findIntermediateAssistantIds(
         const item = id ? itemsById[id] : undefined;
         if (!item) continue;
 
-        if (item.kind === "user_message") {
+        // A sent answer to a key request is a message from the owner, too.
+        if (item.kind === "user_message" || item.kind === "secret_answer") {
             resetTurn();
             continue;
         }
+        // Changes after its turn, so it says nothing about where one ends.
+        if (item.kind === "secret_request") continue;
 
         const itemTurnId = item.turnId.trim();
         if (itemTurnId === "") {

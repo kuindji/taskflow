@@ -422,6 +422,17 @@ describe("session handlers", () => {
         });
         expect(piProbes).toHaveLength(1);
     });
+    it("terminal sessions get the auto-compact limit from Settings", async () => {
+        await settingsStore.update({
+            claude: { autoCompactTokens: 200_000 },
+            codex: { autoCompactTokens: 150_000 },
+        });
+        await sessionLifecycle.createSession({ owner: { projectId }, type: "claude" });
+        expect(ptyManager.spawns.at(-1)?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("200000");
+        await sessionLifecycle.createSession({ owner: { projectId }, type: "codex" });
+        expect(ptyManager.spawns.at(-1)?.args).toContain("model_auto_compact_token_limit=150000");
+        expect(ptyManager.spawns.at(-1)?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+    });
     it("resumed Pi sessions normalize saved xhigh before building their PTY command", async () => {
         const task = await store.createTask({ projectId, title: "Pi resume", description: "" });
         await store.updateTask(task.id, {

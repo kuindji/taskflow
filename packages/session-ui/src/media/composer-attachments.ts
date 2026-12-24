@@ -255,7 +255,11 @@ export function useComposerAttachments(
 
     const addFiles = useCallback(
         async (files: File[]) => {
-            if (!current || files.length === 0) return;
+            if (files.length === 0) return;
+            if (!current) {
+                setErrors(files.map((file) => `${file.name || "File"}: can't be attached here`));
+                return;
+            }
             // Stored before they are prepared: the composer may close meanwhile.
             if (!images) {
                 await addTo(
@@ -290,8 +294,8 @@ export function useComposerAttachments(
     );
     const retry = useCallback((localId: string) => current?.drafts.retry(localId), [current]);
     /**
-     * After a successful send: drops the drafts it claimed. Shown errors stay: they belong to the
-     * last add, which may have come after the send.
+     * After a successful send: drops the drafts it claimed. Shown errors stay: `submit` cleared
+     * the earlier ones, so they belong to an add since then.
      */
     const clearSent = useCallback(
         (attachmentIds: string[]) => {
@@ -307,6 +311,7 @@ export function useComposerAttachments(
     /** A send went out with these ids: dispose won't discard them until the release runs. */
     const submit = useCallback(
         (attachmentIds: string[]): (() => void) => {
+            setErrors([]);
             if (!current) return () => {};
             const storedIds = new Map([...current.stored].map(([id, localId]) => [localId, id]));
             for (const { localId, attachmentId } of current.drafts.list()) {
@@ -368,22 +373,21 @@ function isEditable(element: Element): boolean {
     );
 }
 
-/** The image files a paste or drop carries. */
-function imageFiles(data: DataTransfer | null): File[] {
-    if (!data) return [];
-    return Array.from(data.files).filter((file) => file.type.startsWith("image/"));
+function isImageFile(file: File): boolean {
+    return file.type.startsWith("image/");
 }
 
 /**
- * Pastes of image files anywhere in the chat pane (the closest `[data-sdk-chat-pane]` around
- * `anchor`) go to `onFiles`, so a paste works while the composer is blurred. Pastes into
- * another editable field (an answer form) are left alone; text pastes are never taken, and a
- * paste that carries plain text beside its images still pastes the text.
+ * Pastes of image files (of any files with `anyFile`) anywhere in the chat pane (the closest
+ * `[data-sdk-chat-pane]` around `anchor`) go to `onFiles`, so a paste works while the composer
+ * is blurred. Pastes into another editable field (an answer form) are left alone; text pastes
+ * are never taken, and a paste that carries plain text beside its images still pastes the text.
  */
-export function useChatPaneImagePaste(
+export function useChatPaneFilePaste(
     anchor: RefObject<HTMLElement | null>,
     composerInput: RefObject<HTMLElement | null>,
     onFiles: ((files: File[]) => void) | null,
+    anyFile: boolean,
 ): void {
     useEffect(() => {
         const element = anchor.current;
@@ -398,13 +402,15 @@ export function useChatPaneImagePaste(
             ) {
                 return;
             }
-            const files = imageFiles(event.clipboardData);
+            const pasted = Array.from(event.clipboardData?.files ?? []);
+            const files = anyFile ? pasted : pasted.filter(isImageFile);
             if (files.length === 0) return;
             const types = Array.from(event.clipboardData?.types ?? []);
-            if (!types.includes("text/plain")) event.preventDefault();
+            // The text beside a copied file is only its name.
+            if (!types.includes("text/plain") || !files.every(isImageFile)) event.preventDefault();
             onFiles(files);
         };
         scope.addEventListener("paste", handlePaste);
         return () => scope.removeEventListener("paste", handlePaste);
-    }, [anchor, composerInput, onFiles]);
+    }, [anchor, composerInput, onFiles, anyFile]);
 }

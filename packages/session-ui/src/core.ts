@@ -38,6 +38,7 @@ export {
     isWorkLogKind,
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
+    workGroupCountLabels,
     type TimelineSegment,
 } from "./timeline/segments";
 
@@ -49,6 +50,18 @@ export {
     showsFreeText,
     type QuestionDraft,
 } from "./requests/user-input-answers";
+
+export {
+    SECRET_ACCESS_LABEL,
+    SECRET_ACCESS_NOTE,
+    SECRET_UNCONFIRMED_TEXT,
+    secretAnswerRow,
+    secretCardKey,
+    secretRequestOutcome,
+    secretSaveReply,
+    typedSecret,
+    type SecretDraft,
+} from "./requests/secret-requests";
 
 export { useToday } from "./utils/use-today";
 

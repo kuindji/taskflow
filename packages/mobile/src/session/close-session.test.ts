@@ -33,11 +33,12 @@ afterEach(() => {
 
 describe("close-session", () => {
     test("says what closing a chat does", () => {
-        expect(closeSessionAlertCopy(chat("s1", "Claude"))).toEqual({
+        expect(closeSessionAlertCopy(chat("s1", "Claude"), true)).toEqual({
             title: "Close Claude?",
             message: "This stops the agent. You can restore the chat from Chats for 30 days.",
         });
-        expect(closeSessionAlertCopy({ ...chat("s1", "  "), state: "interrupted" })).toEqual({
+        const interrupted = { ...chat("s1", "  "), state: "interrupted" } as const;
+        expect(closeSessionAlertCopy(interrupted, true)).toEqual({
             title: "Close this session?",
             message: "You can restore it from Chats for 30 days.",
         });
@@ -45,9 +46,9 @@ describe("close-session", () => {
 
     test("says what closing a terminal does", () => {
         const agent = { type: "claude", label: "fix login", mode: "cli" } as const;
-        const message = (session: Parameters<typeof closeSessionAlertCopy>[0]) =>
-            closeSessionAlertCopy(session).message;
-        expect(closeSessionAlertCopy({ ...agent, messaged: true })).toEqual({
+        const message = (session: Parameters<typeof closeSessionAlertCopy>[0], restorable = true) =>
+            closeSessionAlertCopy(session, restorable).message;
+        expect(closeSessionAlertCopy({ ...agent, messaged: true }, true)).toEqual({
             title: "Close fix login?",
             message: "This stops Claude. You can restore the chat from Chats for 30 days.",
         });
@@ -60,6 +61,22 @@ describe("close-session", () => {
         const shell = { type: "shell", label: "zsh", mode: "cli" } as const;
         expect(message(shell)).toBe("This stops the shell and anything running in it.");
         expect(message({ ...shell, state: "interrupted" })).toBeUndefined();
+        expect(message({ ...agent, messaged: true }, false)).toBe(
+            "This stops Claude. The master workspace keeps no closed chats, so you can't restore it.",
+        );
+        expect(message({ ...agent, messaged: false }, false)).toBe("This stops Claude.");
+    });
+
+    test("says a master chat can't be restored", () => {
+        const session = chat("s1", "Claude");
+        expect(closeSessionAlertCopy(session, false)).toEqual({
+            title: "Close Claude?",
+            message:
+                "This stops the agent. The master workspace keeps no closed chats, so you can't restore it.",
+        });
+        expect(closeSessionAlertCopy({ ...session, state: "interrupted" }, false).message).toBe(
+            "The master workspace keeps no closed chats, so you can't restore it.",
+        );
     });
 
     test("closes a chat again that was restored before the first close's refresh ended", async () => {
@@ -71,7 +88,7 @@ describe("close-session", () => {
             },
             subscribeEvents: () => () => {},
         };
-        const closing = { transport, session: chat("s1", "Claude") };
+        const closing = { transport, session: chat("s1", "Claude"), restorable: true };
         let endRefresh: () => void = () => {};
         const refreshing = new Promise<void>((resolve) => {
             const first = executeCloseSession({
@@ -110,6 +127,7 @@ describe("close-session", () => {
         const first = executeCloseSession({
             transport,
             session: chat("s1", "Claude"),
+            restorable: true,
             refreshTasks: async () => {
                 refreshes += 1;
             },
@@ -120,6 +138,7 @@ describe("close-session", () => {
         const duplicate = executeCloseSession({
             transport,
             session: chat("s1", "Claude"),
+            restorable: true,
             refreshTasks: async () => {
                 refreshes += 1;
             },
@@ -147,6 +166,7 @@ describe("close-session", () => {
             await executeCloseSession({
                 transport,
                 session: chat("s2", "Codex"),
+                restorable: true,
                 refreshTasks: async () => {},
                 onError: (msg) => errors.push(msg),
             }),
@@ -158,6 +178,7 @@ describe("close-session", () => {
             await executeCloseSession({
                 transport,
                 session: chat("s2", "Codex"),
+                restorable: true,
                 refreshTasks: async () => {},
             }),
         ).toBe(false);
@@ -181,6 +202,7 @@ describe("close-session", () => {
         confirmAndCloseSession({
             transport,
             session: chat("s3", "Codex"),
+            restorable: true,
             refreshTasks: async () => {},
             onConfirm: () => {
                 confirmed += 1;

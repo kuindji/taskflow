@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo } from "react";
 import type {
-    AgentLaunchOptions,
+    ActionInline,
     FlowDefinition,
     FlowActionEntry,
     ActionDefinition,
@@ -23,6 +23,7 @@ import type { Scoped } from "@/lib/backend-scope";
 import { filterByProject } from "@/stores/flow-store";
 import { useProjectStore } from "@/stores/project-store";
 import { normalizeAgentOptions } from "@/lib/normalize-agent-options";
+import { editedMode, savableMode } from "@/lib/saved-mode";
 import { FlowActionList } from "./FlowActionList";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { selectableProjectId, selectableProjects } from "@/lib/project-visibility";
@@ -50,6 +51,7 @@ function normalizeActions(actions: FlowActionEntry[]) {
                     entry.inline.sessionType,
                     entry.inline.agentOptions,
                 ),
+                sessionMode: savableMode(entry.inline.sessionType, editedMode(entry.inline)),
             },
         } satisfies FlowActionEntry;
     });
@@ -120,31 +122,25 @@ function FlowEditor({
             ...prev,
             {
                 id: crypto.randomUUID(),
-                inline: { name: "", prompt: "", sessionType: "claude" },
+                inline: {
+                    name: "",
+                    prompt: "",
+                    sessionType: "claude",
+                    sessionMode: editedMode(null),
+                },
             },
         ]);
     }, []);
 
-    const updateInlineAction = useCallback(
-        (
-            entryId: string,
-            updates: Partial<{
-                name: string;
-                prompt: string;
-                sessionType: SessionType;
-                agentOptions: AgentLaunchOptions | undefined;
-            }>,
-        ) => {
-            setActions((prev) =>
-                prev.map((entry) =>
-                    entry.id === entryId && "inline" in entry && entry.inline
-                        ? { ...entry, inline: { ...entry.inline, ...updates } }
-                        : entry,
-                ),
-            );
-        },
-        [],
-    );
+    const updateInlineAction = useCallback((entryId: string, updates: Partial<ActionInline>) => {
+        setActions((prev) =>
+            prev.map((entry) =>
+                entry.id === entryId && "inline" in entry && entry.inline
+                    ? { ...entry, inline: { ...entry.inline, ...updates } }
+                    : entry,
+            ),
+        );
+    }, []);
 
     const addInput = useCallback(() => {
         setInputs((prev) => [...prev, { id: "", label: "", type: "text" }]);
@@ -195,6 +191,7 @@ function FlowEditor({
                         entry.inline.sessionType === "shell"
                             ? undefined
                             : entry.inline.agentOptions,
+                    sessionMode: savableMode(entry.inline.sessionType, editedMode(entry.inline)),
                 },
             } satisfies FlowActionEntry;
         });

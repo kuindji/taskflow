@@ -185,6 +185,47 @@ describe("DevServerService", () => {
         expect(await s.listRunningPids(new Set(["a", "c"]))).toEqual(new Map([["a", [7, 9]]]));
     });
 
+    it("counts a session's running servers, and corrects itself for a reused pid", async () => {
+        let changes = 0;
+        const s = createDevServerService({
+            store,
+            broadcast: () => {},
+            onChange: () => (changes += 1),
+            pidExists: (pid) => pid !== 6,
+            isRunning: (pid) => Promise.resolve(pid !== 8),
+        });
+        for (const pid of [6, 7, 8]) {
+            await s.add({ projectId: "p", pid, label: `:${pid}`, sessionId: "a" });
+        }
+        changes = 0;
+        expect(s.countRunning("a")).toBe(2);
+        await Bun.sleep(0);
+        expect(changes).toBe(1);
+        expect(s.countRunning("a")).toBe(1);
+        expect(s.countRunning("c")).toBe(0);
+        await Bun.sleep(0);
+        expect(changes).toBe(1);
+    });
+
+    it("goes on without the known servers when they can't be read", async () => {
+        store.list = () => Promise.reject(new Error("EACCES"));
+        const s = createDevServerService({ store, broadcast: () => {} });
+        await Bun.sleep(5);
+        expect(s.countRunning("a")).toBe(0);
+    });
+
+    it("tells of every change", async () => {
+        let changes = 0;
+        const s = createDevServerService({
+            store,
+            broadcast: () => {},
+            onChange: () => (changes += 1),
+        });
+        await s.add({ projectId: "p", pid: 7, label: "a" });
+        await s.removeByPid(7);
+        expect(changes).toBe(2);
+    });
+
     it("checks all servers at once", async () => {
         const { promise, resolve } = Promise.withResolvers<boolean>();
         const asked: number[] = [];

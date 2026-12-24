@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { isDialogOpen } from "@/lib/global-shortcuts";
 import { focusedPaneKey, useUIStore } from "@/stores/ui-store";
+import { withoutClosing } from "@/stores/session-helpers";
 import { useSessionStore } from "@/stores/session-store";
 import { useMarkdownInputStore } from "@/stores/markdown-input-store";
 
@@ -237,10 +238,10 @@ function useWorkspaceKeyboardShortcuts({
                     ) {
                         e.preventDefault();
                         const targetKey = focusedPaneKey(workspaceKey);
-                        const tabs = useSessionStore.getState().tabsByWorkspace[targetKey];
-                        if (tabs && digit <= tabs.length) {
-                            useSessionStore.getState().setActiveTab(targetKey, tabs[digit - 1].id);
-                        }
+                        const { tabsByWorkspace, closingTabs, setActiveTab } =
+                            useSessionStore.getState();
+                        const tabs = withoutClosing(tabsByWorkspace[targetKey] ?? [], closingTabs);
+                        if (digit <= tabs.length) setActiveTab(targetKey, tabs[digit - 1].id);
                     }
                 }
             }

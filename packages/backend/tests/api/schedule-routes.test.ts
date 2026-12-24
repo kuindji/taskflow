@@ -28,7 +28,7 @@ beforeEach(async () => {
         spawnSession: async () => {
             throw new Error("Unexpected spawn");
         },
-        closeSession: () => {},
+        closeSession: async () => {},
         broadcast: (event) => {
             events.push(event);
         },
@@ -145,4 +145,43 @@ it("HTTP PATCH updates projectId without moving the due time and rejects invalid
     expect((await patch({ projectId: "   " })).status).toBe(400);
     expect((await patch({ projectId: null })).status).toBe(400);
     expect((await store.getById("s1"))?.projectId).toBe("p2");
+});
+
+it("HTTP stores a schedule's session mode and refuses an unknown one", async () => {
+    expect((await updated({ sessionMode: "sdk" })).sessionMode).toBe("sdk");
+    expect((await updated({ name: "Renamed" })).sessionMode).toBe("sdk");
+    expect((await patch({ sessionMode: "bogus" })).status).toBe(400);
+    expect((await store.getById("s1"))?.sessionMode).toBe("sdk");
+    expect((await updated({ sessionMode: null })).sessionMode).toBeUndefined();
+
+    // A client that predates modes turns it into a shell, and later back.
+    await updated({ sessionMode: "sdk" });
+    expect((await updated({ agentType: "shell" })).sessionMode).toBeUndefined();
+    expect((await updated({ agentType: "claude" })).sessionMode).toBeUndefined();
+});
+it("HTTP POST stores the session mode it is given, or none", async () => {
+    const create = async (extra: Record<string, unknown>) => {
+        const response = await router.handle(
+            new Request("http://localhost/api/schedules", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    projectId: "p1",
+                    name: "Hourly",
+                    prompt: "Work",
+                    expression: "rate(1 hour)",
+                    expressionType: "rate",
+                    ...extra,
+                }),
+            }),
+        );
+        if (!response) throw new Error("Missing route");
+        return response;
+    };
+    const mode = async (extra: Record<string, unknown>) =>
+        ((await (await create(extra)).json()) as Schedule).sessionMode;
+    expect(await mode({ sessionMode: "default" })).toBe("default");
+    expect(await mode({})).toBeUndefined();
+    expect(await mode({ agentType: "shell", sessionMode: "sdk" })).toBeUndefined();
+    expect((await create({ sessionMode: "bogus" })).status).toBe(400);
 });

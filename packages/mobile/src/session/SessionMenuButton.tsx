@@ -1,4 +1,4 @@
-import { useMobileStore } from "@taskflow/mobile-core";
+import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
 import {
     makeSdkSessionKey,
     resolvePermissionFieldValue,
@@ -11,7 +11,7 @@ import { Keyboard } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
 import { composerMode, errorMessage } from "../lib/composer-state";
-import { findSessionContext } from "../lib/session-lookup";
+import { useSessionContext } from "../lib/use-session-context";
 import { resolveSessionView } from "../lib/session-view";
 import { terminalFontSize, useTerminalFontSize } from "../terminal/terminal-font-size-store";
 import { useTheme } from "../theme/useTheme";
@@ -44,8 +44,6 @@ export function SessionMenuButton(props: {
     const { sessionId, onChats } = props;
     const hasChats = onChats !== undefined;
     const { backendId, transport, terminalsSupported } = useConnection();
-    const projects = useMobileStore((s) => s.projects);
-    const tasks = useMobileStore((s) => s.tasks);
     const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
 
@@ -62,11 +60,9 @@ export function SessionMenuButton(props: {
         setOptionsError(null);
     }
 
-    const context = useMemo(
-        () => findSessionContext(projects, tasks, sessionId),
-        [projects, tasks, sessionId],
-    );
+    const context = useSessionContext(sessionId);
     const ref = context?.ref;
+    const restorable = context !== null && closedChatOwner(context.owner) !== null;
     const sessionAccount =
         ref?.agentOptions?.type === "claude" || ref?.agentOptions?.type === "codex"
             ? ref.agentOptions.account
@@ -287,12 +283,22 @@ export function SessionMenuButton(props: {
                 confirmAndCloseSession({
                     transport,
                     session: ref,
+                    restorable,
                     refreshTasks,
                     onClosed: props.onClosed,
                 });
             }
         },
-        [onChats, canControlLive, pressStop, transport, ref, refreshTasks, props.onClosed],
+        [
+            onChats,
+            canControlLive,
+            pressStop,
+            transport,
+            ref,
+            restorable,
+            refreshTasks,
+            props.onClosed,
+        ],
     );
 
     if (options.length === 0) return null;

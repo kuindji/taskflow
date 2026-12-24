@@ -1,6 +1,7 @@
 import type { SdkHtmlRender } from "./html-render";
 import type { SdkPendingAttentionKind } from "../utils/pending-kind";
 import type { SdkImageAttachment, SdkOutputImage } from "./media";
+import type { SdkSecretAnswerItem, SdkSecretRequestItem } from "./secret-request";
 import type { SessionStatus } from "./task";
 
 export type SdkTurnStatus = "running" | "completed" | "interrupted" | "failed";
@@ -16,7 +17,7 @@ export interface SdkFileSearchMatch {
     preview?: string;
 }
 
-interface SdkTurnItemBase {
+export interface SdkTurnItemBase {
     id: string;
     turnId: string;
     createdAt: string;
@@ -141,7 +142,9 @@ export type SdkTurnItem =
     | SdkToolCallItem
     | SdkProposedPlanItem
     | SdkTodoListItem
-    | SdkErrorItem;
+    | SdkErrorItem
+    | SdkSecretRequestItem
+    | SdkSecretAnswerItem;
 
 export type SdkApprovalDecision = "allow_once" | "allow_session" | "allow_always" | "deny";
 
@@ -232,6 +235,14 @@ export interface SdkSessionConfig {
 export type SdkSessionRuntimeStatus =
     "initializing" | "idle" | "working" | "attention" | "closed" | "error";
 
+/** Work an agent left running outside its turns. */
+export interface SdkBackgroundWork {
+    /** Shell commands. */
+    commands: number;
+    /** Everything else, such as background subagents. */
+    other: number;
+}
+
 export type SdkPromptFollowUpMode = "queue" | "steer";
 
 export interface SdkQueuedPrompt {
@@ -270,6 +281,8 @@ export interface SdkSessionSnapshot {
     turns: SdkTurnSummary[];
     items: SdkTurnItem[];
     pendingRequests: SdkPendingRequest[];
+    /** Requests for a key that need the owner (`isOpenSecretRequest`); absent when there are none. */
+    openSecretRequests?: SdkSecretRequestItem[];
     hasMoreHistory: boolean;
     historyCursor?: string;
     usage?: SdkUsageTotals;
@@ -282,6 +295,8 @@ export interface SdkSessionSnapshot {
     queuedPrompts?: SdkQueuedPrompt[];
     queueHeld?: boolean;
     queueRevision?: number;
+    /** What the agent waits for between turns; dev servers are left out. */
+    backgroundWork?: SdkBackgroundWork;
 }
 
 export type SdkStreamEvent =
@@ -331,6 +346,11 @@ export type SdkStreamEvent =
     | {
           type: "session.usage";
           usage: SdkUsageTotals;
+      }
+    | {
+          /** Live only, never in the transcript. */
+          type: "session.background";
+          work: SdkBackgroundWork;
       };
 
 export interface SdkStreamEnvelope {
@@ -523,6 +543,8 @@ export interface SdkPendingRequestsChangedEvent {
     count: number;
     /** The oldest open request's kind; absent when `count` is 0. */
     kind?: SdkPendingAttentionKind;
+    /** When the oldest open request opened; absent when `count` is 0. */
+    since?: string;
     /** Set only when this broadcast was caused by a request opening: that request's kind and id. */
     openedKind?: SdkPendingAttentionKind;
     openedRequestId?: string;
@@ -534,4 +556,8 @@ export interface SdkPendingRequestsListResponse {
     kinds?: Record<string, SdkPendingAttentionKind>;
     /** SDK sessions with an unseen outcome, by id (see `SessionStatusEvent.outcome`). */
     outcomes?: Record<string, string>;
+    /** When each session's oldest open request opened. */
+    since?: Record<string, string>;
+    /** When each unseen outcome was recorded; a session whose time is unknown is absent. */
+    outcomeTimes?: Record<string, string>;
 }

@@ -1,4 +1,4 @@
-import { ConnectionLostError, type ClosedChatOwner } from "@taskflow/mobile-core";
+import { ConnectionLostError, type MobileSessionOwner } from "@taskflow/mobile-core";
 import type { SdkTransport } from "@taskflow/session-ui/core";
 import {
     MSG,
@@ -27,7 +27,7 @@ import { useSettledSize } from "./use-settled-size";
 
 interface SavedTerminalProps {
     session: SessionRef;
-    owner: ClosedChatOwner;
+    owner: MobileSessionOwner;
     transport: SdkTransport;
     /** Measured height of the floating header, and whether it is measured yet. */
     topInset: number;
@@ -65,6 +65,7 @@ function SavedOutput(props: SavedTerminalProps & { fontSize: number }): ReactEle
     const viewTheme = useMemo(() => terminalViewTheme(colors), [colors]);
     const taskId = "taskId" in owner ? owner.taskId : undefined;
     const projectId = "projectId" in owner ? owner.projectId : undefined;
+    const master = "master" in owner ? true : undefined;
 
     const isShown = size !== null && shownSize === size;
     useEffect(() => {
@@ -73,7 +74,9 @@ function SavedOutput(props: SavedTerminalProps & { fontSize: number }): ReactEle
         const load = async (): Promise<void> => {
             const payload: SessionHistoryPayload = {
                 sessionId: session.id,
-                ...(taskId === undefined ? { projectId } : { taskId }),
+                taskId,
+                projectId,
+                master,
                 fit: size,
             };
             try {
@@ -97,7 +100,7 @@ function SavedOutput(props: SavedTerminalProps & { fontSize: number }): ReactEle
         return () => {
             isCurrent = false;
         };
-    }, [transport, session.id, taskId, projectId, size, isShown, epoch, attempt]);
+    }, [transport, session.id, taskId, projectId, master, size, isShown, epoch, attempt]);
 
     return (
         <View style={styles.fill}>

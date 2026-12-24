@@ -30,8 +30,10 @@ import {
     INHERIT_AGENT_ACCOUNT,
     isAgentType,
     isSessionMode,
+    normalizeAutoCompactTokens,
 } from "@taskflow/shared";
 import type {
+    AccountAgentType,
     AgentAccount,
     AntigravitySettings,
     AppSettings,
@@ -254,6 +256,18 @@ function validateAndNormalizeAccountSettings(
     }
 }
 
+function normalizeAutoCompact(
+    agent: AccountAgentType,
+    settings: ClaudeSettings | CodexSettings,
+): boolean {
+    if (!("autoCompactTokens" in settings)) return false;
+    const tokens = normalizeAutoCompactTokens(agent, settings.autoCompactTokens);
+    if (tokens === settings.autoCompactTokens && tokens !== undefined) return false;
+    if (tokens === undefined) delete settings.autoCompactTokens;
+    else settings.autoCompactTokens = tokens;
+    return true;
+}
+
 function normalizeCodexSettings(settings: CodexSettings, defaults: CodexSettings): boolean {
     const legacy = settings as CodexSettings & { fullAuto?: unknown };
     let changed = false;
@@ -296,6 +310,7 @@ function normalizeCodexSettings(settings: CodexSettings, defaults: CodexSettings
     }
 
     changed = normalizeAccountSettings(settings) || changed;
+    changed = normalizeAutoCompact("codex", settings) || changed;
 
     return changed;
 }
@@ -340,6 +355,7 @@ function normalizeClaudeSettings(settings: ClaudeSettings, defaults: ClaudeSetti
     }
 
     changed = normalizeAccountSettings(settings) || changed;
+    changed = normalizeAutoCompact("claude", settings) || changed;
 
     return changed;
 }

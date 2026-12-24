@@ -143,6 +143,6 @@ await mock.module("../sidebar/StatusDot", () => ({ StatusDot: () => null }));
 await mock.module("../ui/AppText", () => ({ AppText: Box }));
 await mock.module("../ui/PenIcon", () => ({ PenIcon: () => null }));
 await mock.module("../ui/Chrome", () => ({
-    BottomGradientSkirt: () => null,
+    BottomDock: ({ children }: { children?: ReactNode }) => <>{children}</>,
     HEADER_FADE_TAIL: 22,
 }));

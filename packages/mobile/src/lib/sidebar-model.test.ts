@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import type { ChangeStats, Project, SessionRef, Task } from "@taskflow/shared";
+import type { ChangeStats } from "@taskflow/shared";
 
+import { makeProject, makeSession, makeTask } from "./sidebar-test-fixtures";
 import {
     buildArchivedList,
+    buildMasterWorkspace,
     buildSidebar,
-    countHiddenProjects,
+    archivedProjectIds,
+    findWorkspace,
     getSelectableProjects,
     PROJECT_WORKSPACE_PREFIX,
     projectAccessibilityLabel,
@@ -12,46 +15,11 @@ import {
     sessionRowLabel,
     tabAccessibilityLabel,
     workspaceAccessibilityLabel,
+    workspaceOfSession,
+    workspaceOwner,
     type GitBadgeModel,
     type PillModel,
 } from "./sidebar-model";
-
-function makeProject(overrides: Partial<Project> & { id: string; name: string }): Project {
-    return {
-        path: `/src/${overrides.id}`,
-        sessions: [],
-        attributes: [],
-        createdAt: "2026-12-16T00:00:00Z",
-        ...overrides,
-    };
-}
-
-function makeTask(
-    overrides: Partial<Task> & { id: string; projectId: string; title: string },
-): Task {
-    return {
-        description: "",
-        notes: "",
-        worktree: { enabled: false, path: null, branch: null, pr: null },
-        sessions: [],
-        attributes: [],
-        createdAt: "2026-12-16T10:00:00Z",
-        status: "active",
-        archivedAt: null,
-        pinned: false,
-        ...overrides,
-    };
-}
-
-function makeSession(
-    overrides: Partial<SessionRef> & { id: string; type: SessionRef["type"] },
-): SessionRef {
-    return {
-        label: overrides.type,
-        createdAt: "2026-12-16T10:00:00Z",
-        ...overrides,
-    };
-}
 
 function makeStats(overrides: Partial<ChangeStats> = {}): ChangeStats {
     return {
@@ -201,6 +169,8 @@ describe("buildSidebar", () => {
             "s-cli-att": "approval" as const,
             "s-int": "plan" as const,
         },
+        pendingSinceBySession: { "s-sdk-q": "2026-12-23T10:00:00.000Z" },
+        sessionOutcomes: {},
     };
 
     test("excludes subtasks and archived tasks, keeps backend order, places pinned separator once", () => {
@@ -255,6 +225,7 @@ describe("buildSidebar", () => {
             status: "input",
             pending: 2,
             pendingKind: "question",
+            attention: { reason: "question", since: "2026-12-23T10:00:00.000Z" },
         });
 
         expect(t1Pills[1]).toEqual({
@@ -266,6 +237,7 @@ describe("buildSidebar", () => {
             status: "attention",
             pending: 0,
             pendingKind: null,
+            attention: null,
         });
 
         const t2Pill = sections[0].tasks[1].pills[0];
@@ -273,6 +245,7 @@ describe("buildSidebar", () => {
         expect(t2Pill.status).toBe("idle");
         expect(t2Pill.pending).toBe(0);
         expect(t2Pill.pendingKind).toBeNull();
+        expect(t2Pill.attention).toBeNull();
     });
 
     test("populates git badge numbers and handles failed worktree and archived-subtask recovery", () => {
@@ -380,12 +353,77 @@ describe("buildSidebar", () => {
                 sessionStatuses,
                 pendingCountsBySession: {},
                 pendingKindBySession: {},
+                pendingSinceBySession: {},
+                sessionOutcomes: {},
             })[0].aggregate;
 
         expect(run({})).toBe("idle");
         expect(run({ s2: "initializing" })).toBe("initializing");
         expect(run({ s1: "working", s2: "initializing" })).toBe("working");
         expect(run({ s1: "working", s2: "attention" })).toBe("attention");
+    });
+});
+
+describe("the master workspace", () => {
+    const statuses = {
+        sessionStatuses: { s1: "attention" as const },
+        pendingCountsBySession: { s1: 1 },
+        pendingKindBySession: { s1: "approval" as const },
+        pendingSinceBySession: {},
+        sessionOutcomes: {},
+    };
+    const master = buildMasterWorkspace({
+        ...statuses,
+        masterSessions: [makeSession({ id: "s1", type: "claude", mode: "sdk" })],
+    });
+    const sections = buildSidebar({
+        projects: [
+            makeProject({
+                id: "p1",
+                name: "Demo",
+                sessions: [makeSession({ id: "s2", type: "codex", mode: "sdk" })],
+            }),
+        ],
+        tasks: [makeTask({ id: "t1", projectId: "p1", title: "Fix" })],
+        archivedTasks: [],
+        changeStats: {},
+        sessionStatuses: {},
+        pendingCountsBySession: {},
+        pendingKindBySession: {},
+        pendingSinceBySession: {},
+        sessionOutcomes: {},
+    });
+
+    test("is absent on a machine that doesn't offer it, and present without sessions", () => {
+        expect(buildMasterWorkspace({ ...statuses, masterSessions: null })).toBeNull();
+        expect(buildMasterWorkspace({ ...statuses, masterSessions: [] })?.pills).toEqual([]);
+    });
+
+    test("has its sessions' pills and pending requests", () => {
+        expect(master).toMatchObject({
+            id: "master",
+            kind: "master",
+            title: "Master Workspace",
+            projectId: null,
+            taskId: null,
+            pills: [{ sessionId: "s1", pending: 1, pendingKind: "approval" }],
+        });
+    });
+
+    test("is found by its id and by its sessions", () => {
+        expect(findWorkspace(sections, master, "master")?.workspace ?? null).toBe(master);
+        expect(findWorkspace(sections, null, "master")).toBeNull();
+        expect(findWorkspace(sections, master, "t1")?.projectName).toBe("Demo");
+        expect(workspaceOfSession(sections, master, "s1")).toBe("master");
+        expect(workspaceOfSession(sections, master, "s2")).toBe(`${PROJECT_WORKSPACE_PREFIX}p1`);
+        expect(workspaceOfSession(sections, null, "s1")).toBeNull();
+    });
+
+    test("owns its sessions as master", () => {
+        const owners = [master, sections[0]?.workspace, sections[0]?.tasks[0]].map(
+            (workspace) => workspace && workspaceOwner(workspace),
+        );
+        expect(owners).toEqual([{ master: true }, { projectId: "p1" }, { taskId: "t1" }]);
     });
 });
 
@@ -444,6 +482,7 @@ describe("sessionRowLabel", () => {
         status: "idle",
         pending: 0,
         pendingKind: null,
+        attention: null,
         ...overrides,
     });
 
@@ -524,6 +563,8 @@ describe("SDK input status", () => {
             sessionStatuses: statuses,
             pendingCountsBySession: counts,
             pendingKindBySession: kinds,
+            pendingSinceBySession: {},
+            sessionOutcomes: {},
         })[0];
 
     test("an SDK pill with attention and pending 1 is input, labelled by its kind", () => {
@@ -578,9 +619,9 @@ describe("getSelectableProjects", () => {
             tasks,
         );
         expect(selectable.map((p) => p.id)).toEqual(["p1", "p2", "p3"]);
-        expect(
-            countHiddenProjects([visible, hiddenWithTask, hiddenWithSession, hiddenEmpty], tasks),
-        ).toBe(1);
+        expect([
+            ...archivedProjectIds([visible, hiddenWithTask, hiddenWithSession, hiddenEmpty], tasks),
+        ]).toEqual(["p4"]);
 
         const withArchived = buildSidebar({
             projects: [visible, hiddenWithTask, hiddenWithSession, hiddenEmpty],
@@ -590,6 +631,8 @@ describe("getSelectableProjects", () => {
             sessionStatuses: {},
             pendingCountsBySession: {},
             pendingKindBySession: {},
+            pendingSinceBySession: {},
+            sessionOutcomes: {},
             showArchivedProjects: true,
         });
         expect(withArchived.map((s) => s.projectId)).toEqual(["p1", "p2", "p3", "p4"]);
@@ -623,6 +666,8 @@ describe("workspaceAccessibilityLabel", () => {
             sessionStatuses: { s1: "attention", s2: "working" },
             pendingCountsBySession: { s1: 1 },
             pendingKindBySession: { s1: "approval" },
+            pendingSinceBySession: {},
+            sessionOutcomes: {},
         });
         expect(workspaceAccessibilityLabel(sections[0].tasks[0])).toBe(
             "Fix auth, worktree setup failed, codex, needs approval, shell, terminal",
@@ -647,6 +692,7 @@ describe("tabAccessibilityLabel", () => {
                 status: "attention",
                 pending: 2,
                 pendingKind: "approval",
+                attention: { reason: "approval", since: null },
             }),
         ).toBe("codex Review, needs approval, 2 pending");
         expect(
@@ -659,6 +705,7 @@ describe("tabAccessibilityLabel", () => {
                 status: "working",
                 pending: 0,
                 pendingKind: null,
+                attention: null,
             }),
         ).toBe("shell zsh, terminal");
     });

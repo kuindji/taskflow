@@ -87,7 +87,7 @@ const UNSUPPORTED = unavailable("unsupported");
 const SKIPPED = new Error("Media mint skipped");
 
 function classifyError(error: unknown): MediaUrlUnavailableReason {
-    if (isUnsupportedRequest(error)) return "unsupported";
+    if (isUnsupportedRequest(error, MSG.MEDIA_URL_CREATE)) return "unsupported";
     const message = error instanceof Error ? error.message : String(error);
     for (const reason of PERMANENT_REASONS) {
         if (message === `Media ${reason}`) return reason;

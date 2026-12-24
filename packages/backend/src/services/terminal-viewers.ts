@@ -43,8 +43,6 @@ export interface TerminalViewers {
     /** Any message from a phone. */
     noteActivity(clientId: string): void;
     disconnect(clientId: string): void;
-    /** The session is no longer a phone's to see. */
-    evictPhones(sessionId: string): void;
     /** Whether the client gets this terminal's output. A silent phone still does. */
     isAttached(clientId: string, sessionId: string): boolean;
 }
@@ -268,12 +266,6 @@ export function createTerminalViewers(deps: TerminalViewersDeps): TerminalViewer
         disconnect(clientId) {
             for (const sessionId of sessionsOf(clientId)) detach(clientId, sessionId);
             clientColors.delete(clientId);
-        },
-        evictPhones(sessionId) {
-            const entry = terminals.get(sessionId);
-            if (!entry) return;
-            removePhones(entry);
-            refresh(sessionId);
         },
         isAttached: (clientId, sessionId) =>
             terminals.get(sessionId)?.viewers.has(clientId) ?? false,

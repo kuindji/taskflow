@@ -18,6 +18,8 @@ const readFd = promisify(read);
 
 const STREAM_CHUNK_BYTES = 64 * 1024;
 const MAX_CONCURRENT_STREAMS = 32;
+/** How often a phone that stopped reading is checked for its pairing. */
+const PAIRING_CHECK_MS = 1000;
 const DESKTOP_MAX_AGE_SECONDS = 300;
 
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
@@ -142,28 +144,52 @@ function byteRange(header: string, size: number): ByteRange | null {
 }
 
 /**
- * Reads `length` bytes from `offset` in 64 KiB chunks. `finish` (which closes
- * the fd) runs once: at the end, on a read error, or when the client cancels;
- * a cancel waits for a read in flight so the fd is never closed under it.
+ * Reads `length` bytes from `offset` in 64 KiB chunks. `release` (which closes
+ * the fd) runs once: at the end, on a read error, when the client cancels, or
+ * when its phone is unpaired; a cancel waits for a read in flight so the fd is
+ * never closed under it.
  */
 function fdStream(
     resolved: ResolvedMedia,
     offset: number,
     length: number,
-    finish: () => Promise<void>,
+    release: () => Promise<void>,
     suffix?: Uint8Array,
 ): ReadableStream<Uint8Array> {
+    const { stillAllowed } = resolved;
     let position = offset;
     let remaining = length;
     let reading: Promise<unknown> = Promise.resolve();
+    let pairingCheck: ReturnType<typeof setInterval> | undefined;
+    const finish = (): Promise<void> => {
+        clearInterval(pairingCheck);
+        return release();
+    };
+    const checkAllowed = (): void => {
+        if (stillAllowed?.() === false) throw new Error("Media access was revoked");
+    };
     return new ReadableStream<Uint8Array>(
         {
+            start(controller) {
+                if (!stillAllowed) return;
+                // A phone that stopped reading pulls no more chunks, so nothing else would notice.
+                pairingCheck = setInterval(() => {
+                    try {
+                        checkAllowed();
+                    } catch (error) {
+                        clearInterval(pairingCheck);
+                        void reading.then(finish).finally(() => controller.error(error));
+                    }
+                }, PAIRING_CHECK_MS);
+            },
             async pull(controller) {
                 try {
+                    checkAllowed();
                     const chunk = new Uint8Array(Math.min(STREAM_CHUNK_BYTES, remaining));
                     const pending = readFd(resolved.media.fd, chunk, 0, chunk.byteLength, position);
                     reading = pending.catch(() => undefined);
                     const { bytesRead } = await pending;
+                    checkAllowed();
                     position += bytesRead;
                     remaining -= bytesRead;
                     if (bytesRead > 0) controller.enqueue(chunk.subarray(0, bytesRead));

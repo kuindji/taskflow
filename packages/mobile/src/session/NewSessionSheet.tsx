@@ -12,10 +12,11 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
 import { errorMessage } from "../lib/composer-state";
-import { launchIdFor } from "../lib/launch-retry";
+import { launchIdFor, type FailedLaunch } from "../lib/launch-retry";
 import { getStartableAgents, partitionNewSessionAgents } from "../lib/new-session-agents";
 import { workspaceOwner, type WorkspaceModel } from "../lib/sidebar-model";
 import type { MobileTheme } from "../lib/theme-build";
+import { actionLaunch, workspaceActions, type RunnableAction } from "../lib/workspace-actions";
 import { workspaceTarget } from "../navigation/workspace-target";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
@@ -59,7 +60,7 @@ function choiceColor(choice: Choice, theme: MobileTheme): string {
     return choice === "claude" ? theme.agentClaudeText : theme.agentCodexText;
 }
 
-/** Page sheet that starts a chat, a terminal or a shell in a task or project workspace. */
+/** Page sheet that starts a chat, a terminal, a shell or an action in a workspace. */
 export function NewSessionSheet(props: {
     /** The workspace to start in; the sheet is open while it is set. */
     workspace: WorkspaceModel | null;
@@ -70,6 +71,8 @@ export function NewSessionSheet(props: {
     const { transport, terminalsSupported } = useConnection();
     const agents = useMobileStore((s) => s.agents);
     const settings = useMobileStore((s) => s.settings);
+    const savedActions = useMobileStore((s) => s.actions);
+    const refreshActions = useMobileStore((s) => s.refreshActions);
     const installed = useMemo(
         () => getStartableAgents(agents, terminalsSupported),
         [agents, terminalsSupported],
@@ -77,6 +80,12 @@ export function NewSessionSheet(props: {
     const { primary, more, defaultAgent, fallbackAgent } = useMemo(
         () => partitionNewSessionAgents(installed, settings),
         [installed, settings],
+    );
+
+    const projectId = props.workspace?.projectId ?? null;
+    const actions = useMemo(
+        () => workspaceActions(savedActions, projectId, installed),
+        [savedActions, projectId, installed],
     );
 
     /** What the owner tapped. Until then, or once it is gone, the default is selected. */
@@ -95,13 +104,21 @@ export function NewSessionSheet(props: {
     const choice = picked !== null && choices.includes(picked) ? picked : defaultChoice;
     const target = launchTarget(choice, openAs);
 
+    const [actionsCurrent, setActionsCurrent] = useState(false);
     const [creating, setCreating] = useState(false);
+    /** The action being started, for its row; null while something else is. */
+    const [startingAction, setStartingAction] = useState<string | null>(null);
+    /** What "Try again" repeats when an action failed; null when it was something else. */
+    const [failedAction, setFailedAction] = useState<{
+        id: string;
+        request: LaunchRequest;
+    } | null>(null);
     const onCreatedRef = useRef(props.onCreated);
     useEffect(() => {
         onCreatedRef.current = props.onCreated;
     }, [props.onCreated]);
     const [error, setError] = useState<string | null>(null);
-    const lastFailed = useRef<{ request: string; launchId: string } | null>(null);
+    const lastFailed = useRef<FailedLaunch | null>(null);
     const wasOpen = useRef(false);
     const open = props.workspace !== null;
 
@@ -111,12 +128,27 @@ export function NewSessionSheet(props: {
         wasOpen.current = open;
         if (!opened) return;
         setCreating(false);
+        setFailedAction(null);
         setPicked(null);
         setOpenAs("chat");
         setIsExpanded(false);
         setError(null);
         lastFailed.current = null;
     }, [open]);
+
+    // The machine doesn't announce changed actions, so each opening asks again. Until it has
+    // answered, a listed action may be gone or have another prompt.
+    useEffect(() => {
+        setActionsCurrent(false);
+        if (!open || !transport) return;
+        let left = false;
+        void refreshActions(transport).then((answered) => {
+            if (!left) setActionsCurrent(answered);
+        });
+        return () => {
+            left = true;
+        };
+    }, [open, transport, refreshActions]);
 
     // A launch in flight, or a failed one whose retry reuses its launch id, isn't dropped by an
     // alert tap (see `workspaceTarget`).
@@ -126,12 +158,11 @@ export function NewSessionSheet(props: {
         return () => workspaceTarget.setSheetBusy("new-session", false);
     }, [busy]);
 
-    const create = async () => {
-        const { workspace } = props;
-        if (!workspace || !transport || target === null || creating) return;
-        const request: LaunchRequest = { owner: workspaceOwner(workspace), target };
+    const launch = async (request: LaunchRequest, actionId: string | null) => {
+        if (!transport || creating) return;
         const launchId = launchIdFor(request, lastFailed.current, newLaunchId);
         setCreating(true);
+        setStartingAction(actionId);
         setError(null);
         try {
             const sessionId = await launchSession(transport, {
@@ -144,11 +175,45 @@ export function NewSessionSheet(props: {
             onCreatedRef.current(sessionId);
             props.onClose();
         } catch (failure) {
-            lastFailed.current = { request: JSON.stringify(request), launchId };
+            lastFailed.current = { request, launchId };
+            setFailedAction(actionId === null ? null : { id: actionId, request });
             setError(errorMessage(failure));
         } finally {
             setCreating(false);
+            setStartingAction(null);
         }
+    };
+
+    const start = () => {
+        if (failedAction) {
+            void launch(failedAction.request, failedAction.id);
+            return;
+        }
+        if (!props.workspace || target === null) return;
+        void launch({ owner: workspaceOwner(props.workspace), target }, null);
+    };
+
+    const startAction = (action: RunnableAction) => {
+        if (!props.workspace) return;
+        setFailedAction(null);
+        void launch({ owner: workspaceOwner(props.workspace), ...actionLaunch(action) }, action.id);
+    };
+
+    /** "Try again" would still mean the action. */
+    const forgetFailedAction = () => {
+        if (!failedAction) return;
+        setFailedAction(null);
+        setError(null);
+    };
+
+    const choose = (type: Choice) => {
+        setPicked(type);
+        forgetFailedAction();
+    };
+
+    const changeOpenAs = (value: OpenAs) => {
+        setOpenAs(value);
+        forgetFailedAction();
     };
 
     const toggleMore = () => {
@@ -156,7 +221,12 @@ export function NewSessionSheet(props: {
         setIsExpanded(!showMore);
     };
 
-    const ctaLabel = creating ? "Starting…" : error ? "Try again" : startLabel(target);
+    const ctaLabel =
+        creating && (startingAction === null || failedAction !== null)
+            ? "Starting…"
+            : error
+              ? "Try again"
+              : startLabel(target);
 
     return (
         <Modal
@@ -175,7 +245,11 @@ export function NewSessionSheet(props: {
                     showsVerticalScrollIndicator={false}>
                     <View style={[styles.workspaceBanner, { backgroundColor: theme.card }]}>
                         <View style={[styles.bannerIconWell, { backgroundColor: theme.secondary }]}>
-                            <PenIcon name="git-branch" color={theme.accent} size={16} />
+                            <PenIcon
+                                name={props.workspace?.kind === "master" ? "monitor" : "git-branch"}
+                                color={theme.accent}
+                                size={16}
+                            />
                         </View>
                         <View style={styles.bannerCopy}>
                             <AppText
@@ -212,7 +286,7 @@ export function NewSessionSheet(props: {
                                     choice={type}
                                     active={type === choice}
                                     disabled={creating}
-                                    onPress={() => setPicked(type)}
+                                    onPress={() => choose(type)}
                                 />
                             ))}
                         </View>
@@ -246,10 +320,32 @@ export function NewSessionSheet(props: {
                             value={target?.kind === "chat" ? "chat" : "terminal"}
                             canChat={supportsSdkMode(choice)}
                             disabled={creating}
-                            onChange={setOpenAs}
+                            onChange={changeOpenAs}
                         />
                     ) : null}
 
+                    {actions.length > 0 ? (
+                        <>
+                            <AppText
+                                weight="semibold"
+                                style={[styles.label, { color: theme.mutedForeground }]}>
+                                Actions
+                            </AppText>
+                            <View style={styles.actions}>
+                                {actions.map((action) => (
+                                    <ActionRow
+                                        key={action.id}
+                                        action={action}
+                                        starting={startingAction === action.id}
+                                        disabled={creating || !actionsCurrent}
+                                        onPress={() => startAction(action)}
+                                    />
+                                ))}
+                            </View>
+                        </>
+                    ) : null}
+                </ScrollView>
+                <SheetFooter>
                     {error ? (
                         <View
                             accessibilityRole="alert"
@@ -260,21 +356,65 @@ export function NewSessionSheet(props: {
                                     styles.errorText,
                                     { color: theme.destructiveTintForeground },
                                 ]}>
-                                {error}
+                                {failedAction?.request.label
+                                    ? `${failedAction.request.label}: ${error}`
+                                    : error}
                             </AppText>
                         </View>
                     ) : null}
-                </ScrollView>
-                <SheetFooter>
                     <Button
                         label={ctaLabel}
                         variant="primary"
-                        disabled={creating || target === null || !transport}
-                        onPress={() => void create()}
+                        disabled={
+                            creating || (target === null && failedAction === null) || !transport
+                        }
+                        onPress={start}
                     />
                 </SheetFooter>
             </SafeAreaView>
         </Modal>
+    );
+}
+
+function ActionRow(props: {
+    action: RunnableAction;
+    starting: boolean;
+    disabled: boolean;
+    onPress: () => void;
+}): ReactElement {
+    const theme = useTheme();
+    const { action, starting, disabled } = props;
+    return (
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Run ${action.name} with ${AGENT_DISPLAY_NAMES[action.sessionType]}`}
+            accessibilityState={{ disabled, busy: starting }}
+            disabled={disabled}
+            onPress={props.onPress}
+            style={({ pressed }) => [
+                styles.action,
+                { backgroundColor: theme.card },
+                (pressed || disabled) && styles.dimmed,
+            ]}>
+            <PenIcon
+                name={agentPenIconName(action.sessionType)}
+                color={choiceColor(action.sessionType, theme)}
+                size={18}
+            />
+            <View style={styles.bannerCopy}>
+                <AppText
+                    weight="medium"
+                    numberOfLines={1}
+                    style={[styles.tileLabel, { color: theme.cardForeground }]}>
+                    {action.name}
+                </AppText>
+                <AppText
+                    numberOfLines={1}
+                    style={[styles.bannerKicker, { color: theme.mutedForeground }]}>
+                    {starting ? "Starting…" : action.prompt}
+                </AppText>
+            </View>
+        </Pressable>
     );
 }
 
@@ -431,6 +571,16 @@ const styles = StyleSheet.create({
         justifyContent: "space-between",
     },
     moreLabel: { fontSize: TYPE.caption, lineHeight: 18 },
+    actions: { gap: 8 },
+    action: {
+        minHeight: 58,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderRadius: RADIUS.md,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+    },
     switch: { flexDirection: "row", padding: 4, gap: 4, borderRadius: RADIUS.pill },
     segment: {
         flex: 1,
@@ -444,6 +594,7 @@ const styles = StyleSheet.create({
         alignItems: "center",
         gap: 10,
         padding: 14,
+        marginBottom: SPACING.sm,
         borderRadius: RADIUS.md,
     },
     errorText: { flex: 1, fontSize: TYPE.caption, lineHeight: 18 },

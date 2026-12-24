@@ -62,7 +62,7 @@ async function waitFor(condition: () => boolean): Promise<void> {
     throw new Error("Timed out waiting for condition");
 }
 
-describe("TUI SDK non-PTY handling and CLI launch pinning", () => {
+describe("TUI SDK non-PTY handling and launch modes", () => {
     const cleanups: Array<() => void> = [];
 
     afterEach(() => {
@@ -150,7 +150,7 @@ describe("TUI SDK non-PTY handling and CLI launch pinning", () => {
         expect(net.requests.filter((request) => PTY_RPCS.has(request.type))).toEqual([]);
     });
 
-    it("SessionController never invokes createBridge for SDK sessions and pins controller.create to mode=cli", async () => {
+    it("SessionController never invokes createBridge for SDK sessions and sends the mode it is given", async () => {
         const createdBridges: string[] = [];
         const requests: Array<{ type: string; payload: unknown }> = [];
         const controller = new SessionController({
@@ -185,20 +185,55 @@ describe("TUI SDK non-PTY handling and CLI launch pinning", () => {
         await controller.close("sdk-1");
         expect(requests).toEqual([{ type: MSG.SESSION_CLOSE, payload: { sessionId: "sdk-1" } }]);
 
-        // controller.create always pins mode: "cli" even if caller omits mode or passes "sdk".
         await controller.create(owner, { taskId: "t1", type: "claude" });
         await controller.create(owner, { taskId: "t1", type: "codex", mode: "sdk" });
         expect(
             requests.filter((req) => req.type === MSG.SESSION_CREATE).map((req) => req.payload),
         ).toEqual([
-            { taskId: "t1", type: "claude", mode: "cli" },
-            { taskId: "t1", type: "codex", mode: "cli" },
+            { taskId: "t1", type: "claude" },
+            { taskId: "t1", type: "codex", mode: "sdk" },
         ]);
 
         controller.destroy();
     });
 
-    it("ActionRunner.run sends explicit mode=cli for both agent and shell standalone actions", async () => {
+    it("an SDK action started through the real controller becomes a tab without a terminal", async () => {
+        const createdBridges: string[] = [];
+        const requests: Array<{ type: string; payload: unknown }> = [];
+        const request = async <T>(type: string, payload?: unknown) => {
+            requests.push({ type, payload });
+            return { sessionId: "sdk-new", mode: "sdk" } as T;
+        };
+        const controller = new SessionController({
+            createBridge(session) {
+                createdBridges.push(session.id);
+                throw new Error("a chat has no terminal");
+            },
+            request,
+            onChange() {},
+        });
+        const owner = { kind: "task" as const, taskId: "t1", projectId: "p1" };
+        const action: ActionDefinition = {
+            id: "a1",
+            name: "Review",
+            prompt: "Review diff",
+            sessionType: "claude",
+            sessionMode: "sdk",
+            standalone: true,
+            createdAt: "now",
+            updatedAt: "now",
+        };
+        await new ActionRunner(new FakeNet(), controller).run(owner, action);
+        expect(requests).toMatchObject([
+            { type: MSG.SESSION_CREATE, payload: { mode: "sdk", cliFallback: true } },
+        ]);
+        controller.reconcile(owner, [sdkRef("sdk-new")]);
+        expect(controller.tabs).toMatchObject([{ id: "sdk-new", mode: "sdk", bridge: null }]);
+        expect(createdBridges).toEqual([]);
+        controller.destroy();
+    });
+
+    it("ActionRunner.run sends explicit mode=cli for agent actions without a mode and for shells", async () => {
         const net = new FakeNet();
         net.responses.set(MSG.SHELLS_LIST, {
             shells: [{ name: "zsh", path: "/bin/zsh" }],

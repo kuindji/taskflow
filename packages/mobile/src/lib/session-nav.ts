@@ -1,5 +1,3 @@
-import type { SdkPendingRequest } from "@taskflow/shared";
-
 /** A route in the stack: its name and, for a Session route, the session it shows. */
 export interface StackRoute {
     name: string;
@@ -28,12 +26,10 @@ export function stackBelowRestored<Route extends StackRoute>(
         .filter((route) => route.name !== "Session" || route.sessionId !== sessionId);
 }
 
-/** The request id to scroll to, only while it is still pending. */
+/** The request id to scroll to, only while it is still open. */
 export function requestToFocus(
     requestId: string | null,
-    pending: readonly SdkPendingRequest[],
+    openIds: readonly string[],
 ): string | null {
-    return requestId !== null && pending.some((request) => request.requestId === requestId)
-        ? requestId
-        : null;
+    return requestId !== null && openIds.includes(requestId) ? requestId : null;
 }

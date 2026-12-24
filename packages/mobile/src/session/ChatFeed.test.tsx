@@ -4,7 +4,8 @@ import { htmlRenderFrameHeight, type SdkHtmlRender, type SdkTurnItem } from "@ta
 
 import { act, createElement, createRoot } from "../lib/test-react";
 import type { FeedRow } from "../lib/feed-rows";
-import { sdkState } from "../lib/session-test-fixtures";
+import { sdkState, secretRequest } from "../lib/session-test-fixtures";
+import { sessionUi } from "./session-ui-store";
 
 interface ScrollToIndexCall {
     index: number;
@@ -18,7 +19,7 @@ interface CapturedLegendListProps {
     data: FeedRow[];
     extraData?: unknown;
     contentContainerStyle?: unknown;
-    scrollIndicatorInsets?: { top?: number };
+    scrollIndicatorInsets?: { top?: number; bottom?: number };
     getItemType?: (item: FeedRow, index: number) => string;
     getFixedItemSize?: (item: FeedRow, index: number, type: string) => number | undefined;
     renderItem?: (info: { item: FeedRow; index: number }) => ReactNode;
@@ -121,6 +122,7 @@ await mock.module("./ApprovalCard", () => ({ ApprovalCard: () => null }));
 await mock.module("./AssistantText", () => ({ AssistantText: () => null }));
 await mock.module("./PlanCard", () => ({ PlanCard: () => null }));
 await mock.module("./QuestionCard", () => ({ QuestionCard: () => null }));
+await mock.module("./SecretRequestCard", () => ({ SecretRequestCard: () => null }));
 await mock.module("./UserTurn", () => ({ UserTurn: () => null }));
 await mock.module("./WorkGroup", () => ({ WorkGroup: () => null, ToolImagesGroup: () => null }));
 await mock.module("./media/MediaProvider", () => ({
@@ -181,6 +183,7 @@ afterEach(() => {
     captured.renderRows = false;
     captured.scrollCalls = [];
     useSdkSessionStore.setState({ sessions: {} });
+    sessionUi.clearAll();
 });
 
 const sessionMedia: SessionMedia = {
@@ -434,13 +437,13 @@ describe("ChatFeed html-render sizing", () => {
         // Before the floating header is measured, one-shot focus must not fire or be consumed.
         renderFeed(0, false);
         expect(captured.scrollCalls).toHaveLength(0);
-        expect(captured.listProps?.scrollIndicatorInsets).toBeUndefined();
+        expect(captured.listProps?.scrollIndicatorInsets).toEqual({ top: 0, bottom: 28 });
 
         // Once measured, focus fires once with viewOffset = topInset + 8 and bottom clears the skirt.
         renderFeed(96, true);
-        expect(captured.listProps?.scrollIndicatorInsets).toEqual({ top: 96 });
+        expect(captured.listProps?.scrollIndicatorInsets).toEqual({ top: 96, bottom: 28 });
         expect(captured.listProps?.contentContainerStyle).toEqual([
-            { paddingTop: 8, paddingBottom: 40 },
+            { paddingTop: 8, paddingBottom: 68 },
             { paddingTop: 104 },
         ]);
         expect(captured.scrollCalls).toEqual([
@@ -460,5 +463,61 @@ describe("ChatFeed html-render sizing", () => {
             viewPosition: 0,
             viewOffset: 64,
         });
+    });
+});
+
+describe("ChatFeed key requests", () => {
+    function mountFeed(focusRequestId: string | null) {
+        const container = document.createElement("div");
+        const root = createRoot(container);
+        cleanups.push(() => act(() => root.unmount()));
+        act(() => {
+            root.render(
+                <ThemeProvider theme={mobileTheme}>
+                    <SessionMediaContext.Provider value={sessionMedia}>
+                        <ChatFeed
+                            sessionKey="b:s1"
+                            sessionId="s1"
+                            transport={dummyTransport}
+                            focusRequestId={focusRequestId}
+                            registerScroll={() => {}}
+                        />
+                    </SessionMediaContext.Provider>
+                </ThemeProvider>,
+            );
+        });
+    }
+    const show = (state: ReturnType<typeof sdkState>) =>
+        act(() => useSdkSessionStore.setState({ sessions: { "b:s1": state } }));
+    const open = secretRequest();
+    const typed = () => sessionUi.getSecret("b:s1", "secret-1:pending").draft.value;
+    const withOpen = () => sdkState([open], [], { openSecretRequests: [open] });
+
+    test("an alert's tap scrolls to the card", () => {
+        show(withOpen());
+        mountFeed(open.id);
+        expect(captured.scrollCalls).toEqual([
+            { index: 0, animated: true, viewPosition: 0, viewOffset: 0 },
+        ]);
+    });
+
+    test("typed text outlives a reconnect and goes once the request is settled", () => {
+        show(withOpen());
+        mountFeed(null);
+        act(() => sessionUi.typeSecret("b:s1", "secret-1:pending", "value", "made-up"));
+        show({ ...withOpen(), connectionState: "loading" });
+        show({ ...withOpen(), generation: "g2" });
+        expect(typed()).toBe("made-up");
+        show(sdkState([secretRequest({ status: "saved", delivery: "sending" })]));
+        expect(typed()).toBeUndefined();
+    });
+
+    test("typed text doesn't move into the card of an answer that may not have arrived", () => {
+        show(withOpen());
+        mountFeed(null);
+        act(() => sessionUi.typeSecret("b:s1", "secret-1:pending", "value", "made-up"));
+        const unconfirmed = secretRequest({ status: "saved", delivery: "unconfirmed" });
+        show(sdkState([unconfirmed], [], { openSecretRequests: [unconfirmed] }));
+        expect(typed()).toBeUndefined();
     });
 });

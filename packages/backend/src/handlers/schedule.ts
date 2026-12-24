@@ -1,4 +1,5 @@
 import { normalizeConditionScript } from "../services/schedule-condition";
+import { parseSavedSessionMode } from "../services/saved-mode-storage";
 import { randomUUID } from "crypto";
 import { MSG } from "@taskflow/shared";
 import type {
@@ -54,6 +55,7 @@ function registerScheduleHandlers(deps: ScheduleHandlerDeps): void {
             validateExpression(payload.expression, payload.expressionType);
 
             const conditionScript = normalizeConditionScript(payload.conditionScript);
+            const sessionMode = parseSavedSessionMode(payload.sessionMode);
             const now = new Date().toISOString();
             let name = payload.name?.trim() || "";
             if (!name) {
@@ -75,6 +77,7 @@ function registerScheduleHandlers(deps: ScheduleHandlerDeps): void {
                 actionId: payload.actionId,
                 agentType: payload.agentType,
                 agentOptions: payload.agentOptions,
+                sessionMode: payload.agentType === "shell" ? undefined : sessionMode,
                 expression: payload.expression,
                 expressionType: payload.expressionType,
                 timeout: payload.timeout ?? 30,
@@ -122,6 +125,9 @@ function registerScheduleHandlers(deps: ScheduleHandlerDeps): void {
                 if ("agentType" in payload) next.agentType = payload.agentType ?? undefined;
                 if ("agentOptions" in payload)
                     next.agentOptions = payload.agentOptions ?? undefined;
+                if ("sessionMode" in payload)
+                    next.sessionMode = parseSavedSessionMode(payload.sessionMode ?? undefined);
+                if (next.agentType === "shell") next.sessionMode = undefined;
                 validateExpression(next.expression, next.expressionType);
                 return next;
             });

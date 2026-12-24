@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { ConnectionLostError } from "@taskflow/mobile-core";
+import { ConnectionLostError, type MobileSessionOwner } from "@taskflow/mobile-core";
 import type { SdkTransport } from "@taskflow/session-ui/core";
 import { bundledThemes, MSG, type SessionHistoryPayload, type SessionRef } from "@taskflow/shared";
 
@@ -48,7 +48,13 @@ let resumed: unknown[] = [];
 let closed = 0;
 
 async function render(
-    options: { epoch?: number; supported?: boolean; error?: string; session?: SessionRef } = {},
+    options: {
+        epoch?: number;
+        supported?: boolean;
+        error?: string;
+        session?: SessionRef;
+        owner?: MobileSessionOwner;
+    } = {},
 ): Promise<void> {
     const connection = {
         backendId: "b1",
@@ -63,7 +69,7 @@ async function render(
                 <ThemeProvider theme={theme}>
                     <SavedTerminal
                         session={options.session ?? session}
-                        owner={{ taskId: "t1" }}
+                        owner={options.owner ?? { taskId: "t1" }}
                         transport={transport}
                         topInset={100}
                         topInsetReady
@@ -126,6 +132,16 @@ describe("SavedTerminal", () => {
         await answer(0, "old output");
         expect(device.viewCalls).toEqual(["grid 54x30", "reset old output"]);
         expect(device.view?.readOnly).toBe(true);
+    });
+
+    test("asks for a master terminal's output as master", async () => {
+        await render({ owner: { master: true } });
+        await resize(54, 30);
+        expect(requests[0]?.payload).toEqual({
+            sessionId: "s1",
+            master: true,
+            fit: { cols: 54, rows: 30 },
+        });
     });
 
     test("rotating asks again, and an answer for the old width is dropped", async () => {

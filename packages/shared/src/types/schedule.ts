@@ -1,4 +1,4 @@
-import type { AgentLaunchOptions, AgentType } from "./agent";
+import type { AgentLaunchOptions, AgentType, SavedSessionMode } from "./agent";
 
 type ScheduleSessionType = AgentType | "shell";
 
@@ -12,6 +12,8 @@ interface Schedule {
     actionId?: string;
     agentType?: ScheduleSessionType;
     agentOptions?: AgentLaunchOptions;
+    /** Absent on a schedule saved before modes existed: CLI. */
+    sessionMode?: SavedSessionMode;
 
     // Timing tuple: expressionType, expression and enabled. Other edits keep the due time.
     expression: string;
@@ -37,6 +39,7 @@ interface ScheduleCreatePayload {
     actionId?: string;
     agentType?: ScheduleSessionType;
     agentOptions?: AgentLaunchOptions;
+    sessionMode?: SavedSessionMode;
     expression: string;
     expressionType: "cron" | "rate";
     timeout?: number;
@@ -52,6 +55,7 @@ interface ScheduleUpdatePayload {
     actionId?: string | null;
     agentType?: ScheduleSessionType | null;
     agentOptions?: AgentLaunchOptions | null;
+    sessionMode?: SavedSessionMode | null;
     expression?: string;
     expressionType?: "cron" | "rate";
     timeout?: number;

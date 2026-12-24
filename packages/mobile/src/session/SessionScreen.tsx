@@ -1,4 +1,4 @@
-import { useMobileStore } from "@taskflow/mobile-core";
+import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
 import {
     makeSdkSessionKey,
     useSdkSessionStore,
@@ -15,7 +15,7 @@ import { StyleSheet, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
 import { useSocketStatus } from "../connection/useSocketStatus";
-import { findSessionContext } from "../lib/session-lookup";
+import { useSessionContext } from "../lib/use-session-context";
 import { useIsRestoring } from "../chats/restore-chat";
 import { resolveSessionView, sessionErrorText, shouldReloadTranscript } from "../lib/session-view";
 import { isChatCurrent } from "../lib/session-visit";
@@ -23,7 +23,7 @@ import { sessionHold } from "../lib/subscription-plan";
 import { SavedTerminal } from "../terminal/SavedTerminal";
 import { TerminalScreen } from "../terminal/TerminalScreen";
 import { useTheme } from "../theme/useTheme";
-import { BottomGradientSkirt } from "../ui/Chrome";
+import { BottomDock } from "../ui/Chrome";
 import { Banner } from "./Banner";
 import { ChatFeed } from "./ChatFeed";
 import { confirmAndCloseSession } from "./close-session";
@@ -84,7 +84,6 @@ function SessionConversation(props: {
     onRetry?: () => void;
     footer?: ReactElement;
 }): ReactElement {
-    const theme = useTheme();
     const { sessionKey, sessionId, transport, readOnly } = props;
     const { actions, submit, actionError, dismissActionError, registerScroll } =
         useSessionController(sessionKey, sessionId, transport, readOnly);
@@ -109,8 +108,7 @@ function SessionConversation(props: {
                             topInsetReady={props.topInsetReady}
                             registerScroll={registerScroll}
                         />
-                        <View style={[styles.bottomDock, { backgroundColor: theme.background }]}>
-                            <BottomGradientSkirt />
+                        <BottomDock style={styles.bottomDock}>
                             {error ? (
                                 <Banner
                                     tone="error"
@@ -139,7 +137,7 @@ function SessionConversation(props: {
                                     transport={transport}
                                 />
                             )}
-                        </View>
+                        </BottomDock>
                     </KeyboardAvoider>
                 </RequestSubmitContext.Provider>
             </SessionActionsContext.Provider>
@@ -170,17 +168,12 @@ export function SessionScreen(props: {
     const topInsetReady = props.topInsetReady ?? true;
     const { backendId, transport, state } = useConnection();
     const initialLoaded = useMobileStore((s) => s.initialLoaded);
-    const projects = useMobileStore((s) => s.projects);
-    const tasks = useMobileStore((s) => s.tasks);
     const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
     const sessionKey = backendId ? makeSdkSessionKey(backendId, sessionId) : null;
     const sdk = useSdkSessionStore((s) => (sessionKey ? s.sessions[sessionKey] : undefined));
 
-    const context = useMemo(
-        () => findSessionContext(projects, tasks, sessionId),
-        [projects, tasks, sessionId],
-    );
+    const context = useSessionContext(sessionId);
     const ref = context?.ref;
     const { view, run, onEnded } = useKeptTerminal(resolveSessionView(ref, status, sdk));
     const synced = useSessionUi(sessionKey ?? "", (ui) => ui.synced);
@@ -295,6 +288,7 @@ export function SessionScreen(props: {
         confirmAndCloseSession({
             transport,
             session: ref,
+            restorable: context !== null && closedChatOwner(context.owner) !== null,
             refreshTasks,
             onConfirm,
             onClosed: props.onGone,
@@ -407,5 +401,5 @@ const styles = StyleSheet.create({
     fill: { flex: 1 },
     // Shrinks to the room below a floating header, so the composer's `/` menu gives way there.
     // Without a menu, what doesn't fit goes over the top, never under the keyboard.
-    bottomDock: { flexShrink: 1, justifyContent: "flex-end", position: "relative", zIndex: 2 },
+    bottomDock: { flexShrink: 1, justifyContent: "flex-end" },
 });

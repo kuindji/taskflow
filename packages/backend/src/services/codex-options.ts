@@ -2,6 +2,8 @@ import type { CodexLaunchOptions } from "@taskflow/shared";
 import { fetchCodexModels } from "./runtime-detector";
 import { LAUNCH_DISCOVERY_BUDGET_MS, discoverWithinBudget } from "./launch-discovery";
 
+const CODEX_AUTO_COMPACT_CONFIG_KEY = "model_auto_compact_token_limit";
+
 /**
  * Settings fill a Codex launch's unset model or effort at launch time, so a
  * run that pins one and inherits the other can pair them badly after a
@@ -36,4 +38,4 @@ async function normalizeCodexLaunchOptions(
     return { ...resolved, reasoningEffort: model.defaultReasoningEffort };
 }
 
-export { normalizeCodexLaunchOptions };
+export { CODEX_AUTO_COMPACT_CONFIG_KEY, normalizeCodexLaunchOptions };

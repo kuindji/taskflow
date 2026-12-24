@@ -18,6 +18,7 @@ import type {
 import { useSdkSessionStore } from "../store/sdk-session-store";
 import { SdkMarkdown } from "../markdown/SdkMarkdown";
 import { SdkProposedPlanCard } from "./SdkProposedPlanCard";
+import { SdkSecretRequestRow } from "./SdkSecretRequestRow";
 import { SdkToolCallCard } from "./SdkToolCallCard";
 import {
     buildTimelineSegments,
@@ -25,7 +26,9 @@ import {
     isToolItem,
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
+    workGroupCountLabels,
 } from "../timeline/segments";
+import { secretAnswerRow, secretRequestOutcome } from "../requests/secret-requests";
 import { WorkLogBlock, WorkLogButton, WorkLogList } from "./WorkLog";
 import {
     deserializePlanItemRefs,
@@ -296,12 +299,7 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                 active: summary.active,
                 preview: summary.preview,
                 stepCount: summary.stepIds.length,
-                readCount: summary.counts.reads,
-                editCount: summary.counts.edits,
-                commandCount: summary.counts.commands,
-                searchCount: summary.counts.searches,
-                toolCount: summary.counts.tools,
-                todoCount: summary.counts.todos,
+                ...summary.counts,
             };
         }),
     );
@@ -341,89 +339,40 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
             : isActivelyRunning
               ? `Working · ${stepLabel}`
               : `Worked through ${stepLabel}`;
-    const preview = stepCount === 0 ? "" : groupSummary.preview;
+    // What it does now while it runs, what it did once it is done.
+    const details = isActivelyRunning
+        ? [stepCount === 0 ? "" : groupSummary.preview].filter(Boolean)
+        : workGroupCountLabels(groupSummary);
 
     return (
         <WorkLogBlock layout="standalone">
-            <div className="border-border/70 rounded-xl border bg-[color-mix(in_srgb,var(--card)_96%,var(--foreground))] px-2 py-1">
+            <div>
                 <WorkLogButton
                     aria-expanded={stepCount > 0 ? expanded : undefined}
                     disabled={stepCount === 0}
-                    wrapLabel
                     onClick={() => setUserExpanded(!expanded)}
                     icon={
                         isActivelyRunning ? (
                             <span
                                 aria-hidden="true"
-                                className="bg-accent inline-block size-2 animate-pulse rounded-full"
+                                className="bg-accent inline-block size-1.5 animate-pulse rounded-full"
                             />
                         ) : (
-                            <span aria-hidden="true" className="text-muted-foreground text-xs">
+                            <span
+                                aria-hidden="true"
+                                className="text-muted-foreground/70 text-[10px]">
                                 {expanded ? "▾" : "▸"}
                             </span>
                         )
                     }
                     label={
-                        <span className="flex min-w-0 flex-col gap-1 text-xs">
-                            <span className="flex min-w-0 items-baseline gap-2">
-                                <span className="text-foreground shrink-0 font-medium">
-                                    {headerTitle}
-                                </span>
-                                {preview ? (
-                                    <span className="text-muted-foreground min-w-0 truncate font-mono">
-                                        {preview}
-                                    </span>
-                                ) : null}
-                            </span>
-                            {stepCount > 0 ? (
-                                <span className="flex flex-wrap items-center gap-1 font-mono text-[11px]">
-                                    {groupSummary.readCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-cyan,var(--accent))]">
-                                            {groupSummary.readCount} read
-                                        </span>
-                                    ) : null}
-                                    {groupSummary.searchCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-blue,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-blue,var(--accent))]">
-                                            {groupSummary.searchCount} search
-                                        </span>
-                                    ) : null}
-                                    {groupSummary.editCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-green,var(--success))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-green,var(--success))]">
-                                            {groupSummary.editCount} edit
-                                        </span>
-                                    ) : null}
-                                    {groupSummary.commandCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-yellow,var(--warning))]">
-                                            {groupSummary.commandCount} cmd
-                                        </span>
-                                    ) : null}
-                                    {groupSummary.toolCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-magenta,var(--accent))]">
-                                            {groupSummary.toolCount} tool
-                                        </span>
-                                    ) : null}
-                                    {groupSummary.todoCount > 0 ? (
-                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-accent,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-accent,var(--accent))]">
-                                            {groupSummary.todoCount}{" "}
-                                            {groupSummary.todoCount === 1
-                                                ? "checklist"
-                                                : "checklists"}
-                                        </span>
-                                    ) : null}
-                                </span>
-                            ) : null}
+                        <span className="text-muted-foreground group-hover/timeline-row:text-foreground text-xs transition-colors">
+                            {[headerTitle, ...details].join(" · ")}
                         </span>
-                    }
-                    trailing={
-                        stepCount > 0 ? (
-                            <span className="text-muted-foreground shrink-0 text-xs">
-                                {expanded ? "Hide" : "Show"}
-                            </span>
-                        ) : null
                     }
                 />
                 {expanded ? (
-                    <div className="border-border/50 mt-1 border-t pt-1">
+                    <div className="border-border/60 ml-3.5 border-l pl-2">
                         <WorkLogList>
                             {itemIds.map((itemId) => (
                                 <WorkLogLeafRow
@@ -461,6 +410,7 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     sessionKey,
     itemId,
     intermediate = false,
+    readOnly,
     pendingPlanApproval,
     isRespondingToPlan,
     onOpenFile,
@@ -470,6 +420,7 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     sessionKey: string;
     itemId: string;
     intermediate?: boolean;
+    readOnly: boolean;
     pendingPlanApproval?: SdkPendingApprovalRequest;
     isRespondingToPlan?: boolean;
     onOpenFile?: (path: string, line?: number) => void;
@@ -604,6 +555,14 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
                 </div>
             );
 
+        case "secret_request": {
+            const outcome = secretRequestOutcome(item, readOnly);
+            return outcome ? <SdkSecretRequestRow label={item.label} outcome={outcome} /> : null;
+        }
+
+        case "secret_answer":
+            return <SdkSecretRequestRow {...secretAnswerRow(item)} />;
+
         default:
             return null;
     }
@@ -642,7 +601,8 @@ function TimelineTailScroller({
         }
     }, [lastSequence, itemCount, queueRevision, optimisticCount, scrollerRef, pinnedRef]);
 
-    // Keep a pinned timeline anchored to the bottom when composer autogrow shrinks the viewport.
+    // Keep a pinned timeline anchored to the bottom when the viewport shrinks or the space kept
+    // for the floating composer grows: both change the content box.
     useLayoutEffect(() => {
         const scroller = scrollerRef.current;
         if (!scroller || typeof ResizeObserver === "undefined") return undefined;
@@ -658,11 +618,14 @@ function TimelineTailScroller({
     return null;
 }
 
+/** Leaves `--sdk-floating-height` free at the bottom for what the host floats over it. */
 export interface SdkTimelineProps {
     sessionKey: string;
     workspaceRoot?: string;
     /** Hide thinking steps, tool calls, and commands; show only a minimal working indicator. */
     hideWorkDetails?: boolean;
+    /** The chat isn't live: a key request nobody answered has no card, so its row says it. */
+    readOnly?: boolean;
     linkedPlanApprovals?: ReadonlyMap<string, SdkPendingApprovalRequest>;
     respondingRequestIds?: ReadonlySet<string>;
     onLoadOlderHistory?: () => void;
@@ -683,6 +646,7 @@ export const SdkTimeline = memo(function SdkTimeline({
     sessionKey,
     workspaceRoot,
     hideWorkDetails = false,
+    readOnly = false,
     linkedPlanApprovals,
     respondingRequestIds,
     onLoadOlderHistory,
@@ -813,7 +777,7 @@ export const SdkTimeline = memo(function SdkTimeline({
                 ref={scrollerRef}
                 onScroll={handleScroll}
                 data-testid="sdk-timeline-scroller"
-                className="flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4">
+                className="flex-1 scroll-pb-[var(--sdk-floating-height,0px)] overflow-y-auto overscroll-contain px-3 pt-3 pb-[calc(var(--sdk-floating-height,0px)+12px)] sm:px-4">
                 {hasMoreHistory && onLoadOlderHistory ? (
                     <div className="mb-3 flex justify-center">
                         <button
@@ -865,6 +829,7 @@ export const SdkTimeline = memo(function SdkTimeline({
                                     sessionKey={sessionKey}
                                     itemId={segment.itemId}
                                     intermediate={intermediateAssistantIds.has(segment.itemId)}
+                                    readOnly={readOnly}
                                     pendingPlanApproval={linkedPlan}
                                     isRespondingToPlan={
                                         linkedPlan
@@ -896,7 +861,7 @@ export const SdkTimeline = memo(function SdkTimeline({
             </div>
 
             {showJumpToLatest ? (
-                <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                <div className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--sdk-floating-height,0px)+12px)] flex justify-center">
                     <button
                         type="button"
                         onClick={handleJumpToLatest}

@@ -13,6 +13,7 @@ import { Popover, RadioGroup } from "radix-ui";
 import {
     DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
     isSdkSlashCommandPrompt,
+    isSendableImageMime,
     SENDABLE_IMAGE_MIME_TYPES,
     type SdkImageAttachment,
     type SdkPromptFollowUpMode,
@@ -39,13 +40,14 @@ import {
     DRAFT_IMAGE_SCOPE,
     fetchUpload,
     queuedEditImageScope,
-    useChatPaneImagePaste,
+    useChatPaneFilePaste,
     useComposerAttachments,
     type ComposerAttachmentTarget,
     type ComposerImageStore,
 } from "../media/composer-attachments";
 import { useSessionMedia } from "../media/media-context";
 import { localMediaItem, type MediaItem } from "../media/media-items";
+import { AnimatedHeight, EASE_OUT } from "../utils/AnimatedHeight";
 import { cn } from "../utils/cn";
 import { FORCE_STOP_AFTER_MS } from "../timeline/segments";
 import { turnKeyFor } from "../timeline/turn-key";
@@ -123,6 +125,17 @@ export interface SdkComposerProps {
     uploadAttachment?: UploadFn;
     /** Keeps the unsent images; without it they go when the composer closes. */
     imageStore?: ComposerImageStore;
+    /**
+     * The text that names these files to the agent, for the ones it can't take as images; null
+     * when it can't reach them. Without it only images can be added.
+     */
+    filePathText?: (files: File[]) => string | null;
+    /** Gets the paths of files added while a message goes out: they are for the next one. */
+    onHeldPaths?: (paths: string) => void;
+    /** Told of the text input, so that the host can focus it. Must be stable. */
+    onInputChange?: (input: HTMLTextAreaElement | null) => void;
+    /** What the agent waits for between turns, shown above the input; null when nothing. */
+    waitingLabel?: string | null;
     /** Something to know before sending, shown above the input. */
     notice?: string | null;
     /** What the agent can run, for the `/` menu. */
@@ -182,6 +195,10 @@ export const SdkComposer = memo(function SdkComposer({
     attachmentTarget,
     uploadAttachment = fetchUpload,
     imageStore,
+    filePathText,
+    onHeldPaths,
+    onInputChange,
+    waitingLabel = null,
     notice = null,
     commands,
     onCommandsNeeded,
@@ -209,6 +226,10 @@ export const SdkComposer = memo(function SdkComposer({
     const [interruptedTurnKey, setInterruptedTurnKey] = useState<string | null>(null);
     const [forceReadyTurnKey, setForceReadyTurnKey] = useState<string | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    useEffect(() => {
+        onInputChange?.(textareaRef.current);
+        return () => onInputChange?.(null);
+    }, [onInputChange]);
     const rootRef = useRef<HTMLDivElement>(null);
     const [capsule, setCapsule] = useState<HTMLDivElement | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -282,22 +303,36 @@ export const SdkComposer = memo(function SdkComposer({
     };
     const slashListboxId = useId();
 
-    /** Where a pick puts the caret, once the textarea shows the picked text. */
-    const pickedCaretRef = useRef<{ text: string; caret: number } | null>(null);
+    /** Where an insertion puts the caret, once the textarea shows its text. */
+    const nextCaretRef = useRef<{ text: string; caret: number } | null>(null);
     useLayoutEffect(() => {
-        const picked = pickedCaretRef.current;
+        const next = nextCaretRef.current;
         const textarea = textareaRef.current;
-        if (!picked || textarea?.value !== picked.text) return;
-        pickedCaretRef.current = null;
-        textarea.setSelectionRange(picked.caret, picked.caret);
+        if (!next || textarea?.value !== next.text) return;
+        nextCaretRef.current = null;
+        textarea.setSelectionRange(next.caret, next.caret);
     });
     const pickSlashCommand = (name: string) => {
         const picked = applySlashPick(text, name);
-        pickedCaretRef.current = picked;
+        nextCaretRef.current = picked;
         setSlashCaret(picked);
         updateText(picked.text);
         textareaRef.current?.focus();
     };
+    /** Puts `inserted` at the caret as a word of its own. */
+    const insertText = useCallback(
+        (inserted: string) => {
+            const textarea = textareaRef.current;
+            if (!textarea) return;
+            const before = textarea.value.slice(0, textarea.selectionStart);
+            const after = textarea.value.slice(textarea.selectionEnd);
+            const head = `${before}${/\S$/.test(before) ? " " : ""}${inserted}${/^\s/.test(after) ? "" : " "}`;
+            nextCaretRef.current = { text: head + after, caret: head.length };
+            updateText(head + after);
+            textarea.focus();
+        },
+        [updateText],
+    );
 
     const media = useSessionMedia();
     const canAttach = imageInput && media?.attachmentsSupported === true;
@@ -340,16 +375,38 @@ export const SdkComposer = memo(function SdkComposer({
     );
     const attachments = editingQueued ? editAttachments : draftAttachments;
     const { drafts, addFiles } = attachments;
-    const attachEnabled =
-        attachments.enabled && !disabled && !(editingQueued && (sending || submitting));
+    const takesImages = attachments.enabled;
+    const takesFiles = takesImages || filePathText !== undefined;
+    const attachEnabled = takesFiles && !disabled && !(editingQueued && (sending || submitting));
     const attachFiles = useCallback(
         (files: File[]) => {
             if (!attachEnabled) return;
-            void addFiles(files);
+            const isImage = (file: File) => takesImages && isSendableImageMime(file.type);
+            const others = files.filter((file) => !isImage(file));
+            const paths = others.length > 0 ? (filePathText?.(others) ?? null) : null;
+            if (paths !== null && (sending || submitting)) onHeldPaths?.(paths);
+            else if (paths !== null) insertText(paths);
+            // Without a path, a file that isn't an image is added too: that reports why it can't be.
+            const added = paths === null ? files : files.filter(isImage);
+            if (added.length > 0) void addFiles(added);
         },
-        [attachEnabled, addFiles],
+        [
+            attachEnabled,
+            takesImages,
+            filePathText,
+            sending,
+            submitting,
+            onHeldPaths,
+            insertText,
+            addFiles,
+        ],
     );
-    useChatPaneImagePaste(rootRef, textareaRef, attachEnabled ? attachFiles : null);
+    useChatPaneFilePaste(
+        rootRef,
+        textareaRef,
+        attachEnabled ? attachFiles : null,
+        filePathText !== undefined,
+    );
     const openDraft = useCallback(
         (index: number) => {
             if (!openViewer) return;
@@ -611,6 +668,8 @@ export const SdkComposer = memo(function SdkComposer({
     };
 
     const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        // The text stays as it is until it is known to be sent; Escape would drop an edit.
+        if (sending) return;
         if (!event.nativeEvent.isComposing) {
             // A key held past the menu's closing does nothing more: Enter must not go on to
             // send the pick, nor Escape to interrupt.
@@ -735,6 +794,7 @@ export const SdkComposer = memo(function SdkComposer({
           ? "Stopping…"
           : "Interrupt";
     const stopButtonCompact = !showForceStop && !interruptInProgress;
+    const attachLabel = filePathText ? "Attach files" : "Attach images";
     const roundedExpanded = isMultiline || hasAttachmentContent;
 
     return (
@@ -761,10 +821,10 @@ export const SdkComposer = memo(function SdkComposer({
                 attachFiles(Array.from(event.dataTransfer.files));
             }}
             className={cn(
-                "from-card via-card/95 bg-gradient-to-t to-transparent px-3 pt-1.5 pb-3.5 sm:px-4",
+                "border-foreground/8 rounded-[32px] border bg-[color-mix(in_srgb,var(--card)_60%,transparent)] p-3.5 shadow-[0_8px_30px_rgba(0,0,0,0.16)] backdrop-blur-xl",
                 className,
             )}>
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
+            <div className="flex w-full flex-col gap-2.5">
                 {notice ? (
                     <div
                         role="status"
@@ -773,9 +833,9 @@ export const SdkComposer = memo(function SdkComposer({
                         {notice}
                     </div>
                 ) : null}
-                {isRunning || contextLabel ? (
+                {isRunning || waitingLabel || contextLabel ? (
                     <div className="flex items-center gap-3 px-3 text-[11.5px] text-[var(--ansi-comment,var(--muted-foreground))]">
-                        {isRunning ? (
+                        {isRunning || waitingLabel ? (
                             <span
                                 data-composer-running-whisper=""
                                 className="inline-flex items-center gap-2">
@@ -783,7 +843,13 @@ export const SdkComposer = memo(function SdkComposer({
                                     aria-hidden="true"
                                     className="bg-accent inline-block size-1.5 animate-pulse rounded-full"
                                 />
-                                <span>{interruptInProgress ? "Stopping…" : "Working…"}</span>
+                                <span>
+                                    {!isRunning
+                                        ? waitingLabel
+                                        : interruptInProgress
+                                          ? "Stopping…"
+                                          : "Working…"}
+                                </span>
                             </span>
                         ) : null}
                         {isRunning && interruptOnEscape && isTextareaFocused ? (
@@ -822,54 +888,61 @@ export const SdkComposer = memo(function SdkComposer({
                     ref={setCapsule}
                     data-composer-capsule=""
                     className={cn(
-                        "border transition-[border-radius,border-color,box-shadow,background-color] duration-150",
+                        // The input's own color; its buttons use it too.
+                        planActive
+                            ? "[--composer-tone:var(--ansi-magenta,var(--accent))]"
+                            : "[--composer-tone:var(--accent)]",
+                        "border transition-[border-radius,border-color,box-shadow,background-color] duration-300",
+                        EASE_OUT,
                         roundedExpanded ? "rounded-[18px]" : "rounded-[22px]",
                         planActive
-                            ? "border-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_65%,var(--border))] bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_7%,color-mix(in_srgb,var(--card)_93%,var(--foreground)))] shadow-[0_6px_22px_rgba(0,0,0,0.18),0_0_0_2px_color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,transparent)] focus-within:border-[var(--ansi-magenta,var(--accent))] focus-within:shadow-[0_8px_24px_rgba(0,0,0,0.22),0_0_0_3px_color-mix(in_srgb,var(--ansi-magenta,var(--accent))_20%,transparent)]"
-                            : "border-border/90 bg-[color-mix(in_srgb,var(--card)_93%,var(--foreground))] shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_6%,transparent),0_6px_22px_rgba(0,0,0,0.18)] focus-within:border-[color-mix(in_srgb,var(--accent)_75%,var(--border))] focus-within:shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_7%,transparent),0_8px_26px_rgba(0,0,0,0.22),0_0_0_3px_color-mix(in_srgb,var(--accent)_16%,transparent)]",
+                            ? "border-[color-mix(in_srgb,var(--composer-tone)_65%,var(--border))] bg-[color-mix(in_srgb,var(--composer-tone)_7%,color-mix(in_srgb,var(--card)_93%,var(--foreground)))] shadow-[0_6px_22px_rgba(0,0,0,0.18),0_0_0_2px_color-mix(in_srgb,var(--composer-tone)_14%,transparent)] focus-within:border-[var(--composer-tone)] focus-within:shadow-[0_8px_24px_rgba(0,0,0,0.22),0_0_0_3px_color-mix(in_srgb,var(--composer-tone)_20%,transparent)]"
+                            : "border-border/90 bg-[color-mix(in_srgb,var(--card)_93%,var(--foreground))] shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_6%,transparent),0_6px_22px_rgba(0,0,0,0.18)] focus-within:border-[color-mix(in_srgb,var(--composer-tone)_75%,var(--border))] focus-within:shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_7%,transparent),0_8px_26px_rgba(0,0,0,0.22),0_0_0_3px_color-mix(in_srgb,var(--composer-tone)_16%,transparent)]",
                         isDragOver &&
                             "border-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_24%,transparent)]",
                     )}>
-                    {editingQueued ? (
-                        <div
-                            data-testid="sdk-composer-editing-bar"
-                            className="border-border/50 flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs">
-                            <span className="text-foreground font-medium">
-                                Editing queued message
-                            </span>
-                            <button
-                                type="button"
-                                disabled={sending}
-                                onClick={() => onCancelEditingQueued?.()}
-                                className="text-muted-foreground hover:text-foreground focus-visible:ring-ring rounded px-1.5 py-0.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
-                                Cancel
-                            </button>
-                        </div>
-                    ) : null}
+                    <AnimatedHeight>
+                        {editingQueued ? (
+                            <div
+                                data-testid="sdk-composer-editing-bar"
+                                className="border-border/50 flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs">
+                                <span className="text-foreground font-medium">
+                                    Editing queued message
+                                </span>
+                                <button
+                                    type="button"
+                                    disabled={sending}
+                                    onClick={() => onCancelEditingQueued?.()}
+                                    className="text-muted-foreground hover:text-foreground focus-visible:ring-ring rounded px-1.5 py-0.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
+                                    Cancel
+                                </button>
+                            </div>
+                        ) : null}
 
-                    {hasAttachmentContent ? (
-                        <div className="border-border/50 border-b px-3 pt-2.5 pb-2">
-                            <ComposerAttachmentStrip
-                                drafts={drafts}
-                                existingAttachments={existingAttachments}
-                                errors={attachments.errors}
-                                locked={sending}
-                                onOpen={openDraft}
-                                onRemove={attachments.remove}
-                                onRetry={attachments.retry}
-                                onRemoveExisting={onRemoveEditingAttachment}
-                            />
-                        </div>
-                    ) : null}
+                        {hasAttachmentContent ? (
+                            <div className="border-border/50 border-b px-3 pt-2.5 pb-2">
+                                <ComposerAttachmentStrip
+                                    drafts={drafts}
+                                    existingAttachments={existingAttachments}
+                                    errors={attachments.errors}
+                                    locked={sending}
+                                    onOpen={openDraft}
+                                    onRemove={attachments.remove}
+                                    onRetry={attachments.retry}
+                                    onRemoveExisting={onRemoveEditingAttachment}
+                                />
+                            </div>
+                        ) : null}
+                    </AnimatedHeight>
 
                     <div className="flex items-end gap-1 px-1.5 py-1.5">
-                        {attachments.enabled ? (
+                        {takesFiles ? (
                             <>
                                 <button
                                     type="button"
                                     disabled={!attachEnabled}
-                                    aria-label="Attach images"
-                                    title="Attach images"
+                                    aria-label={attachLabel}
+                                    title={attachLabel}
                                     onClick={() => fileInputRef.current?.click()}
                                     className="text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:ring-ring inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
                                     <svg
@@ -887,7 +960,7 @@ export const SdkComposer = memo(function SdkComposer({
                                 <input
                                     ref={fileInputRef}
                                     type="file"
-                                    accept={ATTACH_ACCEPT}
+                                    accept={filePathText ? undefined : ATTACH_ACCEPT}
                                     multiple
                                     hidden
                                     tabIndex={-1}
@@ -1082,30 +1155,34 @@ export const SdkComposer = memo(function SdkComposer({
                             </Popover.Root>
                         ) : null}
 
-                        <textarea
-                            ref={textareaRef}
-                            rows={1}
-                            value={text}
-                            disabled={disabled || sending}
-                            onChange={(event) => {
-                                trackCaret(event.target);
-                                updateText(event.target.value);
-                            }}
-                            onSelect={(event) => trackCaret(event.currentTarget)}
-                            onFocus={() => setIsTextareaFocused(true)}
-                            onBlur={() => setIsTextareaFocused(false)}
-                            onKeyDown={handleKeyDown}
-                            placeholder={placeholder}
-                            aria-label="Prompt input"
-                            aria-autocomplete="list"
-                            aria-controls={slashRows.length > 0 ? slashListboxId : undefined}
-                            aria-activedescendant={
-                                slashRows.length > 0
-                                    ? slashOptionId(slashListboxId, slashIndex)
-                                    : undefined
-                            }
-                            className="text-foreground placeholder:text-muted-foreground max-h-40 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-base leading-5 focus:outline-none disabled:opacity-50 sm:text-sm"
-                        />
+                        <AnimatedHeight className="min-w-0 flex-1">
+                            <textarea
+                                ref={textareaRef}
+                                rows={1}
+                                value={text}
+                                disabled={disabled}
+                                // Not disabled while sending: that would take the focus away.
+                                readOnly={sending}
+                                onChange={(event) => {
+                                    trackCaret(event.target);
+                                    updateText(event.target.value);
+                                }}
+                                onSelect={(event) => trackCaret(event.currentTarget)}
+                                onFocus={() => setIsTextareaFocused(true)}
+                                onBlur={() => setIsTextareaFocused(false)}
+                                onKeyDown={handleKeyDown}
+                                placeholder={placeholder}
+                                aria-label="Prompt input"
+                                aria-autocomplete="list"
+                                aria-controls={slashRows.length > 0 ? slashListboxId : undefined}
+                                aria-activedescendant={
+                                    slashRows.length > 0
+                                        ? slashOptionId(slashListboxId, slashIndex)
+                                        : undefined
+                                }
+                                className="text-foreground placeholder:text-muted-foreground read-only:text-muted-foreground block max-h-40 min-h-8 w-full resize-none bg-transparent px-1.5 py-1.5 text-xs leading-5 transition-colors focus:outline-none disabled:opacity-50"
+                            />
+                        </AnimatedHeight>
 
                         <div className="flex shrink-0 items-center gap-1.5">
                             {isRunning ? (
@@ -1121,8 +1198,8 @@ export const SdkComposer = memo(function SdkComposer({
                                         showForceStop
                                             ? "bg-destructive text-destructive-foreground hover:bg-destructive/90 px-3"
                                             : stopButtonCompact
-                                              ? "size-8 border border-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_45%,transparent)] bg-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_14%,var(--card))] text-[var(--ansi-yellow,var(--warning))] hover:bg-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_22%,var(--card))]"
-                                              : "border border-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_45%,transparent)] bg-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_14%,var(--card))] px-3 text-[var(--ansi-yellow,var(--warning))]",
+                                              ? "size-8 border border-[color-mix(in_srgb,var(--composer-tone)_45%,transparent)] bg-[color-mix(in_srgb,var(--composer-tone)_14%,var(--card))] text-[var(--composer-tone)] hover:bg-[color-mix(in_srgb,var(--composer-tone)_22%,var(--card))]"
+                                              : "border border-[color-mix(in_srgb,var(--composer-tone)_45%,transparent)] bg-[color-mix(in_srgb,var(--composer-tone)_14%,var(--card))] px-3 text-[var(--composer-tone)]",
                                     )}>
                                     <svg
                                         aria-hidden="true"
@@ -1142,10 +1219,13 @@ export const SdkComposer = memo(function SdkComposer({
                                     aria-label={sendAriaLabel}
                                     title={sendTitle}
                                     disabled={showResumeButton ? disabled || sending : !canSend}
-                                    onClick={() =>
-                                        void (showResumeButton ? handleResumeClick() : handleSend())
-                                    }
-                                    className="bg-accent text-accent-foreground hover:bg-accent/90 focus-visible:ring-ring inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-35">
+                                    onClick={() => {
+                                        void (showResumeButton
+                                            ? handleResumeClick()
+                                            : handleSend());
+                                        textareaRef.current?.focus();
+                                    }}
+                                    className="text-accent-foreground focus-visible:ring-ring inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--composer-tone)] transition-[background-color,opacity] duration-300 hover:bg-[color-mix(in_srgb,var(--composer-tone)_90%,transparent)] focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-35">
                                     {sendButtonKind === "resume" ? (
                                         <svg
                                             aria-hidden="true"

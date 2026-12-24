@@ -1,4 +1,4 @@
-import type { SdkPendingRequest, SdkTurnItem } from "@taskflow/shared";
+import type { SdkPendingRequest, SdkSecretRequestItem, SdkTurnItem } from "@taskflow/shared";
 import type { SdkSessionState } from "@taskflow/session-ui/core";
 
 /** Test helper: a store state for one session with the given items and pending requests. */
@@ -25,10 +25,25 @@ export function sdkState(
         fileSearchFullOutputByItemId: {},
         fileSearchStreamOutputByItemId: {},
         pendingRequests,
+        openSecretRequests: [],
         queuedPrompts: [],
         queueHeld: false,
         queueRevision: 0,
         optimisticQueuedPrompts: [],
+        ...overrides,
+    };
+}
+
+/** Test helper: an agent's open request for one key. */
+export function secretRequest(overrides: Partial<SdkSecretRequestItem> = {}): SdkSecretRequestItem {
+    return {
+        id: "secret-1",
+        turnId: "t1",
+        createdAt: "2026-01-01T00:00:01Z",
+        kind: "secret_request",
+        label: "OPENAI_API_KEY",
+        reason: "Needed to run the transcription test. Get it at https://platform.openai.com/api-keys.",
+        status: "pending",
         ...overrides,
     };
 }

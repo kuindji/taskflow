@@ -1,5 +1,6 @@
 import {
     ALL_AGENT_TYPES,
+    savedModeLaunch,
     type ActionDefinition,
     type AgentAvailability,
     type AgentCommand,
@@ -7,6 +8,7 @@ import {
     type AgentType,
     type FlowDefinition,
     type FlowRun,
+    type SessionMode,
 } from "@taskflow/shared";
 import { isAgentAvailable } from "@/hooks/useAgentAvailability";
 
@@ -17,7 +19,14 @@ interface RunActionOverride {
 
 type ResolvedActionLaunch =
     | { kind: "shell"; command: string | undefined }
-    | { kind: "agent"; agentType: AgentType; agentOptions: AgentLaunchOptions | undefined };
+    | {
+          kind: "agent";
+          agentType: AgentType;
+          agentOptions: AgentLaunchOptions | undefined;
+          /** Undefined lets the machine's default mode apply. */
+          mode: SessionMode | undefined;
+          cliFallback?: true;
+      };
 
 interface RunMenuData {
     backendId?: string;
@@ -95,11 +104,8 @@ function resolveActionLaunch(
               ? undefined
               : action.agentOptions;
 
-    return {
-        kind: "agent",
-        agentType,
-        agentOptions,
-    };
+    const { mode, cliFallback } = savedModeLaunch(action.sessionMode, agentType);
+    return { kind: "agent", agentType, agentOptions, mode, cliFallback };
 }
 
 export { canRunAction, hasRunMenuItems, offersFlows, resolveActionLaunch };

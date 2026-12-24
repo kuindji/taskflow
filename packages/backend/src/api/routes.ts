@@ -43,6 +43,8 @@ import type { MobileAuthService } from "../services/mobile-auth";
 import type { MediaAccess } from "../services/media/media-access";
 import { registerMcpRoutes } from "./routes/mcp-routes";
 import { htmlRenderTool, htmlPreviewTool } from "../services/mcp/html-tools";
+import { requestSecretTool } from "../services/mcp/secret-tool";
+import type { SecretRequestService } from "../services/secrets/secret-request-service";
 import type { HtmlRenderService } from "../services/html-render/html-render-service";
 import type { AttachmentStore } from "../services/media/attachments";
 import type { RestartCoordinator } from "../services/restart-coordinator";
@@ -97,6 +99,7 @@ interface ApiRouteDeps {
     /** Receives `POST /api/media/upload/*`; without it uploads answer 404. */
     attachments?: AttachmentStore;
     htmlRenderService?: HtmlRenderService;
+    secretRequests?: Pick<SecretRequestService, "request">;
 }
 
 function registerApiRoutes(deps: ApiRouteDeps): void {
@@ -122,13 +125,13 @@ function registerApiRoutes(deps: ApiRouteDeps): void {
     registerFileRoutes(deps);
     registerMobileRoutes(deps);
     registerMediaRoutes(deps);
-    if (deps.htmlRenderService)
-        registerMcpRoutes(deps.apiRouter, {
-            tools: [
-                htmlRenderTool(deps.htmlRenderService),
-                htmlPreviewTool(deps.htmlRenderService),
-            ],
-        });
+    const tools = [
+        ...(deps.htmlRenderService
+            ? [htmlRenderTool(deps.htmlRenderService), htmlPreviewTool(deps.htmlRenderService)]
+            : []),
+        ...(deps.secretRequests ? [requestSecretTool(deps.secretRequests)] : []),
+    ];
+    if (tools.length > 0) registerMcpRoutes(deps.apiRouter, { tools });
 }
 
 export { registerApiRoutes };

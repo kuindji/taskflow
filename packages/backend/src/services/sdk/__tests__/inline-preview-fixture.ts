@@ -33,7 +33,11 @@ export async function inlinePreviewFixture(store: MediaStore, session = "sess-1"
             consoleMessages: [],
         }),
     });
-    const result = await htmlPreviewTool(service).call(session, { html: "<html>preview</html>" });
+    const result = await htmlPreviewTool(service).call(
+        session,
+        { html: "<html>preview</html>" },
+        { signal: new AbortController().signal },
+    );
     expect(result.isError).not.toBe(true);
     const previewId = result.structuredContent?.previewId;
     assert(typeof previewId === "string");

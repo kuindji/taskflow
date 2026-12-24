@@ -26,8 +26,7 @@ import {
 import type { SavedMachine } from "../lib/machines";
 import { findSessionContext } from "../lib/session-lookup";
 import {
-    buildSidebar,
-    countHiddenProjects,
+    archivedProjectIds,
     findWorkspace,
     getSelectableProjects,
     type WorkspaceModel,
@@ -42,6 +41,7 @@ import { getCachedSidebarWidth, loadSidebarWidth, saveSidebarWidth } from "../na
 import { NewSessionSheet } from "../session/NewSessionSheet";
 import { NewTaskSheet } from "../sidebar/NewTaskSheet";
 import { SidebarScreen } from "../sidebar/SidebarScreen";
+import { useMasterWorkspace, useSidebarSections } from "../sidebar/useSidebarSections";
 import { useTheme } from "../theme/useTheme";
 import { DropdownHost } from "../ui/Dropdown";
 import { WorkspacePane } from "../workspace/WorkspacePane";
@@ -170,58 +170,41 @@ export function HomeSplit(props: {
 
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
-    const archivedTasks = useMobileStore((s) => s.archivedTasks);
-    const changeStats = useMobileStore((s) => s.changeStats);
-    const sessionStatuses = useMobileStore((s) => s.sessionStatuses);
-    const pendingCountsBySession = useMobileStore((s) => s.pendingCountsBySession);
-    const pendingKindBySession = useMobileStore((s) => s.pendingKindBySession);
+    const masterSessions = useMobileStore((s) => s.masterSessions);
 
     const [showArchivedProjects, setShowArchivedProjects] = useState(false);
 
-    const archivedProjectCount = useMemo(
-        () => countHiddenProjects(projects, tasks),
-        [projects, tasks],
-    );
+    const archivedIds = useMemo(() => archivedProjectIds(projects, tasks), [projects, tasks]);
     const canCreateTask = useMemo(
         () => getSelectableProjects(projects, tasks).length > 0,
         [projects, tasks],
     );
 
-    const sections = useMemo(
+    const sections = useSidebarSections(showArchivedProjects);
+    const master = useMasterWorkspace();
+
+    /** The sidebar lists either kind; everything else finds its workspace in `sections`. */
+    const listedSections = useMemo(
         () =>
-            buildSidebar({
-                projects,
-                tasks,
-                archivedTasks,
-                changeStats,
-                sessionStatuses,
-                pendingCountsBySession,
-                pendingKindBySession,
-                showArchivedProjects,
-            }),
-        [
-            projects,
-            tasks,
-            archivedTasks,
-            changeStats,
-            sessionStatuses,
-            pendingCountsBySession,
-            pendingKindBySession,
-            showArchivedProjects,
-        ],
+            showArchivedProjects
+                ? sections.filter((section) => archivedIds.has(section.projectId))
+                : sections,
+        [sections, archivedIds, showArchivedProjects],
     );
 
     const [selection, dispatch] = useReducer(reduceSelection, INITIAL_WORKSPACE_SELECTION);
     // While rendering, so a terminal that has just ended isn't taken off the pane first.
-    const [prunedSections, setPrunedSections] = useState(sections);
-    if (prunedSections !== sections) {
-        setPrunedSections(sections);
+    const [pruned, setPruned] = useState({ sections, master });
+    if (pruned.sections !== sections || pruned.master !== master) {
+        setPruned({ sections, master });
         dispatch({
             type: "prune",
             sections,
-            previous: prunedSections,
+            master,
+            previous: pruned,
             // Subtasks have sessions too, but no place in `sections`.
-            isOpen: (sessionId) => findSessionContext(projects, tasks, sessionId) !== null,
+            isOpen: (sessionId) =>
+                findSessionContext({ projects, tasks, masterSessions }, sessionId) !== null,
         });
     }
     /** The chats panel stays open when another task is selected, and shows that task's chats. */
@@ -239,6 +222,8 @@ export function HomeSplit(props: {
     const revealSeqRef = useRef(0);
     const prevRegularRef = useRef(regular);
     const sectionsRef = useRef(sections);
+    const masterRef = useRef(master);
+    const archivedIdsRef = useRef(archivedIds);
     const selectedIdRef = useRef(selection.selectedId);
 
     const requestReveal = useCallback((workspaceId: string) => {
@@ -252,7 +237,20 @@ export function HomeSplit(props: {
 
     useEffect(() => {
         sectionsRef.current = sections;
-    }, [sections]);
+        masterRef.current = master;
+        // A chat or a task took a project out of the archive: it is in the other list now.
+        const isOut = sections.some(
+            ({ projectId }) => archivedIdsRef.current.has(projectId) && !archivedIds.has(projectId),
+        );
+        if (isOut) setShowArchivedProjects(false);
+        archivedIdsRef.current = archivedIds;
+    }, [sections, master, archivedIds]);
+
+    /** Unfolds a project, out of the archived list when it isn't in it. */
+    const unfoldProject = useCallback((projectId: string) => {
+        if (!archivedIdsRef.current.has(projectId)) setShowArchivedProjects(false);
+        dispatch({ type: "unfold", projectId });
+    }, []);
 
     useEffect(() => {
         if (prevRegularRef.current === regular) return;
@@ -268,8 +266,8 @@ export function HomeSplit(props: {
     }, [regular, requestReveal]);
 
     const selectedEntry = useMemo(
-        () => (regular ? findWorkspace(sections, selection.selectedId) : null),
-        [regular, sections, selection.selectedId],
+        () => (regular ? findWorkspace(sections, master, selection.selectedId) : null),
+        [regular, sections, master, selection.selectedId],
     );
 
     const defaultProjectId = useMemo(
@@ -279,11 +277,14 @@ export function HomeSplit(props: {
 
     const visibleTaskId = useMemo(() => {
         const activeId = regular ? selection.selectedId : selection.expandedId;
-        const entry = findWorkspace(sections, activeId);
+        const entry = findWorkspace(sections, master, activeId);
         if (!entry || entry.workspace.kind !== "task") return null;
-        if (!regular && selection.foldedProjects.includes(entry.workspace.projectId)) return null;
-        return entry.workspace.id;
-    }, [sections, selection, regular]);
+        const { id, projectId } = entry.workspace;
+        if (!regular && projectId !== null && selection.foldedProjects.includes(projectId)) {
+            return null;
+        }
+        return id;
+    }, [sections, master, selection, regular]);
 
     useEffect(() => {
         const open = visibleTaskId !== null;
@@ -315,9 +316,9 @@ export function HomeSplit(props: {
         dispatch({ type: "select-tab", workspaceId, sessionId });
     }, []);
 
-    // An alert tap, or a screen this width shows as part of the pane: show its workspace (expanded
-    // on the iPhone, selected with its tab on two panes). The iPhone opens a session itself through
-    // `openSession`.
+    // An alert tap, a tap in the Attention tab on two panes, or a screen this width shows as part of
+    // the pane: show its workspace (expanded on the iPhone, selected with its tab on two panes). The
+    // iPhone opens a session itself through `openSession`.
     const targetVersion = useSyncExternalStore(workspaceTarget.subscribe, workspaceTarget.version);
     useEffect(() => {
         const target = workspaceTarget.take();
@@ -334,10 +335,12 @@ export function HomeSplit(props: {
         setNewTaskOpen(false);
         setNewSessionWorkspace(null);
         if (!target.reveal) return;
-        const entry = findWorkspace(sectionsRef.current, target.workspaceId);
+        const entry = findWorkspace(sectionsRef.current, masterRef.current, target.workspaceId);
         if (!entry) return;
         const { workspace } = entry;
-        dispatch({ type: "unfold", projectId: workspace.projectId });
+        // Master is listed with the active projects.
+        if (workspace.projectId === null) setShowArchivedProjects(false);
+        else unfoldProject(workspace.projectId);
         requestReveal(workspace.id);
         if (!regular) {
             dispatch({ type: "expand", workspaceId: workspace.id });
@@ -346,13 +349,15 @@ export function HomeSplit(props: {
         dispatch({ type: "select", workspaceId: workspace.id });
         if (target.chats) setChatsOpen(true);
         if (target.sessionId === null) return;
+        // A panel over the chat would hide it, and a hidden chat doesn't count as seen.
+        if (!target.chats && chatsMode === "over") setChatsOpen(false);
         dispatch({ type: "select-tab", workspaceId: workspace.id, sessionId: target.sessionId });
         setPaneFocus(
             target.requestId === null
                 ? null
                 : { sessionId: target.sessionId, requestId: target.requestId },
         );
-    }, [targetVersion, regular, requestReveal, chatsMode, handleChatRestored]);
+    }, [targetVersion, regular, requestReveal, unfoldProject, chatsMode, handleChatRestored]);
 
     const handleToggleFold = useCallback((projectId: string) => {
         dispatch({ type: "toggle-fold", projectId });
@@ -388,9 +393,7 @@ export function HomeSplit(props: {
     const handleTaskOpened = useCallback(
         (taskId: string, sessionId?: string) => {
             const task = useMobileStore.getState().tasks.find((t) => t.id === taskId);
-            if (task?.projectId) {
-                dispatch({ type: "unfold", projectId: task.projectId });
-            }
+            if (task?.projectId) unfoldProject(task.projectId);
             requestReveal(taskId);
             if (regular) {
                 dispatch({ type: "select", workspaceId: taskId });
@@ -402,7 +405,7 @@ export function HomeSplit(props: {
             dispatch({ type: "expand", workspaceId: taskId });
             if (sessionId) props.onOpenSession(sessionId);
         },
-        [regular, requestReveal, props],
+        [regular, requestReveal, unfoldProject, props],
     );
 
     const handleRevealHandled = useCallback((seq: number) => {
@@ -412,13 +415,14 @@ export function HomeSplit(props: {
     const sidebar = (
         <SidebarScreen
             machine={props.machine}
-            sections={sections}
+            sections={listedSections}
+            master={showArchivedProjects ? null : master}
             selection={selection}
             mode={regular ? "split" : "compact"}
             revealRequest={revealRequest}
             onRevealHandled={handleRevealHandled}
             showArchivedProjects={showArchivedProjects}
-            archivedProjectCount={archivedProjectCount}
+            archivedProjectCount={archivedIds.size}
             canCreateTask={canCreateTask}
             onToggleArchivedProjects={() => setShowArchivedProjects((prev) => !prev)}
             onSettings={props.onSettings}

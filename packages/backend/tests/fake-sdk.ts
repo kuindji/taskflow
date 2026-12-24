@@ -197,6 +197,7 @@ export async function createSdkSessionHarness(
     opts: {
         mediaSinkFor?: (sessionId: string) => SdkMediaSink;
         claimAttachments?: SdkSessionManagerDeps["claimAttachments"];
+        secretRequests?: SdkSessionManagerDeps["secretRequests"];
         /** Given to the TaskStore, so deleting a session removes its media store. */
         mediaStore?: MediaStore;
         /** Reuse an earlier harness's temp dir: a backend restart over the same files. */
@@ -213,6 +214,8 @@ export async function createSdkSessionHarness(
         generateChatName?: (message: string) => Promise<string>;
         /** The first message in an agent's own files. Without it, there is none. */
         readFirstNativeMessage?: typeof readFirstNativeMessage;
+        /** Gets the work nobody awaits. */
+        track?: SessionLifecycleDeps["track"];
         /** Used for sessions instead of the fake one. */
         sdkDriver?: SdkSessionDriver;
         /** Used for terminals instead of the fake one. */
@@ -287,6 +290,7 @@ export async function createSdkSessionHarness(
         nativeSessionDiscovery: opts.nativeSessionDiscovery ?? NO_CONVERSATIONS,
         nativeConversationExists: opts.nativeConversationExists ?? (async () => null),
         chatNamer,
+        track: opts.track,
     });
     ptyManager.onInput = (id, data) => lifecycle.noteSessionInput(id, data);
     const sdkManager = new SdkSessionManager({
@@ -305,6 +309,7 @@ export async function createSdkSessionHarness(
         drivers: [opts.sdkDriver ?? driver],
         coalesceWindowMs: 10,
         claimAttachments: opts.claimAttachments,
+        secretRequests: opts.secretRequests,
         onUserMessage: (id, text) => chatNamer?.noteMessage(id, text),
     });
     lifecycle.setSdkSessionManager(sdkManager);

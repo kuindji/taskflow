@@ -2,12 +2,15 @@ import type { ReactElement, ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
 import type { HomeTab } from "../lib/home-tabs";
+import { pendingForeground } from "../lib/theme-build";
 import { NativeTabBar } from "../native/tab-bar";
 import { useTheme } from "../theme/useTheme";
 import { BottomEdgeFade } from "../ui/Chrome";
+import { useTabBarClearance } from "./tab-bar-clearance";
 
 const TABS: readonly { id: HomeTab; label: string }[] = [
     { id: "projects", label: "Projects" },
+    { id: "attention", label: "Attention" },
     { id: "limits", label: "Limits" },
     { id: "settings", label: "Settings" },
 ];
@@ -24,8 +27,10 @@ export function HomeTabs(props: {
     onSelect: (tab: HomeTab) => void;
     /** A tab without a screen isn't in the bar. */
     screens: Partial<Record<HomeTab, ReactNode>>;
+    badges?: Partial<Record<HomeTab, number>>;
 }): ReactElement {
     const theme = useTheme();
+    const tabBarClearance = useTabBarClearance();
     const tabs = TABS.filter(({ id }) => props.screens[id] !== undefined);
     return (
         <View style={styles.fill}>
@@ -42,10 +47,13 @@ export function HomeTabs(props: {
                     </View>
                 );
             })}
-            <BottomEdgeFade />
+            <BottomEdgeFade barHeight={tabBarClearance} />
             <View pointerEvents="box-none" style={styles.bar}>
                 <NativeTabBar
                     tabs={tabs}
+                    badges={props.badges}
+                    badgeColor={theme.warning}
+                    badgeTextColor={pendingForeground(theme)}
                     selectedTab={props.selected}
                     tint={theme.accent}
                     dark={!theme.isLight}

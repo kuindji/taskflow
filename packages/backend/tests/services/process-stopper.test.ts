@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+    createDarwinProcessOps,
     createPosixProcessOps,
     createProcessStopper,
     createRegisteredProcessCheck,
     createWindowsProcessOps,
 } from "../../src/services/process-stopper";
+import { darwinProcessTable } from "../../src/services/darwin-process-table";
 import type {
     CommandResult,
     CommandRunner,
@@ -1390,6 +1392,61 @@ describe("createPosixProcessOps", () => {
             "denied",
         );
         expect(refusing.calls).toEqual([[42, "SIGKILL"]]);
+    });
+});
+
+describe("createDarwinProcessOps", () => {
+    const psFails = {
+        run: () => Promise.reject(new Error("ps was started")),
+        kill: fakeKill().kill,
+    };
+
+    it("answers from the process table without starting ps", async () => {
+        const rows = [{ pid: 42, ppid: 1, pgid: 42, startedSec: 100 }];
+        const ops = createDarwinProcessOps(
+            { startTime: (pid) => (pid === 42 ? 100 : null), processes: () => rows },
+            createPosixProcessOps(psFails.run, psFails.kill),
+        );
+        expect(await ops.startTime(42)).toBe(100);
+        expect(await ops.startTime(43)).toBeNull();
+        expect(await ops.processes()).toEqual(rows);
+    });
+
+    it("asks ps when the process table can't be read", async () => {
+        const broken = () => {
+            throw new Error("sysctl failed");
+        };
+        const { run } = fakeRunner((command) => ({
+            exitCode: 0,
+            stdout: `${command.includes("-A") ? "42 1 42 S " : ""}Sun Oct 11 17:58:30 2026\n`,
+        }));
+        const ops = createDarwinProcessOps(
+            { startTime: broken, processes: broken },
+            createPosixProcessOps(run, fakeKill().kill),
+        );
+        const startedSec = Date.UTC(2026, 9, 11, 17, 58, 30) / 1000;
+        expect(await ops.startTime(42)).toBe(startedSec);
+        expect(await ops.processes()).toEqual([{ pid: 42, ppid: 1, pgid: 42, startedSec }]);
+    });
+});
+
+describe.skipIf(process.platform !== "darwin")("darwinProcessTable", () => {
+    it("agrees with ps about a live process, its parent, group and start", async () => {
+        const child = Bun.spawn(["sleep", "30"]);
+        try {
+            const fromPs = (await createPosixProcessOps().processes()).find(
+                (row) => row.pid === child.pid,
+            );
+            expect(fromPs).toBeDefined();
+            const row = darwinProcessTable.processes().find((each) => each.pid === child.pid);
+            expect(row).toEqual(fromPs);
+            expect(darwinProcessTable.startTime(child.pid)).toBe(fromPs?.startedSec ?? -1);
+        } finally {
+            child.kill("SIGKILL");
+            await child.exited;
+        }
+        expect(darwinProcessTable.startTime(child.pid)).toBeNull();
+        expect(darwinProcessTable.processes().some((each) => each.pid === child.pid)).toBe(false);
     });
 });
 

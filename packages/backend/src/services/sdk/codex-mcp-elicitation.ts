@@ -2,7 +2,7 @@
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-export function acceptHtmlToolElicitation(
+export function acceptOwnToolElicitation(
     params: Record<string, unknown>,
 ): { action: "accept"; content?: Record<string, unknown> } | { action: "cancel" } {
     if (params.mode === "url") return { action: "cancel" };

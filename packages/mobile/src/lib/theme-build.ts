@@ -244,12 +244,7 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         SECONDARY_TEXT_FLOOR,
         foreground,
     );
-    const cardMutedForeground = ensureContrast(
-        mutedForeground,
-        [card],
-        TEXT_FLOOR,
-        cardForeground,
-    );
+    const cardMutedForeground = ensureContrast(mutedForeground, [card], TEXT_FLOOR, cardForeground);
     const secondaryMutedForeground = ensureContrast(
         mutedForeground,
         [secondary],
@@ -408,4 +403,12 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
             ansi,
         },
     };
+}
+
+/** Text on the warning colour. */
+export function pendingForeground(theme: MobileTheme): string {
+    return contrastRatio(theme.background, theme.warning) >=
+        contrastRatio(theme.foreground, theme.warning)
+        ? theme.background
+        : theme.foreground;
 }

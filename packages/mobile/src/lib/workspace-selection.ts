@@ -17,6 +17,13 @@ export const INITIAL_WORKSPACE_SELECTION: WorkspaceSelection = {
     endedTab: null,
 };
 
+/** Every workspace the sidebar can show. */
+interface ListedWorkspaces {
+    sections: readonly ProjectSection[];
+    /** Null on a machine that doesn't offer it to phones. */
+    master: WorkspaceModel | null;
+}
+
 export type SelectionAction =
     | { type: "toggle-expand"; workspaceId: string }
     | { type: "expand"; workspaceId: string }
@@ -26,21 +33,20 @@ export type SelectionAction =
     | { type: "toggle-fold"; projectId: string }
     | { type: "unfold"; projectId: string }
     | { type: "sync-layout"; to: "compact" | "split"; sections: readonly ProjectSection[] }
-    | {
+    | (ListedWorkspaces & {
           type: "prune";
-          sections: readonly ProjectSection[];
-          /** What `sections` replaces. */
-          previous: readonly ProjectSection[];
-          /** Whether a session is still in any task or project: then it moved, and has not ended. */
+          /** What it replaces. */
+          previous: ListedWorkspaces;
+          /** Whether a session is still in some workspace: then it moved, and has not ended. */
           isOpen: (sessionId: string) => boolean;
-      };
+      });
 
 function isLiveTerminal(
-    sections: readonly ProjectSection[],
+    { sections, master }: ListedWorkspaces,
     workspaceId: string,
     sessionId: string,
 ): boolean {
-    const pills = findWorkspace(sections, workspaceId)?.workspace.pills;
+    const pills = findWorkspace(sections, master, workspaceId)?.workspace.pills;
     const pill = pills?.find((candidate) => candidate.sessionId === sessionId);
     return pill?.mode === "cli" && pill.state === "live";
 }
@@ -149,6 +155,12 @@ export function reduceSelection(
         case "prune": {
             const projectIds = new Set<string>();
             const workspaceSessions = new Map<string, Set<string>>();
+            if (action.master) {
+                workspaceSessions.set(
+                    action.master.id,
+                    new Set(action.master.pills.map((p) => p.sessionId)),
+                );
+            }
             for (const section of action.sections) {
                 projectIds.add(section.projectId);
                 workspaceSessions.set(

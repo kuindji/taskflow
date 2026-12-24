@@ -1,18 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { SdkPendingRequest } from "@taskflow/shared";
 
 import { requestToFocus, stackBelowRestored, sessionOpenAction } from "./session-nav";
-
-const request = (requestId: string): SdkPendingRequest => ({
-    requestId,
-    sessionId: "s",
-    turnId: "t",
-    kind: "approval",
-    requestKind: "command",
-    title: "x",
-    createdAt: "x",
-    options: ["allow_once", "deny"],
-});
 
 describe("sessionOpenAction", () => {
     test("from the sidebar alone it resets to sidebar + session", () => {
@@ -46,12 +34,12 @@ describe("sessionOpenAction", () => {
 });
 
 describe("requestToFocus", () => {
-    test("is null when the request isn't pending", () => {
-        expect(requestToFocus("r2", [request("r1")])).toBeNull();
-        expect(requestToFocus(null, [request("r1")])).toBeNull();
+    test("is null when the request isn't open", () => {
+        expect(requestToFocus("r2", ["r1"])).toBeNull();
+        expect(requestToFocus(null, ["r1"])).toBeNull();
     });
-    test("is the id when it is pending", () => {
-        expect(requestToFocus("r2", [request("r1"), request("r2")])).toBe("r2");
+    test("is the id when it is open", () => {
+        expect(requestToFocus("r2", ["r1", "r2"])).toBe("r2");
     });
 });
 

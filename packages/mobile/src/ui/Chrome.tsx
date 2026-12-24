@@ -11,10 +11,20 @@ import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-nat
 
 import { useTheme } from "../theme/useTheme";
 
-/** Height of the upward gradient fade painted directly above in-flow bottom docks. */
-export const BOTTOM_SKIRT_HEIGHT = 28;
+/** How far scrolled content runs on below the top edge of a `BottomDock`, as under a header. */
+export const BOTTOM_DOCK_OVERLAP = 28;
+/** Height of the fade at a `BottomDock`'s top edge: content scrolls clear of it at the end. */
+export const BOTTOM_SKIRT_HEIGHT = BOTTOM_DOCK_OVERLAP + 28;
 /** How far a floating header fades out below its measured height. */
 export const HEADER_FADE_TAIL = 22;
+/** The fade's opacity from the solid side out; a header and a bottom edge share its shape. */
+const FADE_STOPS = [
+    { at: 0, opacity: 1 },
+    { at: 0.5, opacity: 0.82 },
+    { at: 1, opacity: 0 },
+] as const;
+/** The part of a header's scrim that is solid. */
+const HEADER_SOLID = 0.56;
 
 function sanitizeSvgId(raw: string): string {
     return raw.replace(/[^a-zA-Z0-9_-]/g, "");
@@ -61,10 +71,14 @@ export function GradientEdgeHeader({
                 <Svg width="100%" height="100%" preserveAspectRatio="none">
                     <Defs>
                         <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                            <Stop offset="0%" stopColor={theme.background} stopOpacity={1} />
-                            <Stop offset="56%" stopColor={theme.background} stopOpacity={1} />
-                            <Stop offset="78%" stopColor={theme.background} stopOpacity={0.82} />
-                            <Stop offset="100%" stopColor={theme.background} stopOpacity={0} />
+                            {FADE_STOPS.map(({ at, opacity }) => (
+                                <Stop
+                                    key={at}
+                                    offset={HEADER_SOLID + at * (1 - HEADER_SOLID)}
+                                    stopColor={theme.background}
+                                    stopOpacity={opacity}
+                                />
+                            ))}
                         </LinearGradient>
                     </Defs>
                     <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradientId})`} />
@@ -75,26 +89,24 @@ export function GradientEdgeHeader({
     );
 }
 
-export interface BottomGradientSkirtProps {
-    style?: StyleProp<ViewStyle>;
-}
-
-/**
- * `28 pt` upward canvas gradient positioned directly above an in-flow bottom dock
- * (`bottom: "100%"`), fading scroll content cleanly without overlaying keyboard-adjusted docks.
- */
-export function BottomGradientSkirt({ style }: BottomGradientSkirtProps): ReactElement {
+/** The header's fade upside down: clear at its top, the background colour at its bottom. */
+function BottomFade({ style }: { style: StyleProp<ViewStyle> }): ReactElement {
     const theme = useTheme();
-    const gradientId = `bs-${sanitizeSvgId(useId())}`;
+    const gradientId = `bf-${sanitizeSvgId(useId())}`;
 
     return (
-        <View pointerEvents="none" style={[styles.bottomSkirt, style]}>
+        <View pointerEvents="none" style={[styles.bottomFade, style]}>
             <Svg width="100%" height="100%" preserveAspectRatio="none">
                 <Defs>
                     <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                        <Stop offset="0%" stopColor={theme.background} stopOpacity={0} />
-                        <Stop offset="55%" stopColor={theme.background} stopOpacity={0.94} />
-                        <Stop offset="100%" stopColor={theme.background} stopOpacity={1} />
+                        {[...FADE_STOPS].reverse().map(({ at, opacity }) => (
+                            <Stop
+                                key={at}
+                                offset={1 - at}
+                                stopColor={theme.background}
+                                stopOpacity={opacity}
+                            />
+                        ))}
                     </LinearGradient>
                 </Defs>
                 <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradientId})`} />
@@ -103,21 +115,41 @@ export function BottomGradientSkirt({ style }: BottomGradientSkirtProps): ReactE
     );
 }
 
+interface BottomDockProps {
+    style?: StyleProp<ViewStyle>;
+    children: ReactNode;
+}
+
 /**
- * Fades content out behind the main tab bar: the background colour in the bottom safe area, and
- * the skirt above it. Low enough that content still shows through the bar's glass.
+ * In-flow chrome below a scroll view (the composer, a sheet's buttons). The scroll view runs on
+ * `BOTTOM_DOCK_OVERLAP` under it and fades out there, so it has no visible edge.
  */
-export function BottomEdgeFade(): ReactElement {
+export function BottomDock({ style, children }: BottomDockProps): ReactElement {
     const theme = useTheme();
-    const insets = useSafeAreaInsets();
+    return (
+        <View style={[styles.bottomDock, style]}>
+            <View
+                pointerEvents="none"
+                style={[styles.bottomDockFill, { backgroundColor: theme.background }]}
+            />
+            <BottomFade style={styles.bottomDockFade} />
+            {children}
+        </View>
+    );
+}
+
+/**
+ * Fades content out behind the main tab bar, from just above the bar (`barHeight` includes the
+ * bottom safe area) as a header's scrim does from just below it.
+ */
+export function BottomEdgeFade({ barHeight }: { barHeight: number }): ReactElement {
+    const theme = useTheme();
+    const solid = Math.max(0, barHeight + HEADER_FADE_TAIL - BOTTOM_SKIRT_HEIGHT);
     return (
         <View
             pointerEvents="none"
-            style={[
-                styles.bottomEdge,
-                { height: insets.bottom, backgroundColor: theme.background },
-            ]}>
-            <BottomGradientSkirt />
+            style={[styles.bottomEdge, { height: solid, backgroundColor: theme.background }]}>
+            <BottomFade style={styles.bottomEdgeFade} />
         </View>
     );
 }
@@ -189,11 +221,20 @@ const styles = StyleSheet.create({
         right: 0,
         bottom: 0,
     },
-    bottomSkirt: {
+    bottomFade: {
         position: "absolute",
         left: 0,
         right: 0,
-        bottom: "100%",
         height: BOTTOM_SKIRT_HEIGHT,
     },
+    bottomEdgeFade: { bottom: "100%" },
+    bottomDock: { marginTop: -BOTTOM_DOCK_OVERLAP, zIndex: 2 },
+    bottomDockFill: {
+        position: "absolute",
+        left: 0,
+        right: 0,
+        top: BOTTOM_DOCK_OVERLAP,
+        bottom: 0,
+    },
+    bottomDockFade: { top: BOTTOM_DOCK_OVERLAP - BOTTOM_SKIRT_HEIGHT },
 });

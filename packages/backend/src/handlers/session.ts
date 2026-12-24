@@ -15,6 +15,7 @@ import type {
     SdkSessionQueueReorderPayload,
     SdkSessionQueueResumePayload,
     SdkSessionRespondRequestPayload,
+    SdkSessionAnswerSecretPayload,
     SdkSessionSetConfigPayload,
     SdkSessionSubscribePayload,
     SdkSessionTranscriptPayload,
@@ -45,6 +46,7 @@ import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/la
 import { config } from "../config";
 import type { MediaAccess, MintPrincipal } from "../services/media/media-access";
 import type { RestartResumer } from "../services/restart-resumer";
+import type { SecretRequestService } from "../services/secrets/secret-request-service";
 import type { AttachmentStore } from "../services/media/attachments";
 
 interface SessionHandlerDeps {
@@ -59,6 +61,7 @@ interface SessionHandlerDeps {
     restartResumer?: Pick<RestartResumer, "resumeNow">;
     /** What a phone's shell runs; `null` when none was found. */
     systemShellPath: string | null;
+    secretRequests?: Pick<SecretRequestService, "answer">;
 }
 
 /** At most this many ids per discard request. */
@@ -152,6 +155,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         attachments,
         restartResumer,
         systemShellPath,
+        secretRequests,
     } = deps;
     const sessionLaunches = createLaunchDedupe<{ sessionId: string; mode: SessionMode }>({
         ttlMs: 10 * 60_000,
@@ -196,6 +200,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             master,
             type,
             mode,
+            cliFallback,
             label,
             prompt,
             cwd,
@@ -223,6 +228,8 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
                 type,
                 mode,
                 useDefaultSessionMode: true,
+                // A phone can only show a chat, so there it fails instead.
+                cliFallback: ctx?.principal === "mobile" ? undefined : cliFallback,
                 label,
                 prompt,
                 shell,
@@ -244,6 +251,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             master,
             type,
             mode,
+            cliFallback,
             label,
             prompt,
             shell,
@@ -374,7 +382,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         sessionLifecycle.assertLiveTerminalForMobile(sessionId, ctx);
         await assertNotSdkForPtyOp(sessionId);
         const snapshot = await ptyManager.getSnapshot(sessionId, { scrollback });
-        // It may have moved to master meanwhile.
+        // Its owner may be on its way out meanwhile.
         sessionLifecycle.assertLiveTerminalForMobile(sessionId, ctx);
         return snapshot;
     });
@@ -567,6 +575,15 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         return { success: true };
     });
 
+    if (secretRequests) {
+        // The payload holds the value: it goes nowhere but to the service.
+        router.register(MSG.SDK_SESSION_ANSWER_SECRET, async (payload, ctx) => {
+            const { sessionId, requestId, reply } = payload as SdkSessionAnswerSecretPayload;
+            await secretRequests.answer(sessionId, requestId, reply, ctx);
+            return { success: true };
+        });
+    }
+
     router.register(MSG.SDK_SESSION_SET_CONFIG, async (payload, ctx) => {
         const { sessionId, model, effort, permissionMode, approvalPolicy, sandbox, mode, options } =
             payload as SdkSessionSetConfigPayload;
@@ -623,6 +640,8 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             statuses,
             kinds: sdkManager.getPendingRequestKinds(principal),
             outcomes: sdkManager.getUnseenOutcomes(principal),
+            since: sdkManager.getPendingRequestTimes(principal),
+            outcomeTimes: sdkManager.getUnseenOutcomeTimes(principal),
         };
     });
 }

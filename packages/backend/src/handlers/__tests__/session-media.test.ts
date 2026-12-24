@@ -174,7 +174,7 @@ describe("MEDIA_URL_CREATE", () => {
         expect(result.url).toEndWith("/rel.png");
     });
 
-    test("a saved session mints against its SessionRef cwd; moved to master only local claims hold", async () => {
+    test("a saved session mints against its SessionRef cwd; moved to master its claims hold", async () => {
         const cwd = join(tempDir, "saved-cwd");
         await mkdir(cwd);
         await writeFile(join(cwd, "saved.png"), png(2, 2));
@@ -190,14 +190,12 @@ describe("MEDIA_URL_CREATE", () => {
         const mobileUrl = (await mint({ sessionId: "saved-1", resource: file }, MOBILE)).url;
         await store.updateTask(task.id, { sessions: [] });
         await store.addMasterSession(ref);
-        // Moved to master: local still reads it (no workspace fallback), mobile does not.
+        // Master has no workspace to fall back on: the ref's cwd still counts.
         expect((await mint({ sessionId: "saved-1", resource: file })).url).toEndWith("/shot.png");
         expect(await redeems(result.url)).toBe(true);
-        expect(await redeems(mobileUrl)).toBe(false);
-        await expectRejects(
-            mint({ sessionId: "saved-1", resource: file }, MOBILE),
-            "Media not-found",
-        );
+        expect(await redeems(mobileUrl)).toBe(true);
+        const moved = await mint({ sessionId: "saved-1", resource: file }, MOBILE);
+        expect(await redeems(moved.url)).toBe(true);
     });
 
     test("a saved session being closed is refused while its teardown is paused", async () => {
@@ -228,17 +226,13 @@ describe("MEDIA_URL_CREATE", () => {
         }
     });
 
-    test("a live master session mints locally but not from mobile; a closing session cannot mint", async () => {
+    test("a live master session mints locally and from mobile; a closing session cannot mint", async () => {
         const masterId = await createSession({ master: true, type: "claude", mode: "sdk" });
-        const minted = await mint({
-            sessionId: masterId,
-            resource: { kind: "file", path: imagePath },
-        });
-        expect(await redeems(minted.url)).toBe(true);
-        await expectRejects(
-            mint({ sessionId: masterId, resource: { kind: "file", path: imagePath } }, MOBILE),
-            "Media not-found",
-        );
+        const resource = { kind: "file", path: imagePath };
+        for (const ctx of [undefined, MOBILE]) {
+            const minted = await mint({ sessionId: masterId, resource }, ctx);
+            expect(await redeems(minted.url)).toBe(true);
+        }
         const sessionId = await liveSdkSession();
         sdkManager.markClosing(sessionId);
         await expectRejects(

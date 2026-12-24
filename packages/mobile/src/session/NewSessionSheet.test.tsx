@@ -4,6 +4,7 @@ import { useMobileStore } from "@taskflow/mobile-core";
 import type { SdkTransport } from "@taskflow/session-ui/core";
 import {
     bundledThemes,
+    MSG,
     type AgentType,
     type AppSettings,
     type SessionCreatePayload,
@@ -64,7 +65,8 @@ const workspace = {
 let sent: SessionCreatePayload[] = [];
 let refuse: string | null = null;
 const transport: SdkTransport = {
-    sendRequest: async <TRes,>(_type: string, payload: unknown) => {
+    sendRequest: async <TRes,>(type: string, payload: unknown) => {
+        if (type === MSG.FLOW_ACTIONS_LIST) return { actions: [] } as TRes;
         sent.push(payload as SessionCreatePayload);
         if (refuse !== null) throw new Error(refuse);
         return { sessionId: "new" } as TRes;
@@ -80,6 +82,7 @@ async function open(options: {
     installed: AgentType[];
     favorites?: AgentType[];
     supported?: boolean;
+    owner?: WorkspaceModel;
 }): Promise<void> {
     useMobileStore.setState({
         agents: options.installed.map((type) => ({ type, available: true, path: "", version: "" })),
@@ -99,7 +102,7 @@ async function open(options: {
             <ConnectionContext.Provider value={connection}>
                 <ThemeProvider theme={theme}>
                     <NewSessionSheet
-                        workspace={workspace}
+                        workspace={options.owner ?? workspace}
                         onClose={() => {}}
                         onCreated={(sessionId) => created.push(sessionId)}
                     />
@@ -179,6 +182,20 @@ describe("NewSessionSheet", () => {
         expect(labels("Open as")).toEqual([]);
         await press("Start shell");
         expect(sent[0]?.type).toBe("shell");
+    });
+
+    test("the master workspace takes terminals and shells too", async () => {
+        const owner = { ...workspace, id: "master", kind: "master", projectId: null } as const;
+        await open({ installed: ["claude"], owner });
+        await press("Terminal");
+        await press("Start Claude terminal");
+        await press("Shell");
+        await press("Start shell");
+        expect(sent).toMatchObject([
+            { master: true, type: "claude", mode: "cli" },
+            { master: true, type: "shell" },
+        ]);
+        expect(sent[0]).not.toHaveProperty("taskId");
     });
 
     test("without any agent, a shell can still be started", async () => {

@@ -213,10 +213,12 @@ async function restoreNow(
         } else {
             dropChat(workspaceKey, sessionId);
             activation.cancelLater();
-            const records = workspaceOwner(workspaceKey).taskId
+            const owner = workspaceOwner(workspaceKey);
+            const records = owner.taskId
                 ? useTaskStore.getState().fetchTasks(backendId)
                 : useProjectStore.getState().fetchProjects(backendId);
             await records.catch(() => {});
+            useProjectStore.getState().followOutOfArchive(owner);
         }
         setRow(sessionId, null);
         return response;

@@ -1,5 +1,6 @@
 import type { TerminalAttachResponse, TerminalGrid } from "../types/ws";
-import { isUnsupportedRequest } from "./request-error";
+import { MSG } from "../constants";
+import { isUnsupportedRequest } from "./unsupported-request";
 
 export interface TerminalPresence {
     /** The size that fits here, or `null` while the terminal is mounted but not visible. */
@@ -37,7 +38,7 @@ export function createTerminalPresence(deps: {
                 deps.onGrid(grid);
             } catch (error) {
                 // Without a connection the terminal is attached again once there is one.
-                if (!isUnsupportedRequest(error)) return;
+                if (!isUnsupportedRequest(error, MSG.TERMINAL_ATTACH)) return;
                 isSupported = false;
                 if (!isCurrent()) return;
                 isLive = false;
