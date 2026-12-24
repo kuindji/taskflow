@@ -577,3 +577,13 @@ test("detaching a machine keeps the record, also of a clearing that isn't confir
     expect(chats().draftsBySession).toEqual({ "remote:s1": "abc and more" });
     expect(chats().draftSyncBySession).toEqual(records);
 });
+
+test("detaching a machine leaves a message that another one is sending as it is", () => {
+    const id = chats().beginSubmit(KEY, { text: "", imageIds: ["i1"], attachmentIds: ["a1"] });
+    chats().addPathsToDraft(KEY, "/a.txt");
+    chats().setDraft("remote:s1", "for later");
+    resetBackend("remote");
+    expect(chats().submittedBySession[KEY]?.answer).toBe("open");
+    chats().endSubmit(KEY, id, "taken");
+    expect(chats().draftsBySession[KEY]).toBe("/a.txt ");
+});

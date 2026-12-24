@@ -11,7 +11,7 @@ import { notifyBackendReady } from "./backend-ready";
 import { closeConnection, openConnection } from "./connection-registry";
 import { composerImages } from "./draft-images";
 import { startDraftPersistence } from "./draft-persistence";
-import { startDraftSync } from "./draft-sync";
+import { draftChatShown, startDraftSync } from "./draft-sync";
 import { flushDrafts } from "./draft-writes";
 import { createFakeImageDb } from "./fake-image-db";
 import { startTestServer, type TestServer } from "./test-ws-server";
@@ -182,6 +182,23 @@ test("a clearing that wasn't confirmed is sent after a relaunch", async () => {
     expect(localStorage.getItem(TEXT_ENTRY)).toBeNull();
 });
 
+test("a text cleared while its first save is open doesn't come back after a crash", async () => {
+    await connect();
+    isSilent = true;
+    chats().setDraft(KEY, "abc");
+    await wait(900);
+    const [save] = saves();
+    chats().setDraft(KEY, "");
+    await relaunch();
+    isSilent = false;
+    // It had arrived.
+    takeSave(save);
+    await connect();
+    expect(text()).toBe("");
+    expect(saves().at(-1)).toMatchObject({ text: "", base: { draftId: "d1", revision: 1 } });
+    expect(kept?.text).toBe("");
+});
+
 test("a confirmed text that was sent elsewhere is empty after a relaunch, without a save", async () => {
     kept = draftOf("abc", 5);
     await connect();
@@ -266,6 +283,31 @@ test("a lost connection repeats an open save once it is back", async () => {
     expect(saves()).toHaveLength(2);
     expect(saves()[1]).toMatchObject({ saveId: saves()[0].saveId, text: "abc" });
     expect(chats().draftSyncBySession[KEY]?.confirmedText).toBe("abc");
+});
+
+test("nothing is tried without a connection", async () => {
+    kept = draftOf("abc", 5);
+    await connect();
+    server.drop();
+    await wait();
+    chats().setDraft(KEY, "abc and more");
+    await wait(900);
+    expect(chats().draftSyncBySession[KEY]?.pending).toBeNull();
+});
+
+test("closing the window reports both chats of a split view", async () => {
+    await connect();
+    const hidden = [draftChatShown("local", "s1"), draftChatShown("local", "s2")];
+    isSilent = true;
+    chats().setDraft(KEY, "left side");
+    chats().setDraft("local:s2", "right side");
+    window.dispatchEvent(new Event("pagehide"));
+    await wait();
+    expect(saves()).toMatchObject([
+        { sessionId: "s1", text: "left side", left: true },
+        { sessionId: "s2", text: "right side", left: true },
+    ]);
+    for (const hide of hidden) hide();
 });
 
 test("with a backend from before the sync the text stays here", async () => {

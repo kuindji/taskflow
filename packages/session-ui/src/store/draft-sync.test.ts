@@ -973,6 +973,42 @@ describe("an older backend", () => {
 });
 
 describe("leaving the chat", () => {
+    test("while an older save is repeated tells it with the newer text", async () => {
+        await connectWith("a", 1);
+        type("ab");
+        await pass(1000);
+        type("abc");
+        sync.disconnected(BACKEND);
+        await answerSave(new Error("closed"));
+        sync.left(KEY);
+        await connect([draftOf("a", 1)]);
+        expect(lastSave()).toMatchObject({ text: "ab" });
+        expect(lastSave().left).toBeUndefined();
+        await acceptSave(2);
+        expect(lastSave()).toMatchObject({ text: "abc", left: true });
+    });
+
+    for (const isTakenOutFirst of [true, false]) {
+        const order = isTakenOutFirst ? "before" : "after";
+        test(`while a message is sent holds for what was typed on, taken out ${order} the end`, async () => {
+            await connectWith("go", 1);
+            const { id, done } = send();
+            type("go on then");
+            await pass(1000);
+            sync.left(KEY);
+            await answer(MSG.SDK_SESSION_PROMPT, { success: true, disposition: "started" });
+            await done;
+            if (isTakenOutFirst) type("on then");
+            store().endSubmit(KEY, id, "taken");
+            if (!isTakenOutFirst) type("on then");
+            await settle();
+            await pass(0);
+            sync.changed(BACKEND, draftOf("", 2, mine({ messageId: id })));
+            await pass(1000);
+            expect(lastSave()).toMatchObject({ text: "on then", left: true });
+        });
+    }
+
     test("with something unsaved saves it at once as left", async () => {
         await connectWith("a", 1);
         type("ab");

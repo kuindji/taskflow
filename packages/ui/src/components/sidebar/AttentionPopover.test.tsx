@@ -245,6 +245,12 @@ test("a chat with an unsent answer has a pencil in place of the dot, and goes on
     expect(unsent.textContent).toBe("Idle chat3mTaskflow / Auth cleanupunsent answer");
     expect(unsent.firstElementChild?.tagName.toLowerCase()).toBe("svg");
     expect(unsent.querySelector(".rounded-full")).toBeNull();
+    const reasonOf = (row: HTMLElement) =>
+        [...row.querySelectorAll("span")].find(({ textContent }) =>
+            ["unsent answer", "needs approval"].includes(textContent),
+        );
+    expect(reasonOf(unsent)?.className).not.toContain("text-warning");
+    expect(reasonOf(ask)?.className).toContain("text-warning");
     expect(ask.firstElementChild?.tagName.toLowerCase()).toBe("span");
     expect(ask.querySelector(".rounded-full")).not.toBeNull();
 

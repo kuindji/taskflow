@@ -1704,8 +1704,8 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         restoreDrafts({ drafts, queuedEdits, submitted, syncs }) {
             const stored = { ...drafts };
             for (const [key, { answer, laterPaths }] of Object.entries(submitted)) {
-                // They waited for an answer that won't come now.
-                if (answer !== "open" || !laterPaths) continue;
+                // They waited for an answer that won't come now, unless the message is still here.
+                if (answer !== "open" || !laterPaths || key in get().submittedBySession) continue;
                 stored[key] = `${joinWords(stored[key], laterPaths)} `;
             }
             set((state) => ({

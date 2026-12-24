@@ -259,9 +259,11 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
     }
 
     function save(chat: Chat, { transport }: Machine, pending: PendingSave): void {
-        const { key, left } = chat;
-        const { record } = read(key);
+        const { key } = chat;
+        const { text, record } = read(key);
         const tooLong = isTooLong(pending.text);
+        // A repeated save may have an older text: the newer one would take the leaving back.
+        const left = chat.left && pending.text === text;
         const payload: ChatDraftSavePayload = {
             sessionId: parseSdkSessionKey(key).sessionId,
             deviceId,
@@ -272,7 +274,7 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
             ...(tooLong && { tooLong }),
             ...(left && { left }),
         };
-        chat.left = false;
+        chat.left &&= !left;
         chat.isLeftInSave = left;
         chat.firstEditAt = null;
         chat.heldBase = null;
@@ -444,11 +446,11 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
         advance(chat);
     }
 
-    function edited(key: string): void {
+    function edited(key: string, isByOwner: boolean): void {
         const chat = chatOf(key);
         const time = now();
         setRecord(key, { ...read(key).record, editedAt: time });
-        chat.left = false;
+        if (isByOwner) chat.left = false;
         chat.heldBase = null;
         chat.firstEditAt ??= time;
         chat.cancelPause?.();
@@ -518,7 +520,13 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
         const revisions = state.draftRevisionsBySession;
         if (revisions !== before.draftRevisionsBySession) {
             for (const key of Object.keys(revisions)) {
-                if (revisions[key] !== before.draftRevisionsBySession[key]) edited(key);
+                if (revisions[key] === before.draftRevisionsBySession[key]) continue;
+                // The app takes a sent text out just before or after the end of the send.
+                const sent = sendsBefore[key] ?? chats.get(key)?.taken;
+                const textBefore = before.draftsBySession[key] ?? "";
+                const isTakenOut =
+                    sent && state.draftsBySession[key] === textAfterArrival(textBefore, sent);
+                edited(key, !isTakenOut);
             }
         }
     }

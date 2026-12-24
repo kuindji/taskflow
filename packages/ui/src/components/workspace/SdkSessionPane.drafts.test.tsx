@@ -1116,6 +1116,10 @@ describe("leaving a chat", () => {
         await act(async () => root?.render(pane("other side")));
         window.dispatchEvent(new Event("blur"));
         await wait();
+        const { sessions } = chats();
+        const loading = { ...sessions["local:s1"], connectionState: "loading" as const };
+        act(() => useSdkSessionStore.setState({ sessions: { ...sessions, "local:s1": loading } }));
+        await wait();
         expect(saves()).toEqual([]);
 
         servers.get("local")?.drop();
