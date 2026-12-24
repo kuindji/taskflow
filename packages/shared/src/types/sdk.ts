@@ -38,7 +38,7 @@ export interface SdkAssistantMessageItem extends SdkTurnItemBase {
     text: string;
     textTruncated?: boolean;
     streaming: boolean;
-    /** Optional provider classification separating intermediate commentary from final answers (Codex). */
+    /** The provider's own mark for a note between steps or a reply (Codex, Claude); absent when unknown. */
     phase?: SdkAssistantMessagePhase;
     /** Images the agent generated (Codex), ≤ 8. Kept apart from `text` so truncation can't hide them. */
     generatedImages?: { path: string }[];

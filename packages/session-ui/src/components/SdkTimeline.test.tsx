@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import {
     MSG,
     type MediaUrlCreatePayload,
+    type SdkAssistantMessageItem,
     type SdkSecretRequestItem,
     type SdkTurnItem,
 } from "@taskflow/shared";
@@ -133,6 +134,21 @@ function click(el: Element) {
     act(() => {
         el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     });
+}
+
+function message(
+    id: string,
+    text: string,
+    phase?: SdkAssistantMessageItem["phase"],
+    streaming = false,
+): SdkAssistantMessageItem {
+    return { ...BASE, id, kind: "assistant_message", text, streaming, ...(phase ? { phase } : {}) };
+}
+const note = (id: string, text: string) => message(id, text, "commentary");
+const reply = (id: string, text: string) => message(id, text, "final_answer");
+
+function step(id: string, status: "running" | "completed" = "completed"): SdkTurnItem {
+    return { ...BASE, id, kind: "command_execution", command: "bun test", status, output: "" };
 }
 
 function attachment(id: string) {
@@ -469,132 +485,115 @@ describe("SdkTimeline hideWorkDetails", () => {
         expect(container.querySelector('[data-testid="sdk-minimal-working"]')).toBeNull();
     });
 
-    test("renders intermediate thought-process assistant messages muted and keeps the final answer normal", async () => {
-        const { container } = await mount([
-            { ...BASE, id: "u1", kind: "user_message", text: "Fix it" },
+    test("folded notes hide with work details hidden", async () => {
+        const { container } = await mount(
+            [note("a1", "Checking."), step("c1"), reply("a2", "Done.")],
+            undefined,
             {
-                ...BASE,
-                id: "a1",
-                kind: "assistant_message",
-                text: "# Thinking\nChecking `foo.ts` first.",
-                streaming: false,
+                hideWorkDetails: true,
             },
-            {
-                ...BASE,
-                id: "c1",
-                kind: "command_execution",
-                command: "bun test",
-                status: "completed",
-                output: "ok",
-            },
-            {
-                ...BASE,
-                id: "a2",
-                kind: "assistant_message",
-                text: "All done.",
-                streaming: false,
-            },
-        ]);
+        );
+        expect(container.textContent).not.toContain("Checking.");
+        expect(container.textContent).toContain("Done.");
+    });
+});
 
-        const intermediateRows = container.querySelectorAll("[data-assistant-intermediate]");
-        expect(intermediateRows).toHaveLength(1);
-        expect(intermediateRows[0]?.textContent).toContain("Checking foo.ts first.");
-        const markdown = intermediateRows[0]?.querySelector(".sdk-markdown");
-        expect(markdown?.className).toContain("text-muted-foreground");
-        expect(markdown?.className).toContain("text-xs");
-        expect(intermediateRows[0]?.querySelector("h1")?.className).toContain(
-            "text-muted-foreground",
+describe("SdkTimeline notes and replies", () => {
+    function setItems(items: SdkTurnItem[]) {
+        act(() => {
+            const current = useSdkSessionStore.getState().sessions[SESSION_KEY];
+            if (!current) throw new Error("missing session");
+            useSdkSessionStore.setState({
+                sessions: {
+                    [SESSION_KEY]: {
+                        ...current,
+                        itemOrder: items.map((item) => item.id),
+                        itemsById: Object.fromEntries(items.map((item) => [item.id, item])),
+                    },
+                },
+            });
+        });
+    }
+    const header = (container: HTMLElement) => {
+        const headers = container.querySelectorAll("button[aria-expanded]");
+        expect(headers).toHaveLength(1);
+        return headers[0] as HTMLElement;
+    };
+    const markdownWith = (container: HTMLElement, text: string) =>
+        Array.from(container.querySelectorAll(".sdk-markdown")).find((el) =>
+            el.textContent?.includes(text),
         );
 
-        const allMarkdown = Array.from(container.querySelectorAll(".sdk-markdown"));
-        const finalAnswer = allMarkdown.find((el) => el.textContent?.includes("All done."));
-        expect(finalAnswer?.className).toContain("text-foreground");
-        expect(finalAnswer?.className).toContain("text-sm");
+    test("folds a note into the steps around it", async () => {
+        const { container } = await mount([
+            message("a1", "Checking `foo.ts` first."),
+            step("c1"),
+            message("a2", "All done."),
+        ]);
+        expect(container.textContent).not.toContain("Checking foo.ts first.");
+        expect(markdownWith(container, "All done.")?.className).toContain("text-foreground");
+        expect(header(container).textContent).toContain("Worked through 1 step · 1 command");
+
+        click(header(container));
+        const row = container.querySelector("[data-work-note]");
+        expect(row?.textContent).toBe("Checking foo.ts first.");
+        expect(row?.querySelector(".sdk-markdown")?.className).toContain("text-muted-foreground");
+        expect(row?.nextElementSibling?.textContent).toContain("bun test");
     });
 
-    test("keeps live unclassified narration muted before and after a tool arrives, then promotes a settled answer", async () => {
-        const { container } = await mount(
-            [
-                { ...BASE, id: "u1", kind: "user_message", text: "Check tests" },
-                {
-                    ...BASE,
-                    id: "a1",
-                    kind: "assistant_message",
-                    text: "Running the suite…",
-                    streaming: true,
-                },
-            ],
-            undefined,
-            { working: true },
+    test("a live message shows normally and folds when a step follows", async () => {
+        const live = message("a1", "Running the suite…", undefined, true);
+        const { container } = await mount([live], undefined, { working: true });
+        expect(markdownWith(container, "Running the suite…")?.className).toContain(
+            "text-foreground",
         );
+        expect(container.querySelector("[data-work-note]")).toBeNull();
 
-        // Before any tool arrives while turn-1 is active, narration is already provisionally muted.
-        expect(container.querySelectorAll("[data-assistant-intermediate]")).toHaveLength(1);
+        setItems([{ ...live, streaming: false }, step("c1", "running")]);
+        expect(container.textContent).not.toContain("Running the suite…");
+        expect(header(container).textContent).toContain("Working · 1 step · Running command");
+    });
 
-        // Appending a tool event keeps the same row muted without flickering.
-        act(() => {
-            const current = useSdkSessionStore.getState().sessions[SESSION_KEY];
-            if (!current) throw new Error("missing session");
-            useSdkSessionStore.setState({
-                sessions: {
-                    [SESSION_KEY]: {
-                        ...current,
-                        itemOrder: ["u1", "a1", "c1"],
-                        itemsById: {
-                            ...current.itemsById,
-                            c1: {
-                                ...BASE,
-                                id: "c1",
-                                kind: "command_execution",
-                                command: "bun test",
-                                status: "running",
-                                output: "",
-                            },
-                        },
-                    },
-                },
-            });
-        });
-        expect(container.querySelectorAll("[data-assistant-intermediate]")).toHaveLength(1);
+    test("an opened group stays open when a note and a step join it", async () => {
+        const { container } = await mount([step("c1"), reply("a9", "Done.")]);
+        click(header(container));
+        expect(header(container).getAttribute("aria-expanded")).toBe("true");
 
-        // Once a final answer arrives and the turn settles, the narration stays muted and the answer is prominent.
-        act(() => {
-            const current = useSdkSessionStore.getState().sessions[SESSION_KEY];
-            if (!current) throw new Error("missing session");
-            useSdkSessionStore.setState({
-                sessions: {
-                    [SESSION_KEY]: {
-                        ...current,
-                        snapshotMeta: {
-                            ...current.snapshotMeta,
-                            state: "idle",
-                            activeTurnId: null,
-                        },
-                        itemOrder: ["u1", "a1", "c1", "a2"],
-                        itemsById: {
-                            ...current.itemsById,
-                            a1: {
-                                ...BASE,
-                                id: "a1",
-                                kind: "assistant_message",
-                                text: "Running the suite…",
-                                streaming: false,
-                            },
-                            a2: {
-                                ...BASE,
-                                id: "a2",
-                                kind: "assistant_message",
-                                text: "Everything passed.",
-                                streaming: false,
-                            },
-                        },
-                    },
-                },
-            });
-        });
-        const intermediates = container.querySelectorAll("[data-assistant-intermediate]");
-        expect(intermediates).toHaveLength(1);
-        expect(intermediates[0]?.textContent).toContain("Running the suite…");
+        setItems([step("c1"), note("a1", "Next one."), step("c2"), reply("a9", "Done.")]);
+        expect(header(container).getAttribute("aria-expanded")).toBe("true");
+        expect(container.querySelectorAll("[data-work-note]")).toHaveLength(1);
+
+        setItems([
+            note("a0", "Older."),
+            step("c1"),
+            note("a1", "Next one."),
+            step("c2"),
+            reply("a9", "Done."),
+        ]);
+        expect(header(container).getAttribute("aria-expanded")).toBe("true");
+        expect(container.querySelectorAll("[data-work-note]")).toHaveLength(2);
+    });
+
+    test("a reply followed by background work in the same turn stays visible", async () => {
+        const { container } = await mount([
+            reply("a1", "The subagent is running now."),
+            step("c1"),
+            reply("a2", "It finished."),
+        ]);
+        for (const text of ["The subagent is running now.", "It finished."]) {
+            expect(markdownWith(container, text)?.className).toContain("text-foreground");
+        }
+    });
+
+    test("a group with only notes is called Notes", async () => {
+        const { container } = await mount([
+            note("a1", "Looking around."),
+            { ...BASE, id: "r1", kind: "reasoning", text: "hm", streaming: false },
+            reply("a2", "Done."),
+        ]);
+        expect(header(container).textContent).toContain("Notes");
+        click(header(container));
+        expect(container.querySelector("[data-work-note]")?.textContent).toBe("Looking around.");
     });
 });
 

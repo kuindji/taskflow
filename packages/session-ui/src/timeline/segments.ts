@@ -1,4 +1,5 @@
 import type {
+    SdkAssistantMessageItem,
     SdkCommandExecutionItem,
     SdkFileChangeItem,
     SdkFileReadItem,
@@ -7,6 +8,7 @@ import type {
     SdkToolCallItem,
     SdkTurnItem,
 } from "@taskflow/shared";
+import { markdownImageSources } from "../media/media-items";
 
 /** After this long, a pending interrupt offers "Force stop". */
 export const FORCE_STOP_AFTER_MS = 10_000;
@@ -111,8 +113,10 @@ export function workGroupCountLabels(counts: WorkGroupCounts): string[] {
 }
 
 export interface WorkGroupSummary {
-    /** The steps a work group lists: everything but reasoning, whose text the chat never shows. */
+    /** The group's steps: everything but notes and reasoning, whose text the chat never shows. */
     stepIds: string[];
+    /** Folded assistant messages: listed in the opened group, but not steps. */
+    noteCount: number;
     active: boolean;
     /** The collapsed group's status line: its live item, else its last step. */
     preview: string;
@@ -132,10 +136,15 @@ export function summarizeWorkGroup(
         tools: 0,
         todos: 0,
     };
+    let noteCount = 0;
     let activeItem: SdkTurnItem | undefined;
     for (const id of itemIds) {
         const item = itemsById[id];
         if (!item) continue;
+        if (item.kind === "assistant_message") {
+            noteCount += 1;
+            continue;
+        }
         if (isItemActive(item)) activeItem = item;
         if (item.kind !== "reasoning") {
             stepIds.push(id);
@@ -164,6 +173,7 @@ export function summarizeWorkGroup(
     const lastStep = itemsById[stepIds[stepIds.length - 1] ?? ""];
     return {
         stepIds,
+        noteCount,
         active: activeItem !== undefined,
         preview: describeWorkItemPreview(activeItem ?? lastStep),
         counts,
@@ -180,16 +190,22 @@ export type TimelineSegment =
           isTrailing: boolean;
       };
 
+const NO_NOTES: ReadonlySet<string> = new Set();
+
+/** `foldedNoteIds` are assistant messages that belong to the work around them. */
 export function buildTimelineSegments(
     itemOrder: readonly string[],
     itemKinds: readonly (SdkTurnItem["kind"] | undefined)[],
+    foldedNoteIds = NO_NOTES,
 ): TimelineSegment[] {
     const segments: TimelineSegment[] = [];
     let currentWorkIds: string[] = [];
 
     const flushWorkGroup = (nextKind: SdkTurnItem["kind"] | undefined, isTrailing: boolean) => {
         if (currentWorkIds.length === 0) return;
-        const firstId = currentWorkIds[0] ?? "group";
+        // A note may join at the front later: the key stays with the first step.
+        const firstId =
+            currentWorkIds.find((id) => !foldedNoteIds.has(id)) ?? currentWorkIds[0] ?? "group";
         segments.push({
             type: "work_group",
             groupKey: `work:${firstId}`,
@@ -204,7 +220,7 @@ export function buildTimelineSegments(
         const itemId = itemOrder[i];
         const kind = itemKinds[i];
         if (!itemId) continue;
-        if (isWorkLogKind(kind)) {
+        if (isWorkLogKind(kind) || foldedNoteIds.has(itemId)) {
             currentWorkIds.push(itemId);
         } else {
             flushWorkGroup(kind, false);
@@ -216,32 +232,28 @@ export function buildTimelineSegments(
 }
 
 /**
- * Identifies assistant messages that represent intermediate thought process / narration rather
- * than the agent's answer to the user:
- * - Explicit `phase === "commentary"` (Codex) is always intermediate.
- * - Explicit `phase === "final_answer"` (Codex) is never intermediate.
- * - While a turn is running (`activeTurnId`), unclassified assistant text in that turn stays
- *   provisionally muted until the turn settles or the provider marks it `final_answer`, so
- *   Claude narration does not flash at answer prominence before its first tool call arrives.
- * - Once settled, an unclassified assistant message followed in the same turn by any tool item
- *   or reasoning item stays intermediate. Empty turn IDs are treated as unknown boundaries and
- *   never merge across explicit turns.
+ * Visits assistant messages from last to first, telling for each what follows it in its turn: work
+ * (a tool item or reasoning), and anything from the agent at all. Empty turn IDs are treated as
+ * unknown boundaries and never merge across explicit turns.
  */
-export function findIntermediateAssistantIds(
+function visitAssistantMessages(
     itemOrder: readonly string[],
     itemsById: Readonly<Record<string, SdkTurnItem | undefined>>,
-    activeTurnId?: string | null,
-): Set<string> {
-    const intermediate = new Set<string>();
-    const liveTurnId = activeTurnId?.trim() || null;
+    visit: (
+        item: SdkAssistantMessageItem,
+        follows: { work: boolean; anyAgentItem: boolean },
+    ) => void,
+): void {
     let currentTurnId: string | null = null;
     let hasUnknownTurn = false;
-    let sawSubsequentWork = false;
+    let work = false;
+    let anyAgentItem = false;
 
     const resetTurn = () => {
         currentTurnId = null;
         hasUnknownTurn = false;
-        sawSubsequentWork = false;
+        work = false;
+        anyAgentItem = false;
     };
 
     for (let i = itemOrder.length - 1; i >= 0; i -= 1) {
@@ -271,20 +283,75 @@ export function findIntermediateAssistantIds(
         }
 
         if (item.kind === "assistant_message") {
-            if (item.phase === "commentary") {
-                intermediate.add(item.id);
-            } else if (item.phase !== "final_answer") {
-                const provisionalLive = liveTurnId !== null && itemTurnId === liveTurnId;
-                if (sawSubsequentWork || provisionalLive) {
-                    intermediate.add(item.id);
-                }
-            }
+            visit(item, { work, anyAgentItem });
+            anyAgentItem = true;
         } else if (isToolItem(item) || item.kind === "reasoning") {
-            sawSubsequentWork = true;
+            work = true;
+            anyAgentItem = true;
+        } else if (item.kind === "proposed_plan") {
+            anyAgentItem = true;
         }
     }
+}
 
+/**
+ * Identifies assistant messages that represent intermediate thought process / narration rather
+ * than the agent's answer to the user (the phone greys them):
+ * - Explicit `phase === "commentary"` is always intermediate, `"final_answer"` never.
+ * - While a turn is running (`activeTurnId`), unclassified assistant text in that turn stays
+ *   provisionally muted until the turn settles or the provider marks it `final_answer`.
+ * - Once settled, an unclassified assistant message followed in the same turn by any tool item
+ *   or reasoning item stays intermediate.
+ */
+export function findIntermediateAssistantIds(
+    itemOrder: readonly string[],
+    itemsById: Readonly<Record<string, SdkTurnItem | undefined>>,
+    activeTurnId?: string | null,
+): Set<string> {
+    const intermediate = new Set<string>();
+    const liveTurnId = activeTurnId?.trim() || null;
+    visitAssistantMessages(itemOrder, itemsById, (item, follows) => {
+        const provisionalLive = liveTurnId !== null && item.turnId.trim() === liveTurnId;
+        if (
+            item.phase === "commentary" ||
+            (item.phase !== "final_answer" && (follows.work || provisionalLive))
+        ) {
+            intermediate.add(item.id);
+        }
+    });
     return intermediate;
+}
+
+/** Parsed once per item object: the timeline asks again on every streamed chunk. */
+const hasImagesByItem = new WeakMap<SdkAssistantMessageItem, boolean>();
+
+function mayHaveImages(item: SdkAssistantMessageItem): boolean {
+    // The missing part of a truncated message may hold one.
+    if (item.textTruncated || item.generatedImages?.length) return true;
+    let hasImages = hasImagesByItem.get(item);
+    if (hasImages === undefined) {
+        hasImages = markdownImageSources(item.text).length > 0;
+        hasImagesByItem.set(item, hasImages);
+    }
+    return hasImages;
+}
+
+/**
+ * Assistant messages that fold into the work around them: notes the agent wrote between steps, as
+ * opposed to replies. A message marked `commentary` folds once anything else from the agent follows
+ * it in its turn, an unmarked one once work does. A message with images never folds.
+ */
+export function findFoldedNoteIds(
+    itemOrder: readonly string[],
+    itemsById: Readonly<Record<string, SdkTurnItem | undefined>>,
+): Set<string> {
+    const folded = new Set<string>();
+    visitAssistantMessages(itemOrder, itemsById, (item, follows) => {
+        if (item.phase === "final_answer") return;
+        const isNote = item.phase === "commentary" ? follows.anyAgentItem : follows.work;
+        if (isNote && !mayHaveImages(item)) folded.add(item.id);
+    });
+    return folded;
 }
 
 /**

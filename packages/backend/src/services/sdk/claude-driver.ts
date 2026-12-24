@@ -32,6 +32,7 @@ import type {
     ClaudeLaunchOptions,
     SdkApprovalDecision,
     SdkApprovalRequestKind,
+    SdkAssistantMessageItem,
     SdkBackgroundWork,
     SdkFileSearchMatch,
     SdkItemStatus,
@@ -1183,6 +1184,34 @@ export function wrapChildProcess(child: ChildProcess): SpawnedProcess {
     };
 }
 
+type AssistantPhase = NonNullable<SdkAssistantMessageItem["phase"]>;
+
+/** Tools that put something to the owner: the text right before them is for the owner, too. */
+function asksOwner(toolName: string | undefined): boolean {
+    return toolName === "AskUserQuestion" || toolName === "ExitPlanMode";
+}
+
+/** Tells a reply from a note between steps, by how its message ended. */
+function phaseForStopReason(
+    stopReason: unknown,
+    messageAsksOwner: boolean,
+): AssistantPhase | undefined {
+    if (stopReason === "end_turn" || stopReason === "stop_sequence") return "final_answer";
+    if (stopReason === "tool_use") return messageAsksOwner ? "final_answer" : "commentary";
+    return undefined;
+}
+
+interface StreamedTextEntry {
+    scopeKey: string;
+    kind: "assistant_message" | "reasoning";
+    itemId: string;
+    turnId: string;
+    text: string;
+    createdAt: string;
+    reconciled: boolean;
+    phase?: AssistantPhase;
+}
+
 interface ActiveTextBlock {
     kind: "assistant_message" | "reasoning";
     itemId: string;
@@ -1193,6 +1222,7 @@ interface ActiveTextBlock {
     // Final text from a complete SDKAssistantMessage that arrived while the
     // block was still streaming; the block's own item takes it on close.
     assistantText?: string;
+    phase?: AssistantPhase;
 }
 
 interface ActiveToolBlock {
@@ -1548,17 +1578,9 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         const currentMessageIdByScope = new Map<string, string | null>();
         // Track streamed text/thinking items per assistant message.id so subsequent
         // complete SDKAssistantMessage frames reconcile instead of duplicating items.
-        const streamedTextByMessageId = new Map<
-            string,
-            Array<{
-                scopeKey: string;
-                kind: "assistant_message" | "reasoning";
-                itemId: string;
-                text: string;
-                createdAt: string;
-                reconciled: boolean;
-            }>
-        >();
+        const streamedTextByMessageId = new Map<string, StreamedTextEntry[]>();
+        /** The root message being streamed has a question or a plan for the owner. */
+        let rootMessageAsksOwner = false;
         const toolItemsById = new Map<string, SdkTurnItem>();
         /** Image blocks seen per tool_call item, for stable `outputImages` indices. */
         const toolImageBlocksSeen = new Map<string, number>();
@@ -1619,6 +1641,11 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 }
                 callbacks.onEvent({ type: "item.upsert", item: updated });
             }
+            for (const entries of streamedTextByMessageId.values()) {
+                for (const entry of entries) {
+                    if (liveUnstampedTurnItems.has(entry.itemId)) entry.turnId = resolvedTurnId;
+                }
+            }
             liveUnstampedTurnItems.clear();
         };
 
@@ -1638,6 +1665,11 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     if (block.turnId === AMBIGUOUS_TURN_ID) {
                         block.turnId = resolvedTurnId;
                     }
+                }
+            }
+            for (const entries of streamedTextByMessageId.values()) {
+                for (const entry of entries) {
+                    if (entry.turnId === AMBIGUOUS_TURN_ID) entry.turnId = resolvedTurnId;
                 }
             }
             if (ambiguousEvents.length === 0) return;
@@ -1850,32 +1882,58 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             }
         };
 
+        const emitStreamedText = (entry: StreamedTextEntry) => {
+            const base = {
+                id: entry.itemId,
+                turnId: entry.turnId,
+                createdAt: entry.createdAt,
+                text: entry.text,
+                streaming: false,
+            };
+            emitEvent({
+                type: "item.upsert",
+                item:
+                    entry.kind === "reasoning"
+                        ? { ...base, kind: "reasoning" }
+                        : {
+                              ...base,
+                              kind: "assistant_message",
+                              ...(entry.phase ? { phase: entry.phase } : {}),
+                          },
+            });
+        };
+
         // Settles a streamed text/thinking block and remembers it by message id so a
         // complete SDKAssistantMessage arriving later reconciles instead of duplicating.
         const closeTextBlock = (scopeKey: string, block: ActiveTextBlock) => {
-            const text = block.assistantText ?? block.text;
-            emitEvent({
-                type: "item.upsert",
-                item: {
-                    id: block.itemId,
-                    turnId: block.turnId,
-                    createdAt: block.createdAt,
-                    kind: block.kind,
-                    text,
-                    streaming: false,
-                },
-            });
-            if (!block.messageId) return;
-            const list = streamedTextByMessageId.get(block.messageId) ?? [];
-            list.push({
+            const entry: StreamedTextEntry = {
                 scopeKey,
                 kind: block.kind,
                 itemId: block.itemId,
-                text,
+                turnId: block.turnId,
+                text: block.assistantText ?? block.text,
                 createdAt: block.createdAt,
                 reconciled: block.assistantText !== undefined,
-            });
+                phase: block.phase,
+            };
+            emitStreamedText(entry);
+            if (!block.messageId) return;
+            const list = streamedTextByMessageId.get(block.messageId) ?? [];
+            list.push(entry);
             streamedTextByMessageId.set(block.messageId, list);
+        };
+
+        /** Marks the text of the root message being streamed, whether its blocks closed or not. */
+        const markRootMessage = (phase: AssistantPhase) => {
+            for (const block of activeBlocksByScope.get("root")?.values() ?? []) {
+                if (block.kind === "assistant_message") block.phase = phase;
+            }
+            const messageId = currentMessageIdByScope.get("root");
+            for (const entry of (messageId && streamedTextByMessageId.get(messageId)) || []) {
+                if (entry.kind !== "assistant_message" || entry.phase === phase) continue;
+                entry.phase = phase;
+                emitStreamedText(entry);
+            }
         };
 
         const finalizeOpenTextBlocks = (scopeKey?: string) => {
@@ -2679,6 +2737,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 const message = isRecord(rawEvent.message) ? rawEvent.message : null;
                 const messageId = message ? (asString(message.id) ?? null) : null;
                 currentMessageIdByScope.set(scopeKey, messageId);
+                if (scopeKey === "root") rootMessageAsksOwner = false;
                 if (scopeKey === "root" && message) {
                     const model = asString(message.model) ?? rootModel;
                     if (model !== rootModel) {
@@ -2763,6 +2822,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 if (blockType === "tool_use") {
                     const toolUseId = asString(block.id) ?? randomUUID();
                     const toolName = asString(block.name) ?? "tool";
+                    if (scopeKey === "root" && asksOwner(toolName)) rootMessageAsksOwner = true;
                     blocks.set(eventIndex, {
                         kind: "tool_use",
                         itemId: toolUseId,
@@ -2879,7 +2939,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 }
 
                 if (block.kind === "tool_use") {
-                    if (block.toolName === "AskUserQuestion" || block.toolName === "ExitPlanMode") {
+                    if (asksOwner(block.toolName)) {
                         return;
                     }
                     let parsedInput: Record<string, unknown> = {};
@@ -2914,6 +2974,11 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
 
             if (eventType === "message_delta") {
                 if (scopeKey === "root") {
+                    const phase = phaseForStopReason(
+                        isRecord(rawEvent.delta) ? rawEvent.delta.stop_reason : undefined,
+                        rootMessageAsksOwner,
+                    );
+                    if (phase) markRootMessage(phase);
                     const usage = extractPartialUsage(rawEvent.usage);
                     if (usage) {
                         currentMessageUsage = { ...currentMessageUsage, ...usage };
@@ -2935,6 +3000,18 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             const messageId = isRecord(message) ? asString(message.id) : undefined;
             const content =
                 isRecord(message) && Array.isArray(message.content) ? message.content : [];
+            const messagePhase =
+                isRecord(message) && msg.parent_tool_use_id === null
+                    ? phaseForStopReason(
+                          message.stop_reason,
+                          content.some(
+                              (block) =>
+                                  isRecord(block) &&
+                                  block.type === "tool_use" &&
+                                  asksOwner(asString(block.name)),
+                          ),
+                      )
+                    : undefined;
 
             for (const block of content) {
                 if (!isRecord(block)) continue;
@@ -2954,19 +3031,14 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     );
                     if (matched) {
                         matched.reconciled = true;
-                        if (matched.text !== text) {
+                        const phase =
+                            kind === "assistant_message"
+                                ? (matched.phase ?? messagePhase)
+                                : undefined;
+                        if (matched.text !== text || matched.phase !== phase) {
                             matched.text = text;
-                            emitEvent({
-                                type: "item.upsert",
-                                item: {
-                                    id: matched.itemId,
-                                    turnId,
-                                    createdAt: matched.createdAt,
-                                    kind,
-                                    text,
-                                    streaming: false,
-                                },
-                            });
+                            matched.phase = phase;
+                            emitStreamedText(matched);
                         }
                         continue;
                     }
@@ -2976,19 +3048,19 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     if (openBlock) {
                         // Deltas keep streaming into the open item; its close emits this text.
                         openBlock.assistantText = text;
+                        if (kind === "assistant_message") openBlock.phase ??= messagePhase;
                         continue;
                     }
                     if (text.length === 0) continue;
-                    emitEvent({
-                        type: "item.upsert",
-                        item: {
-                            id: randomUUID(),
-                            turnId,
-                            createdAt: now,
-                            kind,
-                            text,
-                            streaming: false,
-                        },
+                    emitStreamedText({
+                        scopeKey: msg.parent_tool_use_id ?? "root",
+                        kind,
+                        itemId: randomUUID(),
+                        turnId,
+                        text,
+                        createdAt: now,
+                        reconciled: true,
+                        phase: kind === "assistant_message" ? messagePhase : undefined,
                     });
                     continue;
                 }

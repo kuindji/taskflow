@@ -427,6 +427,7 @@ describe("SdkSessionView", () => {
                                 kind: "assistant_message",
                                 text: "Check [bad](javascript:alert(1)), [proto](//evil.example/x), [loc](src/app.ts:42:10), [win](C:/repo/main.ts:12), and [ext](https://example.com).",
                                 streaming: false,
+                                phase: "final_answer",
                             },
                             {
                                 id: "cmd-empty-trunc",

@@ -10,6 +10,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import type {
     SdkApprovalDecision,
+    SdkAssistantMessageItem,
     SdkImageAttachment,
     SdkItemDeltaField,
     SdkPendingApprovalRequest,
@@ -22,7 +23,7 @@ import { SdkSecretRequestRow } from "./SdkSecretRequestRow";
 import { SdkToolCallCard } from "./SdkToolCallCard";
 import {
     buildTimelineSegments,
-    findIntermediateAssistantIds,
+    findFoldedNoteIds,
     isToolItem,
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
@@ -52,7 +53,6 @@ const AUTO_FOLLOW_THRESHOLD_PX = 32;
 
 const EMPTY_ITEM_ORDER: string[] = [];
 const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
-const EMPTY_ID_SET: ReadonlySet<string> = new Set();
 /** The viewed-images strip under a work group draws images at most 10rem tall. */
 const VIEWED_STRIP_MAX_PX = 160;
 /** A lone attached image is at most 12rem tall (`loneImageFrameSize`'s default). */
@@ -161,6 +161,64 @@ function ViewedImagesStrip({ viewed }: { viewed: WorkGroupMedia["viewed"] }) {
     );
 }
 
+function AssistantMessage({
+    item,
+    muted,
+    loadingText,
+    onOpenFile,
+    onLoadDetail,
+}: {
+    item: SdkAssistantMessageItem;
+    /** A note between steps, not a reply. */
+    muted: boolean;
+    loadingText: boolean;
+    onOpenFile?: (path: string, line?: number) => void;
+    onLoadDetail?: (itemId: string, field: SdkItemDeltaField) => void;
+}) {
+    // One gallery per message: its markdown and generated images open together.
+    const gallery = useMemo(
+        () => messageMediaItems({ markdown: item.text, generatedImages: item.generatedImages }),
+        [item],
+    );
+    const generated = (item.generatedImages ?? []).flatMap((image) => {
+        const media = mediaItemFromFilePath(image.path);
+        return media?.kind === "image" ? [media] : [];
+    });
+    return (
+        <div className={muted ? "py-0.5" : "py-1.5"}>
+            <SdkMarkdown
+                text={item.text}
+                isStreaming={item.streaming}
+                muted={muted}
+                onOpenFile={onOpenFile}
+                mediaItems={gallery}
+            />
+            {generated.length > 0 ? (
+                <div data-generated-images="" className="mt-2 flex flex-wrap gap-2">
+                    {generated.map((media) => (
+                        <ChatImage key={media.key} item={media} gallery={gallery} />
+                    ))}
+                </div>
+            ) : null}
+            {item.textTruncated ? (
+                item.streaming ? (
+                    <div className="text-muted-foreground mt-1.5 text-xs italic">
+                        Response truncated while streaming — full message available once finished
+                    </div>
+                ) : onLoadDetail ? (
+                    <button
+                        type="button"
+                        disabled={loadingText}
+                        onClick={() => onLoadDetail(item.id, "text")}
+                        className="text-accent hover:text-accent/80 mt-1.5 text-xs font-medium disabled:opacity-50">
+                        {loadingText ? "Loading…" : "Load full message"}
+                    </button>
+                ) : null
+            ) : null}
+        </div>
+    );
+}
+
 const WorkLogLeafRow = memo(function WorkLogLeafRow({
     sessionKey,
     itemId,
@@ -210,6 +268,20 @@ const WorkLogLeafRow = memo(function WorkLogLeafRow({
                 onLoadDetail={onLoadDetail}
                 mediaGallery={mediaGallery}
             />
+        );
+    }
+
+    if (item.kind === "assistant_message") {
+        return (
+            <div data-work-note="" className="px-1">
+                <AssistantMessage
+                    item={item}
+                    muted
+                    loadingText={loadingField === "text"}
+                    onOpenFile={onOpenFile}
+                    onLoadDetail={onLoadDetail}
+                />
+            </div>
         );
     }
 
@@ -299,6 +371,7 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                 active: summary.active,
                 preview: summary.preview,
                 stepCount: summary.stepIds.length,
+                noteCount: summary.noteCount,
                 ...summary.counts,
             };
         }),
@@ -326,16 +399,19 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
 
     const isActivelyRunning =
         groupSummary.active || (isTrailing && isSessionWorking && !hasFollowingAssistant);
-    const { stepCount } = groupSummary;
+    const { stepCount, noteCount } = groupSummary;
+    const canOpen = stepCount + noteCount > 0;
     // Finished reasoning on its own leaves nothing to show.
-    if (stepCount === 0 && !isActivelyRunning) return null;
+    if (!canOpen && !isActivelyRunning) return null;
     // Steps stay folded until asked for: the header's live status is enough while it runs.
-    const expanded = stepCount > 0 && userExpanded;
+    const expanded = canOpen && userExpanded;
 
     const stepLabel = stepCount === 1 ? "1 step" : `${stepCount} steps`;
     const headerTitle =
         stepCount === 0
-            ? "Thinking…"
+            ? isActivelyRunning
+                ? "Thinking…"
+                : "Notes"
             : isActivelyRunning
               ? `Working · ${stepLabel}`
               : `Worked through ${stepLabel}`;
@@ -348,8 +424,8 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
         <WorkLogBlock layout="standalone">
             <div>
                 <WorkLogButton
-                    aria-expanded={stepCount > 0 ? expanded : undefined}
-                    disabled={stepCount === 0}
+                    aria-expanded={canOpen ? expanded : undefined}
+                    disabled={!canOpen}
                     onClick={() => setUserExpanded(!expanded)}
                     icon={
                         isActivelyRunning ? (
@@ -409,7 +485,6 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
 const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     sessionKey,
     itemId,
-    intermediate = false,
     readOnly,
     pendingPlanApproval,
     isRespondingToPlan,
@@ -419,7 +494,6 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
 }: {
     sessionKey: string;
     itemId: string;
-    intermediate?: boolean;
     readOnly: boolean;
     pendingPlanApproval?: SdkPendingApprovalRequest;
     isRespondingToPlan?: boolean;
@@ -438,20 +512,14 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     const loadingMarkdown = useSdkSessionStore(
         (state) => state.sessions[sessionKey]?.itemDetailLoading[`${itemId}:markdown`] ?? false,
     );
-    // One gallery per message: an assistant's markdown and generated images open together. A user
-    // message renders its text plain, so only its attachments are media.
-    const gallery = useMemo(() => {
-        if (item?.kind === "user_message") {
-            return messageMediaItems({ attachments: item.attachments });
-        }
-        if (item?.kind === "assistant_message") {
-            return messageMediaItems({
-                markdown: item.text,
-                generatedImages: item.generatedImages,
-            });
-        }
-        return undefined;
-    }, [item]);
+    // A user message renders its text plain, so only its attachments are media.
+    const gallery = useMemo(
+        () =>
+            item?.kind === "user_message"
+                ? messageMediaItems({ attachments: item.attachments })
+                : undefined,
+        [item],
+    );
 
     if (!item) return null;
 
@@ -481,50 +549,16 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
             );
         }
 
-        case "assistant_message": {
-            const generated = (item.generatedImages ?? []).flatMap((image) => {
-                const media = mediaItemFromFilePath(image.path);
-                return media?.kind === "image" ? [media] : [];
-            });
+        case "assistant_message":
             return (
-                <div
-                    data-assistant-intermediate={intermediate ? "" : undefined}
-                    className={
-                        intermediate ? "border-border/70 my-0.5 border-l-2 py-0.5 pl-3" : "py-1.5"
-                    }>
-                    <SdkMarkdown
-                        text={item.text}
-                        isStreaming={item.streaming}
-                        muted={intermediate}
-                        onOpenFile={onOpenFile}
-                        mediaItems={gallery}
-                    />
-                    {generated.length > 0 && gallery ? (
-                        <div data-generated-images="" className="mt-2 flex flex-wrap gap-2">
-                            {generated.map((media) => (
-                                <ChatImage key={media.key} item={media} gallery={gallery} />
-                            ))}
-                        </div>
-                    ) : null}
-                    {item.textTruncated ? (
-                        item.streaming ? (
-                            <div className="text-muted-foreground mt-1.5 text-xs italic">
-                                Response truncated while streaming — full message available once
-                                finished
-                            </div>
-                        ) : onLoadDetail ? (
-                            <button
-                                type="button"
-                                disabled={loadingText}
-                                onClick={() => onLoadDetail(item.id, "text")}
-                                className="text-accent hover:text-accent/80 mt-1.5 text-xs font-medium disabled:opacity-50">
-                                {loadingText ? "Loading…" : "Load full message"}
-                            </button>
-                        ) : null
-                    ) : null}
-                </div>
+                <AssistantMessage
+                    item={item}
+                    muted={false}
+                    loadingText={loadingText}
+                    onOpenFile={onOpenFile}
+                    onLoadDetail={onLoadDetail}
+                />
             );
-        }
 
         case "proposed_plan":
             return (
@@ -699,16 +733,10 @@ export const SdkTimeline = memo(function SdkTimeline({
         if (!session) return "";
         return serializePlanItemRefs(session.itemOrder, session.itemsById);
     });
-    const intermediateIdsKey = useSdkSessionStore((state) => {
+    const foldedNoteIdsKey = useSdkSessionStore((state) => {
         const session = state.sessions[sessionKey];
         if (!session) return "";
-        return [
-            ...findIntermediateAssistantIds(
-                session.itemOrder,
-                session.itemsById,
-                session.snapshotMeta.activeTurnId,
-            ),
-        ].join("\0");
+        return [...findFoldedNoteIds(session.itemOrder, session.itemsById)].join("\0");
     });
 
     const scrollerRef = useRef<HTMLDivElement>(null);
@@ -717,12 +745,13 @@ export const SdkTimeline = memo(function SdkTimeline({
     const [showJumpToLatest, setShowJumpToLatest] = useState(false);
 
     const segments = useMemo(
-        () => buildTimelineSegments(itemOrder, itemKinds),
-        [itemOrder, itemKinds],
-    );
-    const intermediateAssistantIds = useMemo(
-        () => (intermediateIdsKey ? new Set(intermediateIdsKey.split("\0")) : EMPTY_ID_SET),
-        [intermediateIdsKey],
+        () =>
+            buildTimelineSegments(
+                itemOrder,
+                itemKinds,
+                foldedNoteIdsKey ? new Set(foldedNoteIdsKey.split("\0")) : undefined,
+            ),
+        [itemOrder, itemKinds, foldedNoteIdsKey],
     );
 
     const fallbackPlanApprovals = useMemo(() => {
@@ -828,7 +857,6 @@ export const SdkTimeline = memo(function SdkTimeline({
                                     key={segment.itemId}
                                     sessionKey={sessionKey}
                                     itemId={segment.itemId}
-                                    intermediate={intermediateAssistantIds.has(segment.itemId)}
                                     readOnly={readOnly}
                                     pendingPlanApproval={linkedPlan}
                                     isRespondingToPlan={

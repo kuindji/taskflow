@@ -6206,6 +6206,333 @@ describe("ClaudeSdkDriver", () => {
     });
 });
 
+describe("ClaudeSdkDriver message marks", () => {
+    type StreamEvent = Record<string, unknown>;
+    type AssistantItem = Extract<SdkTurnItem, { kind: "assistant_message" }>;
+
+    async function start(options: { modern?: boolean } = {}) {
+        const { queryFn, getLast } = createFakeQueryFn(
+            undefined,
+            options.modern
+                ? {
+                      initPromise: Promise.resolve({
+                          commands: [],
+                          output_style: "default",
+                          available_output_styles: ["default"],
+                          claude_code_version: "2.1.346",
+                          hook_on_failure_supported: true,
+                      }),
+                  }
+                : undefined,
+        );
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
+            baseEnv: () => ({ HOME: "/Users/test" }),
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(makeStartCtx(), collector.callbacks);
+        const ctrl = getLast();
+        await handle.sendPrompt("Go");
+        await flushMicrotasks();
+
+        const push = (message: Record<string, unknown>) =>
+            ctrl.pushMessage({
+                session_id: "s-marks",
+                parent_tool_use_id: null,
+                uuid: crypto.randomUUID(),
+                ...message,
+            } as unknown as SDKMessage);
+        const stream = (event: StreamEvent, extra: Record<string, unknown> = {}) =>
+            push({ type: "stream_event", event, ...extra });
+        const complete = (
+            id: string,
+            content: unknown[],
+            stopReason: string | null,
+            extra: Record<string, unknown> = {},
+        ) =>
+            push({
+                type: "assistant",
+                message: { id, content, stop_reason: stopReason },
+                ...extra,
+            });
+        const upserts = () =>
+            collector.events.flatMap((event): AssistantItem[] =>
+                event.type === "item.upsert" && event.item.kind === "assistant_message"
+                    ? [event.item]
+                    : [],
+            );
+        /** The last state of each text item, in order of appearance. */
+        const texts = () => [...new Map(upserts().map((item) => [item.id, item])).values()];
+        return { handle, ctrl, collector, stream, complete, push, upserts, texts };
+    }
+
+    const messageStart = (id: string): StreamEvent => ({ type: "message_start", message: { id } });
+    const block = (index: number, type: "text" | "thinking", text: string): StreamEvent[] => [
+        { type: "content_block_start", index, content_block: { type, [type]: "" } },
+        {
+            type: "content_block_delta",
+            index,
+            delta:
+                type === "text"
+                    ? { type: "text_delta", text }
+                    : { type: "thinking_delta", thinking: text },
+        },
+        { type: "content_block_stop", index },
+    ];
+    const tool = (index: number, name: string): StreamEvent[] => [
+        {
+            type: "content_block_start",
+            index,
+            content_block: { type: "tool_use", id: `tool-${name}-${index}`, name, input: {} },
+        },
+        { type: "content_block_stop", index },
+    ];
+    const stop = (reason: string): StreamEvent[] => [
+        { type: "message_delta", delta: { stop_reason: reason }, usage: { output_tokens: 1 } },
+        { type: "message_stop" },
+    ];
+    const success = {
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        total_cost_usd: 0,
+        usage: { input_tokens: 1, output_tokens: 1 },
+        result: "",
+    };
+
+    const cases: { name: string; events: StreamEvent[]; phases: AssistantItem["phase"][] }[] = [
+        {
+            name: "text before a tool call is commentary",
+            events: [...block(0, "text", "Checking."), ...tool(1, "Bash"), ...stop("tool_use")],
+            phases: ["commentary"],
+        },
+        {
+            name: "text at the end of a turn is the final answer",
+            events: [...block(0, "text", "Done."), ...stop("end_turn")],
+            phases: ["final_answer"],
+        },
+        {
+            name: "a stop sequence ends an answer, too",
+            events: [...block(0, "text", "Done."), ...stop("stop_sequence")],
+            phases: ["final_answer"],
+        },
+        {
+            name: "every text block of a message is marked",
+            events: [
+                ...block(0, "text", "One."),
+                ...block(1, "thinking", "Hm."),
+                ...block(2, "text", "Two."),
+                ...stop("end_turn"),
+            ],
+            phases: ["final_answer", "final_answer"],
+        },
+        {
+            name: "text before a question is an answer",
+            events: [
+                ...block(0, "text", "Here is why I ask."),
+                ...tool(1, "AskUserQuestion"),
+                ...stop("tool_use"),
+            ],
+            phases: ["final_answer"],
+        },
+        {
+            name: "text before a plan is an answer",
+            events: [
+                ...block(0, "text", "The plan:"),
+                ...tool(1, "ExitPlanMode"),
+                ...stop("tool_use"),
+            ],
+            phases: ["final_answer"],
+        },
+        {
+            name: "a cut-off message has no mark",
+            events: [...block(0, "text", "Half a"), ...stop("max_tokens")],
+            phases: [undefined],
+        },
+        {
+            name: "an interrupted message has no mark",
+            events: block(0, "text", "Half a"),
+            phases: [undefined],
+        },
+    ];
+    for (const { name, events, phases } of cases) {
+        test(name, async () => {
+            const { handle, stream, texts, collector } = await start();
+            for (const event of [messageStart("msg_1"), ...events]) stream(event);
+            await flushMicrotasks();
+            expect(texts().map((item) => item.phase)).toEqual(phases);
+            expect(texts().every((item) => !item.streaming && item.text.length > 0)).toBe(true);
+            if (phases[0] === undefined) expect("phase" in (texts()[0] ?? {})).toBe(false);
+            expect(
+                collector.events.some(
+                    (e) =>
+                        e.type === "item.upsert" &&
+                        e.item.kind === "reasoning" &&
+                        "phase" in e.item,
+                ),
+            ).toBe(false);
+            await handle.close();
+        });
+    }
+
+    test("a question in an earlier message doesn't make later notes answers", async () => {
+        const { handle, stream, texts } = await start();
+        for (const event of [
+            messageStart("msg_1"),
+            ...block(0, "text", "Why I ask."),
+            ...tool(1, "AskUserQuestion"),
+            ...stop("tool_use"),
+            messageStart("msg_2"),
+            ...block(0, "text", "Checking."),
+            ...tool(1, "Bash"),
+            ...stop("tool_use"),
+        ]) {
+            stream(event);
+        }
+        await flushMicrotasks();
+        expect(texts().map((item) => item.phase)).toEqual(["final_answer", "commentary"]);
+        await handle.close();
+    });
+
+    test("a block that closes after the stop reason gets the mark", async () => {
+        for (const closing of ["message_stop", "result"]) {
+            const { handle, stream, push, upserts, texts, collector } = await start();
+            stream(messageStart("msg_1"));
+            for (const event of block(0, "text", "Done.").slice(0, 2)) stream(event);
+            const [delta, end] = stop("end_turn");
+            stream(delta);
+            if (closing === "message_stop") stream(end);
+            push(success);
+            await flushMicrotasks();
+            expect(texts()).toHaveLength(1);
+            expect(texts()[0]).toMatchObject({
+                phase: "final_answer",
+                text: "Done.",
+                streaming: false,
+            });
+            const last = collector.events.findIndex(
+                (e) => e.type === "item.upsert" && e.item === upserts().at(-1),
+            );
+            const completed = collector.events.findIndex((e) => e.type === "turn.completed");
+            expect(last).toBeLessThan(completed);
+            await handle.close();
+        }
+    });
+
+    test("a complete message that corrects the text keeps the mark", async () => {
+        for (const early of [true, false]) {
+            const { handle, stream, complete, texts } = await start();
+            const [open, delta, close] = block(0, "text", "Hello");
+            const correct = () => complete("msg_1", [{ type: "text", text: "Hello there!" }], null);
+            stream(messageStart("msg_1"));
+            stream(open);
+            stream(delta);
+            if (early) correct();
+            stream(close);
+            for (const event of stop("end_turn")) stream(event);
+            if (!early) correct();
+            await flushMicrotasks();
+            expect(texts()).toHaveLength(1);
+            expect(texts()[0]).toMatchObject({ text: "Hello there!", phase: "final_answer" });
+            await handle.close();
+        }
+    });
+
+    test("a complete message can bring the mark itself", async () => {
+        for (const early of [true, false]) {
+            const { handle, stream, complete, texts } = await start();
+            const [open, delta, close] = block(0, "text", "Hello");
+            stream(messageStart("msg_1"));
+            stream(open);
+            stream(delta);
+            if (!early) stream(close);
+            complete("msg_1", [{ type: "text", text: "Hello" }], "end_turn");
+            if (early) stream(close);
+            stream({ type: "message_stop" });
+            await flushMicrotasks();
+            expect(texts()).toHaveLength(1);
+            expect(texts()[0]).toMatchObject({ text: "Hello", phase: "final_answer" });
+            await handle.close();
+        }
+    });
+
+    test("a message that was never streamed is marked", async () => {
+        const { handle, complete, texts } = await start();
+        complete("msg_1", [{ type: "text", text: "Done." }], "end_turn");
+        complete(
+            "msg_2",
+            [
+                { type: "text", text: "Why I ask." },
+                { type: "tool_use", id: "q", name: "AskUserQuestion", input: {} },
+            ],
+            "tool_use",
+        );
+        complete("msg_3", [{ type: "text", text: "No reason given." }], null);
+        await flushMicrotasks();
+        expect(texts().map((item) => item.phase)).toEqual([
+            "final_answer",
+            "final_answer",
+            undefined,
+        ]);
+        await handle.close();
+    });
+
+    test("subagent text has no mark", async () => {
+        const { handle, stream, complete, texts } = await start();
+        const inside = { parent_tool_use_id: "agent-1" };
+        for (const event of [
+            messageStart("msg_1"),
+            ...block(0, "text", "From a subagent."),
+            ...stop("end_turn"),
+        ]) {
+            stream(event, inside);
+        }
+        complete("msg_2", [{ type: "text", text: "Again." }], "end_turn", inside);
+        await flushMicrotasks();
+        expect(texts()).toHaveLength(2);
+        expect(texts().some((item) => "phase" in item)).toBe(false);
+        await handle.close();
+    });
+
+    test("a mark or a correction never moves an item to another turn", async () => {
+        const { handle, ctrl, stream, complete, upserts } = await start({ modern: true });
+        const stamped = { user_message_uuid: ctrl.prompts[0]?.uuid };
+        stream(messageStart("msg_1"));
+        for (const event of block(0, "text", "Unclear whose")) stream(event);
+        const [delta, end] = stop("end_turn");
+        stream(delta, stamped);
+        stream(end);
+        complete("msg_1", [{ type: "text", text: "Unclear whose turn" }], null, stamped);
+        await flushMicrotasks();
+        expect(upserts().at(-1)).toMatchObject({
+            text: "Unclear whose turn",
+            phase: "final_answer",
+        });
+        expect(new Set(upserts().map((item) => item.turnId)).size).toBe(1);
+        await handle.close();
+    });
+
+    test("the mark survives when the result moves items to a background turn", async () => {
+        const { handle, stream, push, upserts, collector } = await start({ modern: true });
+        for (const event of [
+            messageStart("msg_1"),
+            ...block(0, "text", "Background news."),
+            ...stop("end_turn"),
+        ]) {
+            stream(event);
+        }
+        push({ ...success, queued_turn_count: 1 });
+        await flushMicrotasks();
+        const started = collector.events.find((e) => e.type === "turn.started");
+        expect(upserts().at(-1)?.phase).toBe("final_answer");
+        expect(upserts().at(-1)?.turnId).not.toBe(
+            started?.type === "turn.started" ? started.turnId : "",
+        );
+        await handle.close();
+    });
+});
+
 describe("ClaudeSdkDriver tool-output images", () => {
     let dataDir: string;
     let store: MediaStore;
