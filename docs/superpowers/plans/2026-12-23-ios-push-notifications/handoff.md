@@ -17,7 +17,9 @@
 
 - **Task 7.1 done** (2026-12-23), no code changed. Type checks, lint and formatting: no errors. Tests, one process per file: 638 of 644 files pass; none of the six failures comes from this branch (see Facts). Neon reviewed the whole branch twice in parallel, once from the Mac's side and once from the phone's: no P1 or P2 in either. With a generated key in a sandboxed backend, the key was in no file, log, response, event or process argument, and nothing was left in the Keychain; the branch's history holds no real key.
 
-**Next step:** stopped at the gate before Task 7.2. It needs the owner: their push key, entered by them in the sandboxed desktop, and their iPhone. Steps are in `07-verification.md`.
+- **Task 7.2 done** (2026-12-24) on an iPhone 15 Pro with iOS 27.2.1 and a real sandbox key: every case in `07-verification.md` passed, including a permission request on the locked phone (seen by the owner). `05c90fe6`: `parsePushData` reads only `request.trigger.payload.taskflow`, the one place a real push has our data. Neon round 1: no P1 or P2. The app's own banner, with the app open on the same machine, was not caught in a screenshot; the log shows the push arrived and iOS kept it hidden, which happens only after that banner. The test app, backends, key in the Keychain and build output are removed.
+
+**Next step:** none for an agent until the owner asks. Theirs to ask for: the merge (conflicts below), version bump, push, and the TestFlight upload, which first needs the `aps-environment` check in `testflight.ts` (Task 7.3).
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -80,12 +82,19 @@ Different from the plan:
 
 Good to know:
 
-- In the package source, a push straight from Apple has our object in `request.trigger.payload.taskflow`; `content.data` holds only `userInfo["body"]`. Task 7.2 confirms it with a real one.
+- A push straight from Apple has our object in `request.trigger.payload.taskflow`, and `content.data` is null. Confirmed with real ones: tapped, received with the app open, and in iOS's list.
 - `shownAlerts` hides a push only after its banner and a banner only after its push. The same push twice shows twice; Apple's collapse ID merges those.
-- On the iOS 27.0 simulator `getNotificationSettings` never answered, also in a bare app without our code, so there was no question and no status line. Use an iOS 18.2 simulator. iOS 27 is unproven until the iPhone check in 7.2.
+- On the iOS 27.0 simulator `getNotificationSettings` never answered, also in a bare app without our code, so there was no question and no status line. Use an iOS 18.2 simulator. On a real iPhone with iOS 27.2.1 both work.
 - agent-device brings the app it is bound to forward before a tap. To tap a notification from the home screen, bind it to `com.apple.springboard`.
 - A development build reopens the last bundle URL. Check that it is your Metro's port: another worktree may be running one.
 - `install-device.ts --build-only` builds and signs without a device.
+
+## From Section 7
+
+- Apple's keys limited to topics work for one environment only, sandbox or production. The test key (`99T35SK4NZ`) is sandbox and `com.bearingkind.taskflow.dev` only, so the TestFlight build needs another key: production, for `com.bearingkind.taskflow`. A key for all topics can cover both.
+- `PushKeyRow`'s hint says to create a key for all topics; a limited one works too.
+- agent-device 0.21.13 and 0.22.11 can fail on physical devices with Xcode 27.3: `devicectl list devices` takes about 7 s and their limit is 8 s. A longer limit fixed it. Tapping a banner is a race on a busy Mac; tap it in Notification Center instead.
+- A registered dev server can be stopped from Taskflow's list at any time. Don't register a backend a long check depends on.
 
 ## Facts
 
