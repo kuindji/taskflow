@@ -3,7 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { MSG, type MediaUrlCreatePayload } from "@taskflow/shared";
 import type { SdkSessionMedia, SdkTransport } from "../types";
-import type { MediaViewerOptions } from "../media/media-context";
+import type { MediaHostCallbacks, MediaViewerOptions } from "../media/media-context";
 import type { MediaItem } from "../media/media-items";
 import { SdkMediaProvider } from "../media/MediaContext";
 import { SdkMarkdown } from "./SdkMarkdown";
@@ -53,7 +53,7 @@ interface Harness {
 
 async function mount(
     text: string,
-    opts?: { media?: SdkSessionMedia; isStreaming?: boolean },
+    opts?: { media?: SdkSessionMedia; isStreaming?: boolean; host?: MediaHostCallbacks },
 ): Promise<Harness> {
     const { transport, mints } = fakeTransport();
     const viewer: Harness["viewer"] = [];
@@ -71,6 +71,7 @@ async function mount(
             sessionId="s1"
             transport={transport}
             media={media}
+            host={opts?.host}
             openViewer={openViewer}>
             <SdkMarkdown text={markdown} isStreaming={isStreaming} onOpenFile={onOpenFile} />
         </SdkMediaProvider>
@@ -99,10 +100,23 @@ function link(container: HTMLElement, label: string): HTMLAnchorElement {
     return el;
 }
 
-function click(el: Element, init?: MouseEventInit) {
+/** Returns the event: `defaultPrevented` is false when the link's own behaviour is left to run. */
+function click(el: Element, init?: MouseEventInit): MouseEvent {
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
     act(() => {
-        el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
+        el.dispatchEvent(event);
     });
+    return event;
+}
+
+function linkHost() {
+    const inApp: string[] = [];
+    const external: string[] = [];
+    const host: MediaHostCallbacks = {
+        onOpenUrl: (url) => inApp.push(url),
+        onOpenExternalUrl: (url) => external.push(url),
+    };
+    return { host, inApp, external };
 }
 
 describe("SdkMarkdown media", () => {
@@ -302,6 +316,37 @@ describe("SdkMarkdown media", () => {
             kind: "direct",
             uri: "https://example.test/shot.png",
         });
+    });
+
+    test("a web link opens in the app; with a modifier, in the system browser", async () => {
+        const { host, inApp, external } = linkHost();
+        const { container } = await mount("[docs](https://example.test/docs)", { host });
+        expect(click(link(container, "docs")).defaultPrevented).toBe(true);
+        expect(inApp).toEqual(["https://example.test/docs"]);
+        expect(external).toEqual([]);
+        expect(click(link(container, "docs"), { metaKey: true }).defaultPrevented).toBe(true);
+        expect(inApp).toHaveLength(1);
+        expect(external).toEqual(["https://example.test/docs"]);
+    });
+
+    test("a modifier click on a web media link opens it in the system browser", async () => {
+        const { host, inApp, external } = linkHost();
+        const { container, viewer } = await mount("[shot](https://example.test/a.png)", { host });
+        click(link(container, "shot"));
+        expect(viewer).toHaveLength(1);
+        expect(click(link(container, "shot"), { metaKey: true }).defaultPrevented).toBe(true);
+        expect(external).toEqual(["https://example.test/a.png"]);
+        expect(viewer).toHaveLength(1);
+        expect(inApp).toEqual([]);
+    });
+
+    test("mail links, and web links without a host, keep the link's own behaviour", async () => {
+        const { host, inApp, external } = linkHost();
+        const mail = await mount("[mail](mailto:a@example.test)", { host });
+        expect(click(link(mail.container, "mail")).defaultPrevented).toBe(false);
+        expect([...inApp, ...external]).toEqual([]);
+        const bare = await mount("[docs](https://example.test/docs)");
+        expect(click(link(bare.container, "docs")).defaultPrevented).toBe(false);
     });
 
     test("unsafe links stay inert", async () => {

@@ -3,6 +3,7 @@ import { app, BrowserWindow, screen } from "electron";
 import { join } from "path";
 import { backendOrigin } from "./backend-url";
 import * as browserHost from "./browser-host";
+import { openExternalUrl } from "./external-url";
 
 interface SavedWindowBounds {
     x?: number;
@@ -189,6 +190,14 @@ async function buildWindow(): Promise<void> {
         if (url.startsWith("file://")) {
             event.preventDefault();
         }
+    });
+
+    // Without this, a link with `target="_blank"` opens as a bare window of the app.
+    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+        openExternalUrl(url).catch((error: unknown) => {
+            console.error("Could not open a link in the system browser", error);
+        });
+        return { action: "deny" };
     });
 
     const devUrl = deps.getUIDevServerURL();

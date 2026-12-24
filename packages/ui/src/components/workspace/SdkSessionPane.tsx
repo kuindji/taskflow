@@ -34,6 +34,7 @@ import {
     backendPathFlavour,
     droppedPaths,
     openExternalUrl,
+    openUrlInApp,
 } from "@/components/panes/terminal/terminal-links";
 import { Button } from "@/components/ui/button";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
@@ -151,6 +152,7 @@ function SdkSessionPane({
                 if (window.taskflow) void window.taskflow.downloadMediaUrl(url);
                 else downloadInFrame(url);
             },
+            onOpenUrl: (url) => openUrlInApp(url, workspaceKey),
             // The system browser, not an app window.
             onOpenExternalUrl: openExternalUrl,
             // A dropped or picked file is on this machine; an agent elsewhere can't open it.

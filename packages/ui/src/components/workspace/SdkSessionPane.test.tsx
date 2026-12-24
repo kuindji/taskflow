@@ -672,6 +672,37 @@ describe("SdkSessionPane", () => {
         expect(opened).toEqual(["https://example.test/cat.png"]);
     });
 
+    test("a clicked link opens a browser tab here; with Cmd, the system browser", async () => {
+        const { el } = await showChatImage("See [docs](https://example.test/docs)");
+        const anchor = el.querySelector<HTMLAnchorElement>('a[href="https://example.test/docs"]');
+        if (!anchor) throw new Error("no link");
+        const opened: string[] = [];
+        const click = (init?: MouseEventInit) =>
+            act(async () => {
+                anchor.dispatchEvent(
+                    new MouseEvent("click", { bubbles: true, cancelable: true, ...init }),
+                );
+            });
+        const browserTabs = () =>
+            (useSessionStore.getState().tabsByWorkspace[WORKSPACE] ?? []).filter(
+                (tab) => tab.type === "browser",
+            );
+        const original = window.taskflow;
+        window.taskflow = {
+            openExternalUrl: (url: string) => (opened.push(url), Promise.resolve()),
+        } as unknown as NonNullable<typeof window.taskflow>;
+        try {
+            await click({ metaKey: true });
+            expect(opened).toEqual(["https://example.test/docs"]);
+            expect(browserTabs()).toHaveLength(0);
+            await click();
+        } finally {
+            window.taskflow = original;
+        }
+        expect(opened).toHaveLength(1);
+        expect(browserTabs().map((tab) => tab.url)).toEqual(["https://example.test/docs"]);
+    });
+
     test("Open diff against stale status refreshes it before giving up", async () => {
         let statusCalls = 0;
         const { requests } = await attach((type) => {

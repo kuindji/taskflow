@@ -7,6 +7,7 @@ import { join } from "path";
 import type { ForceRestartOptions, TunnelFailure } from "@taskflow/shared";
 import { downloadArtifact, isArtifactUrl } from "./artifact-download";
 import { createLastPathTracker } from "./dialog-last-path";
+import { openExternalUrl } from "./external-url";
 import { downloadMediaUrl } from "./media-download";
 import { LOCAL_BACKEND_ID, listAttachedBackends } from "./attached-backends";
 import type { BackendRegistry, TunnelManager } from "@taskflow/shared/remote";
@@ -52,10 +53,7 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
     ipcMain.handle("get-backend-port", () => deps.getBackendPort());
     ipcMain.handle("take-pending-notification-click", () => deps.takePendingNotificationClick());
 
-    ipcMain.handle("open-external-url", (_event, url: string) => {
-        if (!url.startsWith("https://") && !url.startsWith("http://")) return;
-        return shell.openExternal(url);
-    });
+    ipcMain.handle("open-external-url", (_event, url: string) => openExternalUrl(url));
 
     ipcMain.on("tray-state-changed", (_event, status: TrayState) => {
         deps.setRendererTrayState(status);

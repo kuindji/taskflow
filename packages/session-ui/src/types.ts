@@ -34,6 +34,8 @@ export interface SdkSessionHostCallbacks {
      * as a streaming download, never through a renderer blob.
      */
     onDownloadMedia?: (url: string) => void;
+    /** Opens a clicked web link inside the app; outside it when absent. */
+    onOpenUrl?: (url: string) => void;
     /** Opens a web URL outside the app (the system browser); a new tab when absent. */
     onOpenExternalUrl?: (url: string) => void;
     /**

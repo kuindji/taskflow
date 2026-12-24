@@ -28,7 +28,7 @@ import { cn } from "../utils/cn";
 import { ChatAudio } from "../media/ChatAudio";
 import { ChatImage, MediaUnavailable } from "../media/ChatImage";
 import { ChatVideo } from "../media/ChatVideo";
-import { useSessionMedia } from "../media/media-context";
+import { useSessionMedia, type MediaHostCallbacks } from "../media/media-context";
 import {
     galleryAt,
     mediaItemFromDestination,
@@ -258,6 +258,23 @@ function hasModifier(event: MouseEvent): boolean {
     return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 }
 
+/**
+ * A web link opens in the app; with a modifier, outside it. Mail links, and hosts that open
+ * neither, keep the link's own behaviour.
+ */
+function openWebLink(
+    event: MouseEvent<HTMLAnchorElement>,
+    host: MediaHostCallbacks | undefined,
+    url: string,
+) {
+    const open = hasModifier(event)
+        ? host?.onOpenExternalUrl
+        : (host?.onOpenUrl ?? host?.onOpenExternalUrl);
+    if (!open || !/^https?:/i.test(url)) return;
+    event.preventDefault();
+    open(url);
+}
+
 function FileLink({ href, children, ...props }: ComponentPropsWithoutRef<"a"> & { href: string }) {
     const { onOpenFile, muted } = useContext(MarkdownMessageContext);
     const { path: filePath, line } = parseFileLinkTarget(href);
@@ -294,7 +311,10 @@ function MediaLink({
     const external = SAFE_EXTERNAL_SCHEME.test(href);
     const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
         if (hasModifier(event)) {
-            if (external) return;
+            if (external) {
+                openWebLink(event, media?.host, href);
+                return;
+            }
             event.preventDefault();
             // The classified path: decoded once, without the `#t=…` or `?…` of the destination.
             const source = classifyMarkdownMediaSource(href);
@@ -324,6 +344,7 @@ function MediaLink({
 }
 
 function MarkdownLink({ href, children, ...props }: ComponentPropsWithoutRef<"a">) {
+    const media = useSessionMedia();
     const { muted } = useContext(MarkdownMessageContext);
     const linkClass = muted ? MUTED_LINK_CLASS : LINK_CLASS;
     const plainClass = muted ? "text-muted-foreground" : "text-foreground";
@@ -356,6 +377,7 @@ function MarkdownLink({ href, children, ...props }: ComponentPropsWithoutRef<"a"
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={(event) => openWebLink(event, media?.host, href)}
                 className={linkClass}>
                 <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
             </a>

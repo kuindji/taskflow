@@ -4,11 +4,16 @@ type Listener = (...args: unknown[]) => void;
 
 const created: FakeWindow[] = [];
 const appListeners = new Map<string, Listener>();
+const openedExternally: string[] = [];
 
 class FakeWindow {
     private listeners = new Map<string, Listener[]>();
     private contentListeners = new Map<string, Listener>();
+    openWindow: ((details: { url: string }) => { action: string }) | null = null;
     webContents = {
+        setWindowOpenHandler: (handler: (details: { url: string }) => { action: string }) => {
+            this.openWindow = handler;
+        },
         on: (event: string, listener: Listener) => void this.contentListeners.set(event, listener),
         mainFrame: {},
         send: () => undefined,
@@ -63,6 +68,12 @@ void mock.module("electron", () => ({
     },
     BrowserWindow: FakeWindow,
     screen: {},
+    shell: {
+        openExternal: (url: string) => {
+            openedExternally.push(url);
+            return Promise.resolve();
+        },
+    },
 }));
 void mock.module("./browser-host", () => ({ detachAll: () => {} }));
 
@@ -79,6 +90,7 @@ let pageErrors: string[];
 
 beforeEach(() => {
     created.length = 0;
+    openedExternally.length = 0;
     requests = [];
     backendPort = 4100;
     settingsBody = "{}";
@@ -123,6 +135,22 @@ test("reports key presses, not key releases, in the window and in its browser ta
         content.emitFromContent("before-input-event", {}, { type: "keyUp" });
     }
     expect(keyPresses).toBe(2);
+});
+
+test("a link's new window goes to the system browser, never to an app window", async () => {
+    const opened = createWindow();
+    releaseSettings();
+    await opened;
+    const page = created[0];
+    for (const url of ["https://example.test/a", "mailto:a@example.test"]) {
+        expect(page.openWindow?.({ url })).toEqual({ action: "deny" });
+    }
+    expect(openedExternally).toEqual(["https://example.test/a", "mailto:a@example.test"]);
+    for (const url of ["about:blank", "file:///etc/hosts", "vscode://file/x", "not a url"]) {
+        expect(page.openWindow?.({ url })).toEqual({ action: "deny" });
+    }
+    expect(openedExternally).toHaveLength(2);
+    page.emit("closed");
 });
 
 test("reports a dead renderer and the errors in the page's console", async () => {

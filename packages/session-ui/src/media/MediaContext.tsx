@@ -95,6 +95,7 @@ export function SdkMediaProvider({
     const viewerOpen = viewer !== null && !openViewerOverride;
     const onOpenFile = host?.onOpenFile;
     const onDownloadMedia = host?.onDownloadMedia;
+    const onOpenUrl = host?.onOpenUrl;
     const onOpenExternalUrl = host?.onOpenExternalUrl;
     const value = useMemo<SessionMedia>(
         () => ({
@@ -105,7 +106,7 @@ export function SdkMediaProvider({
             viewerOpen,
             openViewer,
             closeViewer,
-            host: { onOpenFile, onDownloadMedia, onOpenExternalUrl },
+            host: { onOpenFile, onDownloadMedia, onOpenUrl, onOpenExternalUrl },
         }),
         [
             cache,
@@ -117,6 +118,7 @@ export function SdkMediaProvider({
             closeViewer,
             onOpenFile,
             onDownloadMedia,
+            onOpenUrl,
             onOpenExternalUrl,
         ],
     );
