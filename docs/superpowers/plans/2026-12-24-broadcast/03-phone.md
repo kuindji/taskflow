@@ -9,7 +9,7 @@
 **Produces:** `BroadcastSheet(props: { open: boolean; machineLabel: string; onClose: () => void })`; `SidebarScreen` gets `onBroadcast: () => void`.
 
 - `SidebarScreen` menu: `{ value: "broadcast", label: "Broadcast" }` after "New task", disabled without a `transport`. Use an icon that `pen-icons.generated.ts` already has; if none fits, leave it out.
-- The sheet follows `NewTaskSheet`: `Modal` as `pageSheet`, `SheetHeader` "Broadcast", a multiline `Field` with the count line above it, and "Send" in `SheetFooter`.
+- The sheet follows `NewTaskSheet`: `Modal` as `pageSheet`, `SheetHeader` "Broadcast", a multiline `Field` with the count line above it, and "Send" right under the field. Not in a `SheetFooter`: in a page sheet the keyboard covers the footer, as the simulator showed.
 - It behaves like the desktop dialog: the same rules for Send, the count loaded again every 3 s, the same `broadcastId` until the text changes, the result in place of the field with "Done", the text kept after an error, no closing while sending.
 - An older machine refuses the message type. When the count request fails while connected, the sheet shows `BROADCAST_UNAVAILABLE_TEXT`.
 - `HomeSplit`: `broadcastOpen` also counts for `obscured`, like `newTaskOpen`. A tapped alert closes this sheet as it closes the others, also during a send: the backend finishes it, and its result isn't shown (accepted).

@@ -19,17 +19,14 @@ const Box = (props: { children?: ReactNode }) => createElement("div", null, prop
 let changeText: ((text: string) => void) | undefined;
 
 await mock.module("react-native", () => ({
-    KeyboardAvoidingView: Box,
     Modal: (props: { visible: boolean; children?: ReactNode }) =>
         props.visible ? createElement("div", null, props.children) : null,
-    Platform: { OS: "ios" },
     ScrollView: Box,
     StyleSheet: { create: <T,>(styles: T): T => styles, hairlineWidth: 1 },
     View: Box,
 }));
 await mock.module("react-native-safe-area-context", () => ({ SafeAreaView: Box }));
 await mock.module("../ui/AppText", () => ({ AppText: Box }));
-await mock.module("../ui/Chrome", () => ({ BOTTOM_SKIRT_HEIGHT: 28 }));
 await mock.module("../ui/Button", () => ({
     Button: (props: { label: string; disabled?: boolean; onPress: () => void }) =>
         createElement(
@@ -45,7 +42,6 @@ await mock.module("../ui/Field", () => ({
     },
 }));
 await mock.module("../ui/SheetChrome", () => ({
-    SheetFooter: Box,
     SheetHeader: (props: { onClose: () => void; closeDisabled?: boolean }) =>
         createElement(
             "button",
