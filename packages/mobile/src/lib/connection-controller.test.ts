@@ -231,6 +231,9 @@ function harness(initial: MachineList, opts: { autoHandshake?: SystemInfo | null
             resetStores: () => {
                 log.push("reset");
             },
+            forgetMachine: (id) => {
+                log.push(`forget:${id}`);
+            },
             now: () => clock,
             schedule: (run, delayMs) => {
                 const t = { at: clock + delayMs, run, cancelled: false };
@@ -1280,11 +1283,12 @@ describe("connection controller: remove", () => {
         await flush();
         h.log.length = 0;
         await c.remove("a");
-        expect(h.log.slice(0, 5)).toEqual([
+        expect(h.log.slice(0, 6)).toEqual([
             `detach:${A}`,
             `logout:${A}`,
             `close:${A}`,
             "reset",
+            "forget:a",
             `create:${B}`,
         ]);
         expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "b" } });

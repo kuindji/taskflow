@@ -1,5 +1,9 @@
 import { MSG, type MasterSessionsListResponse, type SessionExitedEvent } from "@taskflow/shared";
 import {
+    changedKeys,
+    isDraftSyncRecord,
+    isUrgentToStore,
+    isWorthStoring,
     makeSdkSessionKey,
     parseSdkSessionKey,
     queuedEditImageScope,
@@ -59,21 +63,11 @@ const DRAFT: StoredText = {
     read(state, sessionKey) {
         const text = state.draftsBySession[sessionKey] ?? "";
         const sync = state.draftSyncBySession[sessionKey] ?? null;
-        // The backend has to learn that the text was cleared, also after a relaunch.
-        const isClearing = sync !== null && (sync.confirmedText !== "" || sync.pending !== null);
-        if (text === "" && !isClearing) return undefined;
+        if (!isWorthStoring(text, sync)) return undefined;
         return JSON.stringify({ text, sync } satisfies StoredDraft);
     },
     sources: (state) => [state.draftsBySession, state.draftSyncBySession],
-    isUrgent(state, before, sessionKey) {
-        // A sent text must not come back, and a save on its way must be known as this device's own.
-        const saveId = state.draftSyncBySession[sessionKey]?.pending?.saveId;
-        return (
-            !state.draftsBySession[sessionKey] ||
-            (saveId !== undefined &&
-                saveId !== before.draftSyncBySession[sessionKey]?.pending?.saveId)
-        );
-    },
+    isUrgent: isUrgentToStore,
 };
 
 const QUEUED_EDIT: StoredText = {
@@ -118,18 +112,6 @@ function storedTexts(prefix: string): Record<string, string> {
     return texts;
 }
 
-function isSyncRecord(value: unknown): value is DraftSyncRecord {
-    if (typeof value !== "object" || value === null) return false;
-    const { draftId, revision, confirmedText, pending }: Partial<DraftSyncRecord> = value;
-    return (
-        (draftId === null || typeof draftId === "string") &&
-        typeof revision === "number" &&
-        typeof confirmedText === "string" &&
-        (pending === null ||
-            (typeof pending?.saveId === "string" && typeof pending.text === "string"))
-    );
-}
-
 function storedDrafts(): Pick<SdkStoredDrafts, "drafts"> & {
     syncs: Record<string, DraftSyncRecord>;
 } {
@@ -138,23 +120,10 @@ function storedDrafts(): Pick<SdkStoredDrafts, "drafts"> & {
     const synced = parseAll<StoredDraft>(storedTexts(DRAFT.prefix), ["text"]);
     for (const [sessionKey, { text, sync }] of Object.entries(synced)) {
         texts[sessionKey] = text;
-        if (isSyncRecord(sync)) syncs[sessionKey] = sync;
+        if (isDraftSyncRecord(sync)) syncs[sessionKey] = sync;
     }
     const drafts = Object.fromEntries(Object.entries(texts).filter(([, text]) => text !== ""));
     return { drafts, syncs };
-}
-
-/** The keys that differ in at least one pair of records. */
-function changedKeys(now: Record<string, unknown>[], then: Record<string, unknown>[]): Set<string> {
-    const keys = new Set<string>();
-    now.forEach((record, index) => {
-        const before = then[index];
-        if (record === before) return;
-        for (const key of [...Object.keys(before), ...Object.keys(record)]) {
-            if (record[key] !== before[key]) keys.add(key);
-        }
-    });
-    return keys;
 }
 
 /** The chats whose drafts came from storage: their session may be gone by now. */

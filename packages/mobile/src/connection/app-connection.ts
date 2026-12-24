@@ -34,6 +34,7 @@ import { forgetSessionState } from "../session/forget-session-state";
 import { fullscreenHtmlRender } from "../session/html-render/fullscreen-render-store";
 import { createSecretSweeper } from "../session/secret-sweeper";
 import { sessionUi } from "../session/session-ui-store";
+import { createConnectionDrafts } from "./connection-drafts";
 
 const EXCHANGE_DEADLINE_MS = 15_000;
 
@@ -66,6 +67,10 @@ export interface AppConnection {
     /** Loads the machine's data and theme again, as on connect (a failed first load's retry). */
     reloadData(): Promise<void>;
     setTaskWorkspaceOpen(open: boolean): void;
+    /** The owner left the chat: an unsent answer is listed now. */
+    chatLeft(sessionKey: string): void;
+    /** Settles when every unsent text is stored on this device. */
+    flushDrafts(): Promise<void>;
 }
 
 function schedule(run: () => void, delayMs: number): () => void {
@@ -153,6 +158,7 @@ export function createAppConnection(): AppConnection {
         );
     };
 
+    const drafts = createConnectionDrafts();
     const lifecycle = createAppLifecycleSource();
     async function loadData(scope: ConnectionScope): Promise<void> {
         await useMobileStore.getState().loadInitialData(scope.transport);
@@ -186,6 +192,7 @@ export function createAppConnection(): AppConnection {
         },
         attach: (scope) => {
             update({ scope });
+            const detachDrafts = drafts.attach(scope);
             const secretSweeper = createSecretSweeper({
                 backendId: scope.backendId,
                 isConnected: () => scope.isCurrent() && scope.client.getStatus() === "connected",
@@ -217,6 +224,7 @@ export function createAppConnection(): AppConnection {
                     archiveLoader.reconnected(archiveWanted);
                 }) ?? (() => {});
             return () => {
+                detachDrafts();
                 // Teardown runs this first, while the transport is still current: the discards go out
                 // on the open client.
                 attachmentDrafts.disposeAll();
@@ -227,7 +235,12 @@ export function createAppConnection(): AppConnection {
             };
         },
         handshake: (scope) => scope.client.sendRequest<SystemInfo>(MSG.SYSTEM_INFO, {}),
-        loadData,
+        loadData: async (scope) => {
+            // Before any chat shows its input: what is typed there would replace a stored text.
+            await drafts.ready();
+            if (scope.isCurrent()) await loadData(scope);
+        },
+        forgetMachine: drafts.forgetMachine,
         resetStores: () => {
             const previous = snapshot.scope;
             useMobileStore.getState().reset();
@@ -266,5 +279,7 @@ export function createAppConnection(): AppConnection {
         setEventTap(tap) {
             eventTap = tap;
         },
+        chatLeft: drafts.left,
+        flushDrafts: drafts.flush,
     };
 }

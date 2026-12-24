@@ -20,12 +20,20 @@ export {
     type SdkSessionStoreState,
     type SdkSentMessage,
     type SdkStoredDrafts,
+    type SdkSubmittedDraft,
     type SdkSubscribeOptions,
 } from "./store/sdk-session-store";
 
 export { createDraftSync, type DraftSync } from "./store/draft-sync";
 
 export type { DraftSyncRecord } from "./store/draft-merge";
+
+export {
+    changedKeys,
+    isDraftSyncRecord,
+    isUrgentToStore,
+    isWorthStoring,
+} from "./store/stored-draft";
 
 export {
     outcomeOf,

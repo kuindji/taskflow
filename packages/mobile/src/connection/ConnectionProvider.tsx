@@ -54,6 +54,8 @@ export function ConnectionProvider(props: { children: ReactNode }): ReactElement
             reloadData: app.reloadData,
             setTaskWorkspaceOpen: app.setTaskWorkspaceOpen,
             setEventTap: app.setEventTap,
+            chatLeft: app.chatLeft,
+            flushDrafts: app.flushDrafts,
             resetKey: snapshot.resetKey,
             readyEpoch,
             media,

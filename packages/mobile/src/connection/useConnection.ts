@@ -22,6 +22,10 @@ export interface ConnectionContextValue {
     setTaskWorkspaceOpen: (open: boolean) => void;
     /** Routes live events through `tap` before the store applies them; null removes it. */
     setEventTap: (tap: EventTap | null) => void;
+    /** The owner left the chat: an unsent answer is listed now. */
+    chatLeft: (sessionKey: string) => void;
+    /** Settles when every unsent text is stored on this device. */
+    flushDrafts: () => Promise<void>;
     /** 0 while the connection isn't ready; new for every ready socket (see `getReadyEpoch`). */
     readyEpoch: number;
     /** Chat media facts from the last accepted handshake; null until then. */

@@ -146,6 +146,8 @@ export interface ConnectionControllerDeps {
     loadData: (scope: ConnectionScope) => Promise<void>;
     /** Machine stores, session-store backend, alerts, selection, open sheets and routes. */
     resetStores: () => void;
+    /** The machine was removed for good; runs after its connection is gone. */
+    forgetMachine: (id: string) => void;
     now: () => number;
     schedule: (run: () => void, delayMs: number) => () => void;
 }
@@ -722,6 +724,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             } else {
                 signingOut = signOut(machine.origin, machine.token);
             }
+            deps.forgetMachine(id);
 
             // Reconcile with whatever is current now: an overlapping action may have changed
             // the list, but Home must never stay on a machine that is gone.

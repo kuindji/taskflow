@@ -420,6 +420,7 @@ describe("terminal controller: connection", () => {
             handshake: () => new Promise((resolve) => handshakes.push(resolve)),
             loadData: () => Promise.resolve(),
             resetStores: () => {},
+            forgetMachine: () => {},
             now: Date.now,
             schedule: () => () => {},
         });

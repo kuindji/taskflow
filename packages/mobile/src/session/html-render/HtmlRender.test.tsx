@@ -313,6 +313,8 @@ function makeConnection(themeCss: CssVariables): ConnectionContextValue {
         reloadData: () => Promise.resolve(),
         setTaskWorkspaceOpen: () => {},
         setEventTap: () => {},
+        chatLeft: () => {},
+        flushDrafts: () => Promise.resolve(),
         readyEpoch: 1,
         terminalsSupported: false,
         platform: "darwin",
