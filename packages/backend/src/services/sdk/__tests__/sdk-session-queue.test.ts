@@ -15,6 +15,7 @@ import { deferred } from "../../../../tests/deferred";
 import { TaskStore } from "../../task-store";
 import { TrayStateTracker } from "../../tray-state-tracker";
 import { KeyedQueue } from "../../keyed-queue";
+import type { ClientContext } from "../../../ws/router";
 import { createMobileBroadcastFilter, createMobileWsGuard } from "../../../ws/mobile-policy";
 import { SdkSessionManager } from "../sdk-session-manager";
 import {
@@ -2782,6 +2783,195 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 await manager.sendPrompt("h-full", `m${i}`, undefined, { mode: "queue" });
             }
             await expectRejects(manager.sendPrompt("h-full", "extra", desktop), "Queue is full");
+        });
+    });
+
+    describe("sending ahead", () => {
+        const texts = (handle: QueueFakeHandle) => handle.prompts.map((p) => p.text);
+        const send = (id: string, text = "all", ctx?: ClientContext) =>
+            manager.sendPrompt(id, text, ctx, { mode: "steer", ahead: true });
+
+        async function queueStateTexts(id: string) {
+            const { held, prompts } = await queueStateOf(id);
+            return { held, queued: prompts.map((p) => p.text) };
+        }
+
+        /** A chat in a turn, with "old" queued. */
+        async function working(id: string, opts?: { activeSteering?: boolean }) {
+            const session = startSession(id, opts);
+            startTurn(session.reg);
+            await manager.sendPrompt(id, "old", undefined, { mode: "queue" });
+            return session;
+        }
+
+        /** An idle chat whose queue, with "old" in it, a failed turn put on hold. */
+        async function paused(id: string, opts?: { activeSteering?: boolean }) {
+            const session = await working(id, opts);
+            endTurn(session.reg, "t1", "failed");
+            await settle();
+            expect(await queueStateTexts(id)).toEqual({ held: true, queued: ["old"] });
+            return session;
+        }
+
+        test("an idle chat starts at once", async () => {
+            const { handle } = startSession("ah-idle");
+            expect((await send("ah-idle")).disposition).toBe("started");
+            expect(texts(handle)).toEqual(["all"]);
+        });
+
+        test("an idle chat with a paused queue starts at once, and the queue stays paused", async () => {
+            const { handle, reg } = await paused("ah-paused");
+            expect((await send("ah-paused")).disposition).toBe("started");
+            startTurn(reg, "t2");
+            endTurn(reg, "t2");
+            await settle();
+            expect(texts(handle)).toEqual(["all"]);
+            expect(await queueStateTexts("ah-paused")).toEqual({ held: true, queued: ["old"] });
+        });
+
+        test("goes into a turn that takes it, past the queue", async () => {
+            const { handle } = await working("ah-steer", { activeSteering: true });
+            expect((await send("ah-steer")).disposition).toBe("steered");
+            expect(handle.steers.map((s) => s.text)).toEqual(["all"]);
+            expect(await queueStateTexts("ah-steer")).toEqual({ held: false, queued: ["old"] });
+        });
+
+        test("goes into the turn also when the queue is paused", async () => {
+            const { handle, reg } = await paused("ah-steer-paused", { activeSteering: true });
+            startTurn(reg, "t2");
+            expect((await send("ah-steer-paused")).disposition).toBe("steered");
+            expect(handle.steers.map((s) => s.text)).toEqual(["all"]);
+        });
+
+        test("is the next message of an agent that takes nothing during a turn", async () => {
+            const { handle, reg } = await working("ah-queue");
+            expect((await send("ah-queue")).disposition).toBe("queued");
+            expect(await queueStateTexts("ah-queue")).toEqual({
+                held: false,
+                queued: ["all", "old"],
+            });
+            handle.sendImpl = async (text) => {
+                handle.prompts.push({ text });
+                startTurn(reg, "t2");
+            };
+            endTurn(reg);
+            await settle();
+            expect(texts(handle)).toEqual(["all"]);
+        });
+
+        test("waits behind an open request, ahead of the queue", async () => {
+            const { handle, reg } = await working("ah-ask", { activeSteering: true });
+            reg.onEvent({
+                type: "request.opened",
+                request: {
+                    kind: "approval",
+                    requestId: "r1",
+                    sessionId: "ah-ask",
+                    turnId: "t1",
+                    createdAt: new Date().toISOString(),
+                    requestKind: "command",
+                    title: "Run it?",
+                    options: ["allow_once", "deny"],
+                },
+            });
+            expect((await send("ah-ask")).disposition).toBe("queued");
+            expect((await queueStateTexts("ah-ask")).queued).toEqual(["all", "old"]);
+            handle.sendImpl = async (text) => {
+                handle.prompts.push({ text });
+                startTurn(reg, "t2");
+            };
+            reg.onEvent({ type: "request.resolved", requestId: "r1" });
+            endTurn(reg);
+            await settle();
+            expect(texts(handle)).toEqual(["all"]);
+        });
+
+        test("fits a full queue", async () => {
+            const { reg } = startSession("ah-full");
+            startTurn(reg);
+            for (let i = 0; i < SDK_MAX_QUEUED_PROMPTS; i += 1) {
+                await manager.sendPrompt("ah-full", `m${i}`, undefined, { mode: "queue" });
+            }
+            expect((await send("ah-full")).disposition).toBe("queued");
+            const { queued } = await queueStateTexts("ah-full");
+            expect(queued).toHaveLength(SDK_MAX_QUEUED_PROMPTS + 1);
+            expect(queued[0]).toBe("all");
+        });
+
+        test("is queued first when the agent turns down the steer", async () => {
+            for (const ErrorType of [SdkSteerUnsupportedError, SdkDefinitivePreDeliveryError]) {
+                const id = `ah-refused-${ErrorType.name}`;
+                const { handle } = await working(id, { activeSteering: true });
+                handle.steerImpl = async () => {
+                    throw new ErrorType("not now");
+                };
+                expect((await send(id)).disposition).toBe("queued");
+                expect((await queueStateTexts(id)).queued).toEqual(["all", "old"]);
+            }
+        });
+
+        test("goes out once when the turn ends during the steer", async () => {
+            const { handle, reg } = await working("ah-late", { activeSteering: true });
+            handle.steerImpl = async () => {
+                endTurn(reg);
+                throw new SdkDefinitivePreDeliveryError("no active turn");
+            };
+            handle.sendImpl = async (text) => {
+                handle.prompts.push({ text });
+                startTurn(reg, "t2");
+            };
+            await send("ah-late");
+            await settle();
+            expect(texts(handle)).toEqual(["all"]);
+            expect((await queueStateTexts("ah-late")).queued).toEqual(["old"]);
+        });
+
+        test("the same with a paused queue, which stays paused", async () => {
+            const { handle, reg } = await paused("ah-late-paused", { activeSteering: true });
+            startTurn(reg, "t2");
+            handle.steerImpl = async () => {
+                endTurn(reg, "t2");
+                throw new SdkDefinitivePreDeliveryError("no active turn");
+            };
+            expect((await send("ah-late-paused")).disposition).toBe("started");
+            await settle();
+            expect(texts(handle)).toEqual(["all"]);
+            expect(await queueStateTexts("ah-late-paused")).toEqual({
+                held: true,
+                queued: ["old"],
+            });
+        });
+
+        test("doesn't link the phone that sent it to the chat", async () => {
+            startSession("ah-phone");
+            manager.mintAgentToken("ah-phone");
+            const phone: ClientContext = {
+                clientId: "m-1",
+                principal: "mobile",
+                mobileSessionId: "ms-1",
+            };
+            await send("ah-phone", "all", phone);
+            expect(manager.getLinkedPhones("ah-phone")).toEqual([]);
+            await manager.sendPrompt("ah-phone", "mine", phone, { mode: "queue" });
+            expect(manager.getLinkedPhones("ah-phone")).toEqual(["ms-1"]);
+        });
+
+        test("waits while sending is held, and goes out once", async () => {
+            const { handle } = startSession("ah-held");
+            manager.setSendingHeld(true);
+            expect((await send("ah-held")).disposition).toBe("queued");
+            await settle();
+            expect(texts(handle)).toEqual([]);
+            manager.setSendingHeld(false);
+            await settle();
+            expect(texts(handle)).toEqual(["all"]);
+        });
+
+        test("a slash command is the next message, not part of the turn", async () => {
+            const { handle } = await working("ah-slash", { activeSteering: true });
+            expect((await send("ah-slash", "/compact")).disposition).toBe("queued");
+            expect(handle.steers).toEqual([]);
+            expect((await queueStateTexts("ah-slash")).queued).toEqual(["/compact", "old"]);
         });
     });
 

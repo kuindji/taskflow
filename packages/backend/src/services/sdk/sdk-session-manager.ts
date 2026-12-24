@@ -3112,12 +3112,16 @@ export class SdkSessionManager {
     private canSteerNow(
         session: LiveSdkSession,
         text: string,
-        ignoreReservationForPromptId?: string,
+        opts?: {
+            ignoreReservationForPromptId?: string;
+            /** The message goes past the queue, so a queue on hold doesn't matter. */
+            ahead?: boolean;
+        },
     ): boolean {
         const reservationOk =
             session.inFlightQueueOp === null ||
-            (ignoreReservationForPromptId !== undefined &&
-                session.inFlightQueueOp.promptId === ignoreReservationForPromptId);
+            (opts?.ignoreReservationForPromptId !== undefined &&
+                session.inFlightQueueOp.promptId === opts.ignoreReservationForPromptId);
         return (
             !this.isHeld(session) &&
             !session.recoveryHold &&
@@ -3130,7 +3134,7 @@ export class SdkSessionManager {
             reservationOk &&
             session.stoppingCount === 0 &&
             session.pendingRequests.size === 0 &&
-            !session.queueHeld &&
+            (opts?.ahead === true || !session.queueHeld) &&
             !isSdkSlashCommandPrompt(text)
         );
     }
@@ -3952,9 +3956,12 @@ export class SdkSessionManager {
             attachments?: string[];
             mode?: SdkPromptFollowUpMode;
             clientMessageId?: string;
+            /** With "steer": goes before everything that is queued, also when the queue is on hold. */
+            ahead?: boolean;
         },
     ): Promise<SdkSessionPromptResponse> {
         const attachmentIds = opts?.attachments ?? [];
+        const ahead = opts?.ahead === true;
         if (text.trim().length === 0 && attachmentIds.length === 0) {
             throw new Error("Prompt is empty");
         }
@@ -3985,7 +3992,7 @@ export class SdkSessionManager {
         // Pre-check queue admission before claiming pending image uploads so a rejected send
         // leaves pending uploads intact and retryable once queue space is freed.
         const willSteerPre =
-            !preStopRaced && opts?.mode === "steer" && this.canSteerNow(session, text);
+            !preStopRaced && opts?.mode === "steer" && this.canSteerNow(session, text, { ahead });
         const preQueuePaused =
             session.queueHeld || session.queuedPrompts[0]?.deliveryState === "uncertain";
         const willQueuePre =
@@ -3993,7 +4000,7 @@ export class SdkSessionManager {
             (this.isHeld(session) ||
                 preBusy ||
                 (preQueuePaused ? !isLegacyWsClient : session.queuedPrompts.length > 0));
-        if (willQueuePre) {
+        if (willQueuePre && !ahead) {
             if (session.queuedPrompts.length >= SDK_MAX_QUEUED_PROMPTS) {
                 throw new Error(`Queue is full (up to ${SDK_MAX_QUEUED_PROMPTS} messages)`);
             }
@@ -4032,7 +4039,10 @@ export class SdkSessionManager {
             throw new Error(`SDK session restarted: ${sessionId}`);
         }
         try {
-            this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+            // Unpairing a phone cuts off the chats it is linked to: one message to every
+            // chat must not link them all.
+            if (ahead) this.assertMobileMutationSync(sessionId, callerCtx);
+            else this.assertAndBindMobileMutationSync(sessionId, callerCtx);
             session.handle.validatePrompt?.(text, images);
         } catch (err) {
             if (images && images.length > 0) {
@@ -4066,11 +4076,14 @@ export class SdkSessionManager {
         }): Promise<SdkSessionPromptResponse> => {
             const entry = buildEntry(extraOpts?.deliveryState);
             const { id } = entry;
+            const goesFirst = ahead && extraOpts?.deliveryState !== "uncertain";
             try {
                 await this.commitQueueChange(
                     session,
                     (cur) => ({
-                        queuedPrompts: [...cur.queuedPrompts, entry],
+                        queuedPrompts: goesFirst
+                            ? [entry, ...cur.queuedPrompts]
+                            : [...cur.queuedPrompts, entry],
                         queueHeld:
                             cur.queueHeld ||
                             extraOpts?.forceHold === true ||
@@ -4078,7 +4091,7 @@ export class SdkSessionManager {
                             session.stopGeneration !== entryStopGen,
                     }),
                     {
-                        bypassAdmissionCap: extraOpts?.bypassAdmissionCap,
+                        bypassAdmissionCap: goesFirst || extraOpts?.bypassAdmissionCap,
                         commitInMemoryOnPersistFailure: extraOpts?.commitInMemoryOnPersistFailure,
                         wantsHold: extraOpts?.forceHold,
                         callerCtx,
@@ -4136,8 +4149,19 @@ export class SdkSessionManager {
             };
         };
 
+        /** The turn a steer was meant for is over, and nothing else goes first. */
+        const canStartInstead = (): boolean =>
+            !this.isHeld(session) &&
+            session.activeTurnId === null &&
+            !session.dispatchingPrompt &&
+            session.inFlightQueueOp === null &&
+            session.pendingQueueMutations === 0 &&
+            session.stoppingCount === 0 &&
+            session.stopGeneration === entryStopGen &&
+            (ahead || (!session.queueHeld && session.queuedPrompts.length === 0));
+
         // Steer into active turn when explicitly requested and eligible.
-        if (!stopRaced && opts?.mode === "steer" && this.canSteerNow(session, text)) {
+        if (!stopRaced && opts?.mode === "steer" && this.canSteerNow(session, text, { ahead })) {
             const { steerPrompt } = session.handle;
             if (typeof steerPrompt === "function") {
                 const steerEntry = buildEntry("uncertain");
@@ -4185,36 +4209,12 @@ export class SdkSessionManager {
                             }),
                             { bypassAdmissionCap: true },
                         ).catch(() => undefined);
-                        if (
-                            !this.isHeld(session) &&
-                            session.activeTurnId === null &&
-                            !session.dispatchingPrompt &&
-                            session.inFlightQueueOp === null &&
-                            session.pendingQueueMutations === 0 &&
-                            session.stoppingCount === 0 &&
-                            session.stopGeneration === entryStopGen &&
-                            !session.queueHeld &&
-                            session.queuedPrompts.length === 0
-                        ) {
-                            return await startImmediately();
-                        }
+                        if (canStartInstead()) return await startImmediately();
                         return await enqueuePrompt();
                     }
                     if (err instanceof SdkDefinitivePreDeliveryError) {
-                        if (
-                            !this.isHeld(session) &&
-                            session.activeTurnId === null &&
-                            !session.dispatchingPrompt &&
-                            session.inFlightQueueOp === null &&
-                            session.pendingQueueMutations === 0 &&
-                            session.stoppingCount === 0 &&
-                            session.stopGeneration === entryStopGen &&
-                            !session.queueHeld &&
-                            session.queuedPrompts.length === 0
-                        ) {
-                            return await startImmediately();
-                        }
-                        if (this.isHeld(session)) return await enqueuePrompt();
+                        if (canStartInstead()) return await startImmediately();
+                        if (ahead || this.isHeld(session)) return await enqueuePrompt();
                         throw err;
                     }
                     // Uncertain steer failure: record as uncertain + held so it's neither lost
@@ -4294,7 +4294,7 @@ export class SdkSessionManager {
         const shouldQueue =
             this.isHeld(session) ||
             postBusy ||
-            (queuePaused ? !isLegacyClient : session.queuedPrompts.length > 0);
+            (!ahead && (queuePaused ? !isLegacyClient : session.queuedPrompts.length > 0));
 
         if (shouldQueue) {
             return enqueuePrompt({ forceHold: stopRaced });
@@ -4976,7 +4976,11 @@ export class SdkSessionManager {
         if (!currentTarget || currentTarget.revision !== reservation.revision) {
             throw new Error("Queued message changed while being sent");
         }
-        if (!this.canSteerNow(session, currentTarget.text, promptId)) {
+        if (
+            !this.canSteerNow(session, currentTarget.text, {
+                ignoreReservationForPromptId: promptId,
+            })
+        ) {
             throw new Error("Cannot steer into the active turn right now");
         }
         if (typeof session.handle.steerPrompt !== "function") {
@@ -5048,7 +5052,9 @@ export class SdkSessionManager {
             }
             if (
                 !targetAfterPreDispatch ||
-                !this.canSteerNow(session, targetAfterPreDispatch.text, promptId)
+                !this.canSteerNow(session, targetAfterPreDispatch.text, {
+                    ignoreReservationForPromptId: promptId,
+                })
             ) {
                 await clearPreDispatchAndAbort(
                     false,
