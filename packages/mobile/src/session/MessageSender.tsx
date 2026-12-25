@@ -34,18 +34,21 @@ export function MessageSender({ sender }: { sender: SdkMessageSender }): ReactEl
     );
 }
 
-const LINE_HEIGHT = 18;
-// 44 pt with the line. Mostly upwards: below is the bubble, 4 to 6 pt away.
-const HIT_SLOP = { top: 44 - LINE_HEIGHT - 4, bottom: 4, left: 8, right: 8 };
+// With the line, 44 pt inside the message's own row: the row above ends with buttons of its own.
+// Downwards it covers the edge of the bubble, above the text.
+const HIT_SLOP = { top: 4, bottom: 14, left: 8, right: 8 };
 
 const styles = StyleSheet.create({
     line: {
         maxWidth: "85%",
+        paddingTop: 8,
+        // Above the bubble, so the touch area wins there.
+        zIndex: 1,
         flexDirection: "row",
         alignItems: "center",
         gap: 3,
         paddingHorizontal: 4,
     },
-    name: { flexShrink: 1, fontSize: TYPE.caption, lineHeight: LINE_HEIGHT },
+    name: { flexShrink: 1, fontSize: TYPE.caption, lineHeight: 18 },
     dim: { opacity: 0.6 },
 });
