@@ -661,6 +661,32 @@ describe("what ends the wait of a tool call", () => {
         expect(hookCalls.splice(0)).toEqual(["message s", "driver"]);
     });
 
+    test("a message from another agent doesn't: it waits for the end of the turn", async () => {
+        owners.set("s", { taskId: "task-1" });
+        const handle = new QueueFakeHandle();
+        handle.activeSteering = true;
+        const reg = manager.registerLiveSession({ sessionId: "s", agentType: "claude", handle });
+        const sender = { sessionId: "s-astra", label: "Astra", canReply: true };
+        const send = () => manager.sendPrompt("s", "iPad?", undefined, { mode: "steer", sender });
+        startTurn(reg);
+        waiting.add("s");
+        expect((await send()).disposition).toBe("queued");
+        expect(handle.steers).toEqual([]);
+        expect(hookCalls).toEqual([]);
+
+        const own = await manager.sendPrompt("s", "mine", undefined, { mode: "steer" });
+        expect(own.disposition).toBe("steered");
+        expect(hookCalls).toEqual(["message s"]);
+
+        // Without a waiting card it goes into the turn, and still reports nothing.
+        waiting.clear();
+        expect((await send()).disposition).toBe("steered");
+        expect(hookCalls).toEqual(["message s"]);
+        endTurn(reg);
+        await settle();
+        expect(handle.prompts).toHaveLength(1);
+    });
+
     test("closing the chat cancels what is pending, a shutdown doesn't", async () => {
         const { reg } = register("s");
         startTurn(reg);

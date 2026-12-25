@@ -24,12 +24,22 @@ export interface SdkTurnItemBase {
     createdAt: string;
 }
 
+/** The agent that wrote a message. Absent: the owner did. */
+export interface SdkMessageSender {
+    sessionId: string;
+    /** The sender's chat name when it wrote. */
+    label: string;
+    /** False for an agent in a terminal, which can't get an answer. */
+    canReply: boolean;
+}
+
 export interface SdkUserMessageItem extends SdkTurnItemBase {
     kind: "user_message";
     text: string;
     textTruncated?: boolean;
     /** Images sent with the prompt (≤ `MEDIA_LIMITS.maxAttachments`). */
     attachments?: SdkImageAttachment[];
+    sender?: SdkMessageSender;
 }
 
 type SdkAssistantMessagePhase = "commentary" | "final_answer";
@@ -261,6 +271,7 @@ export interface SdkQueuedPrompt {
     deliveryState?: "uncertain";
     /** Went before the queue. The next such message goes behind it, so they keep their order. */
     ahead?: true;
+    sender?: SdkMessageSender;
 }
 
 export interface SdkSessionQueueState {

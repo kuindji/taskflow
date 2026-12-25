@@ -5,6 +5,7 @@ import { join } from "path";
 import {
     MSG,
     SDK_MAX_QUEUED_PROMPTS,
+    type SdkMessageSender,
     type SdkQueuedPrompt,
     type SdkSessionQueueChangedEvent,
     type SessionOwnerRef,
@@ -17,6 +18,7 @@ import { TrayStateTracker } from "../../tray-state-tracker";
 import { KeyedQueue } from "../../keyed-queue";
 import type { ClientContext } from "../../../ws/router";
 import { createMobileBroadcastFilter, createMobileWsGuard } from "../../../ws/mobile-policy";
+import { readSenderLine, withSenderLine } from "../agent-message";
 import { SdkSessionManager, SendCutOffError } from "../sdk-session-manager";
 import {
     SdkDefinitivePreDeliveryError,
@@ -47,6 +49,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
     let resolvedDiskImages: Map<string, SdkPromptImage>;
     let discardedClaimedIds: string[];
     let imagesReady: Promise<void>;
+    let userMessages: string[];
 
     beforeEach(async () => {
         tempDir = await mkdtemp(join(tmpdir(), "sdk-queue-test-"));
@@ -66,6 +69,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
         resolvedDiskImages = new Map();
         discardedClaimedIds = [];
         imagesReady = Promise.resolve();
+        userMessages = [];
 
         manager = new SdkSessionManager({
             taskStore,
@@ -77,6 +81,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
             },
             sessionQueue: queue,
             getLiveOrStartingOwner: (sessionId) => owners.get(sessionId) ?? null,
+            onUserMessage: (_sessionId, text) => userMessages.push(text),
             claimAttachments: async (_sessionId, ids, budget) => {
                 const existingCount = budget?.existingCount ?? 0;
                 const existingBytes = budget?.existingBytes ?? 0;
@@ -3468,6 +3473,387 @@ describe("SdkSessionManager queued prompts and steering", () => {
             const error = manager.getUnseenOutcomeId("r-error");
             await manager.continueAfterRestart("r-error", late);
             expect(manager.getUnseenOutcomeId("r-error")).toBe(error);
+        });
+    });
+
+    describe("a message from another agent", () => {
+        const from: SdkMessageSender = {
+            sessionId: "s-astra",
+            label: "Astra: iPad",
+            canReply: true,
+        };
+        const TEXT = "need the iPad";
+        const LINED = withSenderLine(from, TEXT);
+        const texts = (handle: QueueFakeHandle) => handle.prompts.map((p) => p.text);
+        const send = (id: string, text = TEXT) =>
+            manager.sendPrompt(id, text, undefined, { mode: "steer", sender: from });
+
+        /** Each prompt the agent gets starts a turn. */
+        function startsTurns(handle: QueueFakeHandle, reg: Registration) {
+            handle.sendImpl = async (text) => {
+                handle.prompts.push({ text });
+                startTurn(reg, `p${handle.prompts.length}`);
+            };
+        }
+
+        /** A chat in turn "t1". */
+        function working(id: string, opts?: { activeSteering?: boolean }) {
+            const session = startSession(id, opts);
+            startTurn(session.reg);
+            startsTurns(session.handle, session.reg);
+            return session;
+        }
+
+        /** A chat whose last turn the owner stopped. */
+        async function stopped(id: string, opts?: { activeSteering?: boolean }) {
+            const session = working(id, opts);
+            await manager.interrupt(id);
+            endTurn(session.reg, "t1", "interrupted");
+            await settle();
+            return session;
+        }
+
+        async function itemsOf(id: string) {
+            const response = await manager.subscribe(`items-${id}`, id);
+            manager.unsubscribe(`items-${id}`, id);
+            if (response.kind !== "snapshot") throw new Error("expected a snapshot");
+            return response.snapshot.items;
+        }
+
+        function echo(reg: Registration, text: string, id = "u1") {
+            reg.onEvent({
+                type: "item.upsert",
+                item: {
+                    id,
+                    turnId: "t1",
+                    createdAt: "2026-12-25T10:00:00.000Z",
+                    kind: "user_message",
+                    text,
+                },
+            });
+        }
+
+        test("starts a turn in an idle chat, with the sender's line", async () => {
+            const { handle } = startSession("ag-idle");
+            const validated: string[] = [];
+            handle.validatePrompt = (text) => void validated.push(text);
+            expect((await send("ag-idle")).disposition).toBe("started");
+            expect(texts(handle)).toEqual([LINED]);
+            expect(validated).toEqual([LINED]);
+        });
+
+        test("goes into the running turn, also when it looks like a slash command", async () => {
+            const { handle } = working("ag-steer", { activeSteering: true });
+            expect((await send("ag-steer")).disposition).toBe("steered");
+            expect((await send("ag-steer", "/compact")).disposition).toBe("steered");
+            expect(handle.steers.map((s) => s.text)).toEqual([
+                LINED,
+                withSenderLine(from, "/compact"),
+            ]);
+        });
+
+        test("is queued without the line, and goes out with it", async () => {
+            const { handle, reg } = working("ag-queue");
+            expect((await send("ag-queue")).disposition).toBe("queued");
+            const { held, prompts } = await queueStateOf("ag-queue");
+            expect(held).toBe(false);
+            expect(prompts).toMatchObject([{ text: TEXT, sender: from }]);
+            endTurn(reg);
+            await settle();
+            expect(texts(handle)).toEqual([LINED]);
+            expect((await queueStateOf("ag-queue")).prompts).toEqual([]);
+        });
+
+        test("has the line also when the owner sends it into the turn", async () => {
+            const { handle } = working("ag-promote", { activeSteering: true });
+            const { queuedPromptId } = await manager.sendPrompt(
+                "ag-promote",
+                "/compact",
+                undefined,
+                { mode: "queue", sender: from },
+            );
+            await manager.promoteQueuedPrompt("ag-promote", queuedPromptId ?? "");
+            expect(handle.steers.map((s) => s.text)).toEqual([withSenderLine(from, "/compact")]);
+        });
+
+        test("goes behind the owner's queued messages", async () => {
+            const { reg } = working("ag-order");
+            for (const text of ["one", "two"]) {
+                await manager.sendPrompt("ag-order", text, undefined, { mode: "queue" });
+            }
+            await send("ag-order");
+            expect((await queueStateOf("ag-order")).prompts.map((p) => p.text)).toEqual([
+                "one",
+                "two",
+                TEXT,
+            ]);
+            expect(reg).toBeDefined();
+        });
+
+        test("shows up clean, with its sender, however often the driver repeats it", async () => {
+            const { reg } = working("ag-item");
+            echo(reg, LINED);
+            const items = await itemsOf("ag-item");
+            expect(items).toHaveLength(1);
+            expect(items[0]).toMatchObject({ kind: "user_message", text: TEXT, sender: from });
+            echo(reg, LINED);
+            expect(await itemsOf("ag-item")).toEqual(items);
+            expect(userMessages).toEqual([TEXT, TEXT]);
+
+            echo(reg, TEXT, "u2");
+            expect((await itemsOf("ag-item"))[1]).not.toHaveProperty("sender");
+        });
+
+        test("a second line in its text stays", async () => {
+            const { reg } = working("ag-twice");
+            echo(reg, withSenderLine(from, LINED));
+            await settle();
+            expect((await itemsOf("ag-twice"))[0]).toMatchObject({ text: LINED, sender: from });
+            const { reg: resumed } = await resumeFromDisk("ag-twice");
+            expect((await itemsOf("ag-twice"))[0]).toMatchObject({ text: LINED, sender: from });
+            expect(resumed).toBeDefined();
+        });
+
+        test("the queue and the transcript keep the sender on disk, and never the line", async () => {
+            const { reg } = working("ag-disk");
+            echo(reg, LINED);
+            await send("ag-disk");
+            await settle();
+            const records = await taskStore.readSdkSessionEvents("task-1", "ag-disk");
+            expect(records.join("\n")).not.toContain("[Taskflow:");
+
+            const { handle } = await resumeFromDisk("ag-disk");
+            expect((await itemsOf("ag-disk"))[0]).toMatchObject({ text: TEXT, sender: from });
+            const { held, prompts } = await queueStateOf("ag-disk");
+            expect(held).toBe(true);
+            expect(prompts).toMatchObject([{ text: TEXT, sender: from }]);
+            await manager.resumeQueue("ag-disk");
+            expect(texts(handle)).toEqual([LINED]);
+        });
+
+        test("a malformed sender on disk doesn't cost the message", async () => {
+            owners.set("ag-bad", { taskId: "task-1" });
+            manager.registerLiveSession({
+                sessionId: "ag-bad",
+                agentType: "claude",
+                handle: new QueueFakeHandle(),
+                initialRecords: [
+                    JSON.stringify({
+                        v: 1,
+                        timestamp: new Date().toISOString(),
+                        kind: "queue.checkpoint",
+                        queuedPrompts: [
+                            {
+                                id: "q1",
+                                revision: 1,
+                                text: TEXT,
+                                createdAt: "2026-12-25T10:00:00.000Z",
+                                sender: { sessionId: 7 },
+                            },
+                        ],
+                        queueHeld: true,
+                    }),
+                ],
+            });
+            const { prompts } = await queueStateOf("ag-bad");
+            expect(prompts.map((p) => p.text)).toEqual([TEXT]);
+            expect(prompts[0]).not.toHaveProperty("sender");
+        });
+
+        test("trimming the log keeps the sender of a message that was saved in parts", () => {
+            const record = (event: object) =>
+                JSON.stringify({ v: 1, timestamp: "2026-12-25T10:00:00.000Z", event });
+            const item = {
+                id: "u1",
+                turnId: "t1",
+                createdAt: "2026-12-25T10:00:00.000Z",
+                kind: "user_message",
+                text: "",
+                sender: from,
+            };
+            const delta = (text: string) =>
+                record({
+                    type: "item.delta",
+                    turnId: "t1",
+                    itemId: "u1",
+                    field: "text",
+                    delta: text,
+                });
+            const lines = [
+                record({ type: "item.upsert", item }),
+                ...Array.from({ length: 8 }, () => delta("x".repeat(300))),
+            ];
+            const kept = TaskStore.compactSdkLogBuffer(
+                Buffer.from(lines.join("\n") + "\n", "utf-8"),
+                1024,
+            )
+                .toString("utf-8")
+                .split("\n")
+                .filter(Boolean)
+                .map((line) => (JSON.parse(line) as { event: { item?: object } }).event);
+            expect(kept.length).toBeLessThan(lines.length);
+            expect(kept.find((event) => event.item)?.item).toEqual(item);
+        });
+
+        test("edited by the owner, it is the owner's message", async () => {
+            const { handle, reg } = working("ag-edit");
+            const { queuedPromptId } = await send("ag-edit");
+            await manager.editQueuedPrompt("ag-edit", {
+                promptId: queuedPromptId ?? "",
+                text: "take the iPad",
+            });
+            const { prompts } = await queueStateOf("ag-edit");
+            expect(prompts.map((p) => p.text)).toEqual(["take the iPad"]);
+            expect(prompts[0]).not.toHaveProperty("sender");
+            endTurn(reg);
+            await settle();
+            expect(texts(handle)).toEqual(["take the iPad"]);
+        });
+
+        describe("to a chat the owner stopped", () => {
+            test("waits until the owner resumes it", async () => {
+                const { handle } = await stopped("ag-stop");
+                expect(manager.isStopped("ag-stop")).toBe(true);
+                expect((await send("ag-stop")).disposition).toBe("queued");
+                await settle();
+                expect(texts(handle)).toEqual([]);
+                expect((await queueStateOf("ag-stop")).held).toBe(true);
+                await manager.resumeQueue("ag-stop");
+                expect(texts(handle)).toEqual([LINED]);
+            });
+
+            test("waits also after a restart of Taskflow", async () => {
+                await stopped("ag-stop-disk");
+                const { handle } = await resumeFromDisk("ag-stop-disk");
+                expect(manager.isStopped("ag-stop-disk")).toBe(true);
+                expect((await send("ag-stop-disk")).disposition).toBe("queued");
+                await settle();
+                expect(texts(handle)).toEqual([]);
+                expect((await queueStateOf("ag-stop-disk")).held).toBe(true);
+            });
+
+            test("starts once the owner has used the chat again", async () => {
+                const { handle, reg } = await stopped("ag-again");
+                await manager.sendPrompt("ag-again", "go on");
+                expect(manager.isStopped("ag-again")).toBe(false);
+                endTurn(reg, "p1");
+                await settle();
+                expect((await send("ag-again")).disposition).toBe("started");
+                expect(texts(handle)).toEqual(["go on", LINED]);
+            });
+
+            test("a turn that failed is not a stop", async () => {
+                const { handle, reg } = working("ag-failed");
+                endTurn(reg, "t1", "failed");
+                expect(manager.isStopped("ag-failed")).toBe(false);
+                expect((await send("ag-failed")).disposition).toBe("started");
+                expect(texts(handle)).toEqual([LINED]);
+            });
+
+            test("doesn't pause the queue while the owner's next message is on its way", async () => {
+                const { handle, reg } = await stopped("ag-handover");
+                const gate = deferred();
+                handle.sendImpl = async (text) => {
+                    await gate.promise;
+                    handle.prompts.push({ text });
+                    startTurn(reg, `p${handle.prompts.length}`);
+                };
+                const owned = manager.sendPrompt("ag-handover", "go on");
+                expect((await send("ag-handover")).disposition).toBe("queued");
+                expect((await queueStateOf("ag-handover")).held).toBe(false);
+                gate.resolve();
+                await owned;
+                endTurn(reg, "p1");
+                await settle();
+                expect(texts(handle)).toEqual(["go on", LINED]);
+            });
+
+            test("waits when the turn was stopped while the message was on its way", async () => {
+                for (const ErrorType of [SdkDefinitivePreDeliveryError, SdkSteerUnsupportedError]) {
+                    const id = `ag-late-${ErrorType.name}`;
+                    const { handle, reg } = working(id, { activeSteering: true });
+                    handle.steerImpl = async () => {
+                        endTurn(reg, "t1", "interrupted");
+                        throw new ErrorType("no active turn");
+                    };
+                    expect((await send(id)).disposition).toBe("queued");
+                    await settle();
+                    expect((await queueStateOf(id)).held).toBe(true);
+                    expect(texts(handle)).toEqual([]);
+                }
+            });
+
+            test("the owner's own message starts at once, as ever", async () => {
+                const { handle } = await stopped("ag-owner");
+                const sent = await manager.sendPrompt("ag-owner", "go on", undefined, {
+                    mode: "steer",
+                });
+                expect(sent.disposition).toBe("started");
+                expect(texts(handle)).toEqual(["go on"]);
+            });
+        });
+
+        describe("when the running turn doesn't take it", () => {
+            test("goes out once after the turn that is still running", async () => {
+                const { handle, reg } = working("ag-refused", { activeSteering: true });
+                handle.steerImpl = async () => {
+                    throw new SdkDefinitivePreDeliveryError("no active turn");
+                };
+                expect((await send("ag-refused")).disposition).toBe("queued");
+                expect((await queueStateOf("ag-refused")).prompts).toMatchObject([
+                    { text: TEXT, sender: from },
+                ]);
+                endTurn(reg);
+                await settle();
+                expect(texts(handle)).toEqual([LINED]);
+            });
+
+            test("goes out once when that turn has just ended", async () => {
+                const { handle, reg } = working("ag-ended", { activeSteering: true });
+                handle.steerImpl = async () => {
+                    endTurn(reg);
+                    throw new SdkDefinitivePreDeliveryError("no active turn");
+                };
+                expect((await send("ag-ended")).disposition).toBe("started");
+                await settle();
+                expect(texts(handle)).toEqual([LINED]);
+                expect((await queueStateOf("ag-ended")).prompts).toEqual([]);
+            });
+
+            test("fails when the chat is closing", async () => {
+                for (const endsTurn of [false, true]) {
+                    const id = `ag-closing-${endsTurn}`;
+                    const { handle, reg } = working(id, { activeSteering: true });
+                    const steer = deferred();
+                    handle.steerImpl = async () => {
+                        await steer.promise;
+                        throw new SdkDefinitivePreDeliveryError("no active turn");
+                    };
+                    const sending = send(id);
+                    const outcome = expectRejects(sending, "no active turn");
+                    manager.markClosing(id);
+                    if (endsTurn) endTurn(reg);
+                    steer.resolve();
+                    await outcome;
+                    manager.clearClosing(id);
+                    expect((await queueStateOf(id)).prompts).toEqual([]);
+                    expect(texts(handle)).toEqual([]);
+                }
+            });
+        });
+
+        test("one whose delivery is unknown keeps its sender in the queue", async () => {
+            const { handle } = working("ag-unknown", { activeSteering: true });
+            handle.steerImpl = async () => {
+                throw new Error("connection lost");
+            };
+            await expectRejects(send("ag-unknown"), "connection lost");
+            const { held, prompts } = await queueStateOf("ag-unknown");
+            expect(held).toBe(true);
+            expect(prompts).toMatchObject([
+                { text: TEXT, sender: from, deliveryState: "uncertain" },
+            ]);
+            expect(readSenderLine(prompts[0].text)).toBeNull();
         });
     });
 

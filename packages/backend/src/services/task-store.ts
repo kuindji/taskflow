@@ -29,6 +29,7 @@ import { acquireFileMutationLock } from "./file-mutation-lock";
 import { ownerKey } from "./session-owner";
 import { isTerminalGrid } from "./terminal-grid";
 import { joinTerminalHistory, type TerminalHistoryEntry } from "./terminal-history";
+import { parseMessageSender } from "./sdk/agent-message";
 import type { MediaStore } from "./media/media-store";
 import {
     advanceSearchGroupState,
@@ -1326,6 +1327,8 @@ export class TaskStore {
                             parseImageAttachment,
                         );
                         if (attachments) base.attachments = attachments;
+                        const sender = parseMessageSender(item.sender);
+                        if (sender) base.sender = sender;
                         break;
                     }
                     case "assistant_message": {

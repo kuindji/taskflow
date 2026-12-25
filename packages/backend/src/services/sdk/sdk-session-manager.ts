@@ -19,6 +19,7 @@ import {
     type SdkFileSearchMatch,
     type SdkImageAttachment,
     type SdkItemDeltaField,
+    type SdkMessageSender,
     type SdkPendingAttentionKind,
     type SdkPendingRequest,
     type SdkPendingRequestsChangedEvent,
@@ -70,6 +71,7 @@ import {
     secretRequestRecord,
 } from "../secrets/secret-request-state";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
+import { parseMessageSender, readSenderLine, withSenderLine } from "./agent-message";
 import { MAX_DELTA_CHUNK_BYTES, splitUtf8Chunks, TextDeltaCoalescer } from "./delta-coalescer";
 import { parseStructuredSearchOutputText } from "./acp-protocol";
 import {
@@ -401,6 +403,7 @@ function cloneQueuedPrompt(entry: SdkQueuedPrompt): SdkQueuedPrompt {
     return {
         ...entry,
         ...(entry.attachments ? { attachments: entry.attachments.map((att) => ({ ...att })) } : {}),
+        ...(entry.sender ? { sender: { ...entry.sender } } : {}),
     };
 }
 
@@ -443,6 +446,7 @@ function parsePersistedQueuedPrompt(raw: unknown): SdkQueuedPrompt | null {
         }
         if (parsed.length > 0) attachments = parsed;
     }
+    const sender = parseMessageSender(rec.sender);
     return {
         id: rec.id,
         revision,
@@ -454,6 +458,7 @@ function parsePersistedQueuedPrompt(raw: unknown): SdkQueuedPrompt | null {
             : {}),
         ...(rec.deliveryState === "uncertain" ? { deliveryState: "uncertain" } : {}),
         ...(rec.ahead === true ? { ahead: true } : {}),
+        ...(sender ? { sender } : {}),
     };
 }
 
@@ -2060,15 +2065,21 @@ export class SdkSessionManager {
      * overwriting its kind, command, toolName, or turn metadata.
      *
      * The message that carries a late answer becomes a row of its own: the owner didn't write it.
+     * A message from another agent gets its sender, and loses the line that named it.
      */
     private normalizeUpsertEvent(
         session: SdkSessionState,
         event: SdkStreamEvent,
     ): SdkStreamEvent | null {
         if (event.type === "item.upsert" && event.item.kind === "user_message") {
-            const { id, turnId, createdAt, text } = event.item;
+            const { id, turnId, createdAt, text, sender } = event.item;
             // Drivers repeat a message under its id.
             if (session.itemsById.get(id)?.kind === "secret_answer") return null;
+            if (sender) return event;
+            const fromAgent = readSenderLine(text);
+            if (fromAgent) {
+                return { type: "item.upsert", item: { ...event.item, ...fromAgent } };
+            }
             const answer = readSecretAnswerMessage(text);
             if (!answer || !this.secretRequestOf(session, answer.requestId)) return event;
             return {
@@ -3424,7 +3435,7 @@ export class SdkSessionManager {
 
         const promptId = head.id;
         const promptRevision = head.revision;
-        const promptText = head.text;
+        const promptText = withSenderLine(head.sender, head.text);
 
         try {
             let images: SdkPromptImage[];
@@ -4059,6 +4070,22 @@ export class SdkSessionManager {
         return session;
     }
 
+    /** The last turn was stopped and none has started since. */
+    isStopped(sessionId: string): boolean {
+        const session = this.liveSessions.get(sessionId);
+        return (
+            session !== undefined &&
+            !session.closed &&
+            session.turns.at(-1)?.status === "interrupted" &&
+            // Until a new turn is reported, the stopped one is still the last.
+            session.activeTurnId === null &&
+            !session.dispatchingPrompt &&
+            session.inFlightQueueOp === null &&
+            !session.recoveryHold &&
+            session.pendingRequests.size === 0
+        );
+    }
+
     async sendPrompt(
         sessionId: string,
         text: string,
@@ -4070,10 +4097,17 @@ export class SdkSessionManager {
             clientMessageId?: string;
             /** With "steer": goes before everything that is queued, also when the queue is on hold. */
             ahead?: boolean;
+            /**
+             * The agent that wrote it. Unlike the owner's messages, it starts nothing in a chat
+             * the owner stopped, and leaves a tool call that waits for a key alone.
+             */
+            sender?: SdkMessageSender;
         },
     ): Promise<SdkSessionPromptResponse> {
         const attachmentIds = opts?.attachments ?? [];
         const ahead = opts?.ahead === true;
+        const sender = opts?.sender;
+        const wireText = withSenderLine(sender, text);
         if (text.trim().length === 0 && attachmentIds.length === 0) {
             throw new Error("Prompt is empty");
         }
@@ -4101,16 +4135,22 @@ export class SdkSessionManager {
                 "This session is busy. Wait for the current turn to finish or update the app to queue follow-up messages.",
             );
         }
+        const canSteer = (): boolean =>
+            opts?.mode === "steer" &&
+            !(sender && this.deps.secretRequests?.isWaiting(sessionId)) &&
+            this.canSteerNow(session, wireText, { ahead });
+        /** The owner stopped the chat, and this message must not start it again. */
+        const isStoppedForSender = (): boolean => sender !== undefined && this.isStopped(sessionId);
         // Pre-check queue admission before claiming pending image uploads so a rejected send
         // leaves pending uploads intact and retryable once queue space is freed.
-        const willSteerPre =
-            !preStopRaced && opts?.mode === "steer" && this.canSteerNow(session, text, { ahead });
+        const willSteerPre = !preStopRaced && canSteer();
         const preQueuePaused =
             session.queueHeld || session.queuedPrompts[0]?.deliveryState === "uncertain";
         const willQueuePre =
             !willSteerPre &&
             (this.isHeld(session) ||
                 preBusy ||
+                isStoppedForSender() ||
                 (preQueuePaused ? !isLegacyWsClient : session.queuedPrompts.length > 0));
         if (willQueuePre && !ahead) {
             if (session.queuedPrompts.length >= SDK_MAX_QUEUED_PROMPTS) {
@@ -4127,6 +4167,7 @@ export class SdkSessionManager {
                     text,
                     createdAt: "2026-01-01T00:00:00.000Z",
                     ...(opts?.clientMessageId ? { clientMessageId: opts.clientMessageId } : {}),
+                    ...(sender ? { sender } : {}),
                 }) +
                 attachmentIds.length * 512;
             if (currentQueueBytes + estEntryBytes > SDK_MAX_QUEUE_BYTES) {
@@ -4152,7 +4193,7 @@ export class SdkSessionManager {
         }
         try {
             this.assertAndBindMobileMutationSync(sessionId, callerCtx);
-            session.handle.validatePrompt?.(text, images);
+            session.handle.validatePrompt?.(wireText, images);
         } catch (err) {
             if (images && images.length > 0) {
                 this.restoreOrReclaimAttachments(
@@ -4175,6 +4216,7 @@ export class SdkSessionManager {
             ...(promptAttachments ? { attachments: promptAttachments } : {}),
             ...(opts?.clientMessageId ? { clientMessageId: opts.clientMessageId } : {}),
             ...(deliveryState ? { deliveryState } : {}),
+            ...(sender ? { sender } : {}),
         });
 
         const enqueuePrompt = async (extraOpts?: {
@@ -4224,7 +4266,9 @@ export class SdkSessionManager {
                 }
                 throw err;
             }
-            if (session.activeTurnId !== null) this.deps.secretRequests?.messageSent(sessionId);
+            if (!sender && session.activeTurnId !== null) {
+                this.deps.secretRequests?.messageSent(sessionId);
+            }
             this.scheduleQueueDrain(session);
             return {
                 success: true,
@@ -4246,7 +4290,7 @@ export class SdkSessionManager {
             session.dispatchingPrompt = true;
             try {
                 await this.sendDirect(session, buildEntry("uncertain"), "first", () =>
-                    session.handle.sendPrompt(text, images),
+                    session.handle.sendPrompt(wireText, images),
                 );
             } finally {
                 session.dispatchingPrompt = false;
@@ -4262,6 +4306,7 @@ export class SdkSessionManager {
         /** The turn a steer was meant for is over, and nothing else goes first. */
         const canStartInstead = (): boolean =>
             !this.isHeld(session) &&
+            !isStoppedForSender() &&
             session.activeTurnId === null &&
             !session.dispatchingPrompt &&
             session.inFlightQueueOp === null &&
@@ -4271,7 +4316,7 @@ export class SdkSessionManager {
             (ahead || (!session.queueHeld && session.queuedPrompts.length === 0));
 
         // Steer into active turn when explicitly requested and eligible.
-        if (!stopRaced && opts?.mode === "steer" && this.canSteerNow(session, text, { ahead })) {
+        if (!stopRaced && canSteer()) {
             const { steerPrompt } = session.handle;
             if (typeof steerPrompt === "function") {
                 const steerEntry = buildEntry("uncertain");
@@ -4297,10 +4342,10 @@ export class SdkSessionManager {
                 const steerOwnerSnapshot = this.deps.getLiveOrStartingOwner(sessionId);
                 session.steeringPromptCount += 1;
                 // Otherwise the message would wait behind a tool call that waits for a key.
-                this.deps.secretRequests?.messageSent(sessionId);
+                if (!sender) this.deps.secretRequests?.messageSent(sessionId);
                 try {
                     await this.sendDirect(session, steerEntry, "last", () =>
-                        steerPrompt.call(session.handle, text, images),
+                        steerPrompt.call(session.handle, wireText, images),
                     );
                     return {
                         success: true,
@@ -4320,10 +4365,20 @@ export class SdkSessionManager {
                             { bypassAdmissionCap: true },
                         ).catch(() => undefined);
                         if (canStartInstead()) return await startImmediately();
-                        return await enqueuePrompt();
+                        return await enqueuePrompt({ forceHold: isStoppedForSender() });
                     }
                     if (err instanceof SdkDefinitivePreDeliveryError) {
+                        // Queued in a chat that is going away, it would be lost.
+                        const isClosing =
+                            session.closed ||
+                            session.ingestionClosed ||
+                            this.closingSessionIds.has(sessionId);
+                        if (sender && isClosing) throw err;
                         if (canStartInstead()) return await startImmediately();
+                        // Nobody is there to send another agent's message again.
+                        if (sender) {
+                            return await enqueuePrompt({ forceHold: isStoppedForSender() });
+                        }
                         if (ahead || this.isHeld(session)) return await enqueuePrompt();
                         throw err;
                     }
@@ -4403,9 +4458,11 @@ export class SdkSessionManager {
         const isLegacyClient = opts?.mode === undefined && opts?.clientMessageId === undefined;
         const queuePaused =
             session.queueHeld || session.queuedPrompts[0]?.deliveryState === "uncertain";
+        const isStopped = isStoppedForSender();
         const shouldQueue =
             this.isHeld(session) ||
             postBusy ||
+            isStopped ||
             (ahead
                 ? this.isBehindEarlierAhead(session)
                 : queuePaused
@@ -4413,7 +4470,7 @@ export class SdkSessionManager {
                   : session.queuedPrompts.length > 0);
 
         if (shouldQueue) {
-            return enqueuePrompt({ forceHold: stopRaced });
+            return enqueuePrompt({ forceHold: stopRaced || isStopped });
         }
 
         return startImmediately();
@@ -4807,6 +4864,8 @@ export class SdkSessionManager {
                         };
                         if (!nextAttachments) delete updated.attachments;
                         delete updated.deliveryState;
+                        // The words are the owner's now.
+                        delete updated.sender;
                         const nextList = [...cur.queuedPrompts];
                         if (wantsPromote && canPromoteIdle) {
                             nextList.splice(idx, 1);
@@ -5123,7 +5182,7 @@ export class SdkSessionManager {
             throw new Error("Queued message changed while being sent");
         }
         if (
-            !this.canSteerNow(session, currentTarget.text, {
+            !this.canSteerNow(session, withSenderLine(currentTarget.sender, currentTarget.text), {
                 ignoreReservationForPromptId: promptId,
             })
         ) {
@@ -5196,11 +5255,10 @@ export class SdkSessionManager {
             ) {
                 await clearPreDispatchAndAbort(false, "Queued message changed while being sent");
             }
+            const wireText = withSenderLine(currentTarget.sender, currentTarget.text);
             if (
                 !targetAfterPreDispatch ||
-                !this.canSteerNow(session, targetAfterPreDispatch.text, {
-                    ignoreReservationForPromptId: promptId,
-                })
+                !this.canSteerNow(session, wireText, { ignoreReservationForPromptId: promptId })
             ) {
                 await clearPreDispatchAndAbort(
                     false,
@@ -5212,7 +5270,7 @@ export class SdkSessionManager {
                 session.steeringPromptCount += 1;
                 this.deps.secretRequests?.messageSent(session.sessionId);
                 try {
-                    await session.handle.steerPrompt(currentTarget.text, images);
+                    await session.handle.steerPrompt(wireText, images);
                 } finally {
                     session.steeringPromptCount -= 1;
                 }
@@ -5336,7 +5394,7 @@ export class SdkSessionManager {
             return;
         }
 
-        if (!this.canSteerNow(session, target.text)) {
+        if (!this.canSteerNow(session, withSenderLine(target.sender, target.text))) {
             throw new Error("Cannot steer into the active turn right now");
         }
 
