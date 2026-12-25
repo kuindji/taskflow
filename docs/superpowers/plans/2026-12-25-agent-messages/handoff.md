@@ -1,6 +1,6 @@
 # Handoff: messages between agents (TSK-88)
 
-**Next step:** Section 5, `05-skill-and-check.md`.
+**Next step:** none, all five sections are done and the chain has ended. TSK-88 is In review. The owner's own test needs a new app build and a phone build. Nothing is pushed, neither here nor in `~/.dotfiles`.
 
 | Section | Status | Commits | Neon |
 |---|---|---|---|
@@ -8,15 +8,13 @@
 | 2. Tools and CLI | done | 9bda9500, ab34805b, ce16f291, 3f2ff9fe, 572705fb, 616a5bf6 | round 1: Clear with non-blocking follow-ups; two of three fixed in 616a5bf6 (not reviewed again) |
 | 3. Desktop | done | 7a3dfa4e, 489fd3f3 | round 1: Clear with two non-blocking follow-ups, both fixed in 489fd3f3 (not reviewed again) |
 | 4. Phone | done | 63a4d73d, 6e405c7e | round 1: one blocking finding (touch area over the row above); it didn't happen in the simulator, but the area was too small there, fixed in 6e405c7e; round 2: approved |
-| 5. Skill and the real check | not started | | |
+| 5. Skill and the real check | done | 8605337 in `~/.dotfiles`, 3b9a6a5d | final review of all commits: Clear with one non-blocking follow-up, fixed in 3b9a6a5d (not reviewed again) |
 
 **Base of section 5:** 6e405c7e
 
 ## Facts
 
 - The plan was reviewed by Neon in two rounds; the second was clear.
-- A checkout of t3code at 6d49115c is in `/tmp/t3code-OwK9/repo`. If it is gone, the wording that is needed is already in the sections. Section 5 deletes it.
-
 - `sendPrompt(id, text, undefined, { mode: "steer", sender })` is the whole call for an agent's message; `sender` is `SdkMessageSender` from `@taskflow/shared`. `sdk/agent-message.ts` adds and removes the line; nothing outside the manager needs to.
 - `sendPrompt` rejects when nothing was sent: chat not running or closing, queue full, message too big. It also rejects when delivery is unknown; then the message stays in the queue as unconfirmed and holds it ("Accepted" in the index). `SendCutOffError` is a stop during the send.
 - `isStopped(id)` is true for a chat that was just resumed by a Taskflow restart and hasn't had its "continue" message yet (`awaitsContinue` in the manager): its last turn was cut off. A message sent then puts the queue on hold. The design says "not ready yet" for that moment, so the service has to check it before it sends.
@@ -37,6 +35,19 @@
 - `ubuntu-desktop` runs the phone's typecheck, lint and tests too. `push.test.ts`, `ChatFeed.test.tsx` and `HtmlRender.test.tsx` fail there also without this work, and pass on the Mac.
 - No simulator had the dev app any more. A Debug build takes about 10 minutes from the `ios/` folder with its own `-derivedDataPath`, `CODE_SIGN_IDENTITY=-` and `CODE_SIGNING_ALLOWED=YES` (without signing the keychain fails); then set `NSAllowsLocalNetworking` to true in its Info.plist, sign again with `codesign -f -s -`, and open `exp+taskflow-mobile://expo-development-client/?url=…`.
 
+## The real check (section 5)
+
+Sandbox backend and desktop UI at 78f37825, real chats, the "TF iPhone" simulator instead of the iPad.
+
+- **Claude and Codex:** they settled it, but not without the user. The first prompt told Claude to keep the simulator open, so it refused, asked the user, and told Codex so; Codex waited. After the user took that back, Claude closed its session and wrote to Codex, which woke up and took the screenshot. Codex was held up once more by the test itself: the simulator's tab was open in the owner's Taskflow. Codex took its screenshot with `simctl`, not `agent-device`, and never saw the "in use" error: it found Claude in `session list`.
+- **Claude and Antigravity, without the user:** Antigravity got "in use by session <chat ID>" and messaged that chat. Claude finished its screenshot, closed its session and answered; Antigravity took its screenshot and closed its session.
+- **Outcomes seen:** queued for Antigravity in the middle of a turn, and it arrived afterwards; closed; stopped, and "Send now" sent it; a terminal agent can send but not receive; one's own chat is refused.
+- **Restart** with a message waiting in a stopped chat: still there with its sender, still paused; "Send now" sent it.
+- **No `[Taskflow:` line** in the chats of Claude, Codex, Antigravity and OpenCode, in the UI, the saved chats, or after the restart (OpenCode without a restart). Not checked: Kimi, which isn't signed in on this Mac.
+- **Tests at 78f37825:** typecheck and lint are clean. On `ubuntu-desktop` 4465 backend tests pass and one fails, "shows a spinner once" in `update-runner.test.ts`: it also fails there without this work, and passes on the Mac. All `ui`, `session-ui` and `shared` files pass; so do the phone's, three of them only on the Mac.
+- An agent takes the user's instruction over another agent's request. "Keep the device open" therefore means that nobody else gets it.
+- **Not from this work:** the backend froze twice for about a minute while the Mac was overloaded, the owner's Taskflow at the same time as the sandbox the first time. In a stack sample of the sandbox's first freeze, the main thread waits in `sysctl`. Probably `readLaunch` in `darwin-process-table.ts` (the scan for running servers), which asks for the arguments of every process on the main thread; the kernel can make that call wait for a process that is stuck.
+
 ## Deviations
 
 - Section 1: trimming a long transcript (`TaskStore.compactSdkLogBuffer`) rebuilds a message from known fields, so it now keeps `sender` too. The plan didn't list `task-store.ts`.
@@ -47,3 +58,4 @@
 - Section 3: `chatOpener` goes through the session media context (`MediaHostCallbacks`), as the other host callbacks do, so `media-context.ts` and `MediaContext.tsx` changed too. The name may be as wide as a bubble can get (85%), not as the bubble under it: a short "ok" would otherwise hide the name.
 - Section 3: `sessionOwner` counts a tab that is being closed as not open.
 - Section 4: `navigationRef` moved from `App.tsx` to `navigation/navigation-ref.ts`, so a chat can call `openAlert`. The name's touch area is 44 pt inside the message's own row and covers the edge of its bubble; touches outside a row don't reach it.
+- Section 5: one extra run with Claude and Antigravity, because the prompt of the Codex run got in the way and the plan allows only one Codex run.
