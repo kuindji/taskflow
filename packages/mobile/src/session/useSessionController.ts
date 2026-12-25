@@ -1,8 +1,14 @@
+import { useMobileStore } from "@taskflow/mobile-core";
 import { useSdkSessionStore, type SdkTransport } from "@taskflow/session-ui/core";
 import type { SdkApprovalDecision, SdkItemDeltaField, SecretRequestReply } from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Alert } from "react-native";
 
+import { SESSION_GONE } from "../lib/push-open";
 import { beginSubmit, endSubmit, pruneSubmit, type SubmitState } from "../lib/request-submit";
+import { findSessionContext } from "../lib/session-lookup";
+import { navigationRef } from "../navigation/navigation-ref";
+import { openAlert } from "../navigation/open-alert";
 import type { SessionActions } from "./SessionContexts";
 import { sessionUi, useSessionUi } from "./session-ui-store";
 
@@ -115,6 +121,20 @@ export function useSessionController(
         [transport, sessionId],
     );
 
+    const chatOpener = useCallback(
+        (chatId: string) => {
+            if (readOnly || !findSessionContext(useMobileStore.getState(), chatId)) return null;
+            return () => {
+                const target = { sessionId: chatId, requestId: null };
+                // A subtask's chat is open, but the sidebar has no place for it.
+                if (openAlert(navigationRef, target) === "missing") {
+                    Alert.alert("Nothing to open", SESSION_GONE);
+                }
+            };
+        },
+        [readOnly],
+    );
+
     const actions = useMemo<SessionActions>(
         () => ({
             sessionKey,
@@ -129,6 +149,7 @@ export function useSessionController(
             answerSecret,
             promoteQueuedPrompt,
             removeQueuedPrompt,
+            chatOpener,
         }),
         [
             sessionKey,
@@ -138,6 +159,7 @@ export function useSessionController(
             answerSecret,
             promoteQueuedPrompt,
             removeQueuedPrompt,
+            chatOpener,
         ],
     );
 

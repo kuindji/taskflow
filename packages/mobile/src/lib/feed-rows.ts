@@ -3,6 +3,7 @@ import {
     type SdkAssistantMessageItem,
     type SdkHtmlRender,
     type SdkImageAttachment,
+    type SdkMessageSender,
     type SdkPendingApprovalRequest,
     type SdkTurnItem,
     type SdkUserMessageItem,
@@ -34,6 +35,8 @@ type UserRow = {
     truncated: boolean;
     /** The item's own array, so an unchanged message keeps it and compares cheaply. */
     attachments: SdkUserMessageItem["attachments"];
+    /** The agent that wrote it; undefined for the owner's own. */
+    sender: SdkMessageSender | undefined;
 };
 
 type AssistantRow = {
@@ -79,6 +82,8 @@ type QueuedRow = {
     uncertain: boolean;
     canSendNow: boolean;
     readOnly: boolean;
+    /** As `UserRow.sender`. */
+    sender: SdkMessageSender | undefined;
 };
 
 export type FeedRow =
@@ -190,6 +195,7 @@ export function buildFeedRows(
                     text: item.text,
                     truncated: item.textTruncated === true,
                     attachments: item.attachments,
+                    sender: item.sender,
                 });
                 break;
             case "assistant_message":
@@ -266,7 +272,8 @@ export function buildFeedRows(
                     activeSteering &&
                     pendingRequests.length === 0 &&
                     !queueHeld &&
-                    !isSdkSlashCommandPrompt(prompt.text)));
+                    // An agent's message can't be a command: a line that names the sender goes in front.
+                    (prompt.sender !== undefined || !isSdkSlashCommandPrompt(prompt.text))));
         rows.push({
             kind: "queued",
             id: `queued:${prompt.id}`,
@@ -278,6 +285,7 @@ export function buildFeedRows(
             uncertain: prompt.deliveryState === "uncertain",
             canSendNow,
             readOnly,
+            sender: prompt.sender,
         });
     }
     for (const opt of optimisticQueued) {
@@ -292,6 +300,7 @@ export function buildFeedRows(
             uncertain: false,
             canSendNow: false,
             readOnly,
+            sender: undefined,
         });
     }
     return rows;
@@ -302,13 +311,18 @@ export function planRowIndexForRequest(rows: readonly FeedRow[], requestId: stri
     return rows.findIndex((row) => row.kind === "plan" && row.approval?.requestId === requestId);
 }
 
+function sameSender(a: SdkMessageSender | undefined, b: SdkMessageSender | undefined): boolean {
+    return a?.sessionId === b?.sessionId && a?.label === b?.label && a?.canReply === b?.canReply;
+}
+
 /** `UserTurn`'s memo comparison: equal rows draw the same message. */
 export function sameUserRow(a: UserRow, b: UserRow): boolean {
     return (
         a.id === b.id &&
         a.text === b.text &&
         a.truncated === b.truncated &&
-        a.attachments === b.attachments
+        a.attachments === b.attachments &&
+        sameSender(a.sender, b.sender)
     );
 }
 

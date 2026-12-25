@@ -23,6 +23,8 @@ export interface SessionActions {
     answerSecret: (requestId: string, reply: SecretRequestReply) => Promise<void>;
     promoteQueuedPrompt: (promptId: string) => Promise<void>;
     removeQueuedPrompt: (promptId: string) => Promise<void>;
+    /** Opens another chat of this machine; null when it isn't open any more. */
+    chatOpener: (sessionId: string) => (() => void) | null;
 }
 
 export const SessionActionsContext = createContext<SessionActions | null>(null);

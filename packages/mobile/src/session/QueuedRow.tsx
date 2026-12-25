@@ -6,6 +6,7 @@ import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
+import { MessageSender } from "./MessageSender";
 import { useSessionActions } from "./SessionContexts";
 
 export const QueuedRow = memo(function QueuedRow(props: {
@@ -33,6 +34,7 @@ export const QueuedRow = memo(function QueuedRow(props: {
             accessibilityLabel={
                 row.pending ? "Queued message, saving" : "Queued message, not sent"
             }>
+            {row.sender ? <MessageSender sender={row.sender} /> : null}
             <View
                 style={[
                     styles.bubble,

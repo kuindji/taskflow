@@ -1,12 +1,6 @@
 import { parsePairingLink } from "@taskflow/mobile-core";
 import { DEFAULT_THEME_ID, isLightColor } from "@taskflow/shared";
-import {
-    createNavigationContainerRef,
-    DarkTheme,
-    DefaultTheme,
-    NavigationContainer,
-    type Theme,
-} from "@react-navigation/native";
+import { DarkTheme, DefaultTheme, NavigationContainer, type Theme } from "@react-navigation/native";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactElement } from "react";
 import { Appearance, Linking, StatusBar } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -16,9 +10,9 @@ import { AlertProvider } from "./alerts/AlertProvider";
 import { ConnectionProvider } from "./connection/ConnectionProvider";
 import { useConnection } from "./connection/useConnection";
 import { mediaFileCache } from "./native/media-file-store";
+import { navigationRef } from "./navigation/navigation-ref";
 import { RootNavigator } from "./navigation/RootNavigator";
 import { pendingPairLink } from "./navigation/pending-pair-link";
-import type { RootStackParamList } from "./navigation/types";
 import { PushProvider } from "./push/PushProvider";
 import { HtmlRenderFullscreenHost } from "./session/html-render/HtmlRenderFullscreenHost";
 import { SvgRasteriserHost } from "./session/media/SvgRasteriserHost";
@@ -34,8 +28,6 @@ const Probe =
         : process.env.EXPO_PUBLIC_PROBE === "terminal"
           ? lazy(() => import("./dev/TerminalProbe").then((m) => ({ default: m.TerminalProbe })))
           : null;
-
-const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 /** Routes `taskflow://pair?...` to the Pair screen, filled in; it pairs only after a tap. */
 function usePairingLinks(): { onReady: () => void } {

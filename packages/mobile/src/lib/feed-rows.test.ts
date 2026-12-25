@@ -240,6 +240,19 @@ describe("media on rows", () => {
         expect(sameUserRow(before, after)).toBe(false);
         expect(sameUserRow(before, userRow(user()))).toBe(true);
     });
+    test("a user row carries the agent that wrote it, and compares it by its fields", () => {
+        const sender = { sessionId: "s2", label: "Astra: iPad", canReply: true };
+        const row = userRow(user({ sender }));
+        expect(row.sender).toEqual(sender);
+        expect(userRow(user()).sender).toBeUndefined();
+        // The store makes new objects.
+        expect(sameUserRow(row, userRow(user({ sender: { ...sender } })))).toBe(true);
+        expect(sameUserRow(row, userRow(user()))).toBe(false);
+        for (const change of [{ sessionId: "s3" }, { label: "Kimi" }]) {
+            const other = userRow(user({ sender: { ...sender, ...change } }));
+            expect(sameUserRow(row, other)).toBe(false);
+        }
+    });
     test("an image-only user message still produces a row", () => {
         expect(userRow(user({ text: "", attachments: [attachment] })).text).toBe("");
     });
@@ -640,5 +653,19 @@ describe("buildFeedRows queued prompts", () => {
         const readOnlyRows = buildFeedRows(base, false, { ...SUPPORTED, readOnly: true });
         const roQueued = readOnlyRows.filter((r) => r.kind === "queued");
         expect(roQueued.every((r) => r.readOnly && !r.canSendNow)).toBe(true);
+    });
+
+    test("an agent's queued message names it, and a leading slash doesn't make it a command", () => {
+        const sender = { sessionId: "s2", label: "Astra: iPad", canReply: true };
+        const state = sdkState([assistant("a1", { text: "Working" })]);
+        state.snapshotMeta.activeSteering = true;
+        const prompt = { revision: 1, text: "/compact", createdAt: "2026-12-21T00:00:00.000Z" };
+        state.queuedPrompts = [
+            { ...prompt, id: "q1", sender },
+            { ...prompt, id: "q2" },
+        ];
+        const rows = buildFeedRows(state, true, SUPPORTED).filter((r) => r.kind === "queued");
+        expect(rows.map((r) => r.sender)).toEqual([sender, undefined]);
+        expect(rows.map((r) => r.canSendNow)).toEqual([true, false]);
     });
 });

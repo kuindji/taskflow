@@ -18,6 +18,7 @@ import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
 import { ChatImage } from "./media/ChatImage";
 import { MessageMediaContext } from "./media/MessageMediaContext";
+import { MessageSender } from "./MessageSender";
 import { useSessionActions } from "./SessionContexts";
 
 const COLLAGE_GAP = 1;
@@ -93,6 +94,7 @@ function UserMessageMedia(props: {
 
 /**
  * The owner's message: attached images above a `secondary` block, right-aligned at most 85% wide.
+ * One from another agent has its name on top and a neutral bubble.
  * A message with only images shows no empty bubble. Image taps page through this message's own
  * attachments.
  */
@@ -105,7 +107,7 @@ export const UserTurn = memo(
         const loading = useSdkSessionStore(
             (state) => state.sessions[actions.sessionKey]?.itemDetailLoading[`${row.id}:text`],
         );
-        const { attachments } = row;
+        const { attachments, sender } = row;
         const images = useMemo(() => messageMediaItems({ attachments }), [attachments]);
         const openViewer = session?.openViewer;
         const messageMedia = useMemo(
@@ -120,16 +122,33 @@ export const UserTurn = memo(
         const hasText = row.text.trim() !== "" || row.truncated;
         return (
             <View style={styles.wrap}>
+                {sender ? <MessageSender sender={sender} /> : null}
                 {attachments && images.length > 0 ? (
                     <MessageMediaContext.Provider value={messageMedia}>
                         <UserMessageMedia attachments={attachments} images={images} />
                     </MessageMediaContext.Provider>
                 ) : null}
                 {hasText ? (
-                    <View style={[styles.bubble, { backgroundColor: theme.userBubble }]}>
+                    <View
+                        style={[
+                            styles.bubble,
+                            sender
+                                ? [
+                                      styles.agentBubble,
+                                      { backgroundColor: theme.card, borderColor: theme.border },
+                                  ]
+                                : { backgroundColor: theme.userBubble },
+                        ]}>
                         <AppText
                             selectable
-                            style={[styles.text, { color: theme.userBubbleForeground }]}>
+                            style={[
+                                styles.text,
+                                {
+                                    color: sender
+                                        ? theme.cardForeground
+                                        : theme.userBubbleForeground,
+                                },
+                            ]}>
                             {row.text}
                         </AppText>
                         {row.truncated ? (
@@ -162,6 +181,8 @@ const styles = StyleSheet.create({
         paddingHorizontal: 15,
         paddingVertical: 10,
     },
+    // The border is inside the padding, so both bubbles are the same size.
+    agentBubble: { borderWidth: 1, paddingHorizontal: 14, paddingVertical: 9 },
     text: { fontSize: TYPE.second, lineHeight: 22 },
     load: { minHeight: 44, justifyContent: "center" },
     loadLabel: { fontSize: TYPE.caption },

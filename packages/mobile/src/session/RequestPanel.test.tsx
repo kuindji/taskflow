@@ -153,6 +153,7 @@ function mountPanel(first: PanelRequest[], focusRequestId: string | null = null)
         answerSecret: respond("secret"),
         promoteQueuedPrompt: () => Promise.resolve(),
         removeQueuedPrompt: () => Promise.resolve(),
+        chatOpener: () => null,
     };
     const container = document.createElement("div");
     const root = createRoot(container);

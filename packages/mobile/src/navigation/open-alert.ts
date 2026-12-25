@@ -18,7 +18,10 @@ import { openSession } from "./open-session";
 import type { RootStackParamList } from "./types";
 import { workspaceTarget } from "./workspace-target";
 
-/** Shows the chat an alert is about: for a tap on the banner or on a notification. */
+/**
+ * Shows the chat an alert is about: for a tap on the banner or on a notification. A tap on the
+ * agent that wrote a message opens its chat the same way.
+ */
 export function openAlert(
     navigationRef: NavigationContainerRefWithCurrent<RootStackParamList>,
     { sessionId, requestId }: AlertTarget,
