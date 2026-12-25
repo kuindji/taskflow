@@ -9,6 +9,7 @@ import {
 import type { AgentMessageService } from "../../agent-message-service";
 import { NotFoundError } from "../../errors";
 import { chatTools } from "../chat-tools";
+import type { McpToolResult } from "../json-rpc";
 
 const signal = new AbortController().signal;
 const CHAT: AgentChatInfo = {
@@ -50,8 +51,8 @@ function setup(over: Partial<AgentMessageService> = {}) {
     return { tools, calls, call };
 }
 
-const ok = (value: unknown) => ({
-    structuredContent: value,
+const ok = (value: object): McpToolResult => ({
+    structuredContent: { ...value },
     content: [{ type: "text", text: JSON.stringify(value) }],
 });
 
@@ -114,7 +115,7 @@ describe("the chat tools", () => {
         const { call, calls } = setup();
         const result = await call(name, args);
         expect(result.isError).toBe(true);
-        expect(result.content[0]).toMatchObject({ type: "text", text: expect.any(String) });
+        expect(JSON.stringify(result.content)).toContain("Provide ");
         expect(calls).toEqual([]);
     });
 

@@ -1662,7 +1662,8 @@ case "$cmd" in
         ;;
       messages)
         sess_id="${1:-}"
-        shift 2>/dev/null || true
+        # dash quits when there is nothing to shift.
+        if [ $# -gt 0 ]; then shift; fi
         msgs_usage="Usage: taskflow-cli session messages <sessionId> [--limit N] [--before <messageId>]"
         msgs_query=""
         if [ -z "$sess_id" ]; then echo "$msgs_usage" >&2; exit 1; fi
@@ -1679,7 +1680,8 @@ case "$cmd" in
         ;;
       send)
         sess_id="${1:-}"
-        shift 2>/dev/null || true
+        # dash quits when there is nothing to shift.
+        if [ $# -gt 0 ]; then shift; fi
         sess_msg="$*"
         if [ -z "$sess_id" ] || [ -z "$sess_msg" ]; then
           echo "Usage: taskflow-cli session send <sessionId> <message>" >&2

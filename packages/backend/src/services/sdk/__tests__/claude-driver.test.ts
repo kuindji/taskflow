@@ -6790,6 +6790,9 @@ describe("ClaudeSdkDriver tool-output images", () => {
             "mcp__taskflow__html_render",
             "mcp__taskflow__html_preview",
             "mcp__taskflow__request_secret",
+            "mcp__taskflow__chat_list",
+            "mcp__taskflow__chat_read",
+            "mcp__taskflow__chat_send",
         ]);
         const setConfig = handle.setConfig;
         const canUseTool = ctrl.options?.canUseTool;
