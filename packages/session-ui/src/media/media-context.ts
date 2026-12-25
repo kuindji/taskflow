@@ -36,7 +36,12 @@ export interface SessionMedia {
 
 export type MediaHostCallbacks = Pick<
     SdkSessionHostCallbacks,
-    "onOpenFile" | "onDownloadMedia" | "onOpenUrl" | "onOpenExternalUrl"
+    | "onOpenFile"
+    | "findFile"
+    | "onOpenFolder"
+    | "onDownloadMedia"
+    | "onOpenUrl"
+    | "onOpenExternalUrl"
 >;
 
 export interface MediaViewerOptions {

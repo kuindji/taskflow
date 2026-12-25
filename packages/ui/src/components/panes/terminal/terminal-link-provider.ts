@@ -1,16 +1,13 @@
 import type { Terminal, ILink, ILinkProvider } from "@xterm/xterm";
-import { sendRequest } from "@/lib/connection-registry";
-import { MSG } from "@taskflow/shared";
-import type { FileStatResponse, SessionOwnerRef } from "@taskflow/shared";
-import { useFileStore } from "@/stores/file-store";
-import { useUIStore } from "@/stores/ui-store";
+import type { SessionOwnerRef } from "@taskflow/shared";
+import { cachedFileStat } from "@/lib/file-stat";
+import { openFolder } from "@/lib/open-folder";
 import { openFileInApp } from "@/lib/open-file";
 import { workspaceBackendId } from "@/hooks/useActiveWorkspace";
-import { registerBackendReset } from "@/stores/store-reset";
 import { useBackendStore } from "@/stores/backend-store";
 import { isLocalBackend } from "@/hooks/useIsLocalBackend";
 import { getWrappedLineWindow, getWrappedRangeForMatch } from "@/lib/terminal-wrapped-links";
-import { nativePath, resolveWithin, relativeTo, type PathFlavour } from "@/lib/path-flavour";
+import { nativePath, resolveWithin, type PathFlavour } from "@/lib/path-flavour";
 import {
     backendPathFlavour,
     getWorkingDir,
@@ -56,53 +53,6 @@ function trimTrailingPunctuation(match: string): string {
 function resolvePath(raw: string, workingDir: string | null, flavour: PathFlavour): string | null {
     if (!raw || !workingDir) return null;
     return resolveWithin(raw.replace(/:\d+(?::\d+)?$/, ""), workingDir, flavour);
-}
-
-// ─── File stat cache for bare-name link validation ──────────────────────────
-
-interface CachedStat {
-    exists: boolean;
-    isDirectory: boolean;
-    ts: number;
-}
-
-/**
- * Per machine, then by absolute path: two machines holding one repository at
- * one path would otherwise answer for each other.
- */
-const fileStatCache = new Map<string, Map<string, CachedStat>>();
-const STAT_CACHE_TTL_MS = 10_000;
-
-registerBackendReset("file-stat-cache", (backendId) => {
-    fileStatCache.delete(backendId);
-});
-
-async function cachedFileStat(
-    backendId: string | null,
-    absolutePath: string,
-): Promise<{ exists: boolean; isDirectory: boolean }> {
-    if (!backendId) return { exists: false, isDirectory: false };
-    let stats = fileStatCache.get(backendId);
-    if (!stats) {
-        stats = new Map();
-        fileStatCache.set(backendId, stats);
-    }
-    const cached = stats.get(absolutePath);
-    if (cached && Date.now() - cached.ts < STAT_CACHE_TTL_MS) {
-        return cached;
-    }
-    try {
-        const result = await sendRequest<FileStatResponse>(backendId, MSG.FILE_STAT, {
-            path: absolutePath,
-        });
-        // A detach while this was in flight dropped the machine's entries.
-        if (fileStatCache.get(backendId) === stats) {
-            stats.set(absolutePath, { ...result, ts: Date.now() });
-        }
-        return result;
-    } catch {
-        return { exists: false, isDirectory: false };
-    }
 }
 
 function createFilePathLinkProvider(
@@ -237,17 +187,6 @@ function createFilePathLinkProvider(
     };
 }
 
-/**
- * A path inside the explorer's tree as its nodes spell it. A Windows backend
- * lists them with forward slashes (`file-watcher.ts` `normalizePath`).
- */
-function treeNodePath(treePath: string, relative: string, flavour: PathFlavour): string {
-    if (relative === "") return treePath;
-    const spell = (path: string) => (flavour === "windows" ? path.replace(/\\/g, "/") : path);
-    const root = spell(treePath);
-    return `${root.endsWith("/") ? root.slice(0, -1) : root}/${spell(relative)}`;
-}
-
 async function handlePathActivation(
     text: string,
     workingDir: string | null,
@@ -267,33 +206,11 @@ async function handlePathActivation(
     const stat = await cachedFileStat(backendId, resolved);
     if (!stat.exists) return;
 
-    // Finder and the external editor see this machine's files: a path on
-    // another machine opens in the app instead.
-    const isLocal = isLocalBackend(useBackendStore.getState().machines, backendId);
-    const isExternal = (event.metaKey || event.ctrlKey) && isLocal;
-
-    if (stat.isDirectory) {
-        // A moved session's directory can lie outside the explorer's tree,
-        // which cannot show it: Finder can, on this machine.
-        const { treePath } = useFileStore.getState();
-        const inTree = treePath !== null ? relativeTo(treePath, resolved, flavour) : null;
-        if (isExternal || (inTree === null && isLocal)) {
-            window.taskflow?.showItemInFolder(nativePath(resolved, flavour));
-        } else if (treePath !== null && inTree !== null) {
-            void useFileStore
-                .getState()
-                .expandToPathAndLoad(treeNodePath(treePath, inTree, flavour));
-            if (!useUIStore.getState().fileExplorerOpen) {
-                useUIStore.getState().toggleFileExplorer();
-            }
-        }
-    } else {
-        if (isExternal) {
-            openExternalFile(nativePath(resolved, flavour), { line, col });
-        } else {
-            void openFileInApp(resolved, workspaceKey, owner, line);
-        }
-    }
+    const external = event.metaKey || event.ctrlKey;
+    if (stat.isDirectory) openFolder(resolved, backendId, flavour, external);
+    else if (external && isLocalBackend(useBackendStore.getState().machines, backendId)) {
+        openExternalFile(nativePath(resolved, flavour), { line, col });
+    } else void openFileInApp(resolved, workspaceKey, owner, line);
 }
 
 export { createFilePathLinkProvider };

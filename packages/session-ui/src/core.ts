@@ -1,6 +1,7 @@
 // DOM-free part of the session UI: the session store, its transport types and the timeline
 // helpers. React Native imports this entry, so keep components, DOM libraries and styles out of it.
 export type {
+    FoundFile,
     SdkComposerConfigOptions,
     SdkConfigOption,
     SdkSessionHostCallbacks,

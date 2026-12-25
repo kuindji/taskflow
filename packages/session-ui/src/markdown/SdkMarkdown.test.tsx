@@ -358,3 +358,90 @@ describe("SdkMarkdown media", () => {
         ]);
     });
 });
+
+/** A host whose machine has `files` (a folder ends in "/"), with /repo as the session's folder. */
+function fileHost(files: string[]) {
+    const folders: string[] = [];
+    const host: MediaHostCallbacks = {
+        findFile(path, named) {
+            for (const folder of ["", ...named]) {
+                const full = `/repo/${folder}${path}`;
+                if (files.includes(full)) {
+                    return Promise.resolve({ path: full, isDirectory: full.endsWith("/") });
+                }
+            }
+            return Promise.resolve(null);
+        },
+        onOpenFolder: (path) => folders.push(path),
+    };
+    return { host, folders };
+}
+
+describe("files named in inline code", () => {
+    test("open: a file with its line, a folder, and media in the viewer", async () => {
+        const { host, folders } = fileHost(["/repo/src/a.ts", "/repo/shots/", "/repo/shots/b.jpg"]);
+        const { container, opened, viewer } = await mount(
+            "See `src/a.ts:12-20`, `shots/` and `shots/b.jpg`.",
+            { host },
+        );
+        click(link(container, "src/a.ts:12-20"));
+        expect(opened).toEqual([{ path: "/repo/src/a.ts", line: 12 }]);
+        click(link(container, "shots/"));
+        expect(folders).toEqual(["/repo/shots/"]);
+        click(link(container, "shots/b.jpg"));
+        expect(viewer[0]?.items[viewer[0].index]?.path).toBe("/repo/shots/b.jpg");
+        click(link(container, "shots/b.jpg"), { metaKey: true });
+        expect(opened.at(-1)).toEqual({ path: "/repo/shots/b.jpg", line: undefined });
+    });
+
+    test("a bare name is found in a folder the message names", async () => {
+        const { host } = fileHost(["/repo/shots/t03/gate.jpg", "/repo/shots/t03/clip/a.mp4"]);
+        const { container, viewer } = await mount(
+            "To look at, in `shots/t03/`:\n\n- `gate.jpg`: now\n- `clip/a.mp4`: the walk",
+            { host },
+        );
+        click(link(container, "gate.jpg"));
+        click(link(container, "clip/a.mp4"));
+        expect(viewer.map(({ items, index }) => items[index]?.path)).toEqual([
+            "/repo/shots/t03/gate.jpg",
+            "/repo/shots/t03/clip/a.mp4",
+        ]);
+    });
+
+    test("code that names no file stays code, and isn't asked about when it can't be a path", async () => {
+        const asked: string[] = [];
+        const host: MediaHostCallbacks = {
+            findFile(path) {
+                asked.push(path);
+                return Promise.resolve(null);
+            },
+        };
+        const { container } = await mount(
+            "`missing.ts`, `bun test src/a.ts`, `foo()`, `src`, `*.png`, `https://x.test/a.ts`, `{a}/b`",
+            { host },
+        );
+        expect(container.querySelectorAll("code")).toHaveLength(7);
+        expect(Array.from(container.querySelectorAll("a code"))).toHaveLength(0);
+        expect(asked).toEqual(["missing.ts"]);
+    });
+
+    test("code in a link opens the link", async () => {
+        const { host } = fileHost(["/repo/src/a.ts"]);
+        const { container } = await mount("[`src/a.ts`](docs/b.md)", { host });
+        expect(container.querySelectorAll("a")).toHaveLength(1);
+    });
+
+    test("a streaming text asks once for a name while more words arrive", async () => {
+        const asked: string[] = [];
+        const host: MediaHostCallbacks = {
+            findFile(path) {
+                asked.push(path);
+                return Promise.resolve(null);
+            },
+        };
+        const { render } = await mount("See `src/a.ts` and", { host, isStreaming: true });
+        await render("See `src/a.ts` and then", { isStreaming: true });
+        await render("See `src/a.ts` and then more", { isStreaming: true });
+        expect(asked).toEqual(["src/a.ts"]);
+    });
+});

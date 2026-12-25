@@ -29,7 +29,9 @@ import { sendRequest } from "@/lib/connection-registry";
 import { composerImages } from "@/lib/draft-images";
 import { draftChatShown } from "@/lib/draft-sync";
 import { desktopSdkTransport } from "@/lib/sdk-transport";
+import { cachedFileStat } from "@/lib/file-stat";
 import { openFileInApp } from "@/lib/open-file";
+import { openFolder } from "@/lib/open-folder";
 import { isAbsolutePath, resolveFrom, type PathFlavour } from "@/lib/path-flavour";
 import {
     backendPathFlavour,
@@ -139,6 +141,20 @@ function SdkSessionPane({
             onOpenFile(path, line) {
                 const resolved = resolveSessionPath(path, cwd, flavour);
                 if (resolved) void openFileInApp(resolved, workspaceKey, undefined, line);
+            },
+            async findFile(path, folders) {
+                for (const folder of ["", ...folders]) {
+                    const base = folder ? resolveSessionPath(folder, cwd, flavour) : cwd;
+                    const resolved = resolveSessionPath(path, base, flavour);
+                    if (!resolved) continue;
+                    const stat = await cachedFileStat(backendId, resolved);
+                    if (stat.exists) return { path: resolved, isDirectory: stat.isDirectory };
+                    if (isAbsolutePath(path, flavour)) break;
+                }
+                return null;
+            },
+            onOpenFolder(path) {
+                openFolder(path, backendId, flavour);
             },
             onOpenDiff(path) {
                 const base = baseWorkspaceKey(workspaceKey);

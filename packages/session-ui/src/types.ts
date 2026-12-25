@@ -26,8 +26,23 @@ export interface SdkSessionMedia {
     htmlRenderSupported: boolean;
 }
 
+/** A file or folder on the chat's machine. */
+export interface FoundFile {
+    /** Absolute. */
+    path: string;
+    isDirectory: boolean;
+}
+
 export interface SdkSessionHostCallbacks {
     onOpenFile?: (path: string, line?: number) => void;
+    /**
+     * The file or folder that a path in a message names: looked for in the session's folder, then
+     * in `folders` (as the message spells them). Null when there is none. Without it only links
+     * open files, not paths in inline code.
+     */
+    findFile?: (path: string, folders: readonly string[]) => Promise<FoundFile | null>;
+    /** Shows a folder that `findFile` found. */
+    onOpenFolder?: (path: string) => void;
     onOpenDiff?: (path: string) => void;
     /**
      * Downloads a minted media URL (absolute, on this chat's backend, served as an attachment)

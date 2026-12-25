@@ -5,6 +5,7 @@ import { DndContext } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
 import { MSG, SDK_TRANSCRIPT_GENERATION } from "@taskflow/shared";
 import type {
+    FileStatPayload,
     Project,
     SdkSessionSnapshot,
     SdkSessionSubscribeResponse,
@@ -621,6 +622,53 @@ describe("SdkSessionPane", () => {
             repoPath: "/repo/p1",
             filePath: "p1/src/a.ts",
         });
+    });
+
+    test("a file named in inline code opens, also from a folder the message names", async () => {
+        const files = ["/repo/p1/src/b.ts", "/repo/p1/notes/t03/todo.txt"];
+        const { requests } = await attach((type, payload) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                const items: SdkSessionSnapshot["items"] = [
+                    {
+                        id: "a-1",
+                        turnId: "turn-1",
+                        createdAt: "2026-12-16T00:00:02.000Z",
+                        kind: "assistant_message",
+                        phase: "final_answer",
+                        text: "In `notes/t03/`: `todo.txt`. Also `src/b.ts:7` and `gone.ts`.",
+                        streaming: false,
+                    },
+                ];
+                return {
+                    kind: "snapshot",
+                    snapshot: snapshot({ items }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.FILE_STAT) {
+                const { path } = payload as FileStatPayload;
+                return { exists: files.includes(path), isDirectory: false };
+            }
+            return {};
+        });
+        const el = showTabs([sdkTab], sdkTab.id);
+        await settle();
+        await settle();
+
+        const links = Array.from(el.querySelectorAll("a"));
+        expect(links.map((a) => a.textContent)).toEqual(["todo.txt", "src/b.ts:7"]);
+        for (const a of links) {
+            await act(async () => {
+                a.click();
+                await Bun.sleep(30);
+            });
+        }
+        const opened = (useSessionStore.getState().tabsByWorkspace[WORKSPACE] ?? []).flatMap(
+            (tab) => tab.filePath ?? [],
+        );
+        expect(opened).toEqual(["/repo/p1/notes/t03/todo.txt", "/repo/p1/src/b.ts"]);
+        expect(
+            requests.filter((req) => req.type === MSG.FILE_STAT).map((req) => req.payload),
+        ).toContainEqual({ path: "/repo/p1/todo.txt" });
     });
 
     test("saving an image downloads it from the pane's own backend while another is primary", async () => {

@@ -94,6 +94,8 @@ export function SdkMediaProvider({
 
     const viewerOpen = viewer !== null && !openViewerOverride;
     const onOpenFile = host?.onOpenFile;
+    const findFile = host?.findFile;
+    const onOpenFolder = host?.onOpenFolder;
     const onDownloadMedia = host?.onDownloadMedia;
     const onOpenUrl = host?.onOpenUrl;
     const onOpenExternalUrl = host?.onOpenExternalUrl;
@@ -106,7 +108,14 @@ export function SdkMediaProvider({
             viewerOpen,
             openViewer,
             closeViewer,
-            host: { onOpenFile, onDownloadMedia, onOpenUrl, onOpenExternalUrl },
+            host: {
+                onOpenFile,
+                findFile,
+                onOpenFolder,
+                onDownloadMedia,
+                onOpenUrl,
+                onOpenExternalUrl,
+            },
         }),
         [
             cache,
@@ -117,6 +126,8 @@ export function SdkMediaProvider({
             openViewer,
             closeViewer,
             onOpenFile,
+            findFile,
+            onOpenFolder,
             onDownloadMedia,
             onOpenUrl,
             onOpenExternalUrl,

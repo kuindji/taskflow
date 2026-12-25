@@ -24,6 +24,7 @@ import "katex/dist/katex.min.css";
 import { SyntaxHighlighter } from "./prism-highlighter";
 import { handleMarkdownFragmentClick, rehypeHeadingIds } from "./markdownFragments";
 import { splitMarkdownBlocks } from "./markdownStreamBlocks";
+import { namedFile, namedFolders, useFoundFile } from "./named-file";
 import { cn } from "../utils/cn";
 import { ChatAudio } from "../media/ChatAudio";
 import { ChatImage, MediaUnavailable } from "../media/ChatImage";
@@ -32,6 +33,7 @@ import { useSessionMedia, type MediaHostCallbacks } from "../media/media-context
 import {
     galleryAt,
     mediaItemFromDestination,
+    mediaItemFromFilePath,
     messageMediaItems,
     type MediaItem,
 } from "../media/media-items";
@@ -243,14 +245,24 @@ const LINK_CLASS =
 const MUTED_LINK_CLASS =
     "text-muted-foreground decoration-muted-foreground/50 hover:decoration-muted-foreground underline underline-offset-2";
 
+/** Around inline code, in the code's own colour. */
+const CODE_LINK_CLASS =
+    "text-[var(--ansi-cyan,var(--accent))] underline decoration-current/40 underline-offset-2 hover:decoration-current";
+
 interface MarkdownMessageContextValue {
     /** The message's media, in order: the gallery its images and media links open in. */
     mediaItems: MediaItem[];
+    /** Where a bare file name in the message may be, besides the session's folder. */
+    folders: readonly string[];
     onOpenFile?: (path: string, line?: number) => void;
     muted?: boolean;
 }
 
-const MarkdownMessageContext = createContext<MarkdownMessageContextValue>({ mediaItems: [] });
+const NO_FOLDERS: readonly string[] = [];
+const MarkdownMessageContext = createContext<MarkdownMessageContextValue>({
+    mediaItems: [],
+    folders: NO_FOLDERS,
+});
 /** True under a link: an image there is part of the link, which decides what a click opens. */
 const InsideLinkContext = createContext(false);
 
@@ -430,9 +442,14 @@ function MarkdownImage({ src, alt = "" }: ComponentPropsWithoutRef<"img">) {
     }
 }
 
+/** Inline code; one that names a file or folder of the chat's machine opens it. */
 function InlineCode({ className, children, ...props }: ComponentPropsWithoutRef<"code">) {
-    const { muted } = useContext(MarkdownMessageContext);
-    return (
+    const media = useSessionMedia();
+    const { mediaItems, folders, onOpenFile, muted } = useContext(MarkdownMessageContext);
+    const insideLink = useContext(InsideLinkContext);
+    const named = insideLink ? null : namedFile(extractPlainText(children));
+    const found = useFoundFile(named?.path ?? null, folders);
+    const code = (
         <code
             {...props}
             className={cn(
@@ -443,6 +460,32 @@ function InlineCode({ className, children, ...props }: ComponentPropsWithoutRef<
             )}>
             {children}
         </code>
+    );
+    if (!found) return code;
+    const { path, isDirectory } = found;
+    const item = isDirectory ? null : mediaItemFromFilePath(path);
+    const openFolder = media?.host.onOpenFolder;
+    const open = isDirectory
+        ? openFolder && (() => openFolder(path))
+        : onOpenFile && (() => onOpenFile(path, named?.line));
+    if (!item && !open) return code;
+    const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+        event.preventDefault();
+        if (item && !(open && hasModifier(event))) {
+            const { items, index } = galleryAt(mediaItems, item);
+            media?.openViewer(items, index);
+        } else {
+            open?.();
+        }
+    };
+    return (
+        <a
+            href={path}
+            title={path}
+            onClick={onClick}
+            className={muted ? MUTED_LINK_CLASS : CODE_LINK_CLASS}>
+            {code}
+        </a>
     );
 }
 
@@ -620,9 +663,12 @@ export const SdkMarkdown = memo(function SdkMarkdown({
         [mediaItems, text],
     );
     const gallery = mediaItems ?? textMediaItems;
+    // The same array until a folder is added: a streaming text changes with every word.
+    const foldersKey = useMemo(() => namedFolders(text).join("\n"), [text]);
+    const folders = useMemo(() => (foldersKey ? foldersKey.split("\n") : NO_FOLDERS), [foldersKey]);
     const context = useMemo<MarkdownMessageContextValue>(
-        () => ({ mediaItems: gallery ?? [], onOpenFile, muted }),
-        [gallery, onOpenFile, muted],
+        () => ({ mediaItems: gallery ?? [], folders, onOpenFile, muted }),
+        [gallery, folders, onOpenFile, muted],
     );
     const blocks = useMemo(
         () => (isStreaming ? splitMarkdownBlocks(text) : null),
