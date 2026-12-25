@@ -23,6 +23,7 @@ import {
     REQUEST_MAIN_BUTTON,
     REQUEST_SECOND_BUTTON,
     REQUEST_SIDES,
+    REQUEST_TEXT,
     RequestFormFooter,
 } from "./request-form";
 
@@ -99,7 +100,7 @@ export const SdkSecretRequestCard = memo(function SdkSecretRequestCard({
             }}>
             <div className={cn("pt-px", REQUEST_SIDES)}>
                 {isUnconfirmed ? (
-                    <p className="text-foreground m-0 text-[13px]">{SECRET_UNCONFIRMED_TEXT}</p>
+                    <p className={cn("m-0", REQUEST_TEXT)}>{SECRET_UNCONFIRMED_TEXT}</p>
                 ) : (
                     <>
                         <Reason request={request} onOpenUrl={onOpenUrl} />
@@ -144,7 +145,7 @@ function Reason({
 }) {
     const { before, link, after } = secretRequestReasonParts(request);
     return (
-        <p className="text-foreground m-0 text-[13px] leading-5 break-words whitespace-pre-line select-text">
+        <p className={cn("m-0 break-words whitespace-pre-line select-text", REQUEST_TEXT)}>
             {before}
             {link ? (
                 <a

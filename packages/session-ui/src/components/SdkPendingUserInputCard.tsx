@@ -11,11 +11,15 @@ import {
     REQUEST_FIELD,
     REQUEST_MAIN_BUTTON,
     REQUEST_SIDES,
+    REQUEST_TEXT,
     RequestFormFooter,
 } from "./request-form";
 
 /** Puts a field's text under the option names: a mark and its gap, less the field's own padding. */
 const FIELD_INDENT = "pl-3.5";
+
+/** Centres the 15px mark on the option name's first line, at any chat font size. */
+const MARK_OFFSET = "mt-[calc((var(--text-sm)*20/14-15px)/2)]";
 
 export interface SdkPendingUserInputCardProps {
     request: SdkPendingUserInputRequest;
@@ -119,7 +123,7 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
 
                     return (
                         <fieldset key={question.id} className="m-0 min-w-0 border-0 p-0">
-                            <legend className="text-foreground block p-0 text-[13px] leading-5">
+                            <legend className={cn("block p-0", REQUEST_TEXT)}>
                                 {question.header ? (
                                     <span className="text-muted-foreground mb-0.5 block text-xs font-medium">
                                         {question.header}
@@ -156,12 +160,12 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
                                                     multiple={question.multiSelect === true}
                                                 />
                                                 <span className="min-w-0 flex-1">
-                                                    <span className="text-foreground block text-[13px] leading-5">
+                                                    <span className={cn("block", REQUEST_TEXT)}>
                                                         {option.label}
                                                     </span>
                                                     {option.description &&
                                                     option.description !== option.label ? (
-                                                        <span className="text-muted-foreground block text-xs leading-[18px]">
+                                                        <span className="text-muted-foreground block text-xs leading-normal">
                                                             {option.description}
                                                         </span>
                                                     ) : null}
@@ -203,7 +207,8 @@ function OptionMark({ checked, multiple }: { checked: boolean; multiple: boolean
             <span
                 aria-hidden="true"
                 className={cn(
-                    "mt-[2.5px] size-[15px] shrink-0 rounded-full transition-[border] duration-150",
+                    MARK_OFFSET,
+                    "size-[15px] shrink-0 rounded-full transition-[border] duration-150",
                     checked ? "border-accent border-[5px]" : "border-foreground/38 border-[1.5px]",
                 )}
             />
@@ -213,7 +218,8 @@ function OptionMark({ checked, multiple }: { checked: boolean; multiple: boolean
         <span
             aria-hidden="true"
             className={cn(
-                "mt-[2.5px] inline-flex size-[15px] shrink-0 items-center justify-center rounded-[4px]",
+                MARK_OFFSET,
+                "inline-flex size-[15px] shrink-0 items-center justify-center rounded-[4px]",
                 checked
                     ? "bg-accent text-accent-button-foreground"
                     : "border-foreground/38 border-[1.5px]",

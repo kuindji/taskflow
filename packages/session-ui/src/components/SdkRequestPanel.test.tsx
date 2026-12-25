@@ -160,6 +160,32 @@ describe("SdkRequestPanel", () => {
         ]);
     });
 
+    // Muted text is `text-xs`, which follows the chat font setting: a fixed size next to it ends up
+    // smaller (TSK-86).
+    test("all its text follows the chat font size", () => {
+        const options = [{ label: "Here", description: "On this Mac" }];
+        const { container } = mountPanel([
+            { ...question("a", 1), questions: [{ id: "q", question: "Where?", options }] },
+            approval("b", 2),
+            key("c", 3),
+        ]);
+
+        expect(container.textContent).toContain("On this Mac");
+        expect(container.innerHTML).not.toMatch(/(text|leading)-\[[\d.]+px\]/);
+        const texts = [
+            ...container.querySelectorAll(
+                "[data-request-header], legend, button[aria-pressed] span span:first-child, input, button[type=submit]",
+            ),
+        ];
+        expect(texts.length).toBeGreaterThan(5);
+        const fixed = texts.filter(
+            (el) => !/text-\[length:calc\(var\(--text-sm\)/.test(el.className),
+        );
+        expect(fixed.map((el) => el.outerHTML)).toEqual([]);
+        // A size after a line height would drop it.
+        expect(container.querySelector("[data-request-header]")?.className).toContain("leading-[");
+    });
+
     test("opening one collapses the other and keeps what was typed", () => {
         const { header, field, form, open } = mountPanel([question("a", 1), key("c", 3)]);
         type(field("Question a?"), "later");

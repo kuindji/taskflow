@@ -86,8 +86,9 @@ describe("SdkPendingApprovalCard", () => {
         expect(allowOnceBtn).toBeDefined();
         expect(denyBtn).toBeDefined();
         expect(moreBtn).toBeTruthy();
-        expect(allowOnceBtn?.className.split(" ")).toContain("h-8");
-        expect(denyBtn?.className.split(" ")).toContain("h-8");
+        // 32px, unless a very large chat font needs more.
+        expect(allowOnceBtn?.className).toContain("h-[max(2rem,");
+        expect(denyBtn?.className).toContain("h-[max(2rem,");
 
         act(() => {
             openRadixMenu(moreBtn);

@@ -24,7 +24,7 @@ import {
 import { secretCardKey } from "../requests/secret-requests";
 import { cn } from "../utils/cn";
 import { Reveal, revealTiming } from "../utils/Reveal";
-import { REQUEST_PANEL_FILL, REQUEST_SIDES } from "./request-form";
+import { REQUEST_PANEL_FILL, REQUEST_SIDES, REQUEST_SMALL_TEXT_SIZE } from "./request-form";
 import { SdkPendingApprovalCard, type SdkPendingApprovalCardProps } from "./SdkPendingApprovalCard";
 import {
     SdkPendingUserInputCard,
@@ -255,7 +255,8 @@ function PanelRequestRow({
                 title={title}
                 onClick={onToggle}
                 className={cn(
-                    "group focus-visible:ring-foreground/28 flex w-full items-center gap-2 rounded-2xl py-[11px] text-left text-[12.5px] leading-[19px] focus-visible:ring-1 focus-visible:outline-none focus-visible:ring-inset",
+                    REQUEST_SMALL_TEXT_SIZE,
+                    "group focus-visible:ring-foreground/28 flex w-full items-center gap-2 rounded-2xl py-[11px] text-left leading-[calc(19/12.5)] focus-visible:ring-1 focus-visible:outline-none focus-visible:ring-inset",
                     REQUEST_SIDES,
                 )}>
                 <RequestIcon kind={request.kind} />
