@@ -4434,6 +4434,14 @@ describe("ClaudeSdkDriver", () => {
                 { reason: { decisionReasonType: "safetyCheck", decisionReason: "Removes /" } },
                 { reason: { decisionReasonType: "other", decisionReasonCode: "org_ask_ceiling" } },
                 { reason: { decisionReasonType: "other" }, tool: "mcp__mail__send" },
+                { reason: { decisionReasonType: "other", askRuleSource: "userSettings" } },
+                { reason: { decisionReasonType: "other", requiresUserInteraction: true } },
+                {
+                    reason: {
+                        decisionReasonType: "subcommandResults",
+                        decisionReason: "Removes a protected folder",
+                    },
+                },
                 { reason: {} },
             ];
             for (const each of asks) expect(await ask({ mode: "plan", ...each })).toBe("owner");

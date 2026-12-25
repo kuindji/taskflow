@@ -1187,12 +1187,23 @@ export function wrapChildProcess(child: ChildProcess): SpawnedProcess {
 
 type AssistantPhase = NonNullable<SdkAssistantMessageItem["phase"]>;
 
+/** Set on an ask that a rule or Claude's own checks mean for a person. */
+const PERSON_ONLY_ASK_FLAGS = [
+    "askRuleSource",
+    "matchedAskRule",
+    "requiresUserInteraction",
+    "defaultToNo",
+    "suppressAlwaysAllowRule",
+    "toolWarning",
+] as const;
+
 /** What the SDK passes with an ask at runtime, but strips from its published types. */
-function askReason(options: object): { type?: string; code?: string } {
-    if (!isRecord(options)) return {};
+function askReason(options: object): { type?: string; code?: string; personOnly: boolean } {
+    if (!isRecord(options)) return { personOnly: true };
     return {
         type: asString(options.decisionReasonType),
         code: asString(options.decisionReasonCode),
+        personOnly: PERSON_ONLY_ASK_FLAGS.some((flag) => Boolean(options[flag])),
     };
 }
 
@@ -2412,12 +2423,14 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     ? { behavior: "deny", message: ask.decisionReason }
                     : null;
             }
+            if (mode !== "plan" || reason.code || reason.personOnly) return null;
             // Connectors have ask policies of their own, which look like any other ask.
-            if (mode !== "plan" || reason.code || toolName.startsWith("mcp__")) return null;
+            if (toolName.startsWith("mcp__")) return null;
             const allowed =
                 reason.type === "subcommandResults"
-                    ? // One of the commands may be under an ask rule: the reason doesn't say.
-                      !(await hasAskRules(queryRuntime))
+                    ? // One of the commands may be under a check, which leaves its text, or under
+                      // an ask rule, which leaves nothing.
+                      !ask.decisionReason && !(await hasAskRules(queryRuntime))
                     : reason.type !== undefined && PLAN_MODE_ASK_REASONS.has(reason.type);
             return allowed ? { behavior: "allow" } : null;
         };
