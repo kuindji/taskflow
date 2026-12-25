@@ -8,7 +8,7 @@ One plan section per fresh Claude session. The session implements it itself, Neo
 2. Do that one section, on `main`, in this working tree. Tests first, as the section says. Other agents may work here too: stage and commit your own files by path, never `git add -A`, `git commit -a`, `git stash`, `git reset` or `git checkout -- .`. No Co-Authored-By. Don't push.
 3. If a step is wrong against the real code, make the smallest change that keeps its intent and note it under "Deviations" in `handoff.md`. If it would change the design, stop the chain.
 4. Get the section reviewed, below.
-5. Update `handoff.md` (status row, facts the next section needs, deviations, **Next step**), commit it, and log each commit: `task-tray log add TSK-88 --type commit "<hash> <message>"`. Set the TaskTray handoff to one or two sentences.
+5. Update `handoff.md` (status row, facts the next section needs, deviations, **Next step**), commit it, and log each commit: `/Applications/TaskTray.app/Contents/Helpers/task-tray log add TSK-88 --type commit "<hash> <message>"` (outside the sandbox). Set the TaskTray handoff to one or two sentences.
 6. Start the next session and close this one:
 
 ```bash
