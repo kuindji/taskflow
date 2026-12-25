@@ -85,7 +85,7 @@ function CreateFileDialog({ open, onOpenChange, directoryPath, mode }: CreateFil
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent showCloseButton={false} className="sm:max-w-sm">
+            <DialogContent showCloseButton={false}>
                 <DialogHeader>
                     <DialogTitle>{label}</DialogTitle>
                     <DialogDescription className="sr-only">

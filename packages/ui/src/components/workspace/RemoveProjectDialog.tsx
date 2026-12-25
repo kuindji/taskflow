@@ -47,7 +47,7 @@ export function RemoveProjectDialog({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent message className="sm:max-w-md">
+            <DialogContent>
                 <DialogHeader>
                     <DialogTitle>Remove project</DialogTitle>
                     <DialogDescription>
@@ -69,12 +69,12 @@ export function RemoveProjectDialog({
                 </div>
 
                 <DialogFooter>
-                    <Button variant="secondary" size="lg" onClick={() => onOpenChange(false)}>
+                    <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
                     <Button
                         variant={keepData ? "default" : "destructive"}
-                        size="lg"
+                        size="sm"
                         onClick={handleConfirm}>
                         {keepData ? "Archive" : "Remove"}
                     </Button>

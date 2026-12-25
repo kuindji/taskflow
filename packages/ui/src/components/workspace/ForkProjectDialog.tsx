@@ -104,12 +104,12 @@ export function ForkProjectDialog({ open, onOpenChange, project }: ForkProjectDi
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-md">
+            <DialogContent>
                 <DialogHeader>
                     <DialogTitle>Fork Project</DialogTitle>
                 </DialogHeader>
 
-                <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-4">
                     <div className="flex flex-col gap-1.5">
                         <Label htmlFor="fork-branch-name">Branch name</Label>
                         <Input

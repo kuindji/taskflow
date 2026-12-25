@@ -107,7 +107,7 @@ function UpdateDialog({
                 />
             )}
             <AlertDialog open={dialogOpen} onOpenChange={onDialogOpenChange}>
-                <AlertDialogContent size="sm">
+                <AlertDialogContent>
                     <AlertDialogHeader>
                         <AlertDialogTitle>
                             {failureTitle ??

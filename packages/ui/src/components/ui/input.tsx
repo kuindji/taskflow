@@ -10,7 +10,7 @@ const inputVariants = cva(
     {
         variants: {
             size: {
-                default: "h-7 px-[9px]",
+                default: "h-(--control-height,1.75rem) px-[9px]",
                 xs: "h-6 px-2",
             },
         },

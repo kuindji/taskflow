@@ -50,7 +50,7 @@ function DeleteFileDialog({ open, onOpenChange, filePath, isDirectory }: DeleteF
 
     return (
         <AlertDialog open={open} onOpenChange={onOpenChange}>
-            <AlertDialogContent size="sm">
+            <AlertDialogContent>
                 <AlertDialogHeader>
                     <AlertDialogTitle>
                         Delete &ldquo;{fileName}&rdquo;{isDirectory ? " and all its contents" : ""}?

@@ -86,7 +86,10 @@ function OpenCodeOptions({
                 </div>
             </SettingRow>
             {!headless && (
-                <SettingRow label={l.autoApprove} hint={l.autoApproveHint} className="h-7">
+                <SettingRow
+                    label={l.autoApprove}
+                    hint={l.autoApproveHint}
+                    className="h-(--control-height,1.75rem)">
                     {inheritsSettings ? (
                         <Select
                             value={String(autoApprove)}

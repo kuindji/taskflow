@@ -52,7 +52,7 @@ function MoveFileDialog({ open, onOpenChange, sourcePath, destinationDir }: Move
 
     return (
         <AlertDialog open={open} onOpenChange={onOpenChange}>
-            <AlertDialogContent size="sm">
+            <AlertDialogContent>
                 <AlertDialogHeader>
                     <AlertDialogTitle>
                         Move &ldquo;{fileName}&rdquo; to &ldquo;{destDirName}&rdquo;?

@@ -61,12 +61,12 @@ export function NewProjectDialog({ open, onOpenChange, onSubmit, error }: NewPro
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-md" onKeyDown={handleKeyDown}>
+            <DialogContent onKeyDown={handleKeyDown}>
                 <DialogHeader>
                     <DialogTitle>Add Project</DialogTitle>
                 </DialogHeader>
 
-                <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-4">
                     <div className="flex flex-col gap-1.5">
                         <Label htmlFor="new-project-path">Directory</Label>
                         {hasElectronPicker ? (

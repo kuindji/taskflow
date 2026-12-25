@@ -84,8 +84,8 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-md">
-                <form className="flex flex-col gap-3" onSubmit={(e) => void handleSubmit(e)}>
+            <DialogContent>
+                <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(e)}>
                     <DialogHeader>
                         <DialogTitle>Connect to backend</DialogTitle>
                         <DialogDescription>
@@ -93,7 +93,7 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
                         </DialogDescription>
                     </DialogHeader>
 
-                    <div className="flex flex-col gap-3">
+                    <div className="flex flex-col gap-4">
                         <div className="flex flex-col gap-1.5">
                             <Label htmlFor="connect-backend-host">Host</Label>
                             <Input
@@ -104,7 +104,7 @@ function ConnectBackendDialog({ open, onOpenChange }: ConnectBackendDialogProps)
                                 autoFocus
                             />
                         </div>
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className="grid grid-cols-2 gap-4">
                             <div className="flex flex-col gap-1.5">
                                 <Label htmlFor="connect-backend-user">SSH user</Label>
                                 <Input

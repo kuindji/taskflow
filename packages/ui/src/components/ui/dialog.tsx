@@ -9,15 +9,15 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
+    compactDialogSurface,
+    compactDialogTitle,
     dialogBackdrop,
     dialogDescription,
     dialogSurface,
     dialogTitle,
-    messageDescription,
-    messageTitle,
 } from "./overlay-styles";
 
-const MessageContext = React.createContext(false);
+const CompactContext = React.createContext(false);
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
     return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -55,13 +55,13 @@ function DialogContent({
     className,
     children,
     showCloseButton = true,
-    message = false,
+    compact = false,
     ref,
     ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
     showCloseButton?: boolean;
-    /** For a dialog that is there to be read, like an alert: larger text. Give its buttons `lg`. */
-    message?: boolean;
+    /** For the big panels, such as Settings, which are as dense as menus. */
+    compact?: boolean;
 }) {
     const overlayRef = useOverlayRef(ref);
     return (
@@ -70,13 +70,22 @@ function DialogContent({
             <DialogPrimitive.Content
                 ref={overlayRef}
                 data-slot="dialog-content"
-                className={cn(dialogSurface, "fixed inset-0 m-auto h-fit sm:max-w-lg", className)}
+                className={cn(
+                    compact ? compactDialogSurface : dialogSurface,
+                    "fixed inset-0 m-auto h-fit",
+                    className,
+                )}
                 {...props}>
-                <MessageContext value={message}>{children}</MessageContext>
+                <CompactContext value={compact}>{children}</CompactContext>
                 {showCloseButton && (
                     <DialogPrimitive.Close
                         data-slot="dialog-close"
-                        className="ring-offset-card focus:ring-ring text-ansi-comment hover:text-foreground absolute top-[17px] right-[15px] rounded-xs transition-colors duration-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[13px]">
+                        className={cn(
+                            "ring-offset-card focus:ring-ring text-ansi-comment hover:text-foreground absolute rounded-xs transition-colors duration-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0",
+                            compact
+                                ? "top-[17px] right-[15px] [&_svg:not([class*='size-'])]:size-[13px]"
+                                : "top-[24px] right-[19px] [&_svg:not([class*='size-'])]:size-[14px]",
+                        )}>
                         <PenIcon name="close" />
                         <span className="sr-only">Close</span>
                     </DialogPrimitive.Close>
@@ -104,7 +113,6 @@ function DialogFooter({
 }: React.ComponentProps<"div"> & {
     showCloseButton?: boolean;
 }) {
-    const message = React.use(MessageContext);
     return (
         <div
             data-slot="dialog-footer"
@@ -113,7 +121,7 @@ function DialogFooter({
             {children}
             {showCloseButton && (
                 <DialogPrimitive.Close asChild>
-                    <Button variant="secondary" size={message ? "lg" : "sm"}>
+                    <Button variant="secondary" size="sm">
                         Close
                     </Button>
                 </DialogPrimitive.Close>
@@ -123,11 +131,11 @@ function DialogFooter({
 }
 
 function DialogTitle({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) {
-    const message = React.use(MessageContext);
+    const compact = React.use(CompactContext);
     return (
         <DialogPrimitive.Title
             data-slot="dialog-title"
-            className={cn(message ? messageTitle : dialogTitle, className)}
+            className={cn(compact ? compactDialogTitle : dialogTitle, className)}
             {...props}
         />
     );
@@ -137,11 +145,10 @@ function DialogDescription({
     className,
     ...props
 }: React.ComponentProps<typeof DialogPrimitive.Description>) {
-    const message = React.use(MessageContext);
     return (
         <DialogPrimitive.Description
             data-slot="dialog-description"
-            className={cn(message ? messageDescription : dialogDescription, className)}
+            className={cn(dialogDescription, className)}
             {...props}
         />
     );

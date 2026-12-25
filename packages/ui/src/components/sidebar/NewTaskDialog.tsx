@@ -293,15 +293,12 @@ export function NewTaskDialog({
 
     return (
         <Dialog open={open} onOpenChange={handleOpenChange}>
-            <DialogContent
-                className="sm:max-w-md"
-                onKeyDown={handleKeyDown}
-                onOpenAutoFocus={handleOpenAutoFocus}>
+            <DialogContent onKeyDown={handleKeyDown} onOpenAutoFocus={handleOpenAutoFocus}>
                 <DialogHeader>
                     <DialogTitle>{isSubtask ? "New Subtask" : "New Task"}</DialogTitle>
                 </DialogHeader>
 
-                <div className="-mx-1 flex max-h-[60vh] flex-col gap-3 overflow-y-auto px-1">
+                <div className="-mx-1 flex max-h-[calc(100vh-11rem)] flex-col gap-4 overflow-y-auto px-1">
                     {!isSubtask && (
                         <div className="flex flex-col gap-1.5">
                             <Label htmlFor="new-task-project">Project</Label>

@@ -422,7 +422,7 @@ export function MobileAccessSection({
                         void refreshDevices();
                     }
                 }}>
-                <DialogContent className="sm:max-w-sm">
+                <DialogContent>
                     <DialogHeader>
                         <DialogTitle>Pair Mobile Device</DialogTitle>
                         <DialogDescription>

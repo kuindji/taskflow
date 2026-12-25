@@ -182,6 +182,7 @@ function CommandPaletteDialog() {
     return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogContent
+                compact
                 showCloseButton={false}
                 className="top-[12vh] bottom-auto my-0 gap-0 overflow-hidden p-0 sm:max-w-xl">
                 <DialogTitle className="sr-only">Command Palette</DialogTitle>

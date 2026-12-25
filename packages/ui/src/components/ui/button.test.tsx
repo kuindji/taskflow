@@ -31,23 +31,28 @@ function expectAll(classes: string[], expected: string[]) {
 
 test("the main button is accent-coloured, 28px high, and only fades its colours", () => {
     const classes = classesOf({});
-    expectAll(classes, ["bg-accent", "text-accent-button-foreground", "h-7", "text-xs"]);
+    expectAll(classes, [
+        "bg-accent",
+        "text-accent-button-foreground",
+        "h-(--control-height,1.75rem)",
+        "text-xs",
+    ]);
     expect(classes).toContain("transition-colors");
     expect(classes).not.toContain("transition-all");
 });
 
+test("a height given by the caller replaces the one dialogs set", () => {
+    const classes = classesOf({ className: "h-5" });
+    expect(classes).toContain("h-5");
+    expect(classes).not.toContain("h-(--control-height,1.75rem)");
+});
+
 test("small sizes", () => {
-    expect(classesOf({ size: "sm" })).toContain("h-6.5");
+    expect(classesOf({ size: "sm" })).toContain("h-(--control-height,1.625rem)");
     const xs = classesOf({ size: "xs" });
     // Without its own line height the text inherits 16.5px and sits a pixel too high.
     expectAll(xs, ["h-5.5", "text-[11px]", "leading-4"]);
     expect(xs).not.toContain("text-xs");
-});
-
-test("the large size, for alerts, has 14px text", () => {
-    const classes = classesOf({ size: "lg" });
-    expectAll(classes, ["h-9", "px-4", "text-sm"]);
-    expect(classes).not.toContain("text-xs");
 });
 
 test("the delete button is a light tint with readable text", () => {

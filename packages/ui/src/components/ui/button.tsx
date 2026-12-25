@@ -24,7 +24,7 @@ const buttonVariants = cva(
         "focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 " +
         "disabled:pointer-events-none disabled:opacity-35 aria-invalid:border-destructive " +
         "aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 " +
-        "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[13px]",
+        "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--control-icon,13px)",
     {
         variants: {
             variant: {
@@ -41,12 +41,11 @@ const buttonVariants = cva(
                 sidebar: "text-muted-foreground hover:bg-muted hover:text-foreground",
             },
             size: {
-                /** For alerts and message dialogs. */
-                lg: "h-9 px-4 text-sm [&_svg:not([class*='size-'])]:size-4",
-                default: "h-7 px-3",
-                sm: "h-6.5 px-2.5",
+                // Dialogs set the variables (`dialog-size`): there, both have the height of a field.
+                default: "h-(--control-height,1.75rem) px-(--button-padding,0.75rem)",
+                sm: "h-(--control-height,1.625rem) px-(--button-padding,0.625rem)",
                 xs: "h-5.5 gap-1 px-2 text-[11px] leading-4 [&_svg:not([class*='size-'])]:size-3",
-                icon: "size-7",
+                icon: "size-(--control-height,1.75rem)",
                 "icon-sm": "size-6.5",
                 "icon-xs": "size-6 [&_svg:not([class*='size-'])]:size-3",
                 "icon-2xs": "size-4 rounded-sm [&_svg:not([class*='size-'])]:size-2.5",

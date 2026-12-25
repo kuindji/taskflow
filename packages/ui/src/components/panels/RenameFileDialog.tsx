@@ -89,7 +89,7 @@ function RenameFileDialog({ open, onOpenChange, filePath, isDirectory }: RenameF
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent showCloseButton={false} className="sm:max-w-sm">
+            <DialogContent showCloseButton={false}>
                 <DialogHeader>
                     <DialogTitle>Rename</DialogTitle>
                     <DialogDescription className="sr-only">

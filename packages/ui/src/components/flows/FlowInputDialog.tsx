@@ -59,11 +59,11 @@ function FlowInputDialog({
 
     return (
         <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onCancel()}>
-            <DialogContent className="max-w-md">
+            <DialogContent>
                 <DialogHeader>
                     <DialogTitle>Flow Input: {flowName}</DialogTitle>
                 </DialogHeader>
-                <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-4">
                     {inputs.map((input) => (
                         <div key={input.id} className="flex flex-col gap-1.5">
                             <Label htmlFor={`flow-input-${input.id}`}>{input.label}</Label>

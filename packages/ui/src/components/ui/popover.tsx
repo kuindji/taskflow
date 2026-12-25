@@ -38,7 +38,8 @@ function PopoverContent({
                 className={cn(
                     floatingSurface,
                     floatingMotion,
-                    "w-72 p-4 outline-hidden",
+                    // Some are portaled into the dialog they belong to, and would take its size.
+                    "in-[.dialog-size]:menu-size w-72 p-4 outline-hidden",
                     className,
                 )}
                 {...props}

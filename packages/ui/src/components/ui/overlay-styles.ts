@@ -43,13 +43,16 @@ export const tooltipSurface =
 export const dialogBackdrop =
     "data-[state=open]:animate-in fade-in-0 ease-quiet fixed inset-0 z-50 bg-black/30 duration-160 dark:bg-black/37";
 
-export const dialogSurface = `${overDragArea} bg-card text-card-foreground border-foreground/11 dialog-shadow data-[state=open]:animate-in fade-in-0 motion-safe:slide-in-from-bottom-[5px] ease-quiet z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] gap-3 rounded-[10px] border p-4 duration-180 outline-none`;
+const dialogBase = `${overDragArea} bg-card text-card-foreground border-foreground/11 dialog-shadow data-[state=open]:animate-in fade-in-0 motion-safe:slide-in-from-bottom-[5px] ease-quiet z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] rounded-[10px] border duration-180 outline-none`;
 
-export const dialogTitle = "text-[13px] leading-[18px] font-semibold";
+/** Every dialog and alert: the size of its text and controls comes from `dialog-size`. */
+export const dialogSurface = `${dialogBase} dialog-size gap-4 p-5 sm:max-w-120`;
+
+/** The big panels (Settings, Flows...) and the command palette, which are as dense as menus. */
+export const compactDialogSurface = `${dialogBase} gap-3 p-4 sm:max-w-lg`;
+
+export const dialogTitle = "text-[15px] leading-[22px] font-semibold";
+
+export const compactDialogTitle = "text-[13px] leading-[18px] font-semibold";
 
 export const dialogDescription = "text-ansi-comment text-xs";
-
-/** Alerts, confirmations and other dialogs that are there to be read: larger than forms and menus. */
-export const messageTitle = "text-lg leading-6 font-semibold";
-
-export const messageDescription = "text-ansi-comment text-sm";

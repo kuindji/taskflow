@@ -110,7 +110,7 @@ function TrustHostKeyDialog({ machine, failure, onDismiss }: TrustHostKeyDialogP
 
     return (
         <Dialog open onOpenChange={(open) => !open && onDismiss()}>
-            <DialogContent message className="sm:max-w-lg">
+            <DialogContent>
                 <DialogHeader>
                     <DialogTitle>{changed ? "Host key changed" : "Trust this host?"}</DialogTitle>
                     <DialogDescription>
@@ -153,25 +153,25 @@ function TrustHostKeyDialog({ machine, failure, onDismiss }: TrustHostKeyDialogP
 
                 <DialogFooter>
                     {changed ? (
-                        <Button variant="secondary" size="lg" onClick={onDismiss}>
+                        <Button variant="secondary" size="sm" onClick={onDismiss}>
                             Close
                         </Button>
                     ) : (
                         <>
-                            <Button variant="secondary" size="lg" onClick={onDismiss}>
+                            <Button variant="secondary" size="sm" onClick={onDismiss}>
                                 Cancel
                             </Button>
                             {error && (
                                 <Button
                                     variant="outline"
-                                    size="lg"
+                                    size="sm"
                                     disabled={busy}
                                     onClick={checkAgain}>
                                     Check again
                                 </Button>
                             )}
                             <Button
-                                size="lg"
+                                size="sm"
                                 disabled={busy || keys === null || keys.length === 0}
                                 onClick={() => void handleTrust()}>
                                 Trust and connect

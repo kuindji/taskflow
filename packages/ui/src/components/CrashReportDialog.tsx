@@ -32,7 +32,7 @@ export function CrashReportDialog() {
     if (report === null) return null;
     return (
         <Dialog open={open && !covered} onOpenChange={setOpen}>
-            <DialogContent message className="sm:max-w-2xl">
+            <DialogContent className="sm:max-w-2xl">
                 <DialogHeader>
                     <DialogTitle>Taskflow's window crashed and was reloaded</DialogTitle>
                     <DialogDescription>
@@ -44,8 +44,8 @@ export function CrashReportDialog() {
                     {report}
                 </pre>
                 <DialogFooter>
-                    <CopyReportButton report={report} size="lg" />
-                    <Button size="lg" onClick={() => setOpen(false)}>
+                    <CopyReportButton report={report} />
+                    <Button size="sm" onClick={() => setOpen(false)}>
                         Close
                     </Button>
                 </DialogFooter>

@@ -139,6 +139,31 @@
         var(--tw-ring-shadow), var(--tw-shadow);
 }
 
+/*
+  The one size of dialogs and alerts. Text follows Tailwind's own size variables; Button, Input,
+  Textarea and SelectTrigger read the rest, and stay compact where these aren't set.
+*/
+@utility dialog-size {
+    --text-xs: 13px;
+    --text-xs--line-height: 20px;
+    --text-sm: 13px;
+    --text-sm--line-height: 20px;
+    --control-height: 32px;
+    --control-icon: 14px;
+    --button-padding: 14px;
+}
+
+/* Undoes `dialog-size` for a popover that opens inside the dialog's element: Tailwind's defaults. */
+@utility menu-size {
+    --text-xs: 0.75rem;
+    --text-xs--line-height: calc(1 / 0.75);
+    --text-sm: 0.875rem;
+    --text-sm--line-height: calc(1.25 / 0.875);
+    --control-height: initial;
+    --control-icon: initial;
+    --button-padding: initial;
+}
+
 @utility dialog-shadow {
     --tw-shadow:
         0 2px 4px rgb(0 0 0 / calc(0.2 * var(--shadow-strength))),

@@ -4,7 +4,7 @@ import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { dialogBackdrop, dialogSurface, messageDescription, messageTitle } from "./overlay-styles";
+import { dialogBackdrop, dialogDescription, dialogSurface, dialogTitle } from "./overlay-styles";
 
 function AlertDialog({ ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
     return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
@@ -38,12 +38,9 @@ function AlertDialogOverlay({
 
 function AlertDialogContent({
     className,
-    size = "default",
     ref,
     ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
-    size?: "default" | "sm";
-}) {
+}: React.ComponentProps<typeof AlertDialogPrimitive.Content>) {
     const overlayRef = useOverlayRef(ref);
     return (
         <AlertDialogPortal>
@@ -51,10 +48,9 @@ function AlertDialogContent({
             <AlertDialogPrimitive.Content
                 ref={overlayRef}
                 data-slot="alert-dialog-content"
-                data-size={size}
                 className={cn(
                     dialogSurface,
-                    "group/alert-dialog-content fixed top-[50%] left-[50%] translate-x-[-50%] translate-y-[-50%] data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-lg",
+                    "fixed top-[50%] left-[50%] translate-x-[-50%] translate-y-[-50%]",
                     className,
                 )}
                 {...props}
@@ -67,10 +63,7 @@ function AlertDialogHeader({ className, ...props }: React.ComponentProps<"div">)
     return (
         <div
             data-slot="alert-dialog-header"
-            className={cn(
-                "grid grid-rows-[auto_1fr] place-items-center gap-1 text-center has-data-[slot=alert-dialog-media]:grid-rows-[auto_auto_1fr] has-data-[slot=alert-dialog-media]:gap-x-6 sm:group-data-[size=default]/alert-dialog-content:place-items-start sm:group-data-[size=default]/alert-dialog-content:text-left sm:group-data-[size=default]/alert-dialog-content:has-data-[slot=alert-dialog-media]:grid-rows-[auto_1fr]",
-                className,
-            )}
+            className={cn("flex flex-col gap-1 text-center sm:text-left", className)}
             {...props}
         />
     );
@@ -80,10 +73,7 @@ function AlertDialogFooter({ className, ...props }: React.ComponentProps<"div">)
     return (
         <div
             data-slot="alert-dialog-footer"
-            className={cn(
-                "flex flex-col-reverse gap-2 group-data-[size=sm]/alert-dialog-content:grid group-data-[size=sm]/alert-dialog-content:grid-cols-2 sm:flex-row sm:justify-end",
-                className,
-            )}
+            className={cn("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", className)}
             {...props}
         />
     );
@@ -96,11 +86,7 @@ function AlertDialogTitle({
     return (
         <AlertDialogPrimitive.Title
             data-slot="alert-dialog-title"
-            className={cn(
-                messageTitle,
-                "sm:group-data-[size=default]/alert-dialog-content:group-has-data-[slot=alert-dialog-media]/alert-dialog-content:col-start-2",
-                className,
-            )}
+            className={cn(dialogTitle, className)}
             {...props}
         />
     );
@@ -113,20 +99,7 @@ function AlertDialogDescription({
     return (
         <AlertDialogPrimitive.Description
             data-slot="alert-dialog-description"
-            className={cn(messageDescription, className)}
-            {...props}
-        />
-    );
-}
-
-function AlertDialogMedia({ className, ...props }: React.ComponentProps<"div">) {
-    return (
-        <div
-            data-slot="alert-dialog-media"
-            className={cn(
-                "bg-muted mb-2 inline-flex size-16 items-center justify-center rounded-md sm:group-data-[size=default]/alert-dialog-content:row-span-2 *:[svg:not([class*='size-'])]:size-8",
-                className,
-            )}
+            className={cn(dialogDescription, className)}
             {...props}
         />
     );
@@ -135,7 +108,7 @@ function AlertDialogMedia({ className, ...props }: React.ComponentProps<"div">) 
 function AlertDialogAction({
     className,
     variant = "default",
-    size = "lg",
+    size = "sm",
     ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action> &
     Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
@@ -153,7 +126,7 @@ function AlertDialogAction({
 function AlertDialogCancel({
     className,
     variant = "secondary",
-    size = "lg",
+    size = "sm",
     ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Cancel> &
     Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
@@ -176,7 +149,6 @@ export {
     AlertDialogDescription,
     AlertDialogFooter,
     AlertDialogHeader,
-    AlertDialogMedia,
     AlertDialogOverlay,
     AlertDialogPortal,
     AlertDialogTitle,

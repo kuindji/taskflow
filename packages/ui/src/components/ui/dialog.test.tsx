@@ -10,6 +10,7 @@ import {
     AlertDialogTitle,
 } from "./alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "./dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -73,8 +74,10 @@ for (const [slot, node] of [
             missing(`${slot}-content`, [
                 "rounded-[10px]",
                 "bg-card",
-                "p-4",
-                "gap-3",
+                "p-5",
+                "gap-4",
+                "sm:max-w-120",
+                "dialog-size",
                 "dialog-shadow",
             ]),
         ).toEqual([]);
@@ -86,58 +89,60 @@ for (const [slot, node] of [
     });
 }
 
-test("a form dialog has compact text", async () => {
-    await render(plainDialog);
-    expect(missing("dialog-title", ["text-[13px]"])).toEqual([]);
-    expect(missing("dialog-description", ["text-xs"])).toEqual([]);
-});
+for (const [slot, node] of [
+    ["dialog", plainDialog],
+    ["alert-dialog", alertDialog],
+] as const) {
+    test(`${slot}: one title and text size (TSK-94)`, async () => {
+        await render(node);
+        expect(missing(`${slot}-title`, ["text-[15px]"])).toEqual([]);
+        expect(missing(`${slot}-description`, ["text-xs"])).toEqual([]);
+    });
+}
 
-const messageDialog = (
+const compactDialog = (inside: ReactNode) => (
     <Dialog open>
-        <DialogContent message>
-            <DialogTitle>Title</DialogTitle>
-            <DialogDescription>Text</DialogDescription>
-            <DialogFooter showCloseButton />
+        <DialogContent compact>
+            <DialogTitle>Panel</DialogTitle>
+            {inside}
         </DialogContent>
     </Dialog>
 );
 
-for (const [slot, node] of [
-    ["dialog", messageDialog],
-    ["alert-dialog", alertDialog],
-] as const) {
-    test(`${slot}: a message has full-size text (TSK-87)`, async () => {
-        await render(node);
-        expect(missing(`${slot}-title`, ["text-lg"])).toEqual([]);
-        expect(missing(`${slot}-description`, ["text-sm"])).toEqual([]);
-    });
-}
-
-test("a form opened from a message dialog keeps its compact text", async () => {
-    await render(
-        <Dialog open>
-            <DialogContent message>{plainDialog}</DialogContent>
-        </Dialog>,
-    );
+test("a compact panel stays as dense as the menus", async () => {
+    await render(compactDialog(null));
+    expect(missing("dialog-content", ["p-4", "gap-3"])).toEqual([]);
+    expect(bySlot("dialog-content").classList.contains("dialog-size")).toBe(false);
     expect(missing("dialog-title", ["text-[13px]"])).toEqual([]);
 });
 
-test("alert dialog buttons are large, and Cancel is secondary", async () => {
+test("a dialog opened from a compact panel has the dialog size", async () => {
+    await render(compactDialog(alertDialog));
+    expect(missing("alert-dialog-content", ["dialog-size"])).toEqual([]);
+    expect(missing("alert-dialog-title", ["text-[15px]"])).toEqual([]);
+});
+
+test("alert dialog buttons are the dialog's size, and Cancel is secondary", async () => {
     await render(alertDialog);
     expect(bySlot("alert-dialog-cancel").dataset).toMatchObject({
         variant: "secondary",
-        size: "lg",
+        size: "sm",
     });
-    expect(bySlot("alert-dialog-action").dataset).toMatchObject({ variant: "default", size: "lg" });
-});
-
-test("the footer's own Close button is large in a message", async () => {
-    await render(messageDialog);
-    expect(bySlot("dialog-footer").querySelector("button")?.dataset.size).toBe("lg");
+    expect(bySlot("alert-dialog-action").dataset).toMatchObject({ variant: "default", size: "sm" });
 });
 
 test("the footer's own Close button is small and secondary", async () => {
     await render(plainDialog);
     const close = bySlot("dialog-footer").querySelector("button");
     expect(close?.dataset).toMatchObject({ variant: "secondary", size: "sm" });
+});
+
+test("a popover inside a dialog's element goes back to the size of menus", async () => {
+    await render(
+        <Popover open>
+            <PopoverTrigger>Model</PopoverTrigger>
+            <PopoverContent>Models</PopoverContent>
+        </Popover>,
+    );
+    expect(missing("popover-content", ["in-[.dialog-size]:menu-size"])).toEqual([]);
 });

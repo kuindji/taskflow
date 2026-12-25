@@ -134,6 +134,7 @@ function BackendRow({ entry, isPrimary, onError }: BackendRowProps) {
                 />
                 <Input
                     aria-label="Access token"
+                    className="min-w-0 flex-1"
                     placeholder="read over ssh"
                     type="password"
                     autoComplete="off"

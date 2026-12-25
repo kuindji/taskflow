@@ -443,12 +443,12 @@ export function CommitDialogBody({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-md" onKeyDown={handleKeyDown}>
+            <DialogContent onKeyDown={handleKeyDown}>
                 <DialogHeader>
                     <DialogTitle>{dialogTitle}</DialogTitle>
                 </DialogHeader>
 
-                <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-4">
                     {prOnly && (
                         <div className="flex flex-col gap-1.5">
                             <Label htmlFor="pr-title">

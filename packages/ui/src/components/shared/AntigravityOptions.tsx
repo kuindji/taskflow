@@ -202,7 +202,10 @@ function AntigravityOptions({
                             </SelectContent>
                         </Select>
                     </SettingRow>
-                    <SettingRow label={l.sandbox} hint={l.sandboxHint} className="h-7">
+                    <SettingRow
+                        label={l.sandbox}
+                        hint={l.sandboxHint}
+                        className="h-(--control-height,1.75rem)">
                         {inheritsSettings ? (
                             <Select
                                 value={String(sandboxValue)}
@@ -240,7 +243,7 @@ function AntigravityOptions({
                     <SettingRow
                         label={l.skipPermissions}
                         hint={l.skipPermissionsHint}
-                        className="h-7">
+                        className="h-(--control-height,1.75rem)">
                         {inheritsSettings ? (
                             <Select
                                 value={String(dangerouslySkipPermissionsValue)}
@@ -277,7 +280,10 @@ function AntigravityOptions({
                             </div>
                         )}
                     </SettingRow>
-                    <SettingRow label={l.remoteControl} hint={l.remoteControlHint} className="h-7">
+                    <SettingRow
+                        label={l.remoteControl}
+                        hint={l.remoteControlHint}
+                        className="h-(--control-height,1.75rem)">
                         {inheritsSettings ? (
                             <Select
                                 value={String(remoteControlValue)}

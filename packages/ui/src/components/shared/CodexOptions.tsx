@@ -265,7 +265,10 @@ function CodexOptionsContext({
             </SettingRow>
             {!headless && (
                 <>
-                    <SettingRow label={labels.bypass} hint={labels.bypassHint} className="h-7">
+                    <SettingRow
+                        label={labels.bypass}
+                        hint={labels.bypassHint}
+                        className="h-(--control-height,1.75rem)">
                         {inheritsSettings ? (
                             <Select
                                 value={String(dangerouslyBypassApprovalsAndSandbox)}

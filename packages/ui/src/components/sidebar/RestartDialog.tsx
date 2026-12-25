@@ -180,7 +180,6 @@ export function RestartDialog() {
     return (
         <Dialog open={open} onOpenChange={setDialogOpen}>
             <DialogContent
-                message
                 showCloseButton={false}
                 onOpenAutoFocus={(event) => {
                     // It can open by itself, and a key meant for the page must not press a button.
@@ -200,10 +199,10 @@ export function RestartDialog() {
                             onOpened={hide}
                         />
                         <DialogFooter>
-                            <Button variant="outline" size="lg" onClick={stopAsking}>
+                            <Button variant="outline" size="sm" onClick={stopAsking}>
                                 Back
                             </Button>
-                            <Button variant="destructive" size="lg" onClick={restartAnyway}>
+                            <Button variant="destructive" size="sm" onClick={restartAnyway}>
                                 {verb} anyway
                             </Button>
                         </DialogFooter>
@@ -233,24 +232,24 @@ export function RestartDialog() {
                             <p className="text-muted-foreground text-sm">{interrupted}</p>
                         )}
                         <DialogFooter>
-                            <Button variant="ghost" size="lg" onClick={hide}>
+                            <Button variant="ghost" size="sm" onClick={hide}>
                                 Hide
                             </Button>
                             <Button
                                 variant="outline"
-                                size="lg"
+                                size="sm"
                                 onClick={() => window.taskflow?.cancelRestart()}>
                                 Cancel
                             </Button>
                             {saveFailed !== null && (
                                 <Button
                                     variant="outline"
-                                    size="lg"
+                                    size="sm"
                                     onClick={() => restartNow({ withoutList: true })}>
                                     {verb} without resuming
                                 </Button>
                             )}
-                            <Button size="lg" onClick={() => restartNow()}>
+                            <Button size="sm" onClick={() => restartNow()}>
                                 {saveFailed === null ? restartNowLabel(view.reason) : "Try again"}
                             </Button>
                         </DialogFooter>
