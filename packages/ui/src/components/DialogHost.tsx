@@ -61,7 +61,7 @@ export function DialogHost() {
                 <AlertDialogHeader>
                     <AlertDialogTitle>{shown.title}</AlertDialogTitle>
                     <AlertDialogDescription>{shown.description}</AlertDialogDescription>
-                    {shown.error && <p className="text-destructive-text text-xs">{shown.error}</p>}
+                    {shown.error && <p className="text-destructive-text text-sm">{shown.error}</p>}
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     {shown.mode === "confirm" && (

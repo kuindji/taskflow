@@ -4,7 +4,7 @@ import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { dialogBackdrop, dialogDescription, dialogSurface, dialogTitle } from "./overlay-styles";
+import { dialogBackdrop, dialogSurface, messageDescription, messageTitle } from "./overlay-styles";
 
 function AlertDialog({ ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
     return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
@@ -97,7 +97,7 @@ function AlertDialogTitle({
         <AlertDialogPrimitive.Title
             data-slot="alert-dialog-title"
             className={cn(
-                dialogTitle,
+                messageTitle,
                 "sm:group-data-[size=default]/alert-dialog-content:group-has-data-[slot=alert-dialog-media]/alert-dialog-content:col-start-2",
                 className,
             )}
@@ -113,7 +113,7 @@ function AlertDialogDescription({
     return (
         <AlertDialogPrimitive.Description
             data-slot="alert-dialog-description"
-            className={cn(dialogDescription, className)}
+            className={cn(messageDescription, className)}
             {...props}
         />
     );
@@ -135,7 +135,7 @@ function AlertDialogMedia({ className, ...props }: React.ComponentProps<"div">) 
 function AlertDialogAction({
     className,
     variant = "default",
-    size = "sm",
+    size = "lg",
     ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action> &
     Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
@@ -153,7 +153,7 @@ function AlertDialogAction({
 function AlertDialogCancel({
     className,
     variant = "secondary",
-    size = "sm",
+    size = "lg",
     ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Cancel> &
     Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {

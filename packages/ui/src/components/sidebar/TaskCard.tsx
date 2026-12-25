@@ -383,7 +383,7 @@ export function TaskCard({
                             />
                             <Label
                                 htmlFor={`delete-worktree-${task.id}`}
-                                className="cursor-pointer">
+                                className="cursor-pointer text-sm">
                                 Also delete worktree and branch ({task.worktree.branch})
                             </Label>
                         </div>

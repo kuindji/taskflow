@@ -60,7 +60,7 @@ function MoveFileDialog({ open, onOpenChange, sourcePath, destinationDir }: Move
                     <AlertDialogDescription>
                         This will move the item to a new location.
                     </AlertDialogDescription>
-                    {error && <p className="text-destructive-text text-xs">{error}</p>}
+                    {error && <p className="text-destructive-text text-sm">{error}</p>}
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel disabled={submitting}>Cancel</AlertDialogCancel>

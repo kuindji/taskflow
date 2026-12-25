@@ -2,7 +2,9 @@ import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { unreachableText } from "@/components/sidebar/restart-texts";
 import { Button } from "@/components/ui/button";
+import { messageTitle } from "@/components/ui/overlay-styles";
 import { useRegisterOverlay } from "@/lib/overlay-registry";
+import { cn } from "@/lib/utils";
 import { isCovered, useRestartStore } from "@/stores/restart-store";
 
 /** Covers the whole window for the last moments before a restart. */
@@ -32,12 +34,12 @@ export function RestartCover() {
             tabIndex={-1}
             className="bg-background/80 pointer-events-auto fixed inset-0 z-[100] flex items-center justify-center p-4 backdrop-blur-sm outline-none">
             <div className="flex max-w-sm flex-col items-center gap-3 text-center">
-                <div className="text-foreground text-sm font-medium">Restarting Taskflow…</div>
+                <div className={cn("text-foreground", messageTitle)}>Restarting Taskflow…</div>
                 {unreachable && (
-                    <div className="text-muted-foreground text-xs">{unreachableText(reason)}</div>
+                    <div className="text-muted-foreground text-sm">{unreachableText(reason)}</div>
                 )}
                 {stillRunning && (
-                    <div className="text-destructive text-xs">
+                    <div className="text-destructive text-sm">
                         The old backend is still running.
                     </div>
                 )}
@@ -46,18 +48,18 @@ export function RestartCover() {
                         {committing && (
                             <Button
                                 variant="outline"
-                                size="sm"
+                                size="lg"
                                 onClick={() => window.taskflow?.cancelRestart()}>
                                 Cancel
                             </Button>
                         )}
                         {unreachable && (
-                            <Button size="sm" onClick={() => restartNow()}>
+                            <Button size="lg" onClick={() => restartNow()}>
                                 Restart now
                             </Button>
                         )}
                         {stillRunning && (
-                            <Button size="sm" onClick={() => restartNow()}>
+                            <Button size="lg" onClick={() => restartNow()}>
                                 Try again
                             </Button>
                         )}

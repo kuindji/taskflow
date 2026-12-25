@@ -168,7 +168,7 @@ function NotificationPopover({
                 </PopoverContent>
             </Popover>
             <Dialog open={selectedNotification !== null} onOpenChange={handleDialogOpenChange}>
-                <DialogContent className="flex max-h-[80vh] flex-col sm:max-w-md">
+                <DialogContent message className="flex max-h-[80vh] flex-col sm:max-w-md">
                     <DialogHeader>
                         <DialogTitle>
                             {shownNotification ? getProjectName(shownNotification) : ""}
@@ -177,7 +177,7 @@ function NotificationPopover({
                             Notification details
                         </DialogDescription>
                     </DialogHeader>
-                    <p className="text-foreground min-h-0 flex-1 overflow-y-auto text-xs whitespace-pre-wrap">
+                    <p className="text-foreground min-h-0 flex-1 overflow-y-auto text-sm whitespace-pre-wrap">
                         {shownNotification?.message}
                     </p>
                     <DialogFooter className="sm:justify-between">
@@ -187,10 +187,10 @@ function NotificationPopover({
                                 : ""}
                         </span>
                         <div className="flex gap-2">
-                            <Button variant="secondary" size="sm" onClick={handleDialogDismiss}>
+                            <Button variant="secondary" size="lg" onClick={handleDialogDismiss}>
                                 Dismiss
                             </Button>
-                            <Button size="sm" onClick={handleDialogNavigate}>
+                            <Button size="lg" onClick={handleDialogNavigate}>
                                 Go to session
                             </Button>
                         </div>

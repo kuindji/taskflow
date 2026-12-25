@@ -1,8 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import { Button } from "@/components/ui/button";
 
 /** Copies a crash report, to give it to an agent. */
-export function CopyReportButton({ report }: { report: string }) {
+export function CopyReportButton({
+    report,
+    size = "sm",
+}: {
+    report: string;
+    size?: ComponentProps<typeof Button>["size"];
+}) {
     const [copied, setCopied] = useState(false);
     useEffect(() => {
         if (!copied) return undefined;
@@ -12,7 +18,7 @@ export function CopyReportButton({ report }: { report: string }) {
     return (
         <Button
             variant="outline"
-            size="sm"
+            size={size}
             onClick={() => void navigator.clipboard.writeText(report).then(() => setCopied(true))}>
             {copied ? "Copied" : "Copy Report"}
         </Button>

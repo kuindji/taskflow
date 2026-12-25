@@ -123,10 +123,7 @@ function RestartRowItem({ row, onOpened }: { row: RestartRow; onOpened: () => vo
                 {row.label}
             </span>
             <span
-                className={cn(
-                    "shrink-0 text-xs",
-                    row.needsYou ? "text-warning" : "text-muted-foreground",
-                )}>
+                className={cn("shrink-0", row.needsYou ? "text-warning" : "text-muted-foreground")}>
                 {row.state}
             </span>
         </>
@@ -183,6 +180,7 @@ export function RestartDialog() {
     return (
         <Dialog open={open} onOpenChange={setDialogOpen}>
             <DialogContent
+                message
                 showCloseButton={false}
                 onOpenAutoFocus={(event) => {
                     // It can open by itself, and a key meant for the page must not press a button.
@@ -202,10 +200,10 @@ export function RestartDialog() {
                             onOpened={hide}
                         />
                         <DialogFooter>
-                            <Button variant="outline" size="sm" onClick={stopAsking}>
+                            <Button variant="outline" size="lg" onClick={stopAsking}>
                                 Back
                             </Button>
-                            <Button variant="destructive" size="sm" onClick={restartAnyway}>
+                            <Button variant="destructive" size="lg" onClick={restartAnyway}>
                                 {verb} anyway
                             </Button>
                         </DialogFooter>
@@ -213,7 +211,7 @@ export function RestartDialog() {
                 ) : (
                     <>
                         <DialogHeader>
-                            <DialogTitle className="leading-snug">
+                            <DialogTitle>
                                 {count
                                     ? `${waitTitle}: ${count.ready} of ${count.total} ready`
                                     : waitTitle}
@@ -232,27 +230,27 @@ export function RestartDialog() {
                         </DialogHeader>
                         {rows.length > 0 && <RestartRows rows={rows} onOpened={hide} />}
                         {interrupted && (
-                            <p className="text-muted-foreground text-xs">{interrupted}</p>
+                            <p className="text-muted-foreground text-sm">{interrupted}</p>
                         )}
                         <DialogFooter>
-                            <Button variant="ghost" size="sm" onClick={hide}>
+                            <Button variant="ghost" size="lg" onClick={hide}>
                                 Hide
                             </Button>
                             <Button
                                 variant="outline"
-                                size="sm"
+                                size="lg"
                                 onClick={() => window.taskflow?.cancelRestart()}>
                                 Cancel
                             </Button>
                             {saveFailed !== null && (
                                 <Button
                                     variant="outline"
-                                    size="sm"
+                                    size="lg"
                                     onClick={() => restartNow({ withoutList: true })}>
                                     {verb} without resuming
                                 </Button>
                             )}
-                            <Button size="sm" onClick={() => restartNow()}>
+                            <Button size="lg" onClick={() => restartNow()}>
                                 {saveFailed === null ? restartNowLabel(view.reason) : "Try again"}
                             </Button>
                         </DialogFooter>

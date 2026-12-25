@@ -757,16 +757,16 @@ function SettingsModal() {
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                        <Button variant="secondary" size="sm" onClick={() => setConflictPath(null)}>
+                        <Button variant="secondary" size="lg" onClick={() => setConflictPath(null)}>
                             Cancel
                         </Button>
                         <Button
                             variant="destructive"
-                            size="sm"
+                            size="lg"
                             onClick={() => void handleConflictChoice("overwrite")}>
                             Overwrite
                         </Button>
-                        <Button size="sm" onClick={() => void handleConflictChoice("adopt")}>
+                        <Button size="lg" onClick={() => void handleConflictChoice("adopt")}>
                             Use Existing
                         </Button>
                     </AlertDialogFooter>

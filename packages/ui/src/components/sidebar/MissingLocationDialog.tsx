@@ -63,7 +63,7 @@ export function MissingLocationDialog({ project, open, onOpenChange }: MissingLo
     return (
         <>
             <Dialog open={open} onOpenChange={onOpenChange}>
-                <DialogContent className="sm:max-w-md">
+                <DialogContent message className="sm:max-w-md">
                     <DialogHeader>
                         <DialogTitle>Project Location Not Found</DialogTitle>
                         <DialogDescription>
@@ -71,23 +71,23 @@ export function MissingLocationDialog({ project, open, onOpenChange }: MissingLo
                         </DialogDescription>
                     </DialogHeader>
 
-                    <code className="bg-foreground/8 text-foreground rounded-md px-2 py-1 text-xs break-all">
+                    <code className="bg-foreground/8 text-foreground rounded-md px-2 py-1 text-sm break-all">
                         {project.path}
                     </code>
 
-                    {error && <p className="text-destructive-text text-xs">{error}</p>}
+                    {error && <p className="text-destructive-text text-sm">{error}</p>}
 
                     <DialogFooter>
                         <Button
                             variant="destructive"
-                            size="sm"
+                            size="lg"
                             onClick={() => setConfirmRemoveOpen(true)}>
                             Remove Project
                         </Button>
                         {/* A disabled button takes no pointer events, so the wrapper carries the tooltip. */}
                         <span title={localOnlyHint ?? undefined}>
                             <Button
-                                size="sm"
+                                size="lg"
                                 onClick={() => void handleChangeLocation()}
                                 disabled={localOnlyHint !== null}>
                                 <PenIcon name="folder-open" className="h-4 w-4" />

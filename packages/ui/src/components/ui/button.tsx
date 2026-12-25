@@ -41,6 +41,8 @@ const buttonVariants = cva(
                 sidebar: "text-muted-foreground hover:bg-muted hover:text-foreground",
             },
             size: {
+                /** For alerts and message dialogs. */
+                lg: "h-9 px-4 text-sm [&_svg:not([class*='size-'])]:size-4",
                 default: "h-7 px-3",
                 sm: "h-6.5 px-2.5",
                 xs: "h-5.5 gap-1 px-2 text-[11px] leading-4 [&_svg:not([class*='size-'])]:size-3",

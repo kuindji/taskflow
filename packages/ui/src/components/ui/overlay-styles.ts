@@ -48,3 +48,8 @@ export const dialogSurface = `${overDragArea} bg-card text-card-foreground borde
 export const dialogTitle = "text-[13px] leading-[18px] font-semibold";
 
 export const dialogDescription = "text-ansi-comment text-xs";
+
+/** Alerts, confirmations and other dialogs that are there to be read: larger than forms and menus. */
+export const messageTitle = "text-lg leading-6 font-semibold";
+
+export const messageDescription = "text-ansi-comment text-sm";

@@ -8,7 +8,16 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { dialogBackdrop, dialogDescription, dialogSurface, dialogTitle } from "./overlay-styles";
+import {
+    dialogBackdrop,
+    dialogDescription,
+    dialogSurface,
+    dialogTitle,
+    messageDescription,
+    messageTitle,
+} from "./overlay-styles";
+
+const MessageContext = React.createContext(false);
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
     return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -46,10 +55,13 @@ function DialogContent({
     className,
     children,
     showCloseButton = true,
+    message = false,
     ref,
     ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
     showCloseButton?: boolean;
+    /** For a dialog that is there to be read, like an alert: larger text. Give its buttons `lg`. */
+    message?: boolean;
 }) {
     const overlayRef = useOverlayRef(ref);
     return (
@@ -60,7 +72,7 @@ function DialogContent({
                 data-slot="dialog-content"
                 className={cn(dialogSurface, "fixed inset-0 m-auto h-fit sm:max-w-lg", className)}
                 {...props}>
-                {children}
+                <MessageContext value={message}>{children}</MessageContext>
                 {showCloseButton && (
                     <DialogPrimitive.Close
                         data-slot="dialog-close"
@@ -92,6 +104,7 @@ function DialogFooter({
 }: React.ComponentProps<"div"> & {
     showCloseButton?: boolean;
 }) {
+    const message = React.use(MessageContext);
     return (
         <div
             data-slot="dialog-footer"
@@ -100,7 +113,7 @@ function DialogFooter({
             {children}
             {showCloseButton && (
                 <DialogPrimitive.Close asChild>
-                    <Button variant="secondary" size="sm">
+                    <Button variant="secondary" size={message ? "lg" : "sm"}>
                         Close
                     </Button>
                 </DialogPrimitive.Close>
@@ -110,10 +123,11 @@ function DialogFooter({
 }
 
 function DialogTitle({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) {
+    const message = React.use(MessageContext);
     return (
         <DialogPrimitive.Title
             data-slot="dialog-title"
-            className={cn(dialogTitle, className)}
+            className={cn(message ? messageTitle : dialogTitle, className)}
             {...props}
         />
     );
@@ -123,10 +137,11 @@ function DialogDescription({
     className,
     ...props
 }: React.ComponentProps<typeof DialogPrimitive.Description>) {
+    const message = React.use(MessageContext);
     return (
         <DialogPrimitive.Description
             data-slot="dialog-description"
-            className={cn(dialogDescription, className)}
+            className={cn(message ? messageDescription : dialogDescription, className)}
             {...props}
         />
     );

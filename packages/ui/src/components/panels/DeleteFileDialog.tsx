@@ -56,7 +56,7 @@ function DeleteFileDialog({ open, onOpenChange, filePath, isDirectory }: DeleteF
                         Delete &ldquo;{fileName}&rdquo;{isDirectory ? " and all its contents" : ""}?
                     </AlertDialogTitle>
                     <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
-                    {error && <p className="text-destructive-text text-xs">{error}</p>}
+                    {error && <p className="text-destructive-text text-sm">{error}</p>}
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel disabled={submitting}>Cancel</AlertDialogCancel>

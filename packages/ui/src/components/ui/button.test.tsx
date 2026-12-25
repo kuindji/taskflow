@@ -44,6 +44,12 @@ test("small sizes", () => {
     expect(xs).not.toContain("text-xs");
 });
 
+test("the large size, for alerts, has 14px text", () => {
+    const classes = classesOf({ size: "lg" });
+    expectAll(classes, ["h-9", "px-4", "text-sm"]);
+    expect(classes).not.toContain("text-xs");
+});
+
 test("the delete button is a light tint with readable text", () => {
     expectAll(classesOf({ variant: "destructive" }), [
         "bg-destructive/10",

@@ -82,18 +82,58 @@ for (const [slot, node] of [
         expect(missing(`${slot}-content`, ["[-webkit-app-region:no-drag]"])).toEqual([]);
         expect(bySlot(`${slot}-content`).className).not.toContain("zoom-in");
         expect(missing(`${slot}-overlay`, ["bg-black/30", "dark:bg-black/37"])).toEqual([]);
-        expect(missing(`${slot}-title`, ["text-[13px]"])).toEqual([]);
-        expect(missing(`${slot}-description`, ["text-xs", "text-ansi-comment"])).toEqual([]);
+        expect(missing(`${slot}-description`, ["text-ansi-comment"])).toEqual([]);
     });
 }
 
-test("alert dialog buttons are small, and Cancel is secondary", async () => {
+test("a form dialog has compact text", async () => {
+    await render(plainDialog);
+    expect(missing("dialog-title", ["text-[13px]"])).toEqual([]);
+    expect(missing("dialog-description", ["text-xs"])).toEqual([]);
+});
+
+const messageDialog = (
+    <Dialog open>
+        <DialogContent message>
+            <DialogTitle>Title</DialogTitle>
+            <DialogDescription>Text</DialogDescription>
+            <DialogFooter showCloseButton />
+        </DialogContent>
+    </Dialog>
+);
+
+for (const [slot, node] of [
+    ["dialog", messageDialog],
+    ["alert-dialog", alertDialog],
+] as const) {
+    test(`${slot}: a message has full-size text (TSK-87)`, async () => {
+        await render(node);
+        expect(missing(`${slot}-title`, ["text-lg"])).toEqual([]);
+        expect(missing(`${slot}-description`, ["text-sm"])).toEqual([]);
+    });
+}
+
+test("a form opened from a message dialog keeps its compact text", async () => {
+    await render(
+        <Dialog open>
+            <DialogContent message>{plainDialog}</DialogContent>
+        </Dialog>,
+    );
+    expect(missing("dialog-title", ["text-[13px]"])).toEqual([]);
+});
+
+test("alert dialog buttons are large, and Cancel is secondary", async () => {
     await render(alertDialog);
     expect(bySlot("alert-dialog-cancel").dataset).toMatchObject({
         variant: "secondary",
-        size: "sm",
+        size: "lg",
     });
-    expect(bySlot("alert-dialog-action").dataset).toMatchObject({ variant: "default", size: "sm" });
+    expect(bySlot("alert-dialog-action").dataset).toMatchObject({ variant: "default", size: "lg" });
+});
+
+test("the footer's own Close button is large in a message", async () => {
+    await render(messageDialog);
+    expect(bySlot("dialog-footer").querySelector("button")?.dataset.size).toBe("lg");
 });
 
 test("the footer's own Close button is small and secondary", async () => {

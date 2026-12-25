@@ -110,7 +110,7 @@ function TrustHostKeyDialog({ machine, failure, onDismiss }: TrustHostKeyDialogP
 
     return (
         <Dialog open onOpenChange={(open) => !open && onDismiss()}>
-            <DialogContent className="sm:max-w-lg">
+            <DialogContent message className="sm:max-w-lg">
                 <DialogHeader>
                     <DialogTitle>{changed ? "Host key changed" : "Trust this host?"}</DialogTitle>
                     <DialogDescription>
@@ -119,7 +119,7 @@ function TrustHostKeyDialog({ machine, failure, onDismiss }: TrustHostKeyDialogP
                 </DialogHeader>
 
                 {changed ? (
-                    <div className="flex flex-col gap-2 text-xs">
+                    <div className="flex flex-col gap-2 text-sm">
                         <p>{failure.message}</p>
                         {offending.length > 0 && (
                             <pre className="bg-foreground/8 overflow-x-auto rounded-md p-2">
@@ -128,7 +128,7 @@ function TrustHostKeyDialog({ machine, failure, onDismiss }: TrustHostKeyDialogP
                         )}
                     </div>
                 ) : (
-                    <div className="flex flex-col gap-2 text-xs">
+                    <div className="flex flex-col gap-2 text-sm">
                         <p className="text-ansi-comment">
                             Taskflow has not connected to this host before. A machine found on the
                             network can be anyone&apos;s: compare the fingerprint with the machine
@@ -153,25 +153,25 @@ function TrustHostKeyDialog({ machine, failure, onDismiss }: TrustHostKeyDialogP
 
                 <DialogFooter>
                     {changed ? (
-                        <Button variant="secondary" size="sm" onClick={onDismiss}>
+                        <Button variant="secondary" size="lg" onClick={onDismiss}>
                             Close
                         </Button>
                     ) : (
                         <>
-                            <Button variant="secondary" size="sm" onClick={onDismiss}>
+                            <Button variant="secondary" size="lg" onClick={onDismiss}>
                                 Cancel
                             </Button>
                             {error && (
                                 <Button
                                     variant="outline"
-                                    size="sm"
+                                    size="lg"
                                     disabled={busy}
                                     onClick={checkAgain}>
                                     Check again
                                 </Button>
                             )}
                             <Button
-                                size="sm"
+                                size="lg"
                                 disabled={busy || keys === null || keys.length === 0}
                                 onClick={() => void handleTrust()}>
                                 Trust and connect
