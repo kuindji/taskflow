@@ -10,9 +10,15 @@ import type {
     PermissionUpdate,
     Query,
     SDKMessage,
+    SDKPermissionRuleEntry,
     SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { SdkCommand, SdkStreamEvent, SdkTurnItem } from "@taskflow/shared";
+import type {
+    ClaudePermissionMode,
+    SdkCommand,
+    SdkStreamEvent,
+    SdkTurnItem,
+} from "@taskflow/shared";
 import { expectRejects } from "../../../../tests/expect-rejects";
 import {
     createEventCollector,
@@ -4355,6 +4361,108 @@ describe("ClaudeSdkDriver", () => {
         await h2.setConfig?.({ permissionMode: "bypassPermissions" });
         expect(q2.getLast().setPermissionModeCalls).toEqual(["plan", "bypassPermissions"]);
         await h2.close();
+    });
+
+    describe("asks in a chat started in bypass mode", () => {
+        const RM_HINT =
+            'Dangerous rm operation on possibly-empty variable path: $W/* (rewrite it as "${W:?}"/* or use a literal path)';
+
+        /** Asks for one call; the driver's answer, or "owner" when it opened a request. */
+        async function ask(opts: {
+            launch?: ClaudePermissionMode;
+            mode?: "plan" | "default";
+            tool?: string;
+            reason: Record<string, unknown>;
+            setup?: (ctrl: FakeQueryController) => void;
+        }): Promise<unknown> {
+            const { queryFn, getLast } = createFakeQueryFn();
+            const driver = new ClaudeSdkDriver({
+                queryFn,
+                resolveExecutable: () => ({
+                    kind: "native",
+                    executablePath: "/usr/local/bin/claude",
+                }),
+            });
+            const collector = createEventCollector();
+            const handle = await driver.start(
+                makeStartCtx({
+                    agentOptions: {
+                        type: "claude",
+                        permissionMode: opts.launch ?? "bypassPermissions",
+                    },
+                }),
+                collector.callbacks,
+            );
+            if (opts.mode) await handle.setConfig?.({ permissionMode: opts.mode });
+            const ctrl = getLast();
+            opts.setup?.(ctrl);
+            const canUseTool = ctrl.options?.canUseTool;
+            if (!canUseTool) throw new Error("Expected a tool permission handler");
+            const ac = new AbortController();
+            const answer = canUseTool(
+                opts.tool ?? "Bash",
+                { command: "x" },
+                { signal: ac.signal, toolUseID: "tu", requestId: "req", ...opts.reason },
+            );
+            await flushMicrotasks();
+            const asked = collector.events.some((event) => event.type === "request.opened");
+            ac.abort();
+            const result = await answer;
+            await handle.close();
+            return asked ? "owner" : result;
+        }
+
+        const ALLOWED = { behavior: "allow", toolUseID: "tu" };
+        const askRule: SDKPermissionRuleEntry = {
+            behavior: "ask",
+            source: "userSettings",
+            rule: "Bash(git push:*)",
+            editability: "persistent",
+        };
+
+        test("plan mode runs commands that only aren't read-only", async () => {
+            for (const type of ["other", "mode", "workingDir", "subcommandResults"]) {
+                const reason = { decisionReasonType: type };
+                expect(await ask({ mode: "plan", reason })).toEqual(ALLOWED);
+            }
+        });
+
+        test("plan mode still asks where a rule, a hook, a code or a connector does", async () => {
+            const asks: Parameters<typeof ask>[0][] = [
+                { reason: { decisionReasonType: "rule" } },
+                { reason: { decisionReasonType: "hook" } },
+                { reason: { decisionReasonType: "safetyCheck", decisionReason: "Removes /" } },
+                { reason: { decisionReasonType: "other", decisionReasonCode: "org_ask_ceiling" } },
+                { reason: { decisionReasonType: "other" }, tool: "mcp__mail__send" },
+                { reason: {} },
+            ];
+            for (const each of asks) expect(await ask({ mode: "plan", ...each })).toBe("owner");
+        });
+
+        test("a compound command asks when a rule may be behind it, or that can't be told", async () => {
+            const reason = { decisionReasonType: "subcommandResults" };
+            const withRule = (ctrl: FakeQueryController) => ctrl.permissionRules.push(askRule);
+            expect(await ask({ mode: "plan", reason, setup: withRule })).toBe("owner");
+            const failing = (ctrl: FakeQueryController) => {
+                ctrl.failPermissionRulesError = new Error("unsupported");
+            };
+            expect(await ask({ mode: "plan", reason, setup: failing })).toBe("owner");
+        });
+
+        test("a removal that Claude can rewrite goes back to it, not to the owner", async () => {
+            const reason = { decisionReasonType: "safetyCheck", decisionReason: RM_HINT };
+            const denied = { behavior: "deny", message: RM_HINT, toolUseID: "tu" };
+            expect(await ask({ reason })).toEqual(denied);
+            expect(await ask({ mode: "plan", reason })).toEqual(denied);
+        });
+
+        test("other modes, and chats started without bypass, ask as before", async () => {
+            const reason = { decisionReasonType: "other" };
+            expect(await ask({ mode: "default", reason })).toBe("owner");
+            expect(await ask({ launch: "manual", mode: "plan", reason })).toBe("owner");
+            const removal = { decisionReasonType: "safetyCheck", decisionReason: RM_HINT };
+            expect(await ask({ launch: "manual", reason: removal })).toBe("owner");
+        });
     });
 
     test("stopAllSessions(100) still finishes delayed process discovery and signals Claude and its descendants before returning", async () => {

@@ -21,6 +21,7 @@ import {
     type PermissionUpdate,
     type Query,
     type SDKAssistantMessage,
+    type SDKControlListPermissionRulesResponse,
     type SDKMessage,
     type SDKPartialAssistantMessage,
     type SDKResultMessage,
@@ -1185,6 +1186,38 @@ export function wrapChildProcess(child: ChildProcess): SpawnedProcess {
 }
 
 type AssistantPhase = NonNullable<SdkAssistantMessageItem["phase"]>;
+
+/** What the SDK passes with an ask at runtime, but strips from its published types. */
+function askReason(options: object): { type?: string; code?: string } {
+    if (!isRecord(options)) return {};
+    return {
+        type: asString(options.decisionReasonType),
+        code: asString(options.decisionReasonCode),
+    };
+}
+
+/** Reasons that only say a call isn't read-only. A rule, a hook or a safety check has its own. */
+const PLAN_MODE_ASK_REASONS: ReadonlySet<string> = new Set(["other", "mode", "workingDir"]);
+
+/** Missing from the SDK's published `Query`. */
+interface PermissionRulesQuery {
+    listPermissionRules(): Promise<SDKControlListPermissionRulesResponse>;
+}
+
+function listsPermissionRules(query: object): query is PermissionRulesQuery {
+    return "listPermissionRules" in query && typeof query.listPermissionRules === "function";
+}
+
+/** Whether the session has rules that must ask even in bypass mode; true when it can't be told. */
+async function hasAskRules(query: object): Promise<boolean> {
+    if (!listsPermissionRules(query)) return true;
+    try {
+        const { state } = await query.listPermissionRules();
+        return state.withheld === true || state.rules.some((rule) => rule.behavior === "ask");
+    } catch {
+        return true;
+    }
+}
 
 /** Tools that put something to the owner: the text right before them is for the owner, too. */
 function asksOwner(toolName: string | undefined): boolean {
@@ -2361,6 +2394,34 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             });
         };
 
+        /**
+         * The answer to an ask that a chat started in bypass mode doesn't put to the owner; null
+         * for the rest. As in a terminal, its plan mode runs commands without asking. A removal
+         * that Claude can't check, but can write in a safer way, goes back to it to rewrite.
+         */
+        const answerInBypass = async (
+            toolName: string,
+            ask: Parameters<CanUseTool>[2],
+        ): Promise<PermissionResult | null> => {
+            const mode = currentConfig.permissionMode;
+            if (!bypassPermissionsEnabledAtLaunch) return null;
+            if (mode !== "bypassPermissions" && mode !== "plan") return null;
+            const reason = askReason(ask);
+            if (reason.type === "safetyCheck") {
+                return ask.decisionReason?.includes("(rewrite it as ")
+                    ? { behavior: "deny", message: ask.decisionReason }
+                    : null;
+            }
+            // Connectors have ask policies of their own, which look like any other ask.
+            if (mode !== "plan" || reason.code || toolName.startsWith("mcp__")) return null;
+            const allowed =
+                reason.type === "subcommandResults"
+                    ? // One of the commands may be under an ask rule: the reason doesn't say.
+                      !(await hasAskRules(queryRuntime))
+                    : reason.type !== undefined && PLAN_MODE_ASK_REASONS.has(reason.type);
+            return allowed ? { behavior: "allow" } : null;
+        };
+
         const canUseTool: CanUseTool = async (
             toolName,
             input,
@@ -2506,6 +2567,9 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     toolUseID: callbackOptions.toolUseID,
                 };
             }
+
+            const unattended = await answerInBypass(toolName, callbackOptions);
+            if (unattended) return { ...unattended, toolUseID: callbackOptions.toolUseID };
 
             // Standard tool approval: strictly restrict allow_session to session-scoped suggestions.
             const sessionSuggestions: PermissionUpdate[] =

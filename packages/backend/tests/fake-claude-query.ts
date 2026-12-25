@@ -6,6 +6,7 @@ import type {
     PermissionMode,
     Query,
     SDKMessage,
+    SDKPermissionRuleEntry,
     SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { SdkStreamEvent } from "@taskflow/shared";
@@ -26,6 +27,8 @@ export interface FakeQueryController {
     setPermissionModeCalls: PermissionMode[];
     applyFlagSettingsCalls: Array<Record<string, unknown>>;
     failPermissionModeError?: Error;
+    permissionRules: SDKPermissionRuleEntry[];
+    failPermissionRulesError?: Error;
     closed: boolean;
     hangInterrupt: boolean;
     onClose?: () => void;
@@ -61,6 +64,7 @@ export function createFakeQueryFn(
             setModelCalls: [],
             setPermissionModeCalls: [],
             applyFlagSettingsCalls: [],
+            permissionRules: [],
             closed: false,
             hangInterrupt: false,
             onClose: config?.onClose,
@@ -163,6 +167,10 @@ export function createFakeQueryFn(
             },
             async applyFlagSettings(settings: Record<string, unknown>) {
                 ctrl.applyFlagSettingsCalls.push(settings);
+            },
+            async listPermissionRules() {
+                if (ctrl.failPermissionRulesError) throw ctrl.failPermissionRulesError;
+                return { state: { rules: ctrl.permissionRules } };
             },
             async initializationResult() {
                 if (ctrl.initPromise) {
