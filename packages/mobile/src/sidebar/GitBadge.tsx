@@ -9,14 +9,16 @@ import { RADIUS } from "../ui/tokens";
 
 /**
  * Compact borderless git badge for project rows (`variant="project"`, 4 explicit states)
- * and task cards (`variant="task"`, with leading git-branch icon).
+ * and task cards (`variant="task"`, with leading git-branch icon, and the branch's name when
+ * `showBranch`).
  */
 export function GitBadge(props: {
     git: GitBadgeModel;
     variant?: "task" | "project";
+    showBranch?: boolean;
 }): ReactElement | null {
     const theme = useTheme();
-    const { git, variant = "task" } = props;
+    const { git, variant = "task", showBranch = false } = props;
 
     if (variant === "project") {
         const mode = projectGitBadgeMode(git);
@@ -88,6 +90,14 @@ export function GitBadge(props: {
             accessibilityLabel={parts.length > 0 ? parts.join(", ") : "git worktree"}
             style={[styles.badge, { backgroundColor: theme.gitBadgeFill }]}>
             <PenIcon name="git-branch" color={theme.mutedForeground} size={11} />
+            {showBranch && git.branch ? (
+                <AppText
+                    mono
+                    numberOfLines={1}
+                    style={[styles.code, styles.branch, { color: theme.mutedForeground }]}>
+                    {git.branch}
+                </AppText>
+            ) : null}
             {git.behind > 0 ? (
                 <AppText mono style={[styles.code, { color: theme.gitBehindText }]}>
                     ↓{git.behind}
@@ -113,6 +123,7 @@ const styles = StyleSheet.create({
         alignItems: "center",
         gap: 4,
         height: 21,
+        maxWidth: "100%",
         paddingHorizontal: 7,
         borderRadius: RADIUS.pill,
     },
@@ -120,4 +131,5 @@ const styles = StyleSheet.create({
         fontSize: 9.5,
         lineHeight: 13,
     },
+    branch: { flexShrink: 1 },
 });

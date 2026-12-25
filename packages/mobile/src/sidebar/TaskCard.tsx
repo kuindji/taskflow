@@ -39,7 +39,9 @@ export function TaskCard(props: {
     const titleColor = active ? theme.selectedForeground : theme.foreground;
     const showDescription =
         workspace.description.length > 0 && workspace.description !== workspace.title;
-    const hasPills = workspace.git !== null || workspace.pills.length > 0;
+    // Expanded, the sessions have their own rows below.
+    const pills = expanded ? [] : workspace.pills;
+    const hasPills = workspace.git !== null || pills.length > 0;
 
     return (
         <View>
@@ -92,8 +94,10 @@ export function TaskCard(props: {
                         ) : null}
                         {hasPills ? (
                             <View style={styles.pills}>
-                                {workspace.git ? <GitBadge git={workspace.git} /> : null}
-                                {workspace.pills.map((pill) => (
+                                {workspace.git ? (
+                                    <GitBadge git={workspace.git} showBranch={expanded} />
+                                ) : null}
+                                {pills.map((pill) => (
                                     <AgentPill key={pill.sessionId} pill={pill} />
                                 ))}
                             </View>

@@ -38,8 +38,10 @@ export function ProjectRow(props: {
     const theme = useTheme();
     const { section, folded, expanded, selected, onChats } = props;
     const active = expanded || selected;
-    const hasProjectPills = section.workspace.pills.length > 0;
-    const hasAnyPills = hasProjectPills || section.tasks.some((t) => t.pills.length > 0);
+    // Expanded, the sessions have their own rows below.
+    const showPills = !expanded && section.workspace.pills.length > 0;
+    const hasAnyPills =
+        section.workspace.pills.length > 0 || section.tasks.some((t) => t.pills.length > 0);
     const showProjectGit = projectGitBadgeMode(section.workspace.git) !== "hidden";
 
     return (
@@ -55,9 +57,9 @@ export function ProjectRow(props: {
                             folded ? `Show ${section.name} tasks` : `Hide ${section.name} tasks`
                         }
                         accessibilityState={{ expanded: !folded }}
-                        hitSlop={hasProjectPills ? { top: 6, bottom: 6 } : { top: 5, bottom: 5 }}
+                        hitSlop={showPills ? { top: 6, bottom: 6 } : { top: 5, bottom: 5 }}
                         onPress={props.onToggleFold}
-                        style={[styles.chevronBtn, hasProjectPills && styles.chevronBtnWithPills]}>
+                        style={[styles.chevronBtn, showPills && styles.chevronBtnWithPills]}>
                         <PenIcon
                             name="chevron"
                             color={active ? theme.selectedForeground : theme.foreground}
@@ -73,9 +75,9 @@ export function ProjectRow(props: {
                         accessibilityLabel={projectAccessibilityLabel(section, folded)}
                         accessibilityState={{ expanded, selected }}
                         {...swipeAccessibility("Chats", onChats)}
-                        hitSlop={hasProjectPills ? { top: 6, bottom: 2 } : { top: 5, bottom: 5 }}
+                        hitSlop={showPills ? { top: 6, bottom: 2 } : { top: 5, bottom: 5 }}
                         onPress={props.onPressWorkspace}
-                        style={[styles.hit, hasProjectPills && styles.hitWithPills]}>
+                        style={[styles.hit, showPills && styles.hitWithPills]}>
                         <View style={styles.line}>
                             <AppText
                                 weight="semibold"
@@ -102,7 +104,7 @@ export function ProjectRow(props: {
                         </View>
                     </Pressable>
                 </View>
-                {section.workspace.pills.length > 0 ? (
+                {showPills ? (
                     <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={projectAccessibilityLabel(section, folded)}

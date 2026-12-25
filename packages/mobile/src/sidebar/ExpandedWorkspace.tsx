@@ -3,9 +3,7 @@ import { StyleSheet, View } from "react-native";
 
 import type { PillModel, WorkspaceModel } from "../lib/sidebar-model";
 import { useTheme } from "../theme/useTheme";
-import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
-import { PenIcon } from "../ui/PenIcon";
 import { FailedWorktreeRecoveryBox } from "./FailedWorktreeRecoveryBox";
 import { SessionRow } from "./SessionRow";
 
@@ -30,23 +28,6 @@ export function ExpandedWorkspace(props: {
                         key={workspace.recovery.rootTaskId}
                         recovery={workspace.recovery}
                     />
-                </View>
-            ) : workspace.git?.branch ? (
-                <View style={styles.branchRow}>
-                    <PenIcon name="git-branch" color={theme.mutedForeground} size={12} />
-                    {workspace.kind === "project" ? (
-                        <AppText style={[styles.branchPrefix, { color: theme.mutedForeground }]}>
-                            Main checkout on
-                        </AppText>
-                    ) : null}
-                    <AppText mono style={[styles.branchName, { color: theme.selectedForeground }]}>
-                        {workspace.git.branch}
-                    </AppText>
-                    {workspace.git.behind > 0 ? (
-                        <AppText style={[styles.behind, { color: theme.info }]}>
-                            {workspace.git.behind} behind upstream
-                        </AppText>
-                    ) : null}
                 </View>
             ) : null}
 
@@ -78,15 +59,5 @@ const styles = StyleSheet.create({
         marginBottom: 8,
     },
     recoveryWrap: { marginBottom: 8 },
-    branchRow: {
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: 6,
-        paddingBottom: 8,
-    },
-    branchPrefix: { fontSize: 12, lineHeight: 16 },
-    branchName: { fontSize: 12, lineHeight: 16 },
-    behind: { fontSize: 12, lineHeight: 16 },
     newSession: { marginTop: 4 },
 });
