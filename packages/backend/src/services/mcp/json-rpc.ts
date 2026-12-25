@@ -7,7 +7,7 @@ import appPackage from "../../../../../electron/package.json";
  * about 250 characters. Without it Codex asks for a key in the chat.
  */
 const INSTRUCTIONS =
-    "Need an API key, password or other secret from the user? Call request_secret, which opens a private card. Never ask for it in chat. Also shows HTML pages in the chat: html_render, html_preview.";
+    "Need an API key, password or other secret? Call request_secret; never ask for it in chat. To talk to other running agents, e.g. about a shared device: chat_list, chat_send. HTML in the chat: html_render, html_preview.";
 
 /** "dropped": the client was gone before the reply was written and the stream had ended. */
 export type HandOver = "sent" | "dropped";

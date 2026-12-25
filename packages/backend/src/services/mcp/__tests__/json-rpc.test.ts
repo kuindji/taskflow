@@ -28,9 +28,11 @@ const never = new AbortController().signal;
 const caller = { sessionId: "session", signal: never, acceptsEventStream: true };
 const post = createMcpHandler(tools);
 const run = (body: unknown) => post(body, caller);
-test("initialize says in one short text how to ask for a key", async () => {
+test("initialize says in one short text how to ask for a key and reach other agents", async () => {
     // Codex shows only this text until it searches for tools, cut after about 250 characters.
-    const instructions: unknown = expect.stringMatching(/^(?=.*request_secret).{1,240}$/);
+    const instructions: unknown = expect.stringMatching(
+        /^(?=.*request_secret)(?=.*chat_send).{1,240}$/,
+    );
     expect(await run({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })).toMatchObject({
         json: { result: { instructions } },
     });

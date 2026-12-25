@@ -42,6 +42,8 @@ import type { MediaAccess } from "../services/media/media-access";
 import { registerMcpRoutes } from "./routes/mcp-routes";
 import { htmlRenderTool, htmlPreviewTool } from "../services/mcp/html-tools";
 import { requestSecretTool } from "../services/mcp/secret-tool";
+import { chatTools } from "../services/mcp/chat-tools";
+import type { AgentMessageService } from "../services/agent-message-service";
 import type { SecretRequestService } from "../services/secrets/secret-request-service";
 import type { HtmlRenderService } from "../services/html-render/html-render-service";
 import type { AttachmentStore } from "../services/media/attachments";
@@ -97,6 +99,7 @@ interface ApiRouteDeps {
     attachments?: AttachmentStore;
     htmlRenderService?: HtmlRenderService;
     secretRequests?: Pick<SecretRequestService, "request">;
+    agentMessages?: AgentMessageService;
 }
 
 function registerApiRoutes(deps: ApiRouteDeps): void {
@@ -126,6 +129,7 @@ function registerApiRoutes(deps: ApiRouteDeps): void {
             ? [htmlRenderTool(deps.htmlRenderService), htmlPreviewTool(deps.htmlRenderService)]
             : []),
         ...(deps.secretRequests ? [requestSecretTool(deps.secretRequests)] : []),
+        ...(deps.agentMessages ? chatTools(deps.agentMessages) : []),
     ];
     if (tools.length > 0) registerMcpRoutes(deps.apiRouter, { tools });
 }

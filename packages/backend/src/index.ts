@@ -63,6 +63,7 @@ import { registerClosedChatHandlers } from "./handlers/closed-chat";
 import { chatDraftPublisher, registerChatDraftHandlers } from "./handlers/chat-draft";
 import { createChatDraftService } from "./services/chat-draft-service";
 import { registerSessionHandlers } from "./handlers/session";
+import { createAgentMessageService } from "./services/agent-message-service";
 import { createBroadcastService } from "./services/broadcast-service";
 import { createPtyViewers, type TerminalViewers } from "./services/terminal-viewers";
 import { registerFileHandlers } from "./handlers/file";
@@ -855,6 +856,8 @@ async function main() {
         );
         settingsStore.onUpdated(({ claude }) => claudeSdkStore.setUseBuiltIn(claude.useBuiltInSdk));
         registerChatDraftHandlers({ router, chatDrafts, sessionLifecycle });
+        const listResuming = () =>
+            restartResumer.unfinishedEntries().map(({ sessionId }) => sessionId);
         registerSessionHandlers({
             chatDrafts,
             router,
@@ -870,8 +873,7 @@ async function main() {
             secretRequests,
             broadcastService: createBroadcastService({
                 chats: sdkSessionManager,
-                listResuming: () =>
-                    restartResumer.unfinishedEntries().map(({ sessionId }) => sessionId),
+                listResuming,
                 isMobileEligible: sessionLifecycle.isSessionMobileEligible,
                 findLabel: async (sessionId) =>
                     (await sessionLifecycle.findSession(sessionId))?.session.label ?? null,
@@ -1115,6 +1117,14 @@ async function main() {
             mediaAccess,
             htmlRenderService,
             secretRequests,
+            agentMessages: createAgentMessageService({
+                chats: sdkSessionManager,
+                ptyManager,
+                trayStateTracker,
+                taskStore: store,
+                findSession: sessionLifecycle.findSession,
+                listResuming,
+            }),
             attachments,
         });
 
