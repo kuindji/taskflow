@@ -15,6 +15,7 @@ export * from "./types/closed-chat";
 export * from "./types/chat-draft";
 export * from "./types/sdk";
 export * from "./types/secret-request";
+export * from "./types/agent-message";
 export * from "./types/media";
 export * from "./utils/media-kind";
 export * from "./utils/markdown-media";

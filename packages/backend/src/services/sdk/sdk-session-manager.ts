@@ -14,7 +14,10 @@ import {
     NO_BACKGROUND_WORK,
     hasBackgroundWork,
     withoutDevServers,
+    type AgentChatMessage,
+    type AgentChatMessages,
     type SdkAgentType,
+    type SdkAssistantMessageItem,
     type SdkBackgroundWork,
     type SdkFileSearchMatch,
     type SdkImageAttachment,
@@ -46,6 +49,7 @@ import {
     type SdkTurnItem,
     type SdkTurnSummary,
     type SdkUsageTotals,
+    type SdkUserMessageItem,
     type SecretAnswerDelivery,
     type SecretRequestDetails,
     type SessionOwnerRef,
@@ -55,7 +59,7 @@ import {
     pickSdkContextUsage,
     type ChatBusyState,
 } from "@taskflow/shared";
-import { ForbiddenError } from "../errors";
+import { ForbiddenError, NotFoundError } from "../errors";
 import type { SdkConfigChoice } from "./chosen-config";
 import type { ClientContext, WsPrincipal } from "../../ws/router";
 import type { SendToClientOptions } from "../../ws/server";
@@ -97,6 +101,10 @@ const PERSIST_DELTA_CHECKPOINT_BYTES = 4096;
 /** Room left in a 1 MiB snapshot/page for the WS response envelope around it. */
 const SDK_FRAME_ENVELOPE_RESERVE_BYTES = 4096;
 const SDK_DEFAULT_HISTORY_PAGE_BYTES = 512 * 1024;
+/** How many messages another agent gets at a time, and how much of each. */
+const AGENT_CHAT_PAGE = 10;
+const AGENT_CHAT_PAGE_MAX = 50;
+const AGENT_CHAT_TEXT_MAX = 4_000;
 const SDK_TRANSCRIPT_CACHE_MAX_ENTRIES = 2;
 const SDK_TRANSCRIPT_CACHE_TTL_MS = 30_000;
 const SDK_MAX_PERSIST_RECORD_BYTES = 4 * 1024 * 1024;
@@ -368,14 +376,30 @@ class MobileAuthorizationError extends Error {
     }
 }
 
+/** The chat's queue has no room for the message, which wasn't sent. */
+export class QueueFullError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "QueueFullError";
+    }
+}
+
+/** The agent may or may not have the message. */
+export class UnconfirmedDeliveryError extends Error {
+    constructor(what: string, cause: unknown) {
+        super(unconfirmedDeliveryMessage(what, cause), { cause });
+        this.name = "UnconfirmedDeliveryError";
+    }
+}
+
 /** The chat ended during a direct send. */
-export class SendCutOffError extends Error {
+export class SendCutOffError extends UnconfirmedDeliveryError {
     constructor(
         cause: unknown,
         /** The message is in the chat's queue. False when that couldn't be saved. */
         readonly isKept: boolean,
     ) {
-        super(unconfirmedDeliveryMessage("message", cause), { cause });
+        super("message", cause);
         this.name = "SendCutOffError";
     }
 }
@@ -1186,6 +1210,31 @@ function buildHistoryPage(
         items: pageReversed,
         nextCursor: hasMore ? String(startIdx) : null,
         hasMore,
+    };
+}
+
+type ChatMessageItem = SdkUserMessageItem | SdkAssistantMessageItem;
+
+/** Images alone, and a reply that has no words yet, are left out. */
+function isChatMessage(item: SdkTurnItem): item is ChatMessageItem {
+    return (
+        (item.kind === "user_message" || item.kind === "assistant_message") &&
+        item.text.trim() !== ""
+    );
+}
+
+function toAgentChatMessage(item: ChatMessageItem): AgentChatMessage {
+    const { id, createdAt, text } = item;
+    const sender = item.kind === "user_message" ? item.sender : undefined;
+    const isCut = text.length > AGENT_CHAT_TEXT_MAX;
+    return {
+        id,
+        at: createdAt,
+        from: sender ? "agent" : item.kind === "user_message" ? "user" : "assistant",
+        ...(sender ? { sender } : {}),
+        // The cut may land inside a surrogate pair; drop the orphaned half.
+        text: isCut ? text.slice(0, AGENT_CHAT_TEXT_MAX).replace(/[\uD800-\uDBFF]$/, "") : text,
+        ...(isCut || item.textTruncated ? { truncated: true } : {}),
     };
 }
 
@@ -3057,10 +3106,12 @@ export class SdkSessionManager {
                     nextPrompts.length <= currentCount &&
                     nextBytes <= currentBytes;
                 if (nextPrompts.length > SDK_MAX_QUEUED_PROMPTS && !allowNonGrowing) {
-                    throw new Error(`Queue is full (up to ${SDK_MAX_QUEUED_PROMPTS} messages)`);
+                    throw new QueueFullError(
+                        `Queue is full (up to ${SDK_MAX_QUEUED_PROMPTS} messages)`,
+                    );
                 }
                 if (nextBytes > SDK_MAX_QUEUE_BYTES && !allowNonGrowing) {
-                    throw new Error("Queued messages exceed the maximum queue size");
+                    throw new QueueFullError("Queued messages exceed the maximum queue size");
                 }
                 mustFit = allowNonGrowing;
             }
@@ -3074,7 +3125,7 @@ export class SdkSessionManager {
                 ? SDK_MAX_RECOVERY_QUEUE_BYTES
                 : SDK_MAX_LIVE_EVENT_BYTES - 4096;
             if (Buffer.byteLength(line, "utf-8") > maxBytes) {
-                throw new Error("Queued messages exceed the maximum queue size");
+                throw new QueueFullError("Queued messages exceed the maximum queue size");
             }
 
             const applyLive = () => {
@@ -3847,6 +3898,25 @@ export class SdkSessionManager {
         );
     }
 
+    /** The newest messages of a chat, or those before the message `before`, without tool calls. */
+    async readMessages(
+        sessionId: string,
+        { before, limit = AGENT_CHAT_PAGE }: { before?: string; limit?: number },
+    ): Promise<AgentChatMessages> {
+        const count = Math.min(Math.max(1, limit), AGENT_CHAT_PAGE_MAX);
+        return this.readLiveOrTranscript(sessionId, undefined, ({ items }) => {
+            const all = items.filter(isChatMessage);
+            const end =
+                before === undefined ? all.length : all.findIndex(({ id }) => id === before);
+            if (end < 0) throw new NotFoundError(`There is no message ${before} in this chat.`);
+            const start = Math.max(0, end - count);
+            return {
+                messages: all.slice(start, end).map(toAgentChatMessage),
+                olderBefore: start > 0 ? all[start].id : null,
+            };
+        });
+    }
+
     async getItemDetail(
         sessionId: string,
         itemId: string,
@@ -4154,7 +4224,9 @@ export class SdkSessionManager {
                 (preQueuePaused ? !isLegacyWsClient : session.queuedPrompts.length > 0));
         if (willQueuePre && !ahead) {
             if (session.queuedPrompts.length >= SDK_MAX_QUEUED_PROMPTS) {
-                throw new Error(`Queue is full (up to ${SDK_MAX_QUEUED_PROMPTS} messages)`);
+                throw new QueueFullError(
+                    `Queue is full (up to ${SDK_MAX_QUEUED_PROMPTS} messages)`,
+                );
             }
             const currentQueueBytes = jsonByteLength({
                 queuedPrompts: session.queuedPrompts,
@@ -4171,7 +4243,7 @@ export class SdkSessionManager {
                 }) +
                 attachmentIds.length * 512;
             if (currentQueueBytes + estEntryBytes > SDK_MAX_QUEUE_BYTES) {
-                throw new Error("Queued messages exceed the maximum queue size");
+                throw new QueueFullError("Queued messages exceed the maximum queue size");
             }
         }
         let images: SdkPromptImage[] | undefined;
@@ -4342,7 +4414,7 @@ export class SdkSessionManager {
                             images.map((i) => i.id),
                         );
                     }
-                    throw new Error("Message exceeds the maximum steer recovery size");
+                    throw new QueueFullError("Message exceeds the maximum steer recovery size");
                 }
                 const steerOwnerSnapshot = this.deps.getLiveOrStartingOwner(sessionId);
                 session.steeringPromptCount += 1;
@@ -4426,9 +4498,7 @@ export class SdkSessionManager {
                             if (isKept) throw new SendCutOffError(err, true);
                         }
                     }
-                    throw new Error(unconfirmedDeliveryMessage("steered message", err), {
-                        cause: err,
-                    });
+                    throw new UnconfirmedDeliveryError("steered message", err);
                 } finally {
                     session.steeringPromptCount = Math.max(0, session.steeringPromptCount - 1);
                     this.scheduleQueueDrain(session);
@@ -5325,9 +5395,7 @@ export class SdkSessionManager {
                         setDispatchingQueuePromptId: null,
                     },
                 ).catch(() => undefined);
-                throw new Error(unconfirmedDeliveryMessage("steered message", err), {
-                    cause: err,
-                });
+                throw new UnconfirmedDeliveryError("steered message", err);
             }
 
             await this.commitQueueChange(
