@@ -1,4 +1,5 @@
 import {
+    chatTileOpacity,
     ensureContrast,
     mixColors,
     parseCssColor,
@@ -6,7 +7,10 @@ import {
     type OptionalCssVariables,
 } from "@taskflow/shared";
 
-type UiColors = Record<"--destructive-text" | "--accent-button-foreground", string>;
+type UiColors = Record<
+    "--destructive-text" | "--accent-button-foreground" | "--chat-tile-opacity",
+    string
+>;
 
 const TEXT_CONTRAST = 4.5;
 const STEPS = 20;
@@ -17,7 +21,8 @@ const DESTRUCTIVE_TINTS = [0.1, 0.14];
 const ACCENT_HOVER_MIX = 0.1;
 
 /**
- * Text colours no theme defines, corrected until they are readable where the UI puts them.
+ * Text colours no theme defines, corrected until they are readable where the UI puts them, and
+ * how strongly the tile behind a chat is drawn.
  * A theme can override any variable with any CSS colour. If one can't be read here, the
  * theme's own colour is used as it is.
  */
@@ -56,5 +61,6 @@ export function deriveUiColors(css: CssVariables): UiColors {
     return {
         "--destructive-text": destructiveText,
         "--accent-button-foreground": accentButtonForeground,
+        "--chat-tile-opacity": String(chatTileOpacity(accent, css["--card"])),
     };
 }

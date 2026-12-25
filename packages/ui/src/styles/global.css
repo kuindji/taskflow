@@ -429,3 +429,17 @@ body {
     color: var(--destructive);
     text-decoration: underline dotted;
 }
+
+/* ── The tile behind chats ──
+   Inlined: the packaged app loads this page from file://, where a mask in its own file is blocked.
+   In a variable: the build writes `mask` twice, prefixed and not, and would inline it twice.
+   The image is a copy; see scripts/sync-chat-tile.ts. */
+.sdk-chat-tile {
+    --chat-tile: url("../assets/chat-tile.webp?inline");
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--accent);
+    opacity: var(--chat-tile-opacity, 0);
+    mask: var(--chat-tile) 0 0 / 384px;
+}

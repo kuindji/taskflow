@@ -1267,6 +1267,15 @@ describe("SdkSessionView image attachments", () => {
         return { fake, container };
     }
 
+    test("the tile is the first thing in the pane, so the chat is painted over it", async () => {
+        const { container } = await renderView(false);
+        const tiles = container.querySelectorAll("[data-sdk-chat-tile]");
+        expect(tiles).toHaveLength(1);
+        expect(tiles[0].getAttribute("aria-hidden")).toBe("true");
+        const pane = container.querySelector("[data-sdk-chat-pane]");
+        expect(pane?.firstElementChild).toBe(tiles[0]);
+    });
+
     test("an image pasted into the pane uploads by POST and is sent with the prompt", async () => {
         const posts: Array<{ url: string; init: RequestInit | undefined }> = [];
         const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (

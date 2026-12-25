@@ -1,5 +1,8 @@
 import { describe, it, expect } from "bun:test";
+import { bundledThemes } from "../../src/themes";
+import { deriveTheme } from "../../src/themes/derive";
 import {
+    chatTileOpacity,
     contrastRatio,
     hexToRgba,
     isLightColor,
@@ -129,5 +132,28 @@ describe("isLightColor", () => {
     it("falls back to dark for unreadable values", () => {
         expect(isLightColor("")).toBe(false);
         expect(isLightColor("var(--background)")).toBe(false);
+    });
+});
+
+describe("chatTileOpacity", () => {
+    it.each(bundledThemes)("$id: the tile stays very faint", ({ source }) => {
+        const { css } = deriveTheme(source);
+        const opacity = chatTileOpacity(css["--accent"], css["--card"]);
+        expect(opacity).toBeGreaterThan(0.025);
+        expect(opacity).toBeLessThan(0.07);
+    });
+
+    it("gives Baby Sleep the strength the owner approved, on desktop and on the phone", () => {
+        expect(chatTileOpacity("#ff9638", "#211b27")).toBeCloseTo(0.04, 2);
+        expect(chatTileOpacity("#ff9638", "#100d14")).toBeCloseTo(0.051, 2);
+    });
+
+    it("stops at the cap when the ink is close to the surface", () => {
+        expect(chatTileOpacity("#222222", "#202020")).toBe(0.08);
+    });
+
+    it("gives no tile for a colour it can't read", () => {
+        expect(chatTileOpacity("color-mix(in srgb, red, blue)", "#000000")).toBe(0);
+        expect(chatTileOpacity("#ffffff", "var(--card)")).toBe(0);
     });
 });

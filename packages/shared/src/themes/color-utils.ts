@@ -223,3 +223,35 @@ export function ensureSelfTintedContrast(
     }
     return target;
 }
+
+/** Contrast of the chat tile's strokes with the chat behind them: just enough to notice. */
+const CHAT_TILE_CONTRAST = 1.065;
+const CHAT_TILE_MAX_OPACITY = 0.08;
+const CHAT_TILE_STEPS_PER_UNIT = 1000;
+
+/**
+ * How strongly to draw the tile behind a chat in `ink` on `surface`, so it is equally faint on
+ * every theme. 0, for no tile, when a colour can't be read.
+ */
+export function chatTileOpacity(ink: string, surface: string): number {
+    const top = parseCssColor(ink);
+    const base = parseCssColor(surface);
+    if (!top || !base) return 0;
+    const baseLuminance = relativeLuminance(base);
+    // Not `mixColors`: it rounds to 8 bits, which is coarser than these steps.
+    const reaches = (opacity: number) => {
+        const mix = (p: number, q: number) => p * opacity + q * (1 - opacity);
+        const luminance = relativeLuminance({
+            r: mix(top.r, base.r),
+            g: mix(top.g, base.g),
+            b: mix(top.b, base.b),
+        });
+        const lighter = Math.max(luminance, baseLuminance) + 0.05;
+        return lighter / (Math.min(luminance, baseLuminance) + 0.05) >= CHAT_TILE_CONTRAST;
+    };
+    for (let step = 1; step < CHAT_TILE_MAX_OPACITY * CHAT_TILE_STEPS_PER_UNIT; step++) {
+        const opacity = step / CHAT_TILE_STEPS_PER_UNIT;
+        if (reaches(opacity)) return opacity;
+    }
+    return CHAT_TILE_MAX_OPACITY;
+}

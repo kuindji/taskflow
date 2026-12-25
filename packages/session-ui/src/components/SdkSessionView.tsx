@@ -809,6 +809,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                     "bg-card relative flex h-full min-h-0 min-w-0 flex-1 flex-col outline-none",
                     className,
                 )}>
+                <div aria-hidden="true" data-sdk-chat-tile="" className="sdk-chat-tile" />
                 <SdkTimeline
                     key={`timeline:${sessionKey}`}
                     sessionKey={sessionKey}

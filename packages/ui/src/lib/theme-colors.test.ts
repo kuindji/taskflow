@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { bundledThemes, contrastRatio, deriveTheme, mixColors } from "@taskflow/shared";
+import {
+    bundledThemes,
+    chatTileOpacity,
+    contrastRatio,
+    deriveTheme,
+    mixColors,
+} from "@taskflow/shared";
 import { deriveUiColors } from "./theme-colors";
 
 const themes = bundledThemes.map(({ id, source }) => ({
@@ -54,5 +60,12 @@ test("colours that can't be read fall back to the theme's own", () => {
     expect(deriveUiColors(css)).toEqual({
         "--destructive-text": css["--destructive"],
         "--accent-button-foreground": css["--accent-foreground"],
+        "--chat-tile-opacity": "0",
     });
+});
+
+test.each(themes)("$id: the chat tile is as strong as its accent needs on the chat", ({ css }) => {
+    const opacity = chatTileOpacity(css["--accent"], css["--card"]);
+    expect(opacity).toBeGreaterThan(0);
+    expect(deriveUiColors(css)["--chat-tile-opacity"]).toBe(String(opacity));
 });
