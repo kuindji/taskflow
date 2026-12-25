@@ -248,9 +248,15 @@ describe("sending", () => {
     test("terminal and background sessions can't receive", async () => {
         const { send, sends } = setup(
             { nightly: { internal: true } },
-            { terminals: { term: "idle" }, refs: [{ ref: ref("ended", { mode: undefined }) }] },
+            {
+                terminals: { term: "idle" },
+                refs: [
+                    { ref: ref("ended", { mode: undefined }) },
+                    { ref: ref("ran", { internal: true }) },
+                ],
+            },
         );
-        for (const id of ["nightly", "term", "ended"]) {
+        for (const id of ["nightly", "term", "ended", "ran"]) {
             expect(await send(id)).toEqual({
                 outcome: "cannot-receive",
                 message: "This session can't receive messages.",

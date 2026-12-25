@@ -1661,21 +1661,25 @@ case "$cmd" in
         api_request GET "$TASKFLOW_API_URL/api/chats"
         ;;
       messages)
-        sess_id="${1:-}"
-        # dash quits when there is nothing to shift.
-        if [ $# -gt 0 ]; then shift; fi
+        sess_id=""
         msgs_usage="Usage: taskflow-cli session messages <sessionId> [--limit N] [--before <messageId>]"
         msgs_query=""
-        if [ -z "$sess_id" ]; then echo "$msgs_usage" >&2; exit 1; fi
         while [ $# -gt 0 ]; do
-          if [ -z "${2:-}" ]; then echo "$msgs_usage" >&2; exit 1; fi
           case "$1" in
-            --limit) msgs_query="$msgs_query&limit=$2" ;;
-            --before) msgs_query="$msgs_query&before=$(url_encode "$2")" ;;
-            *) echo "$msgs_usage" >&2; exit 1 ;;
+            --limit|--before)
+              if [ -z "${2:-}" ]; then echo "$msgs_usage" >&2; exit 1; fi
+              msgs_query="$msgs_query&${1#--}=$(url_encode "$2")"
+              shift 2
+              ;;
+            -*) echo "$msgs_usage" >&2; exit 1 ;;
+            *)
+              if [ -n "$sess_id" ]; then echo "$msgs_usage" >&2; exit 1; fi
+              sess_id="$1"
+              shift
+              ;;
           esac
-          shift 2
         done
+        if [ -z "$sess_id" ]; then echo "$msgs_usage" >&2; exit 1; fi
         api_request GET "$TASKFLOW_API_URL/api/chats/$sess_id/messages${msgs_query:+?${msgs_query#&}}"
         ;;
       send)

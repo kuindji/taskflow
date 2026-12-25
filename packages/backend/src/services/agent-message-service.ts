@@ -217,8 +217,9 @@ export function createAgentMessageService(deps: AgentMessageServiceDeps): AgentM
                 return failed("Your session isn't known to Taskflow.");
             }
             if (callerId === chatId) return reply("self");
-            const isChat = !target || target.session.mode === "sdk";
-            if (!isChat || ptyManager.has(chatId) || chats.isInternal(chatId)) {
+            const isInternal = target?.session.internal || chats.isInternal(chatId);
+            const isTerminal = ptyManager.has(chatId) || (target && target.session.mode !== "sdk");
+            if (isInternal || isTerminal) {
                 return reply("cannot-receive");
             }
 

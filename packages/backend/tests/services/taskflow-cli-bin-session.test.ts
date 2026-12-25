@@ -733,6 +733,8 @@ describe("taskflow-cli binary: messages between agents", () => {
             [["messages"], "session messages <sessionId>"],
             [["messages", "a", "--limit"], "session messages <sessionId>"],
             [["messages", "a", "--last", "3"], "session messages <sessionId>"],
+            [["messages", "--last"], "session messages <sessionId>"],
+            [["messages", "a", "b"], "session messages <sessionId>"],
             [["send"], "session send <sessionId>"],
             [["send", "a"], "session send <sessionId>"],
             [["nonsense"], "list|messages|send"],

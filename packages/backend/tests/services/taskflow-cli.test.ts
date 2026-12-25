@@ -430,7 +430,11 @@ describe("taskflow-cli", () => {
             [["messages", "a"], { method: "GET", url: "/a/messages", data: "" }],
             [
                 ["messages", "a", "--limit", "5", "--before", "m/9"],
-                { method: "GET", url: "/a/messages?limit=5&before=%6d%2f%39", data: "" },
+                { method: "GET", url: "/a/messages?limit=%35&before=%6d%2f%39", data: "" },
+            ],
+            [
+                ["messages", "--limit", "5&x=1", "a"],
+                { method: "GET", url: "/a/messages?limit=%35%26%78%3d%31", data: "" },
             ],
             [
                 ["messages", "a", "--before", "m1"],
@@ -480,6 +484,8 @@ describe("taskflow-cli", () => {
             [["messages"], "session messages <sessionId>"],
             [["messages", "a", "--limit"], "session messages <sessionId>"],
             [["messages", "a", "--last", "3"], "session messages <sessionId>"],
+            [["messages", "--last"], "session messages <sessionId>"],
+            [["messages", "a", "b"], "session messages <sessionId>"],
             [["send"], "session send <sessionId>"],
             [["send", "a"], "session send <sessionId>"],
             [["nonsense"], "list|messages|send"],
