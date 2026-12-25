@@ -228,6 +228,21 @@ describe("SdkTimeline messages from other agents", () => {
         expect(openButton(container)).toBeNull();
         expect(container.textContent).toContain("from Astra: iPad");
     });
+
+    test("the name can be clicked when the chat has opened since", async () => {
+        let isOpen = false;
+        const { container } = await mount([fromAgent], undefined, {
+            host: { chatOpener: () => (isOpen ? () => {} : null) },
+        });
+        isOpen = true;
+        expect(openButton(container)).toBeNull();
+        const name = container.querySelector("[data-testid='sdk-message-sender']");
+        act(() => {
+            // React takes `pointerenter` from this.
+            name?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+        });
+        expect(openButton(container)).not.toBeNull();
+    });
 });
 
 describe("SdkTimeline media", () => {

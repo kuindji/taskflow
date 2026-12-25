@@ -229,7 +229,7 @@ describe("SdkQueuedPrompts", () => {
         expect(editedId).toBeNull();
     });
 
-    test("shows which agent wrote a queued message, and still lets the owner handle it", () => {
+    test("shows which agent wrote a queued message, and still lets the owner handle it", async () => {
         const container = document.createElement("div");
         document.body.appendChild(container);
         root = createRoot(container);
@@ -263,7 +263,9 @@ describe("SdkQueuedPrompts", () => {
         const sendNow = [...(first?.querySelectorAll("button") ?? [])].find((button) =>
             button.textContent?.includes("Send now"),
         );
-        act(() => sendNow?.click());
+        await act(async () => {
+            sendNow?.click();
+        });
         expect(sent).toEqual(["q1"]);
     });
 });

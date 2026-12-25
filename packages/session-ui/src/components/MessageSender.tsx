@@ -1,17 +1,19 @@
-import { useState } from "react";
+import { useReducer } from "react";
 import type { SdkMessageSender } from "@taskflow/shared";
 import { useSessionMedia } from "../media/media-context";
 
 /** Names the agent that wrote a message, above its bubble; opens that chat while it is open. */
 export function MessageSender({ sender }: { sender: SdkMessageSender }) {
     const chatOpener = useSessionMedia()?.host.chatOpener;
-    const [, setClosedClicks] = useState(0);
+    // Nothing tells when a chat opens or closes, so the name asks again when it is reached.
+    const [, askAgain] = useReducer((count: number) => count + 1, 0);
     const isOpen = Boolean(chatOpener?.(sender.sessionId));
     const name = `from ${sender.label}`;
 
     return (
         <div
             data-testid="sdk-message-sender"
+            onPointerEnter={askAgain}
             className="text-muted-foreground flex max-w-[85%] min-w-0 px-1 text-xs">
             {isOpen ? (
                 <button
@@ -21,8 +23,8 @@ export function MessageSender({ sender }: { sender: SdkMessageSender }) {
                     onClick={() => {
                         const open = chatOpener?.(sender.sessionId);
                         if (open) open();
-                        // It has closed since: draw the name again, as plain text.
-                        else setClosedClicks((count) => count + 1);
+                        // It has closed since: the name becomes plain text.
+                        else askAgain();
                     }}
                     className="hover:text-foreground focus-visible:ring-ring flex min-w-0 items-center gap-1 rounded-sm transition-colors focus-visible:ring-2 focus-visible:outline-none">
                     <span className="truncate">{name}</span>
