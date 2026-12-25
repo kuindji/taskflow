@@ -228,4 +228,42 @@ describe("SdkQueuedPrompts", () => {
         });
         expect(editedId).toBeNull();
     });
+
+    test("shows which agent wrote a queued message, and still lets the owner handle it", () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+        const sent: string[] = [];
+        act(() => {
+            root?.render(
+                <SdkQueuedPrompts
+                    queuedPrompts={[
+                        // Not a command: the agent gets it with a line in front that names the sender.
+                        makePrompt("q1", "/compact", {
+                            sender: { sessionId: "astra-1", label: "Astra: iPad", canReply: true },
+                        }),
+                        makePrompt("q2", "Mine"),
+                    ]}
+                    queueHeld={false}
+                    isRunning={true}
+                    activeSteering={true}
+                    pendingRequestsCount={0}
+                    onSendNow={(id) => {
+                        sent.push(id);
+                    }}
+                />,
+            );
+        });
+
+        const [first, second] = container.querySelectorAll("[data-testid='sdk-queued-prompt-row']");
+        expect(first?.textContent).toContain("from Astra: iPad");
+        expect(second?.querySelector("[data-testid='sdk-message-sender']")).toBeNull();
+        expect(first?.querySelector("button[aria-label='Edit queued message']")).not.toBeNull();
+        expect(first?.querySelector("button[aria-label='Remove queued message']")).not.toBeNull();
+        const sendNow = [...(first?.querySelectorAll("button") ?? [])].find((button) =>
+            button.textContent?.includes("Send now"),
+        );
+        act(() => sendNow?.click());
+        expect(sent).toEqual(["q1"]);
+    });
 });

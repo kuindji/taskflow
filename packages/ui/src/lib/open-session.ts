@@ -3,6 +3,8 @@ import {
     getProjectWorkspaceKey,
     getTaskWorkspaceKey,
     MASTER_WORKSPACE_KEY,
+    workspaceBackendId,
+    workspaceOwner,
 } from "@/hooks/useActiveWorkspace";
 import { getPrimary } from "@/lib/connection-registry";
 import { useProjectStore } from "@/stores/project-store";
@@ -68,4 +70,16 @@ export function openSession(
     if (!workspaceKey) return false;
     if (sessionId) activateTab(workspaceKey, (tab) => tab.sessionId === sessionId);
     return true;
+}
+
+/** Finds the open tab's owner among tasks, projects and the Master workspace. */
+export function sessionOwner(backendId: string, sessionId: string): SessionOwnerRef | null {
+    const { tabsByWorkspace, closingTabs } = useSessionStore.getState();
+    for (const [workspaceKey, tabs] of Object.entries(tabsByWorkspace)) {
+        const isHere = tabs.some((tab) => tab.sessionId === sessionId && !closingTabs[tab.id]);
+        if (isHere && workspaceBackendId(workspaceKey) === backendId) {
+            return workspaceOwner(workspaceKey);
+        }
+    }
+    return null;
 }

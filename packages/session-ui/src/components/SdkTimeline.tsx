@@ -17,6 +17,7 @@ import type {
     SdkPendingRequest,
 } from "@taskflow/shared";
 import { useSdkSessionStore } from "../store/sdk-session-store";
+import { MessageSender } from "./MessageSender";
 import { SdkMarkdown } from "../markdown/SdkMarkdown";
 import { SdkProposedPlanCard } from "./SdkProposedPlanCard";
 import { SdkSecretRequestRow } from "./SdkSecretRequestRow";
@@ -533,11 +534,18 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
             const hasText = item.text.trim() !== "" || item.textTruncated === true;
             return (
                 <div className="flex flex-col items-end gap-1 py-1.5">
+                    {item.sender ? <MessageSender sender={item.sender} /> : null}
                     {item.attachments?.length && gallery ? (
                         <UserMessageMedia attachments={item.attachments} gallery={gallery} />
                     ) : null}
                     {hasText ? (
-                        <div className="text-foreground max-w-[85%] rounded-2xl rounded-br-[5px] border border-[color:var(--message-border,color-mix(in_srgb,var(--accent)_30%,var(--border)))] bg-[var(--message-fill,color-mix(in_srgb,var(--accent)_13%,var(--card)))] px-3.5 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap shadow-xs select-text">
+                        <div
+                            className={cn(
+                                "text-foreground max-w-[85%] rounded-2xl rounded-br-[5px] border px-3.5 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap shadow-xs select-text",
+                                item.sender
+                                    ? "border-border bg-card"
+                                    : "border-[color:var(--message-border,color-mix(in_srgb,var(--accent)_30%,var(--border)))] bg-[var(--message-fill,color-mix(in_srgb,var(--accent)_13%,var(--card)))]",
+                            )}>
                             <div>{item.text}</div>
                             {item.textTruncated && onLoadDetail ? (
                                 <button

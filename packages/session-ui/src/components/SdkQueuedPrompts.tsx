@@ -5,6 +5,7 @@ import {
     type SdkQueuedPrompt,
 } from "@taskflow/shared";
 import type { SdkOptimisticQueuedPrompt } from "../store/sdk-session-store";
+import { MessageSender } from "./MessageSender";
 import { ChatThumbnail } from "../media/ChatThumbnail";
 import { localMediaItem, messageMediaItems } from "../media/media-items";
 import { useSessionMedia } from "../media/media-context";
@@ -166,7 +167,8 @@ export const SdkQueuedPrompts = memo(function SdkQueuedPrompts({
             activeSteering &&
             pendingRequestsCount === 0 &&
             !queueHeld &&
-            !isSdkSlashCommandPrompt(row.text)
+            // An agent's message can't be a command: a line that names the sender goes in front.
+            (row.prompt?.sender || !isSdkSlashCommandPrompt(row.text))
         ) {
             return true;
         }
@@ -221,6 +223,9 @@ export const SdkQueuedPrompts = memo(function SdkQueuedPrompts({
                             aria-setsize={rows.length}
                             aria-current={isEditing ? "true" : undefined}
                             className="group/queued flex w-full flex-col items-end gap-1">
+                            {row.prompt?.sender ? (
+                                <MessageSender sender={row.prompt.sender} />
+                            ) : null}
                             <div
                                 className={cn(
                                     "flex max-w-[85%] min-w-0 flex-col gap-2 rounded-2xl border border-dashed px-3.5 py-2 text-sm leading-5",

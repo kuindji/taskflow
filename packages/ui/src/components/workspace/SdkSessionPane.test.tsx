@@ -624,6 +624,36 @@ describe("SdkSessionPane", () => {
         });
     });
 
+    test("the name on an agent's message shows that agent's chat", async () => {
+        await attach((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE
+                ? ({
+                      kind: "snapshot",
+                      snapshot: snapshot({
+                          items: [
+                              {
+                                  id: "u-1",
+                                  turnId: "turn-1",
+                                  createdAt: "2026-12-16T00:00:01.000Z",
+                                  kind: "user_message",
+                                  text: "I need the iPad",
+                                  sender: { sessionId: "sdk-2", label: "Astra", canReply: true },
+                              },
+                          ],
+                      }),
+                  } satisfies SdkSessionSubscribeResponse)
+                : {},
+        );
+        const astra: Tab = { ...sdkTab, id: "sdk-2", sessionId: "sdk-2", label: "Astra" };
+        const el = showTabs([sdkTab, astra], sdkTab.id);
+        await settle();
+
+        const name = el.querySelector<HTMLButtonElement>("button[aria-label='Open chat Astra']");
+        expect(name).not.toBeNull();
+        act(() => name?.click());
+        expect(useSessionStore.getState().activeTabByWorkspace[WORKSPACE]).toBe("sdk-2");
+    });
+
     test("a file named in inline code opens, also from a folder the message names", async () => {
         // The test DOM's observer never tells that something is on screen.
         const observer = globalThis.IntersectionObserver;

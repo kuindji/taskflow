@@ -53,6 +53,8 @@ export interface SdkSessionHostCallbacks {
     onOpenUrl?: (url: string) => void;
     /** Opens a web URL outside the app (the system browser); a new tab when absent. */
     onOpenExternalUrl?: (url: string) => void;
+    /** Opens another chat of this machine; null when it isn't open any more. Absent: names are plain text. */
+    chatOpener?: (sessionId: string) => (() => void) | null;
     /**
      * The text that names these files to the agent, for the ones it can't take as images; null
      * when it can't reach them. Without it only images can be added.

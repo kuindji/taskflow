@@ -10,6 +10,7 @@ import {
 } from "@taskflow/shared";
 import { makeSdkSessionKey, useSdkSessionStore } from "../store/sdk-session-store";
 import type { SdkSessionMedia, SdkTransport } from "../types";
+import type { MediaHostCallbacks } from "../media/media-context";
 import type { MediaItem } from "../media/media-items";
 import { SdkMediaProvider } from "../media/MediaContext";
 import { SdkTimeline } from "./SdkTimeline";
@@ -88,6 +89,7 @@ async function mount(
         pendingRequests?: NonNullable<
             ReturnType<typeof useSdkSessionStore.getState>["sessions"][string]
         >["pendingRequests"];
+        host?: MediaHostCallbacks;
     },
 ) {
     seed(items, opts);
@@ -115,6 +117,7 @@ async function mount(
                 sessionId="s1"
                 transport={transport}
                 media={{ ...MEDIA, ...mediaOverride }}
+                host={opts?.host}
                 openViewer={(galleryItems, index) => viewer.push({ items: galleryItems, index })}>
                 <SdkTimeline
                     sessionKey={SESSION_KEY}
@@ -154,6 +157,78 @@ function step(id: string, status: "running" | "completed" = "completed"): SdkTur
 function attachment(id: string) {
     return { id, name: `${id}.png`, mimeType: "image/png", sizeBytes: 10 };
 }
+
+describe("SdkTimeline messages from other agents", () => {
+    const fromAgent: SdkTurnItem = {
+        ...BASE,
+        id: "u1",
+        kind: "user_message",
+        text: "I need the iPad",
+        sender: { sessionId: "astra-1", label: "Astra: iPad", canReply: true },
+    };
+    const bubble = (container: HTMLElement, text: string) =>
+        [...container.querySelectorAll("div")].filter((el) => el.textContent === text).at(-1)
+            ?.parentElement;
+    const openButton = (container: HTMLElement) =>
+        container.querySelector<HTMLButtonElement>("button[aria-label='Open chat Astra: iPad']");
+
+    test("shows who wrote it, in a neutral bubble", async () => {
+        const { container } = await mount([fromAgent]);
+        expect(container.textContent).toContain("from Astra: iPad");
+        const classes = bubble(container, "I need the iPad")?.className;
+        expect(classes).toContain("bg-card");
+        expect(classes).toContain("border-border");
+        expect(classes).not.toContain("--message-fill");
+        expect(classes).not.toContain("--message-border");
+    });
+
+    test("leaves the owner's messages as they are", async () => {
+        const { container } = await mount([
+            { ...BASE, id: "u1", kind: "user_message", text: "Go on" },
+        ]);
+        expect(container.querySelector("[data-testid='sdk-message-sender']")).toBeNull();
+        const classes = bubble(container, "Go on")?.className;
+        expect(classes).toContain("--message-fill");
+        expect(classes).toContain("--message-border");
+        expect(classes).not.toContain("bg-card");
+    });
+
+    test("the name opens the chat that wrote", async () => {
+        const opened: string[] = [];
+        const { container } = await mount([fromAgent], undefined, {
+            host: { chatOpener: (sessionId) => () => opened.push(sessionId) },
+        });
+        const button = openButton(container);
+        expect(button).not.toBeNull();
+        if (button) click(button);
+        expect(opened).toEqual(["astra-1"]);
+    });
+
+    test("the name of a closed chat is plain text", async () => {
+        const { container } = await mount([fromAgent], undefined, {
+            host: { chatOpener: () => null },
+        });
+        expect(container.textContent).toContain("from Astra: iPad");
+        expect(openButton(container)).toBeNull();
+    });
+
+    test("the name becomes plain text when the chat has closed since", async () => {
+        const opened: string[] = [];
+        let isOpen = true;
+        const { container } = await mount([fromAgent], undefined, {
+            host: {
+                chatOpener: (sessionId) => (isOpen ? () => opened.push(sessionId) : null),
+            },
+        });
+        isOpen = false;
+        const button = openButton(container);
+        expect(button).not.toBeNull();
+        if (button) click(button);
+        expect(opened).toEqual([]);
+        expect(openButton(container)).toBeNull();
+        expect(container.textContent).toContain("from Astra: iPad");
+    });
+});
 
 describe("SdkTimeline media", () => {
     test("a user message with three attachments shows a collage of three", async () => {

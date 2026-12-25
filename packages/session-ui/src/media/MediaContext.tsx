@@ -32,7 +32,7 @@ interface SdkMediaProviderProps {
     media: SdkSessionMedia | undefined;
     /** Overrides the built-in lightbox (tests, hosts with their own viewer). */
     openViewer?: SessionMedia["openViewer"];
-    /** Open in editor and Save in the media actions (each hidden when absent), and opening web URLs. */
+    /** Open in editor and Save in the media actions (each hidden when absent), opening web URLs and chats. */
     host?: MediaHostCallbacks;
     children: ReactNode;
 }
@@ -99,6 +99,7 @@ export function SdkMediaProvider({
     const onDownloadMedia = host?.onDownloadMedia;
     const onOpenUrl = host?.onOpenUrl;
     const onOpenExternalUrl = host?.onOpenExternalUrl;
+    const chatOpener = host?.chatOpener;
     const value = useMemo<SessionMedia>(
         () => ({
             sessionId,
@@ -115,6 +116,7 @@ export function SdkMediaProvider({
                 onDownloadMedia,
                 onOpenUrl,
                 onOpenExternalUrl,
+                chatOpener,
             },
         }),
         [
@@ -131,6 +133,7 @@ export function SdkMediaProvider({
             onDownloadMedia,
             onOpenUrl,
             onOpenExternalUrl,
+            chatOpener,
         ],
     );
     return (

@@ -32,6 +32,7 @@ import { desktopSdkTransport } from "@/lib/sdk-transport";
 import { cachedFileStat } from "@/lib/file-stat";
 import { openFileInApp } from "@/lib/open-file";
 import { openFolder } from "@/lib/open-folder";
+import { openSession, sessionOwner } from "@/lib/open-session";
 import { isAbsolutePath, resolveFrom, type PathFlavour } from "@/lib/path-flavour";
 import {
     backendPathFlavour,
@@ -173,6 +174,11 @@ function SdkSessionPane({
             onOpenUrl: (url) => openUrlInApp(url, workspaceKey),
             // The system browser, not an app window.
             onOpenExternalUrl: openExternalUrl,
+            chatOpener(chatId) {
+                const owner = backendId ? sessionOwner(backendId, chatId) : null;
+                if (!backendId || !owner) return null;
+                return () => void openSession(backendId, owner, chatId);
+            },
             // A dropped or picked file is on this machine; an agent elsewhere can't open it.
             filePathText:
                 isLocal && window.taskflow

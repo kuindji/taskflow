@@ -6,7 +6,7 @@ import { useProjectStore } from "@/stores/project-store";
 import { useSessionStore, type Tab } from "@/stores/session-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useUIStore } from "@/stores/ui-store";
-import { openSession } from "./open-session";
+import { openSession, sessionOwner } from "./open-session";
 
 const LOCAL = "local";
 const OTHER = "other-machine";
@@ -70,7 +70,7 @@ afterEach(() => {
     useProjectStore.setState({ projects: [] });
     useTaskStore.setState({ tasks: [], activeTaskId: null });
     useUIStore.setState({ activeProjectId: null, masterWorkspaceActive: false });
-    useSessionStore.setState({ tabsByWorkspace: {}, activeTabByWorkspace: {} });
+    useSessionStore.setState({ tabsByWorkspace: {}, activeTabByWorkspace: {}, closingTabs: {} });
 });
 
 const activeTab = (key: string) => useSessionStore.getState().activeTabByWorkspace[key];
@@ -123,4 +123,19 @@ test("doesn't open what this machine's records don't hold", () => {
     expect(useUIStore.getState().activeProjectId).toBeNull();
     expect(useUIStore.getState().masterWorkspaceActive).toBe(false);
     expect(activeTab("master")).toBe("m-1");
+});
+
+test("finds the owner of an open chat", () => {
+    expect(sessionOwner(LOCAL, "t-2")).toEqual({ taskId: "t1" });
+    expect(sessionOwner(LOCAL, "t-4")).toEqual({ taskId: "t1" });
+    expect(sessionOwner(LOCAL, "p-1")).toEqual({ projectId: "p1" });
+    expect(sessionOwner(LOCAL, "m-2")).toEqual({ master: true });
+});
+
+test("finds no owner of a chat that isn't open on that machine", () => {
+    expect(sessionOwner(LOCAL, "gone")).toBeNull();
+    expect(sessionOwner(OTHER, "t-2")).toBeNull();
+    expect(sessionOwner(OTHER, "m-2")).toBeNull();
+    useSessionStore.setState({ closingTabs: { "t-2": true } });
+    expect(sessionOwner(LOCAL, "t-2")).toBeNull();
 });

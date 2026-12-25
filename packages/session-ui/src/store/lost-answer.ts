@@ -59,7 +59,9 @@ export function isSaidAfter(
     const newer = itemOrder.slice(after + 1);
     return newer.some((id) => {
         const item = itemsById[id];
-        if (item?.kind !== "user_message" || !isSameMessage(item, sent)) return false;
+        // The same text from another agent doesn't prove that the owner's message arrived.
+        if (item?.kind !== "user_message" || item.sender) return false;
+        if (!isSameMessage(item, sent)) return false;
         return !(item.textTruncated && unedited && isSameMessage(item, unedited));
     });
 }

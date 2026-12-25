@@ -30,7 +30,7 @@ export interface SessionMedia {
      * array), e.g. before the URLs those items hold are revoked.
      */
     closeViewer(items: MediaItem[]): void;
-    /** The host's callbacks the media actions use; absent ones hide their actions. */
+    /** The host's callbacks that messages and their media use; absent ones hide their actions. */
     host: MediaHostCallbacks;
 }
 
@@ -42,6 +42,7 @@ export type MediaHostCallbacks = Pick<
     | "onDownloadMedia"
     | "onOpenUrl"
     | "onOpenExternalUrl"
+    | "chatOpener"
 >;
 
 export interface MediaViewerOptions {
