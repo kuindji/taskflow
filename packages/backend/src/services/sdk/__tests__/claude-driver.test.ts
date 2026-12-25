@@ -4462,6 +4462,10 @@ describe("ClaudeSdkDriver", () => {
             const denied = { behavior: "deny", message: RM_HINT, toolUseID: "tu" };
             expect(await ask({ reason })).toEqual(denied);
             expect(await ask({ mode: "plan", reason })).toEqual(denied);
+            const nested = { ...reason, decisionReasonType: "subcommandResults" };
+            expect(await ask({ reason: nested })).toEqual(denied);
+            const matchedAskRule = { source: "userSettings", toolName: "Bash" };
+            expect(await ask({ reason: { ...reason, matchedAskRule } })).toBe("owner");
         });
 
         test("other modes, and chats started without bypass, ask as before", async () => {

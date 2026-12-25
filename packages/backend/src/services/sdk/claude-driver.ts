@@ -1187,23 +1187,32 @@ export function wrapChildProcess(child: ChildProcess): SpawnedProcess {
 
 type AssistantPhase = NonNullable<SdkAssistantMessageItem["phase"]>;
 
-/** Set on an ask that a rule or Claude's own checks mean for a person. */
-const PERSON_ONLY_ASK_FLAGS = [
-    "askRuleSource",
-    "matchedAskRule",
-    "requiresUserInteraction",
+/** Set on an ask that the user's own rule or the tool wants a person for, whatever the reason. */
+const PERSON_ONLY_ASK_FLAGS = ["askRuleSource", "matchedAskRule", "requiresUserInteraction"];
+
+/** Set on an ask that comes with a warning: never allowed without a person. */
+const WARNING_ASK_FLAGS = [
     "defaultToNo",
     "suppressAlwaysAllowRule",
     "toolWarning",
-] as const;
+    "protectedFile",
+    "linkOutside",
+];
 
 /** What the SDK passes with an ask at runtime, but strips from its published types. */
-function askReason(options: object): { type?: string; code?: string; personOnly: boolean } {
-    if (!isRecord(options)) return { personOnly: true };
+function askReason(options: object): {
+    type?: string;
+    code?: string;
+    personOnly: boolean;
+    warns: boolean;
+} {
+    if (!isRecord(options)) return { personOnly: true, warns: true };
+    const has = (flag: string) => Boolean(options[flag]);
     return {
         type: asString(options.decisionReasonType),
         code: asString(options.decisionReasonCode),
-        personOnly: PERSON_ONLY_ASK_FLAGS.some((flag) => Boolean(options[flag])),
+        personOnly: PERSON_ONLY_ASK_FLAGS.some(has),
+        warns: WARNING_ASK_FLAGS.some(has),
     };
 }
 
@@ -2418,19 +2427,21 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             if (!bypassPermissionsEnabledAtLaunch) return null;
             if (mode !== "bypassPermissions" && mode !== "plan") return null;
             const reason = askReason(ask);
-            if (reason.type === "safetyCheck") {
+            if (reason.personOnly) return null;
+            // In a compound command the check is nested, and only its text is passed on.
+            const nested = reason.type === "subcommandResults" && Boolean(ask.decisionReason);
+            if (reason.type === "safetyCheck" || nested) {
                 return ask.decisionReason?.includes("(rewrite it as ")
                     ? { behavior: "deny", message: ask.decisionReason }
                     : null;
             }
-            if (mode !== "plan" || reason.code || reason.personOnly) return null;
+            if (mode !== "plan" || reason.code || reason.warns) return null;
             // Connectors have ask policies of their own, which look like any other ask.
             if (toolName.startsWith("mcp__")) return null;
             const allowed =
                 reason.type === "subcommandResults"
-                    ? // One of the commands may be under a check, which leaves its text, or under
-                      // an ask rule, which leaves nothing.
-                      !ask.decisionReason && !(await hasAskRules(queryRuntime))
+                    ? // One of the commands may be under an ask rule: the reason doesn't say.
+                      !(await hasAskRules(queryRuntime))
                     : reason.type !== undefined && PLAN_MODE_ASK_REASONS.has(reason.type);
             return allowed ? { behavior: "allow" } : null;
         };
