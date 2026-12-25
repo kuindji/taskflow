@@ -162,8 +162,6 @@ export interface SdkComposerProps {
 }
 
 const ATTACH_ACCEPT = SENDABLE_IMAGE_MIME_TYPES.join(",");
-const MAX_TEXTAREA_HEIGHT_PX = 160;
-const MULTILINE_THRESHOLD_PX = 44;
 const PAPERCLIP_PATH =
     "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551";
 
@@ -579,23 +577,21 @@ export const SdkComposer = memo(function SdkComposer({
         return () => clearTimeout(timer);
     }, [interruptInProgress, turnKey, forceStopDelayMs]);
 
-    const measureTextarea = useCallback(() => {
+    const updateMultiline = useCallback(() => {
         const textarea = textareaRef.current;
         if (!textarea) return;
-        textarea.style.height = "auto";
-        const rawHeight = textarea.scrollHeight;
-        const nextHeight = Math.min(rawHeight, MAX_TEXTAREA_HEIGHT_PX);
-        if (nextHeight > 0) {
-            textarea.style.height = `${nextHeight}px`;
-        }
-        const multiline = rawHeight > MULTILINE_THRESHOLD_PX || textarea.value.includes("\n");
+        const style = getComputedStyle(textarea);
+        const textHeight =
+            textarea.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+        const multiline =
+            textHeight > parseFloat(style.lineHeight) * 1.5 || textarea.value.includes("\n");
         setIsMultiline((prev) => (prev === multiline ? prev : multiline));
     }, []);
 
     useLayoutEffect(() => {
-        measureTextarea();
+        updateMultiline();
     }, [
-        measureTextarea,
+        updateMultiline,
         text,
         planActive,
         isRunning,
@@ -604,20 +600,14 @@ export const SdkComposer = memo(function SdkComposer({
         hasDraftContent,
     ]);
 
-    // Re-measure when the pane resizes or sibling controls change the textarea width.
+    // A narrower pane, sibling controls or another font size can wrap the text differently.
     useEffect(() => {
         const textarea = textareaRef.current;
         if (!textarea || typeof ResizeObserver === "undefined") return undefined;
-        let lastWidth = textarea.clientWidth;
-        const observer = new ResizeObserver(() => {
-            if (textarea.clientWidth !== lastWidth) {
-                lastWidth = textarea.clientWidth;
-                measureTextarea();
-            }
-        });
+        const observer = new ResizeObserver(updateMultiline);
         observer.observe(textarea);
         return () => observer.disconnect();
-    }, [measureTextarea]);
+    }, [updateMultiline]);
 
     const { readyIds, clearSent, submit, storedIds, snapshotPreviews } = attachments;
     const isMac = isMacPlatform();
@@ -1259,7 +1249,8 @@ export const SdkComposer = memo(function SdkComposer({
                                         ? slashOptionId(slashListboxId, slashIndex)
                                         : undefined
                                 }
-                                className="text-foreground placeholder:text-muted-foreground read-only:text-muted-foreground block max-h-40 min-h-8 w-full resize-none bg-transparent px-1.5 py-1.5 text-xs leading-5 transition-colors focus:outline-none disabled:opacity-50"
+                                // The size of the messages. One line is as tall as the buttons beside it.
+                                className="text-foreground placeholder:text-muted-foreground read-only:text-muted-foreground block field-sizing-content max-h-[8lh] min-h-8 w-full resize-none bg-transparent px-1.5 py-[max(0px,calc((2rem-1lh)/2))] text-sm leading-[calc(20/14)] transition-colors focus:outline-none disabled:opacity-50"
                             />
                         </AnimatedHeight>
 
