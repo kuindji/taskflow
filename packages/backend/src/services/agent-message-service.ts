@@ -121,7 +121,8 @@ export function createAgentMessageService(deps: AgentMessageServiceDeps): AgentM
     }
 
     function queuedOutcome(chatId: string, wasStopped: boolean): keyof typeof MESSAGES {
-        if (wasStopped) return "queued-stopped";
+        // Or stopped while the message was on its way.
+        if (wasStopped || chats.isStopped(chatId)) return "queued-stopped";
         const activity = activityOf(chatId);
         if (activity?.state === "needs-you") return "queued-user";
         // Before the restart: a queue on hold stays on hold after it.

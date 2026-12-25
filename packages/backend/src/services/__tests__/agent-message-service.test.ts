@@ -229,6 +229,15 @@ describe("sending", () => {
         expect(await setup({ a: chat }).send("a")).toMatchObject({ outcome: "queued-stopped" });
     });
 
+    test("a chat that is stopped while the message is on its way", async () => {
+        const chat: FakeChat = { state: "working" };
+        chat.send = async () => {
+            Object.assign(chat, { state: null, stopped: true, queueHeld: true });
+            return "queued";
+        };
+        expect(await setup({ a: chat }).send("a")).toMatchObject({ outcome: "queued-stopped" });
+    });
+
     test("refuses a message without text, one that is too long, and one to oneself", async () => {
         const { send, sends } = setup({ a: {} });
         expect(await send("a", " \n")).toEqual({
