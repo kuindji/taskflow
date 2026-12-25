@@ -56,8 +56,10 @@ export function attentionPlaceholder(
 
 /** A whole row for VoiceOver. */
 export function attentionRowLabel({ pill, place, attention }: AttentionRow, now: Date): string {
-    const { reason, since } = attention;
-    const parts = [pill.label, attentionReasonText(reason), place];
+    const { reason, since, approval } = attention;
+    const parts = [pill.label, attentionReasonText(reason)];
+    if (approval) parts.push(approval.title);
+    parts.push(place);
     if (since !== null) parts.push(shortElapsed(since, now));
     return parts.join(", ");
 }

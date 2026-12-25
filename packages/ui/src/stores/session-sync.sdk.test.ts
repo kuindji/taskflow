@@ -419,6 +419,30 @@ describe("session-store SDK lifecycle", () => {
         expect(outcomes()).toBe(before);
     });
 
+    test("the listed approval follows the events and the reload", async () => {
+        const approval = (requestId: string) => ({ requestId, kind: "approval" });
+        const server = startTestServer("A", (type) =>
+            type === MSG.SDK_PENDING_REQUESTS_LIST
+                ? { counts: { "sdk-p": 1 }, approvals: { "sdk-p": approval("r3") } }
+                : {},
+        );
+        servers.push(server);
+        await openConnection("a", server.origin);
+        const listed = () =>
+            useSessionStore.getState().pendingRequestsBySession["sdk-p"]?.approval?.requestId;
+        // Two requests of the same moment: only the request itself differs.
+        const event = { sessionId: "sdk-p", count: 1, kind: "approval", since: "s" };
+        for (const id of ["r1", "r2"]) {
+            server.broadcast(MSG.SDK_PENDING_REQUESTS_CHANGED, {
+                ...event,
+                approval: approval(id),
+            });
+            await until(() => listed() === id);
+        }
+        await useSessionStore.getState().fetchPendingRequests("a");
+        expect(listed()).toBe("r3");
+    });
+
     test("a reconnect restores why and since, and drops a chat dealt with meanwhile", async () => {
         const server = startTestServer("A", (type) =>
             type === MSG.SDK_PENDING_REQUESTS_LIST

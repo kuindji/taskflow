@@ -31,6 +31,7 @@ function usePillInput() {
     const pendingCountsBySession = useMobileStore((s) => s.pendingCountsBySession);
     const pendingKindBySession = useMobileStore((s) => s.pendingKindBySession);
     const pendingSinceBySession = useMobileStore((s) => s.pendingSinceBySession);
+    const pendingApprovalBySession = useMobileStore((s) => s.pendingApprovalBySession);
     const unsentSince = useUnsentSince();
 
     return useMemo(
@@ -40,6 +41,7 @@ function usePillInput() {
             pendingCountsBySession,
             pendingKindBySession,
             pendingSinceBySession,
+            pendingApprovalBySession,
             unsentSince,
         }),
         [
@@ -48,6 +50,7 @@ function usePillInput() {
             pendingCountsBySession,
             pendingKindBySession,
             pendingSinceBySession,
+            pendingApprovalBySession,
             unsentSince,
         ],
     );

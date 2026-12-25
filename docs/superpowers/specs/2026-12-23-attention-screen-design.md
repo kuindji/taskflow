@@ -16,7 +16,7 @@ Chats that wait on the owner are spread over projects and tasks. The owner wants
 
 - CLI sessions, on either surface (owner's decision).
 - Working and idle chats, and history.
-- Answering a request from the list: a row opens the chat.
+- Answering a request from the list: a row opens the chat. (Changed 2026-12-25, TSK-93: an approval has Deny and Allow once in its row. Plans and questions still open the chat.)
 - A "mark all as seen" button, push notifications and an app icon badge.
 - The TUI.
 

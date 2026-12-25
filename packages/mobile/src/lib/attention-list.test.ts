@@ -34,6 +34,7 @@ function list(
         pendingCountsBySession: {},
         pendingKindBySession: {},
         pendingSinceBySession: {},
+        pendingApprovalBySession: {},
         unsentSince: unsent,
         ...workspaces,
     };

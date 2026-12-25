@@ -1,4 +1,4 @@
-import { Children, Fragment, type ReactElement, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, type ReactElement, type ReactNode } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { useTheme } from "../theme/useTheme";
@@ -42,7 +42,8 @@ export function ListSection({
             ) : null}
             <View style={[styles.card, { backgroundColor: theme.card }, cardStyle]}>
                 {items.map((child, index) => (
-                    <Fragment key={index}>
+                    // By its own key, so a row that moves keeps its state.
+                    <Fragment key={isValidElement(child) ? child.key : index}>
                         {index > 0 ? (
                             <View
                                 style={[

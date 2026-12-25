@@ -242,7 +242,8 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
             ) {
                 return;
             }
-            const { sessionId, count, kind, since } = payload as SdkPendingRequestsChangedEvent;
+            const { sessionId, count, kind, since, approval } =
+                payload as SdkPendingRequestsChangedEvent;
             if (typeof sessionId !== "string" || typeof count !== "number") return;
             noteSessionBackend(sessionId, backendId);
             store.getState().setPendingRequests?.(sessionId, {
@@ -250,6 +251,7 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
                 count,
                 kind: kind ?? null,
                 since: since ?? null,
+                approval,
             });
         },
     );

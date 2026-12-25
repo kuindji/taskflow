@@ -705,6 +705,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             kinds: sdkManager.getPendingRequestKinds(principal),
             outcomes: sdkManager.getUnseenOutcomes(principal),
             since: sdkManager.getPendingRequestTimes(principal),
+            approvals: sdkManager.getPendingApprovals(principal),
             outcomeTimes: sdkManager.getUnseenOutcomeTimes(principal),
         };
     });

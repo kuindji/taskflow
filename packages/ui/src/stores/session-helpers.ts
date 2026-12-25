@@ -1,5 +1,6 @@
 import type {
     ChatNotifications,
+    SdkPendingApprovalRequest,
     SdkPendingAttentionKind,
     SessionMode,
     SessionRef,
@@ -66,6 +67,8 @@ interface PendingRequests {
     kind: SdkPendingAttentionKind | null;
     /** ISO time the oldest one was opened; null when the backend didn't send it. */
     since: string | null;
+    /** The oldest one, when the Attention list can show it with its buttons. */
+    approval?: SdkPendingApprovalRequest;
 }
 
 function getDefaultSessionLabel(type: Tab["type"]): string {

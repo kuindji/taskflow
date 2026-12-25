@@ -464,6 +464,7 @@ describe("an open request marks the chat, and doesn't block it", () => {
                 count: 2,
                 kind: "approval",
                 since: approval("a1", "s").createdAt,
+                approval: approval("a1", "s"),
                 openedKind: "question",
                 openedRequestId: "r1",
             },

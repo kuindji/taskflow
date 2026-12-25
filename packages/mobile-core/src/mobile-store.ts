@@ -13,6 +13,7 @@ import {
     type MasterSessionsListResponse,
     type Project,
     type ProjectListResponse,
+    type SdkPendingApprovalRequest,
     type SdkPendingAttentionKind,
     type SdkPendingRequestsChangedEvent,
     type SdkPendingRequestsListResponse,
@@ -46,6 +47,8 @@ export interface MobileStoreState {
     pendingKindBySession: Record<string, SdkPendingAttentionKind>;
     /** ISO time each session's oldest open request opened; absent when the backend didn't send it. */
     pendingSinceBySession: Record<string, string>;
+    /** The oldest open requests that a list can show with their buttons. */
+    pendingApprovalBySession: Record<string, SdkPendingApprovalRequest>;
     loading: boolean;
     initialLoaded: boolean;
     loadError: string | null;
@@ -270,6 +273,7 @@ interface SessionSlices {
     pendingCountsBySession: Record<string, number>;
     pendingKindBySession: Record<string, SdkPendingAttentionKind>;
     pendingSinceBySession: Record<string, string>;
+    pendingApprovalBySession: Record<string, SdkPendingApprovalRequest>;
 }
 
 function seedOutcomes({
@@ -318,6 +322,7 @@ function applySessionStatusEvent(slices: SessionSlices, event: WsEvent): Session
             pendingCountsBySession: omitKey(slices.pendingCountsBySession, payload.sessionId),
             pendingKindBySession: omitKey(slices.pendingKindBySession, payload.sessionId),
             pendingSinceBySession: omitKey(slices.pendingSinceBySession, payload.sessionId),
+            pendingApprovalBySession: omitKey(slices.pendingApprovalBySession, payload.sessionId),
         };
     }
     if (event.type === MSG.SDK_PENDING_REQUESTS_CHANGED) {
@@ -343,6 +348,10 @@ function applySessionStatusEvent(slices: SessionSlices, event: WsEvent): Session
                 payload.count > 0 && typeof payload.since === "string"
                     ? { ...slices.pendingSinceBySession, [payload.sessionId]: payload.since }
                     : omitKey(slices.pendingSinceBySession, payload.sessionId),
+            pendingApprovalBySession:
+                payload.count > 0 && payload.approval
+                    ? { ...slices.pendingApprovalBySession, [payload.sessionId]: payload.approval }
+                    : omitKey(slices.pendingApprovalBySession, payload.sessionId),
         };
     }
     return slices;
@@ -362,6 +371,7 @@ const initialState = {
     pendingCountsBySession: {} as Record<string, number>,
     pendingKindBySession: {} as Record<string, SdkPendingAttentionKind>,
     pendingSinceBySession: {} as Record<string, string>,
+    pendingApprovalBySession: {} as Record<string, SdkPendingApprovalRequest>,
     loading: false,
     initialLoaded: false,
     loadError: null as string | null,
@@ -495,6 +505,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
                             pendingCountsBySession: res.counts ? { ...res.counts } : {},
                             pendingKindBySession: res.kinds ? { ...res.kinds } : {},
                             pendingSinceBySession: res.since ? { ...res.since } : {},
+                            pendingApprovalBySession: res.approvals ? { ...res.approvals } : {},
                         };
                         for (const ev of replayed) {
                             next = applySessionStatusEvent(next, ev);
@@ -716,6 +727,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
                             pendingCountsBySession: state.pendingCountsBySession,
                             pendingKindBySession: state.pendingKindBySession,
                             pendingSinceBySession: state.pendingSinceBySession,
+                            pendingApprovalBySession: state.pendingApprovalBySession,
                         },
                         event,
                     ),

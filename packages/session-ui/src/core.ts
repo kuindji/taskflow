@@ -80,6 +80,15 @@ export {
 
 export { DECISION_LABELS, splitApprovalOptions } from "./requests/approval-options";
 
+export { detailMayClip } from "./requests/approval-detail";
+
+export {
+    approvalText,
+    LISTED_APPROVAL_LINES,
+    useApprovalAnswer,
+    useSettledList,
+} from "./requests/listed-approval";
+
 export {
     initialPanelState,
     panelEntryId,

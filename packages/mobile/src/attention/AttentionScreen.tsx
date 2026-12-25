@@ -1,5 +1,6 @@
 import { useIsFocused } from "@react-navigation/native";
 import { useMobileStore } from "@taskflow/mobile-core";
+import { useSettledList } from "@taskflow/session-ui/core";
 import { useState, type ReactElement } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 
@@ -30,7 +31,7 @@ export function AttentionScreen(props: {
 }): ReactElement {
     const { rows, selected, onOpen } = props;
     const theme = useTheme();
-    const { state, readyEpoch } = useConnection();
+    const { state, readyEpoch, transport } = useConnection();
     const ready = isReady({ readyEpoch, socketUp: useSocketUp() });
     const loaded = useMobileStore((s) => s.initialLoaded);
     const failed = useMobileStore((s) => s.loadError !== null);
@@ -39,6 +40,9 @@ export function AttentionScreen(props: {
     const now = useMinuteClock(selected && isFocused && foreground);
     const [headerHeight, setHeaderHeight] = useState(0);
     const tabBarClearance = useTabBarClearance();
+    const isSettled = useSettledList(
+        rows.map((row) => `${row.sessionId}:${row.attention.approval?.requestId ?? ""}`).join(),
+    );
     const placeholder =
         rows.length === 0 ? attentionPlaceholder(state.kind, ready, loaded, failed) : null;
 
@@ -60,6 +64,8 @@ export function AttentionScreen(props: {
                                     key={row.sessionId}
                                     row={row}
                                     now={now}
+                                    transport={ready ? transport : null}
+                                    isSettled={isSettled}
                                     onPress={() => onOpen(row)}
                                 />
                             ))}

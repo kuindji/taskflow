@@ -17,6 +17,7 @@ const facts = (over: Partial<AttentionFacts> = {}): AttentionFacts => ({
     pendingCount: 0,
     pendingKind: null,
     pendingSince: null,
+    pendingApproval: null,
     outcome: undefined,
     unsentSince: null,
     ...over,

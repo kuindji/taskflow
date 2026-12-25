@@ -23,6 +23,7 @@ import {
     type SdkImageAttachment,
     type SdkItemDeltaField,
     type SdkMessageSender,
+    type SdkPendingApprovalRequest,
     type SdkPendingAttentionKind,
     type SdkPendingRequest,
     type SdkPendingRequestsChangedEvent,
@@ -107,6 +108,8 @@ const AGENT_CHAT_PAGE_MAX = 50;
 const AGENT_CHAT_TEXT_MAX = 4_000;
 const SDK_TRANSCRIPT_CACHE_MAX_ENTRIES = 2;
 const SDK_TRANSCRIPT_CACHE_TTL_MS = 30_000;
+/** Every client gets it with each change, whether or not it shows the list. */
+const MAX_LISTED_APPROVAL_BYTES = 8 * 1024;
 const SDK_MAX_PERSIST_RECORD_BYTES = 4 * 1024 * 1024;
 // Budget driver teardown + process-stopper escalation (1.5s + 1.5s + 0.5s = 3.5s)
 // strictly inside Electron's 5s graceful quit deadline so writes still drain cleanly.
@@ -836,6 +839,19 @@ function fitPendingRequestCollection(
         }
     }
     return { ...base, questions: keptQuestions };
+}
+
+/**
+ * Nothing of it is cut off, so the owner can answer it without opening the chat. A plan is read
+ * in the chat.
+ */
+function isListableApproval(request: SdkPendingRequest): request is SdkPendingApprovalRequest {
+    return (
+        request.kind === "approval" &&
+        request.requestKind !== "plan" &&
+        !request.detailTruncated &&
+        jsonByteLength(request) <= MAX_LISTED_APPROVAL_BYTES
+    );
 }
 
 function fitPendingRequestToBudget(
@@ -4083,14 +4099,26 @@ export class SdkSessionManager {
         return times;
     }
 
+    /** Each session's oldest open request, when a list can show all of it with its buttons. */
+    getPendingApprovals(
+        principal: WsPrincipal = "local",
+    ): Record<string, SdkPendingApprovalRequest> {
+        const approvals: Record<string, SdkPendingApprovalRequest> = {};
+        for (const [sessionId, session] of this.reportedSessions(principal)) {
+            const { approval } = this.pendingSummary(session);
+            if (approval) approvals[sessionId] = approval;
+        }
+        return approvals;
+    }
+
     /**
      * What the owner has to do in this chat. A request for a key counts as a question: apps in
-     * use don't know another kind. `kind` and `since` are the oldest request's: `undefined`, so
-     * absent on the wire, without one.
+     * use don't know another kind. `kind`, `since` and `approval` are the oldest request's:
+     * `undefined`, so absent on the wire, without one.
      */
     private pendingSummary(
         session: LiveSdkSession,
-    ): Pick<SdkPendingRequestsChangedEvent, "count" | "kind" | "since"> {
+    ): Pick<SdkPendingRequestsChangedEvent, "count" | "kind" | "since" | "approval"> {
         const secrets = [...session.unsettledSecretRequests.values()].filter(isOpenSecretRequest);
         const [oldestSecret] = secrets;
         const [oldestRequest] = session.pendingRequests.values();
@@ -4104,6 +4132,10 @@ export class SdkSessionManager {
                 ? "question"
                 : (summarizePendingKind(session.pendingRequests.values()) ?? undefined),
             since: secretIsOldest ? oldestSecret.createdAt : oldestRequest?.createdAt,
+            approval:
+                !secretIsOldest && oldestRequest && isListableApproval(oldestRequest)
+                    ? oldestRequest
+                    : undefined,
         };
     }
 

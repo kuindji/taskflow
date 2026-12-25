@@ -1,8 +1,8 @@
+import { detailMayClip } from "@taskflow/session-ui/core";
 import { mixColors, type SdkPendingApprovalRequest } from "@taskflow/shared";
 import { useState, type ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { detailMayClip } from "../lib/approval-detail";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { TextButton } from "../ui/Button";

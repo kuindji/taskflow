@@ -1,4 +1,5 @@
 import { attentionReasonText, shortElapsed } from "@taskflow/shared";
+import type { SdkTransport } from "@taskflow/session-ui/core";
 import type { ReactElement } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
@@ -10,67 +11,88 @@ import { PenIcon } from "../ui/PenIcon";
 import { agentPenIconName } from "../ui/pen-icon-names";
 import { SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
+import { AttentionApproval } from "./AttentionApproval";
 
 const DOT = 8;
 /** Readable, and only a little wider than the dot in the other rows. */
 const UNSENT_ICON = 11;
 
-/** A chat that waits on the owner: its name and time, where it is, and why. */
+/** A chat that waits on the owner: its name and time, where it is, why, and an approval's answers. */
 export function AttentionRow(props: {
     row: AttentionRowModel;
     now: Date;
+    /** Null while nothing can be answered. */
+    transport: SdkTransport | null;
+    /** See `useSettledList`. */
+    isSettled: () => boolean;
     onPress: () => void;
 }): ReactElement {
     const theme = useTheme();
     const { row, now } = props;
     const { pill, place, attention } = row;
+    const { approval } = attention;
     const isRequest = attention.reason !== "finished" && attention.reason !== "unsent";
     const quiet = { color: theme.cardMutedForeground };
     return (
-        <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={attentionRowLabel(row, now)}
-            onPress={props.onPress}
-            style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-            <View style={styles.lead}>
-                {attention.reason === "unsent" ? (
-                    // The chat's own status doesn't change.
-                    <View style={styles.unsent}>
-                        <PenIcon name="edit" color={theme.cardMutedForeground} size={UNSENT_ICON} />
-                    </View>
-                ) : (
-                    <StatusDot status={pill.status} size={DOT} />
-                )}
-                <PenIcon
-                    name={agentPenIconName(pill.type)}
-                    color={theme.cardForeground}
-                    size={16}
-                />
-            </View>
-            <View style={styles.texts}>
-                <View style={styles.nameRow}>
-                    <AppText
-                        weight="medium"
-                        numberOfLines={1}
-                        style={[styles.name, { color: theme.cardForeground }]}>
-                        {pill.label}
-                    </AppText>
-                    {attention.since !== null ? (
-                        <AppText style={[styles.time, quiet]}>
-                            {shortElapsed(attention.since, now)}
-                        </AppText>
-                    ) : null}
+        <View>
+            <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={attentionRowLabel(row, now)}
+                onPress={props.onPress}
+                style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+                <View style={styles.lead}>
+                    {attention.reason === "unsent" ? (
+                        // The chat's own status doesn't change.
+                        <View style={styles.unsent}>
+                            <PenIcon
+                                name="edit"
+                                color={theme.cardMutedForeground}
+                                size={UNSENT_ICON}
+                            />
+                        </View>
+                    ) : (
+                        <StatusDot status={pill.status} size={DOT} />
+                    )}
+                    <PenIcon
+                        name={agentPenIconName(pill.type)}
+                        color={theme.cardForeground}
+                        size={16}
+                    />
                 </View>
-                <AppText numberOfLines={1} style={[styles.line, quiet]}>
-                    {place}
-                </AppText>
-                <AppText
-                    weight={isRequest ? "semibold" : "regular"}
-                    style={[styles.line, isRequest ? { color: theme.warning } : quiet]}>
-                    {attentionReasonText(attention.reason)}
-                </AppText>
-            </View>
-        </Pressable>
+                <View style={styles.texts}>
+                    <View style={styles.nameRow}>
+                        <AppText
+                            weight="medium"
+                            numberOfLines={1}
+                            style={[styles.name, { color: theme.cardForeground }]}>
+                            {pill.label}
+                        </AppText>
+                        {attention.since !== null ? (
+                            <AppText style={[styles.time, quiet]}>
+                                {shortElapsed(attention.since, now)}
+                            </AppText>
+                        ) : null}
+                    </View>
+                    <AppText numberOfLines={1} style={[styles.line, quiet]}>
+                        {place}
+                    </AppText>
+                    <AppText
+                        weight={isRequest ? "semibold" : "regular"}
+                        style={[styles.line, isRequest ? { color: theme.warning } : quiet]}>
+                        {attentionReasonText(attention.reason)}
+                        {approval ? ` · ${approval.title}` : null}
+                    </AppText>
+                </View>
+            </Pressable>
+            {approval ? (
+                <AttentionApproval
+                    key={approval.requestId}
+                    request={approval}
+                    transport={props.transport}
+                    isSettled={props.isSettled}
+                />
+            ) : null}
+        </View>
     );
 }
 

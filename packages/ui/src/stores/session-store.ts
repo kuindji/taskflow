@@ -617,7 +617,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                 existing.backendId === pending.backendId &&
                 existing.count === pending.count &&
                 existing.kind === pending.kind &&
-                existing.since === pending.since
+                existing.since === pending.since &&
+                existing.approval?.requestId === pending.approval?.requestId
             ) {
                 return s;
             }
@@ -655,6 +656,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                         count,
                         kind: response.kinds?.[sessionId] ?? null,
                         since: response.since?.[sessionId] ?? null,
+                        approval: response.approvals?.[sessionId],
                     };
                 }
             }

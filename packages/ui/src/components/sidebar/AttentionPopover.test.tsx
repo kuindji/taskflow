@@ -1,7 +1,13 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import type { Project, SessionRef, Task } from "@taskflow/shared";
+import {
+    MSG,
+    type Project,
+    type SdkPendingApprovalRequest,
+    type SessionRef,
+    type Task,
+} from "@taskflow/shared";
 import { useSdkSessionStore } from "@taskflow/session-ui/core";
 import type { Scoped } from "@/lib/backend-scope";
 import { setPrimary } from "@/lib/connection-registry";
@@ -12,7 +18,14 @@ import { createSessionTab } from "@/stores/session-helpers";
 import { useSessionStore } from "@/stores/session-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useUIStore } from "@/stores/ui-store";
-import { AttentionButton } from "./AttentionPopover";
+
+const sendRequest = mock((_type: string, _payload: unknown): Promise<unknown> =>
+    Promise.resolve({}),
+);
+await mock.module("@/lib/sdk-transport", () => ({
+    desktopSdkTransport: () => ({ sendRequest }),
+}));
+const { AttentionButton } = await import("./AttentionPopover");
 
 // @ts-expect-error react act env flag, no upstream type for this global
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -31,6 +44,8 @@ const chat = (id: string, label: string): SessionRef => ({
 });
 
 afterEach(() => {
+    sendRequest.mockReset();
+    sendRequest.mockImplementation(() => Promise.resolve({}));
     for (const cleanup of cleanups.splice(0)) cleanup();
     act(() => {
         useBackendStore.setState({ machines: [], primaryId: null });
@@ -257,4 +272,121 @@ test("a chat with an unsent answer has a pencil in place of the dot, and goes on
     act(() => setUnsentSince("local:s-idle", null));
     expect(rows()).toHaveLength(1);
     expect(button()?.textContent).toBe("1");
+});
+
+const approval = (
+    requestId: string,
+    command: string,
+    options: SdkPendingApprovalRequest["options"] = ["allow_once", "allow_session", "deny"],
+): SdkPendingApprovalRequest => ({
+    requestId,
+    sessionId: "s-ask",
+    turnId: "turn-1",
+    kind: "approval",
+    requestKind: "command",
+    title: "Run command",
+    command,
+    createdAt: at,
+    options,
+});
+const ask = (request: SdkPendingApprovalRequest) =>
+    act(() =>
+        useSessionStore.getState().setPendingRequests("s-ask", {
+            backendId: "local",
+            count: 1,
+            kind: "approval",
+            since: at,
+            approval: request,
+        }),
+    );
+const answerButtons = () => [
+    ...document.querySelectorAll<HTMLButtonElement>("[data-attention-approval] button"),
+];
+const labelled = (label: string) => answerButtons().find((b) => b.textContent === label);
+
+test("an approval says what it is for, and is answered without opening the chat", async () => {
+    seed();
+    ask(approval("r1", "bun run build"));
+    await render();
+    await click(button());
+    expect(rows()[0]?.textContent).toContain("needs approval · Run command");
+    expect(document.querySelector("[data-attention-approval] pre")?.textContent).toBe(
+        "bun run build",
+    );
+    expect(answerButtons().map((b) => b.textContent)).toEqual(["Deny", "Allow once"]);
+
+    await click(labelled("Allow once"));
+    expect(sendRequest.mock.calls).toEqual([
+        [
+            MSG.SDK_SESSION_RESPOND_REQUEST,
+            { sessionId: "s-ask", requestId: "r1", decision: "allow_once" },
+        ],
+    ]);
+    expect(popup()).not.toBeNull();
+    expect(useTaskStore.getState().activeTaskId).toBeNull();
+});
+
+test("a second press while the first is on its way sends nothing", async () => {
+    seed();
+    ask(approval("r1", "ls"));
+    sendRequest.mockImplementation(() => new Promise(() => {}));
+    await render();
+    await click(button());
+    const deny = labelled("Deny");
+    await act(async () => {
+        deny?.click();
+        deny?.click();
+    });
+    expect(sendRequest).toHaveBeenCalledTimes(1);
+    expect(answerButtons().every((b) => b.disabled)).toBe(true);
+});
+
+test("a failed answer says why and can be sent again", async () => {
+    seed();
+    ask(approval("r1", "ls"));
+    sendRequest.mockImplementation(() => Promise.reject(new Error("Not connected")));
+    await render();
+    await click(button());
+    await click(labelled("Deny"));
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("Not connected");
+    await click(labelled("Deny"));
+    expect(sendRequest).toHaveBeenCalledTimes(2);
+});
+
+test("a press right after another request took the place is ignored", async () => {
+    seed();
+    ask(approval("r1", "ls"));
+    await render();
+    await click(button());
+    ask(approval("r2", "rm -rf build"));
+    await click(labelled("Allow once"));
+    expect(sendRequest).not.toHaveBeenCalled();
+
+    await act(async () => Bun.sleep(550));
+    await click(labelled("Allow once"));
+    expect(sendRequest.mock.calls[0]?.[1]).toMatchObject({ requestId: "r2" });
+});
+
+test("a long command is cut to three lines until Show all; a short one isn't", async () => {
+    seed();
+    ask(approval("r1", "a\nb\nc\nd", ["deny"]));
+    await render();
+    await click(button());
+    const text = () => document.querySelector("[data-attention-approval] pre");
+    expect(answerButtons().map((b) => b.textContent)).toEqual(["Show all", "Deny"]);
+    expect(text()?.className).toContain("line-clamp-3");
+    await click(labelled("Show all"));
+    expect(text()?.className).not.toContain("line-clamp-3");
+
+    ask(approval("r2", "a\nb\nc"));
+    expect(text()?.className).not.toContain("line-clamp-3");
+    expect(labelled("Show all")).toBeUndefined();
+});
+
+test("an approval the backend can't show in full keeps only its row", async () => {
+    seed();
+    await render();
+    await click(button());
+    expect(rows()).toHaveLength(1);
+    expect(answerButtons()).toHaveLength(0);
 });

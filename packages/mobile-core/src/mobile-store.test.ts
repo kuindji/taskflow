@@ -4,6 +4,7 @@ import {
     type ActionDefinition,
     type ChangeStats,
     type Project,
+    type SdkPendingApprovalRequest,
     type SessionRef,
     type Task,
 } from "@taskflow/shared";
@@ -228,6 +229,46 @@ describe("useMobileStore", () => {
         expect(change({ count: 1, kind: "plan" })).toEqual({});
         expect(change({ count: 1, kind: "plan", since: T1 })).toEqual({ s1: T1 });
         expect(change({ count: 0 })).toEqual({});
+    });
+
+    test("the listed approval follows the events, the reload and the exit", async () => {
+        const approval = (requestId: string): SdkPendingApprovalRequest => ({
+            requestId,
+            sessionId: "s1",
+            turnId: "turn-1",
+            kind: "approval",
+            requestKind: "command",
+            title: "Run command",
+            createdAt: T1,
+            options: ["allow_once", "deny"],
+        });
+        const { applyEvent, loadInitialData } = useMobileStore.getState();
+        const approvals = () => useMobileStore.getState().pendingApprovalBySession;
+        const change = (count: number, listed?: SdkPendingApprovalRequest) =>
+            applyEvent({
+                type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+                payload: { sessionId: "s1", count, kind: "approval", approval: listed },
+            });
+        change(2, approval("r1"));
+        expect(approvals()).toEqual({ s1: approval("r1") });
+        change(1, approval("r2"));
+        expect(approvals()).toEqual({ s1: approval("r2") });
+        // The next one can't be shown in full.
+        change(1);
+        expect(approvals()).toEqual({});
+
+        await loadInitialData({
+            sendRequest: <T>(type: string) =>
+                Promise.resolve(
+                    (type === MSG.SDK_PENDING_REQUESTS_LIST
+                        ? { counts: { s1: 1 }, approvals: { s1: approval("r3") } }
+                        : {}) as T,
+                ),
+            subscribeEvents: () => () => {},
+        });
+        expect(approvals()).toEqual({ s1: approval("r3") });
+        applyEvent({ type: MSG.SESSION_EXITED, payload: { sessionId: "s1", exitCode: 0 } });
+        expect(approvals()).toEqual({});
     });
 
     test("SESSION_STATUS for a session with no SDK record is still stored (CLI pills)", () => {

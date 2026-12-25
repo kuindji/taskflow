@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { attentionReasonText, shortElapsed } from "@taskflow/shared";
-import { useSdkSessionStore } from "@taskflow/session-ui/core";
+import { useSdkSessionStore, useSettledList } from "@taskflow/session-ui/core";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -15,6 +15,7 @@ import { useBackendStore } from "@/stores/backend-store";
 import { useProjectStore } from "@/stores/project-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useTaskStore } from "@/stores/task-store";
+import { AttentionApproval } from "./AttentionApproval";
 import { buildAttentionRows, type AttentionRow } from "./attention-rows";
 
 function useAttentionRows(): AttentionRow[] {
@@ -61,67 +62,82 @@ function useAttentionRows(): AttentionRow[] {
 
 function AttentionList({ rows, onOpened }: { rows: AttentionRow[]; onOpened: () => void }) {
     const now = useMinuteClock();
+    const isSettled = useSettledList(
+        rows.map((row) => `${row.sessionId}:${row.attention.approval?.requestId ?? ""}`).join(),
+    );
     if (rows.length === 0) {
         return (
             <div className="text-ansi-comment px-3 py-4 text-sm">Nothing needs you right now.</div>
         );
     }
     return (
-        <div className="max-h-80 overflow-y-auto">
+        <div className="max-h-[min(30rem,65vh)] overflow-y-auto">
             {rows.map((row) => {
-                const { reason, since } = row.attention;
+                const { reason, since, approval } = row.attention;
                 const { icon: AgentIcon, colorClass } = AGENT_META[row.type];
                 const isRequest = reason !== "finished" && reason !== "unsent";
                 return (
-                    <button
+                    <div
                         key={`${row.backendId}:${row.sessionId}`}
-                        type="button"
-                        data-attention-row=""
-                        onClick={() => {
-                            openSession(row.backendId, row.owner, row.sessionId);
-                            onOpened();
-                        }}
-                        className="hover:bg-muted focus-visible:ring-ring flex w-full items-start gap-2 px-3 py-2 text-left outline-none [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset">
-                        {reason === "unsent" ? (
-                            // The chat's own status doesn't change.
-                            <PenIcon
-                                name="edit"
-                                className="text-ansi-comment mt-1.5 h-2 w-2 shrink-0"
-                            />
-                        ) : (
-                            <StatusDot
-                                status={isRequest ? "input" : "attention"}
-                                className="mt-1.5"
+                        className="[-webkit-app-region:no-drag]">
+                        <button
+                            type="button"
+                            data-attention-row=""
+                            onClick={() => {
+                                openSession(row.backendId, row.owner, row.sessionId);
+                                onOpened();
+                            }}
+                            className="hover:bg-muted focus-visible:ring-ring flex w-full items-start gap-2 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset">
+                            {reason === "unsent" ? (
+                                // The chat's own status doesn't change.
+                                <PenIcon
+                                    name="edit"
+                                    className="text-ansi-comment mt-1.5 h-2 w-2 shrink-0"
+                                />
+                            ) : (
+                                <StatusDot
+                                    status={isRequest ? "input" : "attention"}
+                                    className="mt-1.5"
+                                />
+                            )}
+                            <span className="min-w-0 flex-1">
+                                <span className="flex items-center gap-1.5">
+                                    <span className={cn("shrink-0", colorClass)}>
+                                        <AgentIcon className="h-3.5 w-3.5" />
+                                    </span>
+                                    <span className="text-foreground min-w-0 flex-1 truncate text-sm">
+                                        {row.label}
+                                    </span>
+                                    {since !== null && (
+                                        <span className="text-ansi-comment shrink-0 text-xs tabular-nums">
+                                            {shortElapsed(since, now)}
+                                        </span>
+                                    )}
+                                </span>
+                                <span
+                                    className="text-ansi-comment mt-0.5 block truncate text-xs"
+                                    title={row.place}>
+                                    {row.place}
+                                </span>
+                                <span
+                                    className={cn(
+                                        "mt-0.5 block text-xs break-words",
+                                        isRequest ? "text-warning" : "text-ansi-comment",
+                                    )}>
+                                    {attentionReasonText(reason)}
+                                    {approval && ` · ${approval.title}`}
+                                </span>
+                            </span>
+                        </button>
+                        {approval && (
+                            <AttentionApproval
+                                key={approval.requestId}
+                                backendId={row.backendId}
+                                request={approval}
+                                isSettled={isSettled}
                             />
                         )}
-                        <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-1.5">
-                                <span className={cn("shrink-0", colorClass)}>
-                                    <AgentIcon className="h-3.5 w-3.5" />
-                                </span>
-                                <span className="text-foreground min-w-0 flex-1 truncate text-sm">
-                                    {row.label}
-                                </span>
-                                {since !== null && (
-                                    <span className="text-ansi-comment shrink-0 text-xs tabular-nums">
-                                        {shortElapsed(since, now)}
-                                    </span>
-                                )}
-                            </span>
-                            <span
-                                className="text-ansi-comment mt-0.5 block truncate text-xs"
-                                title={row.place}>
-                                {row.place}
-                            </span>
-                            <span
-                                className={cn(
-                                    "mt-0.5 block text-xs",
-                                    isRequest ? "text-warning" : "text-ansi-comment",
-                                )}>
-                                {attentionReasonText(reason)}
-                            </span>
-                        </span>
-                    </button>
+                    </div>
                 );
             })}
         </div>

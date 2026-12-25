@@ -96,6 +96,7 @@ type PillInput = Pick<
     | "pendingCountsBySession"
     | "pendingKindBySession"
     | "pendingSinceBySession"
+    | "pendingApprovalBySession"
 > & {
     /** ISO time of each listed unsent answer, by session id. */
     unsentSince: Readonly<Record<string, string>>;
@@ -114,6 +115,7 @@ function buildPills(
         pendingCountsBySession,
         pendingKindBySession,
         pendingSinceBySession,
+        pendingApprovalBySession,
         unsentSince,
     }: PillInput,
 ): PillModel[] {
@@ -142,6 +144,7 @@ function buildPills(
                 pendingCount: pending,
                 pendingKind,
                 pendingSince: pendingSinceBySession[session.id] ?? null,
+                pendingApproval: pendingApprovalBySession[session.id] ?? null,
                 outcome: sessionOutcomes[session.id],
                 unsentSince: unsentSince[session.id] ?? null,
             }),

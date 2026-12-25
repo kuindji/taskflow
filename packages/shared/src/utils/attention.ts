@@ -1,3 +1,4 @@
+import type { SdkPendingApprovalRequest } from "../types/sdk";
 import type { SessionRef, SessionStatus } from "../types/task";
 import { displaySessionStatus } from "./display-status";
 import type { SdkPendingAttentionKind } from "./pending-kind";
@@ -10,6 +11,8 @@ export interface Attention {
     reason: AttentionReason;
     /** ISO; null when the backend didn't send it. */
     since: string | null;
+    /** What the owner can approve or deny right in the list. */
+    approval?: SdkPendingApprovalRequest;
 }
 
 /** An SDK session's outcome (a finished turn or an error) nobody has viewed. */
@@ -24,6 +27,8 @@ export interface AttentionFacts {
     pendingCount: number;
     pendingKind: SdkPendingAttentionKind | null;
     pendingSince: string | null;
+    /** The oldest open request, when the list can show it; null otherwise. */
+    pendingApproval: SdkPendingApprovalRequest | null;
     outcome: UnseenOutcome | undefined;
     /** ISO time of the last edit of a listed unsent answer; null without one. */
     unsentSince: string | null;
@@ -41,7 +46,11 @@ export function attentionOf(
     if (session.state === "interrupted") return unsent;
     const status = displaySessionStatus(facts.status, session.mode, facts.pendingCount);
     if (status === "input") {
-        return { reason: facts.pendingKind ?? "input", since: facts.pendingSince };
+        return {
+            reason: facts.pendingKind ?? "input",
+            since: facts.pendingSince,
+            ...(facts.pendingApproval ? { approval: facts.pendingApproval } : {}),
+        };
     }
     // Backends from before outcomes report `attention` for every chat with a finished turn, and
     // without an outcome a visit can't clear it.

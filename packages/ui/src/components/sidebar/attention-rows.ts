@@ -69,6 +69,7 @@ export function buildAttentionRows({
             pendingCount: requests?.count ?? 0,
             pendingKind: requests?.kind ?? null,
             pendingSince: requests?.since ?? null,
+            pendingApproval: requests?.approval ?? null,
             outcome: outcomes[id],
             unsentSince: unsentSince[makeSdkSessionKey(workspace.backendId, id)] ?? null,
         });

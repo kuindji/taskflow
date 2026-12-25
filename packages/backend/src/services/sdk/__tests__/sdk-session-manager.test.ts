@@ -6,6 +6,7 @@ import {
     MSG,
     type SdkBackgroundWork,
     type SdkCommand,
+    type SdkPendingApprovalRequest,
     type SdkPendingRequest,
     type SdkPendingRequestsChangedEvent,
     type SdkStreamEnvelope,
@@ -1210,7 +1211,7 @@ describe("SdkSessionManager", () => {
         function approvalRequest(
             requestId: string,
             requestKind: "command" | "plan",
-        ): SdkPendingRequest {
+        ): SdkPendingApprovalRequest {
             return {
                 requestId,
                 sessionId: "s-kind",
@@ -1275,9 +1276,44 @@ describe("SdkSessionManager", () => {
                 count: 2,
                 kind: "approval",
                 since: openedAt,
+                approval: approvalRequest("a-1", "command"),
                 openedKind: "question",
                 openedRequestId: "q-1",
             });
+        });
+
+        test("the oldest approval rides along in full, on both the event and the list", async () => {
+            const reg = await startSession({ taskId: "t-kind" });
+            const [first, second] = [
+                approvalRequest("a-1", "command"),
+                approvalRequest("a-2", "command"),
+            ];
+            reg.onEvent({ type: "request.opened", request: first });
+            reg.onEvent({ type: "request.opened", request: second });
+            expect(pendingBroadcasts().at(-1)?.approval).toEqual(first);
+            expect(manager.getPendingApprovals()).toEqual({ "s-kind": first });
+            expect(manager.getPendingApprovals("mobile")).toEqual({ "s-kind": first });
+            reg.onEvent({ type: "request.resolved", requestId: "a-1", decision: "deny" });
+            expect(pendingBroadcasts().at(-1)?.approval).toEqual(second);
+            reg.onEvent({ type: "request.resolved", requestId: "a-2", decision: "deny" });
+            expect(manager.getPendingApprovals()).toEqual({});
+        });
+
+        test("a plan, a cut-off and a very long approval are answered in the chat only", async () => {
+            const reg = await startSession({ taskId: "t-kind" });
+            const requests = [
+                approvalRequest("plan-1", "plan"),
+                { ...approvalRequest("cut-1", "command"), detailTruncated: true },
+                { ...approvalRequest("long-1", "command"), command: "x".repeat(9 * 1024) },
+            ];
+            for (const request of requests) {
+                reg.onEvent({ type: "request.opened", request });
+                expect(pendingBroadcasts().at(-1)?.count).toBe(1);
+                expect(pendingBroadcasts().at(-1)?.approval).toBeUndefined();
+                expect(manager.getPendingApprovals()).toEqual({});
+                const { requestId } = request;
+                reg.onEvent({ type: "request.resolved", requestId, decision: "deny" });
+            }
         });
 
         test("resolving reports the new count, kind and time without an opened kind", async () => {
@@ -1312,10 +1348,11 @@ describe("SdkSessionManager", () => {
                 manager.getPendingRequestCounts(),
                 manager.getPendingRequestKinds(),
                 manager.getPendingRequestTimes(),
+                manager.getPendingApprovals(),
                 manager.getGlobalSessionStatuses(),
                 manager.getUnseenOutcomes(),
                 manager.getUnseenOutcomeTimes(),
-            ]).toEqual([{}, {}, {}, {}, {}, {}]);
+            ]).toEqual([{}, {}, {}, {}, {}, {}, {}]);
         });
 
         for (const owner of [{ taskId: "t-kind" }, { master: true }] as const) {
