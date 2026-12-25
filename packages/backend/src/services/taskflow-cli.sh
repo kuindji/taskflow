@@ -1657,8 +1657,39 @@ case "$cmd" in
         fi
         api_request POST "$TASKFLOW_API_URL/api/sessions/$move_session/move" "$move_body"
         ;;
+      list)
+        api_request GET "$TASKFLOW_API_URL/api/chats"
+        ;;
+      messages)
+        sess_id="${1:-}"
+        shift 2>/dev/null || true
+        msgs_usage="Usage: taskflow-cli session messages <sessionId> [--limit N] [--before <messageId>]"
+        msgs_query=""
+        if [ -z "$sess_id" ]; then echo "$msgs_usage" >&2; exit 1; fi
+        while [ $# -gt 0 ]; do
+          if [ -z "${2:-}" ]; then echo "$msgs_usage" >&2; exit 1; fi
+          case "$1" in
+            --limit) msgs_query="$msgs_query&limit=$2" ;;
+            --before) msgs_query="$msgs_query&before=$(url_encode "$2")" ;;
+            *) echo "$msgs_usage" >&2; exit 1 ;;
+          esac
+          shift 2
+        done
+        api_request GET "$TASKFLOW_API_URL/api/chats/$sess_id/messages${msgs_query:+?${msgs_query#&}}"
+        ;;
+      send)
+        sess_id="${1:-}"
+        shift 2>/dev/null || true
+        sess_msg="$*"
+        if [ -z "$sess_id" ] || [ -z "$sess_msg" ]; then
+          echo "Usage: taskflow-cli session send <sessionId> <message>" >&2
+          exit 1
+        fi
+        api_request POST "$TASKFLOW_API_URL/api/chats/$sess_id/messages" \
+          "$(printf '{"text":%s}' "$(json_string "$sess_msg")")"
+        ;;
       *)
-        echo "Usage: taskflow-cli session <rename|snapshot|close|status|input|tail|move>" >&2
+        echo "Usage: taskflow-cli session <list|messages|send|rename|snapshot|close|status|input|tail|move>" >&2
         exit 1
         ;;
     esac

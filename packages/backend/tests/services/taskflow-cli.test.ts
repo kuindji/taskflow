@@ -422,6 +422,75 @@ describe("taskflow-cli", () => {
         }
     });
 
+    it("lists, reads and messages chats as the session it runs in", async () => {
+        const { cliPath, captureFile, env } = await setupCliHarness();
+        const text = 'Need the "iPad"\nfor 10 min \\ ok?';
+        const cases: [string[], { method: string; url: string; data: string }][] = [
+            [["list"], { method: "GET", url: "", data: "" }],
+            [["messages", "a"], { method: "GET", url: "/a/messages", data: "" }],
+            [
+                ["messages", "a", "--limit", "5", "--before", "m/9"],
+                { method: "GET", url: "/a/messages?limit=5&before=%6d%2f%39", data: "" },
+            ],
+            [
+                ["messages", "a", "--before", "m1"],
+                { method: "GET", url: "/a/messages?before=%6d%31", data: "" },
+            ],
+            [
+                ["send", "a", text],
+                { method: "POST", url: "/a/messages", data: JSON.stringify({ text }) },
+            ],
+            [
+                ["send", "a", "three", "bare", "words"],
+                { method: "POST", url: "/a/messages", data: '{"text":"three bare words"}' },
+            ],
+        ];
+        for (const [args, { method, url, data }] of cases) {
+            await rm(captureFile, { force: true });
+            const result = runCli(cliPath, ["session", ...args], {
+                ...env,
+                TASKFLOW_SESSION_ID: "term",
+                CURL_RESPONSE: '{"ok":true}',
+            });
+            expect(result.status).toBe(0);
+            expect(String(result.stdout).trim()).toBe('{"ok":true}');
+            expect(await readCapturedRequest(captureFile)).toEqual({
+                method,
+                url: `http://localhost:1234/api/chats${url}`,
+                data,
+            });
+            expect(await readCapturedHeaders(captureFile)).toContain("X-Taskflow-Session-Id: term");
+        }
+    });
+
+    it("fails with the reason when a chat doesn't get a message", async () => {
+        const { cliPath, env } = await setupCliHarness();
+        const result = runCli(cliPath, ["session", "send", "a", "hi"], {
+            ...env,
+            CURL_RESPONSE: '{"error":"The chat is closed.","outcome":"closed"}',
+            CURL_STATUS: "409",
+        });
+        expect(result.status).toBe(1);
+        expect(String(result.stdout)).toContain("The chat is closed.");
+    });
+
+    it("asks for what a chat command misses", async () => {
+        const { cliPath, captureFile, env } = await setupCliHarness();
+        for (const [args, usage] of [
+            [["messages"], "session messages <sessionId>"],
+            [["messages", "a", "--limit"], "session messages <sessionId>"],
+            [["messages", "a", "--last", "3"], "session messages <sessionId>"],
+            [["send"], "session send <sessionId>"],
+            [["send", "a"], "session send <sessionId>"],
+            [["nonsense"], "list|messages|send"],
+        ] as const) {
+            const result = runCli(cliPath, ["session", ...args], env);
+            expect(result.status).toBe(1);
+            expect(String(result.stderr)).toContain(usage);
+        }
+        expect(await captured(captureFile)).toBe(false);
+    });
+
     it("reads one flow or action through its own route", async () => {
         const { cliPath, captureFile, env } = await setupCliHarness();
         const flow = '{"id":"f1","actions":[{"id":"e1","actionId":"a1"}],"name":"Ship"}';

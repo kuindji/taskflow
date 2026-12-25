@@ -1577,9 +1577,56 @@ async function handleSession(args: string[]): Promise<void> {
             process.stdout.write(await api("POST", `/api/sessions/${sessId}/move`, { ...target }));
             break;
         }
+        case "list":
+            process.stdout.write(await api("GET", "/api/chats", undefined, contextHeaders()));
+            break;
+        case "messages": {
+            const { flags, positional, unknown } = consumeFlags(subArgs, {
+                limit: "string",
+                before: "string",
+            });
+            const [sessId] = positional;
+            if (
+                !sessId ||
+                positional.length > 1 ||
+                unknown.length > 0 ||
+                flags.limit === "" ||
+                flags.before === ""
+            ) {
+                process.stderr.write(
+                    "Usage: taskflow-cli session messages <sessionId> [--limit N] [--before <messageId>]\n",
+                );
+                process.exit(1);
+            }
+            const query = new URLSearchParams();
+            if (flags.limit) query.set("limit", String(flags.limit));
+            if (flags.before) query.set("before", String(flags.before));
+            const search = query.size > 0 ? `?${query.toString()}` : "";
+            process.stdout.write(
+                await api(
+                    "GET",
+                    `/api/chats/${sessId}/messages${search}`,
+                    undefined,
+                    contextHeaders(),
+                ),
+            );
+            break;
+        }
+        case "send": {
+            const sessId = subArgs[0] ?? "";
+            const text = subArgs.slice(1).join(" ");
+            if (!sessId || !text) {
+                process.stderr.write("Usage: taskflow-cli session send <sessionId> <message>\n");
+                process.exit(1);
+            }
+            process.stdout.write(
+                await api("POST", `/api/chats/${sessId}/messages`, { text }, contextHeaders()),
+            );
+            break;
+        }
         default:
             process.stderr.write(
-                "Usage: taskflow-cli session <rename|snapshot|close|status|input|tail|move>\n",
+                "Usage: taskflow-cli session <list|messages|send|rename|snapshot|close|status|input|tail|move>\n",
             );
             process.exit(1);
     }

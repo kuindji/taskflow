@@ -39,6 +39,7 @@ import { registerMobileRoutes } from "./routes/mobile-routes";
 import { registerMediaRoutes } from "./routes/media-routes";
 import type { MobileAuthService } from "../services/mobile-auth";
 import type { MediaAccess } from "../services/media/media-access";
+import { registerAgentMessageRoutes } from "./routes/agent-message-routes";
 import { registerMcpRoutes } from "./routes/mcp-routes";
 import { htmlRenderTool, htmlPreviewTool } from "../services/mcp/html-tools";
 import { requestSecretTool } from "../services/mcp/secret-tool";
@@ -124,6 +125,12 @@ function registerApiRoutes(deps: ApiRouteDeps): void {
     registerFileRoutes(deps);
     registerMobileRoutes(deps);
     registerMediaRoutes(deps);
+    if (deps.agentMessages) {
+        registerAgentMessageRoutes({
+            apiRouter: deps.apiRouter,
+            agentMessages: deps.agentMessages,
+        });
+    }
     const tools = [
         ...(deps.htmlRenderService
             ? [htmlRenderTool(deps.htmlRenderService), htmlPreviewTool(deps.htmlRenderService)]

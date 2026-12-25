@@ -686,3 +686,61 @@ describe("taskflow-cli binary: --mode", () => {
         expect(requests).toEqual([]);
     });
 });
+
+describe("taskflow-cli binary: messages between agents", () => {
+    it("lists, reads and messages chats as the session it runs in", async () => {
+        const text = 'Need the "iPad"\nfor 10 min \\ ok?';
+        const cases: [string[], { method: string; path: string; body: string }][] = [
+            [["list"], { method: "GET", path: "", body: "" }],
+            [["messages", "a"], { method: "GET", path: "/a/messages", body: "" }],
+            [
+                ["messages", "a", "--limit", "5", "--before", "m/9"],
+                { method: "GET", path: "/a/messages?limit=5&before=m%2F9", body: "" },
+            ],
+            [
+                ["send", "a", text],
+                { method: "POST", path: "/a/messages", body: JSON.stringify({ text }) },
+            ],
+            [
+                ["send", "a", "three", "bare", "words"],
+                { method: "POST", path: "/a/messages", body: '{"text":"three bare words"}' },
+            ],
+        ];
+        const requests = startFakeApi(200, { ok: true });
+        for (const [args, { method, path, body }] of cases) {
+            const result = await runBin(["session", ...args], { TASKFLOW_SESSION_ID: "term" });
+            expect(result.status).toBe(0);
+            expect(result.stdout).toBe('{"ok":true}');
+            expect(requests.at(-1)).toMatchObject({
+                method,
+                path: `/api/chats${path}`,
+                body,
+                session: "term",
+            });
+        }
+    });
+
+    it("fails with the reason when a chat doesn't get a message", async () => {
+        startFakeApi(409, { error: "The chat is closed.", outcome: "closed" });
+        const result = await runBin(["session", "send", "a", "hi"], {});
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain("The chat is closed.");
+    });
+
+    it("asks for what a chat command misses", async () => {
+        const requests = startFakeApi();
+        for (const [args, usage] of [
+            [["messages"], "session messages <sessionId>"],
+            [["messages", "a", "--limit"], "session messages <sessionId>"],
+            [["messages", "a", "--last", "3"], "session messages <sessionId>"],
+            [["send"], "session send <sessionId>"],
+            [["send", "a"], "session send <sessionId>"],
+            [["nonsense"], "list|messages|send"],
+        ] as const) {
+            const result = await runBin(["session", ...args], {});
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain(usage);
+        }
+        expect(requests).toEqual([]);
+    });
+});
