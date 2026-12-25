@@ -10,10 +10,12 @@ import {
     createMediaAccess,
     devMediaUrlTtl,
     MediaError,
+    type MediaAccess,
     type MediaAccessDeps,
 } from "../media-access";
 import { createMediaStore, type MediaStore } from "../media-store";
 import { createPayloadSigner } from "../payload-signer";
+import { createViewedImages, type ViewedImages } from "../viewed-images";
 
 const posixOnly = test.skipIf(process.platform === "win32");
 
@@ -313,6 +315,101 @@ describe("MediaAccess", () => {
             }),
             "not-found",
         );
+    });
+
+    describe("an image the agent viewed", () => {
+        let viewed: ViewedImages;
+        let access: MediaAccess;
+
+        beforeEach(() => {
+            const all = deps();
+            viewed = createViewedImages(all);
+            access = createMediaAccess({ ...all, viewedImage: viewed.lookup });
+        });
+
+        async function served(path: string): Promise<{ bytes: Buffer; mimeType: string }> {
+            const { url } = await access.mint(local, SID, { kind: "file", path });
+            const { token, name } = parts(url);
+            const resolved = await access.resolve(token, name);
+            if (!resolved) throw new Error("not served");
+            const bytes = Buffer.alloc(resolved.media.size);
+            fs.readSync(resolved.media.fd, bytes, 0, bytes.length, 0);
+            await resolved.media.close();
+            return { bytes, mimeType: resolved.mimeType };
+        }
+
+        test("still shows after its folder is deleted, with its size and name", async () => {
+            const path = await writeWork("shot.png", png(40, 30));
+            await viewed.keep(SID, path);
+            await rm(work, { recursive: true });
+
+            const minted = await access.mint(local, SID, { kind: "file", path });
+            expect(minted).toMatchObject({ width: 40, height: 30 });
+            expect(minted.url).toEndWith("/shot.png");
+            expect(minted.revision).toBeDefined();
+            expect(await served(path)).toEqual({
+                bytes: Buffer.from(png(40, 30)),
+                mimeType: "image/png",
+            });
+        });
+
+        test("shows from its own file while that is there", async () => {
+            const path = await writeWork("shot.png", png(1, 1));
+            await viewed.keep(SID, path);
+            await writeFile(path, png(2, 2));
+            expect((await served(path)).bytes).toEqual(Buffer.from(png(2, 2)));
+        });
+
+        test("a second view replaces the copy, whatever its type", async () => {
+            const path = await writeWork("shot.png", png(1, 1));
+            await viewed.keep(SID, path);
+            const gif = Buffer.from("R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=", "base64");
+            await writeFile(path, gif);
+            await viewed.keep(SID, path);
+            await unlink(path);
+            expect(await served(path)).toEqual({ bytes: gif, mimeType: "image/gif" });
+            expect(readdirSync(join(store.sessionDir(SID), "tool"))).toHaveLength(1);
+        });
+
+        test("viewing it again and again uses the space of one copy", async () => {
+            const body = Buffer.concat([png(4, 4), Buffer.alloc(1024 * 1024)]);
+            const path = await writeWork("shot.png", body);
+            for (let i = 0; i < 3; i += 1) await viewed.keep(SID, path);
+            const left = MEDIA_LIMITS.storeBudgetBytes - body.length;
+            expect(store.reserve(SID, left + 1)).toBeNull();
+            const reservation = store.reserve(SID, left);
+            expect(reservation).not.toBeNull();
+            reservation?.release();
+        });
+
+        test("a relative path is the session's", async () => {
+            const path = await writeWork("shot.png");
+            await viewed.keep(SID, "shot.png");
+            await unlink(path);
+            expect((await served(path)).mimeType).toBe("image/png");
+            expect((await served("shot.png")).mimeType).toBe("image/png");
+        });
+
+        test("another chat has no copy", async () => {
+            const path = await writeWork("shot.png");
+            await viewed.keep(SID, path);
+            await unlink(path);
+            state.sessions.set("other", { cwd: work, phone: true, closing: false });
+            await expectMintError(access.mint(local, "other", { kind: "file", path }), "not-found");
+        });
+
+        test("keeps nothing off limits, too large, missing or not an image", async () => {
+            const secret = join(dataDir, "secret.png");
+            await writeFile(secret, png(1, 1));
+            const large = await writeWork("large.png");
+            await fsp.truncate(large, MEDIA_LIMITS.maxImageBytes + 1);
+            const text = await writeWork("text.png", "hello");
+            const notes = await writeWork("notes.txt", "hello");
+            for (const path of [secret, large, text, notes, join(work, "gone.png"), "~/x.png"]) {
+                await viewed.keep(SID, path);
+            }
+            expect(fs.existsSync(join(store.sessionDir(SID), "tool"))).toBe(false);
+        });
     });
 
     test("an unknown session is not found", async () => {

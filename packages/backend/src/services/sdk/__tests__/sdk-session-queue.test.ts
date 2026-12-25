@@ -50,6 +50,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
     let discardedClaimedIds: string[];
     let imagesReady: Promise<void>;
     let userMessages: string[];
+    let filesRead: string[];
 
     beforeEach(async () => {
         tempDir = await mkdtemp(join(tmpdir(), "sdk-queue-test-"));
@@ -70,6 +71,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
         discardedClaimedIds = [];
         imagesReady = Promise.resolve();
         userMessages = [];
+        filesRead = [];
 
         manager = new SdkSessionManager({
             taskStore,
@@ -82,6 +84,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
             sessionQueue: queue,
             getLiveOrStartingOwner: (sessionId) => owners.get(sessionId) ?? null,
             onUserMessage: (_sessionId, text) => userMessages.push(text),
+            onFileRead: (sessionId, path) => filesRead.push(`${sessionId}:${path}`),
             claimAttachments: async (_sessionId, ids, budget) => {
                 const existingCount = budget?.existingCount ?? 0;
                 const existingBytes = budget?.existingBytes ?? 0;
@@ -146,6 +149,27 @@ describe("SdkSessionManager queued prompts and steering", () => {
             )
             .map((e) => e.event.payload as SdkSessionQueueChangedEvent);
     }
+
+    test("reports a file read once it has completed, not while it runs or when it failed", () => {
+        const { reg } = startSession("s-read");
+        const read = (id: string, status: "running" | "completed" | "failed") =>
+            reg.onEvent({
+                type: "item.upsert",
+                item: {
+                    id,
+                    turnId: "t1",
+                    createdAt: new Date().toISOString(),
+                    kind: "file_read",
+                    path: `/tmp/${id}.png`,
+                    status,
+                },
+            });
+        read("a", "running");
+        read("b", "failed");
+        expect(filesRead).toEqual([]);
+        read("a", "completed");
+        expect(filesRead).toEqual(["s-read:/tmp/a.png"]);
+    });
 
     test("enqueues follow-ups while running, broadcasts SDK_SESSION_QUEUE_CHANGED, and auto-drains on turn.completed", async () => {
         const { handle, reg } = startSession("s-1");

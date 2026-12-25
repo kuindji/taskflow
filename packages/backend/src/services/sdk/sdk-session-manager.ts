@@ -323,6 +323,8 @@ export interface SdkSessionManagerDeps {
     wakeGraceMs?: number;
     /** Called with each message of the user that a transcript records. */
     onUserMessage?: (sessionId: string, text: string) => void;
+    /** Called when an agent has read a file; `path` is as the agent named it. */
+    onFileRead?: (sessionId: string, path: string) => void;
     /** A permission, plan, question or request for a key came up. */
     onRequestOpened?: (
         sessionId: string,
@@ -2079,8 +2081,13 @@ export class SdkSessionManager {
             this.syncSteeringPaused(session);
         }
 
-        if (effectiveEvent.type === "item.upsert" && effectiveEvent.item.kind === "user_message") {
-            this.deps.onUserMessage?.(session.sessionId, effectiveEvent.item.text);
+        if (effectiveEvent.type === "item.upsert") {
+            const { item } = effectiveEvent;
+            if (item.kind === "user_message") {
+                this.deps.onUserMessage?.(session.sessionId, item.text);
+            } else if (item.kind === "file_read" && item.status === "completed") {
+                this.deps.onFileRead?.(session.sessionId, item.path);
+            }
         }
 
         if (effectiveEvent.type === "turn.started" && this.stopping) {

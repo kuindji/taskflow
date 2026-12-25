@@ -32,6 +32,7 @@ import { createMediaStore } from "./services/media/media-store";
 import { createClosedChatStore } from "./services/closed-chat-store";
 import { repairClosedChats } from "./services/closed-chat-repair";
 import { createToolImageSink, toolOutputImageLookup } from "./services/media/tool-images";
+import { createViewedImages } from "./services/media/viewed-images";
 import {
     createMediaAccess,
     devMediaUrlTtl,
@@ -495,6 +496,11 @@ async function main() {
             claudeSdkStore.setUseBuiltIn(useBuiltInSdk);
             return useBuiltInSdk;
         };
+        const viewedImages = createViewedImages({
+            store: mediaStore,
+            forbiddenRoots,
+            sessionContext: (sessionId) => sessionLifecycle.getMediaSessionContext(sessionId),
+        });
         // The attachment store needs the manager (uploadTarget), so it is built after it.
         const attachmentsRef: { current?: AttachmentStore } = {};
         // So does the notifier, which asks it whether an alert still stands.
@@ -527,6 +533,13 @@ async function main() {
             loadTranscript: (sessionId, callerCtx, build) =>
                 sessionLifecycle.loadSdkTranscript(sessionId, callerCtx, build),
             onUserMessage: (sessionId, text) => chatNamer.noteMessage(sessionId, text),
+            onFileRead: (sessionId, path) => {
+                dataDirGate
+                    .tryRun(() => viewedImages.keep(sessionId, path), "Keeping a viewed image")
+                    ?.catch((error: unknown) => {
+                        console.error(`Failed to keep an image chat ${sessionId} viewed:`, error);
+                    });
+            },
             onRequestOpened: (sessionId, request) =>
                 pushNotifierRef.current?.requestOpened(sessionId, request),
             onUnseenOutcome: (sessionId, outcome) =>
@@ -661,6 +674,7 @@ async function main() {
             forbiddenRoots,
             ...mediaHooks,
             toolOutputImage: toolOutputImageLookup(mediaStore),
+            viewedImage: viewedImages.lookup,
             attachment: (sessionId, attachmentId) => attachments.lookup(sessionId, attachmentId),
             ...devMediaUrlTtl(process.env),
         });

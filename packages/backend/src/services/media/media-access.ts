@@ -57,6 +57,11 @@ export interface MediaAccessDeps {
         itemId: string,
         index: number,
     ): Promise<{ name: string; mimeType: string } | null>;
+    /** The copy kept of an image the agent viewed; `name` is the store file in `tool/`. */
+    viewedImage?(
+        sessionId: string,
+        absolutePath: string,
+    ): Promise<{ name: string; mimeType: string } | null>;
     /** From `att/<id>.json`; `name` is the store file in `att/`. */
     attachment(
         sessionId: string,
@@ -204,7 +209,27 @@ async function headerImageSize(
     return readImageSize(buffer.subarray(0, bytesRead));
 }
 
-/** Signs per-file media URLs and redeems them, rechecking the session at every step. */
+/**
+ * The absolute path a client or agent named, or a `MediaError`; touches no filesystem. `cwd` is
+ * null when a relative path has nothing to resolve against.
+ */
+export function requestedFilePath(
+    raw: string,
+    cwd: string | null,
+    platform: NodeJS.Platform = process.platform,
+): string {
+    const windows = platform === "win32";
+    const flavour = windows ? win32 : posix;
+    if (raw.length === 0 || raw.includes("\0")) throw new MediaError("not-found");
+    if (isHomePath(raw, windows)) throw new MediaError("forbidden");
+    if (windows && isRefusedWindowsPath(raw)) throw new MediaError("forbidden");
+    if (flavour.isAbsolute(raw)) return flavour.resolve(raw);
+    if (cwd === null) throw new MediaError("not-found");
+    if (windows && isRefusedWindowsPath(cwd)) throw new MediaError("forbidden");
+    if (!flavour.isAbsolute(cwd)) throw new MediaError("not-found");
+    return flavour.resolve(cwd, raw);
+}
+
 /**
  * `TASKFLOW_MEDIA_URL_TTL_MS` shortens media URL lifetimes for manual re-mint checks; it is read
  * only when `TASKFLOW_DEV=1`.
@@ -215,9 +240,10 @@ export function devMediaUrlTtl(env: Record<string, string | undefined>): { urlTt
     return Number.isInteger(ttl) && ttl >= 60_000 ? { urlTtlMs: ttl } : {};
 }
 
+/** Signs per-file media URLs and redeems them, rechecking the session at every step. */
 export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
-    const windows = (deps.platform ?? process.platform) === "win32";
-    const flavour = windows ? win32 : posix;
+    const platform = deps.platform ?? process.platform;
+    const flavour = platform === "win32" ? win32 : posix;
 
     /**
      * The mobile eligibility lookup first, then the session lookup (whose tail
@@ -239,15 +265,6 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
     const claimsStillValid = async (claims: MediaClaims): Promise<boolean> => {
         const { context, allowed } = await sessionChecks(claims.sid, claims.msid);
         return context !== null && allowed && claims.exp > deps.now();
-    };
-
-    /** The absolute path the client named, or a `MediaError`; touches no filesystem. */
-    const requestedFilePath = (raw: string, cwd: string | null): string => {
-        if (flavour.isAbsolute(raw)) return flavour.resolve(raw);
-        if (cwd === null) throw new MediaError("not-found");
-        if (windows && isRefusedWindowsPath(cwd)) throw new MediaError("forbidden");
-        if (!flavour.isAbsolute(cwd)) throw new MediaError("not-found");
-        return flavour.resolve(cwd, raw);
     };
 
     const storeEntry = async (
@@ -294,10 +311,8 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
     return {
         async mint(principal, sessionId, resource, opts) {
             if (resource.kind === "file") {
-                const raw = resource.path;
-                if (raw.length === 0 || raw.includes("\0")) throw new MediaError("not-found");
-                if (isHomePath(raw, windows)) throw new MediaError("forbidden");
-                if (windows && isRefusedWindowsPath(raw)) throw new MediaError("forbidden");
+                // Refuse a bad path before anything is looked up; "/" is any absolute directory.
+                requestedFilePath(resource.path, flavour.sep, platform);
             }
 
             const { context, allowed } = await sessionChecks(
@@ -318,25 +333,36 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
             let mimeType: string;
 
             if (resource.kind === "file") {
-                const requested = requestedFilePath(resource.path, context.cwd);
+                const requested = requestedFilePath(resource.path, context.cwd, platform);
                 // Eligibility and type come from the path the client named, not its target.
                 const requestedMime = fileMediaMimeType(requested);
                 if (requestedMime === null) throw new MediaError("not-media");
                 const canonical = await realpath(requested).catch(() => null);
-                if (canonical === null) throw new MediaError("not-found");
-                if (await isForbidden(canonical, deps.forbiddenRoots)) {
+                if (canonical !== null && (await isForbidden(canonical, deps.forbiddenRoots))) {
                     throw new MediaError("forbidden");
                 }
-                mimeType = requestedMime;
-                media = await openMediaFile(canonical, { canonical }, deps.forbiddenRoots);
-                if (media === null) throw new MediaError("not-found");
-                src = {
-                    kind: "file",
-                    path: canonical,
-                    dev: media.dev,
-                    ino: media.ino,
-                    mime: requestedMime,
-                };
+                media =
+                    canonical === null
+                        ? null
+                        : await openMediaFile(canonical, { canonical }, deps.forbiddenRoots);
+                if (canonical !== null && media !== null) {
+                    mimeType = requestedMime;
+                    src = {
+                        kind: "file",
+                        path: canonical,
+                        dev: media.dev,
+                        ino: media.ino,
+                        mime: requestedMime,
+                    };
+                } else {
+                    // Agents delete their screenshots; the copy kept when it was viewed stays.
+                    const kept = await deps.viewedImage?.(sessionId, requested);
+                    const path = kept ? storePathOrNull(sessionId, "tool", kept.name) : null;
+                    media = path ? await openMediaFile(path, { canonical: path }, []) : null;
+                    if (!kept || media === null) throw new MediaError("not-found");
+                    mimeType = kept.mimeType;
+                    src = { kind: "store", area: "tool", file: kept.name, mime: kept.mimeType };
+                }
                 name = displayName(flavour.basename(requested));
             } else {
                 const entry = await storeEntry(sessionId, resource);
@@ -371,7 +397,7 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
             return {
                 url: `${MEDIA_ROUTE_PREFIX}/${token}/${encodeURIComponent(name)}`,
                 expiresAt: new Date(expiresAt).toISOString(),
-                ...(src.kind === "file"
+                ...(resource.kind === "file"
                     ? { revision: `${media.dev}:${media.ino}:${media.size}:${media.mtimeMs}` }
                     : {}),
                 ...(size ? { width: size.width, height: size.height } : {}),
