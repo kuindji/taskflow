@@ -377,8 +377,27 @@ function fileHost(files: string[]) {
     return { host, folders };
 }
 
+/** What an element has to do to be on screen; the test DOM's own observer never tells. */
+function fakeScreen(allShown: boolean) {
+    const original = globalThis.IntersectionObserver;
+    const show: (() => void)[] = [];
+    class FakeObserver {
+        constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+        observe() {
+            const enter = () => this.callback([{ isIntersecting: true }]);
+            if (allShown) enter();
+            else show.push(enter);
+        }
+        disconnect() {}
+    }
+    Object.assign(globalThis, { IntersectionObserver: FakeObserver });
+    cleanups.push(() => Object.assign(globalThis, { IntersectionObserver: original }));
+    return () => show.forEach((enter) => enter());
+}
+
 describe("files named in inline code", () => {
     test("open: a file with its line, a folder, and media in the viewer", async () => {
+        fakeScreen(true);
         const { host, folders } = fileHost(["/repo/src/a.ts", "/repo/shots/", "/repo/shots/b.jpg"]);
         const { container, opened, viewer } = await mount(
             "See `src/a.ts:12-20`, `shots/` and `shots/b.jpg`.",
@@ -395,6 +414,7 @@ describe("files named in inline code", () => {
     });
 
     test("a bare name is found in a folder the message names", async () => {
+        fakeScreen(true);
         const { host } = fileHost(["/repo/shots/t03/gate.jpg", "/repo/shots/t03/clip/a.mp4"]);
         const { container, viewer } = await mount(
             "To look at, in `shots/t03/`:\n\n- `gate.jpg`: now\n- `clip/a.mp4`: the walk",
@@ -409,6 +429,7 @@ describe("files named in inline code", () => {
     });
 
     test("code that names no file stays code, and isn't asked about when it can't be a path", async () => {
+        fakeScreen(true);
         const asked: string[] = [];
         const host: MediaHostCallbacks = {
             findFile(path) {
@@ -426,12 +447,26 @@ describe("files named in inline code", () => {
     });
 
     test("code in a link opens the link", async () => {
+        fakeScreen(true);
         const { host } = fileHost(["/repo/src/a.ts"]);
         const { container } = await mount("[`src/a.ts`](docs/b.md)", { host });
         expect(container.querySelectorAll("a")).toHaveLength(1);
     });
 
+    test("is looked up once it is on screen", async () => {
+        const showAll = fakeScreen(false);
+        const { host } = fileHost(["/repo/src/a.ts"]);
+        const { container } = await mount("See `src/a.ts`", { host });
+        expect(container.querySelector("a")).toBeNull();
+        await act(async () => {
+            showAll();
+            await Promise.resolve();
+        });
+        expect(link(container, "src/a.ts")).toBeTruthy();
+    });
+
     test("a streaming text asks once for a name while more words arrive", async () => {
+        fakeScreen(true);
         const asked: string[] = [];
         const host: MediaHostCallbacks = {
             findFile(path) {

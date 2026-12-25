@@ -26,6 +26,7 @@ import { handleMarkdownFragmentClick, rehypeHeadingIds } from "./markdownFragmen
 import { splitMarkdownBlocks } from "./markdownStreamBlocks";
 import { namedFile, namedFolders, useFoundFile } from "./named-file";
 import { cn } from "../utils/cn";
+import { useSeen } from "../utils/use-seen";
 import { ChatAudio } from "../media/ChatAudio";
 import { ChatImage, MediaUnavailable } from "../media/ChatImage";
 import { ChatVideo } from "../media/ChatVideo";
@@ -448,9 +449,11 @@ function InlineCode({ className, children, ...props }: ComponentPropsWithoutRef<
     const { mediaItems, folders, onOpenFile, muted } = useContext(MarkdownMessageContext);
     const insideLink = useContext(InsideLinkContext);
     const named = insideLink ? null : namedFile(extractPlainText(children));
-    const found = useFoundFile(named?.path ?? null, folders);
+    const [seen, seenRef] = useSeen();
+    const found = useFoundFile(named?.path ?? null, folders, seen);
     const code = (
         <code
+            ref={named ? seenRef : undefined}
             {...props}
             className={cn(
                 muted

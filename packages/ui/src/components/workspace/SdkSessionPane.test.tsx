@@ -625,6 +625,9 @@ describe("SdkSessionPane", () => {
     });
 
     test("a file named in inline code opens, also from a folder the message names", async () => {
+        // The test DOM's observer never tells that something is on screen.
+        const observer = globalThis.IntersectionObserver;
+        Object.assign(globalThis, { IntersectionObserver: undefined });
         const files = ["/repo/p1/src/b.ts", "/repo/p1/notes/t03/todo.txt"];
         const { requests } = await attach((type, payload) => {
             if (type === MSG.SDK_SESSION_SUBSCRIBE) {
@@ -653,6 +656,7 @@ describe("SdkSessionPane", () => {
         const el = showTabs([sdkTab], sdkTab.id);
         await settle();
         await settle();
+        Object.assign(globalThis, { IntersectionObserver: observer });
 
         const links = Array.from(el.querySelectorAll("a"));
         expect(links.map((a) => a.textContent)).toEqual(["todo.txt", "src/b.ts:7"]);

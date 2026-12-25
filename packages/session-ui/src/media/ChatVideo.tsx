@@ -1,11 +1,9 @@
 // Ported from t3code (MIT): apps/web/src/components/media/MediaVideoPlayer.tsx at 9fee7d719e (`preload="none"` until the player scrolls into view, metadata once visible or when IntersectionObserver is missing).
-import { useState } from "react";
 import { cn } from "../utils/cn";
+import { useSeen } from "../utils/use-seen";
 import { MediaUnavailable } from "./ChatImage";
 import { useMediaPlaybackUrl } from "./media-playback-url";
 import type { MediaItem } from "./media-items";
-
-const hasIntersectionObserver = () => typeof IntersectionObserver !== "undefined";
 
 interface ChatVideoProps {
     item: MediaItem;
@@ -18,19 +16,7 @@ interface ChatVideoProps {
 /** A chat video with native controls; it fetches nothing until it is on screen. */
 export function ChatVideo({ item, alt = "", fragment, className }: ChatVideoProps) {
     const { state, onError, onLoadedMetadata } = useMediaPlaybackUrl(item, fragment);
-    const [visible, setVisible] = useState(() => !hasIntersectionObserver());
-
-    const observe = (video: HTMLVideoElement | null) => {
-        if (!video || visible || !hasIntersectionObserver()) return undefined;
-        const observer = new IntersectionObserver((entries) => {
-            if (entries.some((entry) => entry.isIntersecting)) {
-                observer.disconnect();
-                setVisible(true);
-            }
-        });
-        observer.observe(video);
-        return () => observer.disconnect();
-    };
+    const [seen, seenRef] = useSeen();
 
     if (state.status === "unavailable") return <MediaUnavailable kind="video" alt={alt} />;
     if (state.status === "loading") {
@@ -44,11 +30,11 @@ export function ChatVideo({ item, alt = "", fragment, className }: ChatVideoProp
     }
     return (
         <video
-            ref={observe}
+            ref={seenRef}
             src={state.url}
             controls
             playsInline
-            preload={visible ? "metadata" : "none"}
+            preload={seen ? "metadata" : "none"}
             aria-label={alt || item.name}
             onError={onError}
             onLoadedMetadata={onLoadedMetadata}

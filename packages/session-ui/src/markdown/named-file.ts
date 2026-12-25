@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FoundFile } from "../types";
-import { useSessionMedia } from "../media/media-context";
+import { useSessionMedia, type MediaHostCallbacks } from "../media/media-context";
 
 interface NamedFile {
     path: string;
@@ -44,20 +44,33 @@ export function namedFolders(markdown: string): string[] {
     return [...new Set([...spelledOut, ...ofFiles])].slice(0, MAX_FOLDERS);
 }
 
-/** Where the file that `path` names is, once the host has found it. */
-export function useFoundFile(path: string | null, folders: readonly string[]): FoundFile | null {
+interface Lookup {
+    findFile: MediaHostCallbacks["findFile"];
+    path: string;
+    file: FoundFile | null;
+}
+
+/**
+ * Where the file that `path` names is, once the host has found it. Looked up when `seen`: a long
+ * chat names hundreds of files.
+ */
+export function useFoundFile(
+    path: string | null,
+    folders: readonly string[],
+    seen: boolean,
+): FoundFile | null {
     const findFile = useSessionMedia()?.host.findFile;
-    const [found, setFound] = useState<{ path: string; file: FoundFile | null } | null>(null);
+    const [found, setFound] = useState<Lookup | null>(null);
     useEffect(() => {
-        if (path === null || !findFile) return undefined;
+        if (path === null || !findFile || !seen) return undefined;
         let current = true;
         const settle = (file: FoundFile | null) => {
-            if (current) setFound({ path, file });
+            if (current) setFound({ findFile, path, file });
         };
         findFile(path, folders).then(settle, () => settle(null));
         return () => {
             current = false;
         };
-    }, [findFile, path, folders]);
-    return found !== null && found.path === path ? found.file : null;
+    }, [findFile, path, folders, seen]);
+    return found?.path === path && found.findFile === findFile ? found.file : null;
 }
