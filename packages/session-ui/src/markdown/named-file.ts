@@ -9,8 +9,11 @@ interface NamedFile {
 
 const INLINE_CODE = /(?<!`)`([^`\n]+)`(?!`)/g;
 const LINE_SUFFIX = /:(\d+)(?:[-:]\d+)?$/;
-/** What no path in a message has: spaces, shell and glob characters, a URL's scheme. */
-const NOT_A_PATH = /[\s*?"'<>|$;,={}`]|:\/\//;
+/**
+ * What no path in a message has: spaces, shell and glob characters, a URL's scheme. Nor a network
+ * share (`\\host\x`): looking it up would already sign in to that host.
+ */
+const NOT_A_PATH = /[\s*?"'<>|$;,={}`]|:\/\/|^[\\/]{2}/;
 /** `a.ts`, `.env.local`. A name without an extension (`src`) is as likely not a file. */
 const FILE_NAME = /^(?:\.[\w@+-][\w.@+-]*|[^\\/]*[^\\/.]\.[\w-]{1,15})$/;
 const MAX_PATH_LENGTH = 512;

@@ -417,10 +417,10 @@ describe("files named in inline code", () => {
             },
         };
         const { container } = await mount(
-            "`missing.ts`, `bun test src/a.ts`, `foo()`, `src`, `*.png`, `https://x.test/a.ts`, `{a}/b`",
+            "`missing.ts`, `bun test src/a.ts`, `foo()`, `src`, `*.png`, `https://x.test/a.ts`, `\\\\host\\share\\a.ts`, `//host/a.ts`",
             { host },
         );
-        expect(container.querySelectorAll("code")).toHaveLength(7);
+        expect(container.querySelectorAll("code")).toHaveLength(8);
         expect(Array.from(container.querySelectorAll("a code"))).toHaveLength(0);
         expect(asked).toEqual(["missing.ts"]);
     });
