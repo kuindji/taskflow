@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
     bundledThemes,
+    chatTileOpacity,
     contrastRatio,
     isLightColor,
     mixColors,
@@ -119,6 +120,14 @@ describe("buildMobileTheme", () => {
             expectLegible(buildMobileTheme(source), true);
         });
     }
+
+    test("the chat tile is worked out on the background, which the chat sits on here", () => {
+        for (const { source } of bundledThemes) {
+            const theme = buildMobileTheme(source);
+            expect(theme.chatTileOpacity).toBe(chatTileOpacity(theme.accent, theme.background));
+            expect(theme.chatTileOpacity).toBeGreaterThan(0);
+        }
+    });
 
     test("Baby Sleep's own messages and chosen rows are neutral", () => {
         expect(buildMobileTheme(bundled("baby-sleep"))).toMatchObject({

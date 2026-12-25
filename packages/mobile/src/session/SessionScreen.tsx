@@ -20,6 +20,7 @@ import { useIsRestoring } from "../chats/restore-chat";
 import { resolveSessionView, sessionErrorText, shouldReloadTranscript } from "../lib/session-view";
 import { isChatCurrent } from "../lib/session-visit";
 import { sessionHold } from "../lib/subscription-plan";
+import { ChatBackground } from "../native/chat-background";
 import { SavedTerminal } from "../terminal/SavedTerminal";
 import { TerminalScreen } from "../terminal/TerminalScreen";
 import { useTheme } from "../theme/useTheme";
@@ -85,6 +86,7 @@ function SessionConversation(props: {
     onRetry?: () => void;
     footer?: ReactElement;
 }): ReactElement {
+    const theme = useTheme();
     const { sessionKey, sessionId, transport, readOnly } = props;
     const { actions, submit, actionError, dismissActionError } = useSessionController(
         sessionKey,
@@ -103,48 +105,56 @@ function SessionConversation(props: {
         <MediaProvider sessionId={sessionId} transport={transport}>
             <SessionActionsContext.Provider value={actions}>
                 <RequestSubmitContext.Provider value={requestSubmit}>
-                    <KeyboardAvoider>
-                        <ChatFeed
-                            sessionKey={sessionKey}
-                            sessionId={sessionId}
-                            transport={transport}
-                            focusRequestId={props.focusRequestId}
-                            topInset={props.topInset}
-                            topInsetReady={props.topInsetReady}
-                        />
-                        <BottomDock style={styles.bottomDock}>
-                            {error ? (
-                                <Banner
-                                    tone="error"
-                                    text={error}
-                                    onRetry={
-                                        sdk?.connectionState === "error" ? props.onRetry : undefined
-                                    }
-                                />
-                            ) : null}
-                            {actionError ? (
-                                <Banner
-                                    tone="error"
-                                    text={actionError}
-                                    onDismiss={dismissActionError}
-                                />
-                            ) : null}
-                            {props.reconnecting ? (
-                                <Banner tone="info" text="Reconnecting…" />
-                            ) : null}
-                            {readOnly ? (
-                                props.footer
-                            ) : (
-                                <Composer
-                                    sessionKey={sessionKey}
-                                    sessionId={sessionId}
-                                    transport={transport}
-                                    focusRequestId={props.focusRequestId}
-                                    topInset={props.topInset}
-                                />
-                            )}
-                        </BottomDock>
-                    </KeyboardAvoider>
+                    <ChatBackground
+                        canvasColor={theme.background}
+                        tileColor={theme.accent}
+                        tileOpacity={theme.chatTileOpacity}
+                        style={styles.fill}>
+                        <KeyboardAvoider>
+                            <ChatFeed
+                                sessionKey={sessionKey}
+                                sessionId={sessionId}
+                                transport={transport}
+                                focusRequestId={props.focusRequestId}
+                                topInset={props.topInset}
+                                topInsetReady={props.topInsetReady}
+                            />
+                            <BottomDock style={styles.bottomDock}>
+                                {error ? (
+                                    <Banner
+                                        tone="error"
+                                        text={error}
+                                        onRetry={
+                                            sdk?.connectionState === "error"
+                                                ? props.onRetry
+                                                : undefined
+                                        }
+                                    />
+                                ) : null}
+                                {actionError ? (
+                                    <Banner
+                                        tone="error"
+                                        text={actionError}
+                                        onDismiss={dismissActionError}
+                                    />
+                                ) : null}
+                                {props.reconnecting ? (
+                                    <Banner tone="info" text="Reconnecting…" />
+                                ) : null}
+                                {readOnly ? (
+                                    props.footer
+                                ) : (
+                                    <Composer
+                                        sessionKey={sessionKey}
+                                        sessionId={sessionId}
+                                        transport={transport}
+                                        focusRequestId={props.focusRequestId}
+                                        topInset={props.topInset}
+                                    />
+                                )}
+                            </BottomDock>
+                        </KeyboardAvoider>
+                    </ChatBackground>
                 </RequestSubmitContext.Provider>
             </SessionActionsContext.Provider>
         </MediaProvider>

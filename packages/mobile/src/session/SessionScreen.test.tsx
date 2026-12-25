@@ -14,12 +14,22 @@ import {
     type WsEvent,
 } from "@taskflow/shared";
 
+import type { ComponentProps } from "react";
+
 import type { ConnectionContextValue } from "../connection/useConnection";
 import { act, createRoot } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
+import type { ChatBackground } from "../native/chat-background";
 import { appStateListeners, Box, device, resetDevice } from "../terminal/test-terminal";
 
 const Nothing = () => null;
+let backgrounds: ComponentProps<typeof ChatBackground>[] = [];
+await mock.module("../native/chat-background", () => ({
+    ChatBackground: (props: ComponentProps<typeof ChatBackground>) => {
+        backgrounds.push(props);
+        return <div data-chat-background="">{props.children}</div>;
+    },
+}));
 await mock.module("../connection/useSocketStatus", () => ({ useSocketStatus: () => "connected" }));
 await mock.module("./attachment-drafts-store", () => ({ attachmentDrafts: {} }));
 await mock.module("./ChatFeed", () => ({ ChatFeed: Nothing }));
@@ -171,6 +181,7 @@ beforeEach(() => {
     refuseResume = null;
     left = 0;
     told = [];
+    backgrounds = [];
 });
 afterEach(() => {
     act(() => root.unmount());
@@ -315,6 +326,29 @@ describe("leaving a chat", () => {
         await open(cli());
         await appBecomes("background");
         expect(told).toEqual([]);
+    });
+});
+
+describe("the tile behind a chat", () => {
+    const tiles = () => container.querySelectorAll("[data-chat-background]").length;
+
+    test("a live chat and a saved one have it, in the theme's colours", async () => {
+        for (const session of [chat(), chat({ state: "interrupted", nativeSessionId: "n1" })]) {
+            backgrounds = [];
+            listSessions(session);
+            await render();
+            expect(tiles()).toBe(1);
+            expect(backgrounds.at(-1)).toMatchObject({
+                canvasColor: theme.background,
+                tileColor: theme.accent,
+                tileOpacity: theme.chatTileOpacity,
+            });
+        }
+    });
+
+    test("a terminal has none", async () => {
+        await open(cli());
+        expect(tiles()).toBe(0);
     });
 });
 

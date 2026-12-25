@@ -1,4 +1,5 @@
 import {
+    chatTileOpacity,
     contrastRatio,
     deriveTheme,
     ensureContrast,
@@ -13,10 +14,12 @@ import {
     type ThemeSource,
 } from "@taskflow/shared";
 
-/** Resolved React Native colours for one Taskflow theme. Every value is `#rrggbb`. */
+/** Resolved React Native colours for one Taskflow theme. Every colour is `#rrggbb`. */
 export interface MobileTheme {
     isLight: boolean;
     background: string;
+    /** How strongly the tile behind a chat shows: `accent` on `background`. */
+    chatTileOpacity: number;
     foreground: string;
     card: string;
     cardForeground: string;
@@ -349,6 +352,7 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
     return {
         isLight,
         background,
+        chatTileOpacity: chatTileOpacity(accent, background),
         foreground,
         card,
         cardForeground,
