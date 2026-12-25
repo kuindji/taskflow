@@ -4315,6 +4315,11 @@ export class SdkSessionManager {
             session.stopGeneration === entryStopGen &&
             (ahead || (!session.queueHeld && session.queuedPrompts.length === 0));
 
+        /** The chat is going away: another agent must hear that its message didn't arrive. */
+        const isLostForSender = (): boolean =>
+            sender !== undefined &&
+            (session.closed || session.ingestionClosed || this.closingSessionIds.has(sessionId));
+
         // Steer into active turn when explicitly requested and eligible.
         if (!stopRaced && canSteer()) {
             const { steerPrompt } = session.handle;
@@ -4364,16 +4369,12 @@ export class SdkSessionManager {
                             }),
                             { bypassAdmissionCap: true },
                         ).catch(() => undefined);
+                        if (isLostForSender()) throw err;
                         if (canStartInstead()) return await startImmediately();
                         return await enqueuePrompt({ forceHold: isStoppedForSender() });
                     }
                     if (err instanceof SdkDefinitivePreDeliveryError) {
-                        // Queued in a chat that is going away, it would be lost.
-                        const isClosing =
-                            session.closed ||
-                            session.ingestionClosed ||
-                            this.closingSessionIds.has(sessionId);
-                        if (sender && isClosing) throw err;
+                        if (isLostForSender()) throw err;
                         if (canStartInstead()) return await startImmediately();
                         // Nobody is there to send another agent's message again.
                         if (sender) {

@@ -3820,26 +3820,27 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 expect((await queueStateOf("ag-ended")).prompts).toEqual([]);
             });
 
-            test("fails when the chat is closing", async () => {
+            for (const ErrorType of [SdkDefinitivePreDeliveryError, SdkSteerUnsupportedError]) {
                 for (const endsTurn of [false, true]) {
-                    const id = `ag-closing-${endsTurn}`;
-                    const { handle, reg } = working(id, { activeSteering: true });
-                    const steer = deferred();
-                    handle.steerImpl = async () => {
-                        await steer.promise;
-                        throw new SdkDefinitivePreDeliveryError("no active turn");
-                    };
-                    const sending = send(id);
-                    const outcome = expectRejects(sending, "no active turn");
-                    manager.markClosing(id);
-                    if (endsTurn) endTurn(reg);
-                    steer.resolve();
-                    await outcome;
-                    manager.clearClosing(id);
-                    expect((await queueStateOf(id)).prompts).toEqual([]);
-                    expect(texts(handle)).toEqual([]);
+                    const when = endsTurn ? "after its turn ended" : "during its turn";
+                    test(`fails when the chat closes ${when} (${ErrorType.name})`, async () => {
+                        const { handle, reg } = working("ag-closing", { activeSteering: true });
+                        const steer = deferred();
+                        handle.steerImpl = async () => {
+                            await steer.promise;
+                            throw new ErrorType("no active turn");
+                        };
+                        const outcome = expectRejects(send("ag-closing"), "no active turn");
+                        manager.markClosing("ag-closing");
+                        if (endsTurn) endTurn(reg);
+                        steer.resolve();
+                        await outcome;
+                        manager.clearClosing("ag-closing");
+                        expect((await queueStateOf("ag-closing")).prompts).toEqual([]);
+                        expect(texts(handle)).toEqual([]);
+                    });
                 }
-            });
+            }
         });
 
         test("one whose delivery is unknown keeps its sender in the queue", async () => {
