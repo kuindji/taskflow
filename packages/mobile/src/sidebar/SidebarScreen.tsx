@@ -21,10 +21,11 @@ import type { WorkspaceSelection } from "../lib/workspace-selection";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
-import { AmbientGlow, GradientEdgeHeader } from "../ui/Chrome";
+import { GradientEdgeHeader } from "../ui/Chrome";
 import { EnsureDropdownHost } from "../ui/Dropdown";
 import type { DropdownOption } from "../ui/dropdown-context";
 import { GlassMenuButton } from "../ui/GlassMenuButton";
+import { PageBackdrop } from "../ui/PageBackdrop";
 import { PenIcon } from "../ui/PenIcon";
 import { SPACING, TAB_HEADER } from "../ui/tokens";
 import { TYPE } from "../ui/type";
@@ -326,7 +327,7 @@ export function SidebarScreen(props: {
         <EnsureDropdownHost style={[styles.screen, { backgroundColor: theme.background }]}>
             <SwipeGroupContext.Provider value={swipeGroup}>
                 <View onTouchStart={swipeGroup.touched} style={styles.fill}>
-                    <AmbientGlow />
+                    <PageBackdrop />
                     <LegendList
                         ref={listRef}
                         data={rows}

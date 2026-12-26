@@ -154,15 +154,11 @@ export function BottomEdgeFade({ barHeight }: { barHeight: number }): ReactEleme
     );
 }
 
-export interface AmbientGlowProps {
-    style?: StyleProp<ViewStyle>;
-}
-
 /**
  * Full-bleed decorative radial glow layer (`theme.accent` bottom-right,
  * `theme.success` bottom-left; halved opacity on light themes).
  */
-export function AmbientGlow({ style }: AmbientGlowProps): ReactElement {
+export function AmbientGlow(): ReactElement {
     const theme = useTheme();
     const rawId = sanitizeSvgId(useId());
     const accentId = `ag-a-${rawId}`;
@@ -171,7 +167,7 @@ export function AmbientGlow({ style }: AmbientGlowProps): ReactElement {
     const successPeak = theme.isLight ? 0.035 : 0.07;
 
     return (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, style]}>
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
             <Svg width="100%" height="100%" preserveAspectRatio="none">
                 <Defs>
                     <RadialGradient id={accentId} cx="88%" cy="90%" rx="65%" ry="42%">

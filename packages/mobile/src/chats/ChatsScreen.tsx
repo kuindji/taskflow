@@ -4,8 +4,8 @@ import { StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useTheme } from "../theme/useTheme";
-import { AmbientGlow } from "../ui/Chrome";
 import { NavBar } from "../ui/NavBar";
+import { PageBackdrop } from "../ui/PageBackdrop";
 import { ChatList } from "./ChatList";
 
 /** The chats of one task or project as a screen, where no panel fits. */
@@ -22,7 +22,7 @@ export function ChatsScreen(props: {
         <SafeAreaView
             edges={["left", "right"]}
             style={[styles.fill, { backgroundColor: theme.background }]}>
-            <AmbientGlow />
+            <PageBackdrop />
             <View style={styles.fill}>
                 <ChatList
                     owner={props.owner}

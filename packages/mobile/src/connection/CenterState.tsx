@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
-import { AmbientGlow } from "../ui/Chrome";
+import { PageBackdrop } from "../ui/PageBackdrop";
 import { PenIcon } from "../ui/PenIcon";
 import type { MobilePenIconName } from "../ui/pen-icons.generated";
 import { SPACING } from "../ui/tokens";
@@ -31,7 +31,7 @@ export function CenterState(props: {
 
     return (
         <View style={[styles.screen, { backgroundColor: theme.background }]}>
-            <AmbientGlow />
+            <PageBackdrop />
             <ScrollView
                 alwaysBounceVertical={false}
                 contentContainerStyle={[

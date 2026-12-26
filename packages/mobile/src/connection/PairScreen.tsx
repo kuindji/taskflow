@@ -12,11 +12,11 @@ import { pendingPairLink } from "../navigation/pending-pair-link";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
-import { AmbientGlow } from "../ui/Chrome";
 import { Field } from "../ui/Field";
 import { resolveGlassFallback, useGlassState } from "../ui/glass-surface-model";
 import { GlassSurface } from "../ui/GlassSurface";
 import { NavBar } from "../ui/NavBar";
+import { PageBackdrop } from "../ui/PageBackdrop";
 import { PenIcon } from "../ui/PenIcon";
 import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
@@ -114,7 +114,7 @@ export function PairScreen(props: {
         <SafeAreaView
             edges={["left", "right"]}
             style={[styles.screen, { backgroundColor: theme.background }]}>
-            <AmbientGlow />
+            <PageBackdrop />
             <View style={styles.screen}>
                 <KeyboardAvoidingView behavior="padding" style={styles.screen}>
                 <ScrollView

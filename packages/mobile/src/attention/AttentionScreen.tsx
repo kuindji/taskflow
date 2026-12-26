@@ -17,8 +17,9 @@ import { useMinuteClock } from "../native/use-minute-clock";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
-import { AmbientGlow, GradientEdgeHeader } from "../ui/Chrome";
+import { GradientEdgeHeader } from "../ui/Chrome";
 import { ListSection } from "../ui/ListSection";
+import { PageBackdrop } from "../ui/PageBackdrop";
 import { SPACING, TAB_COLUMN, TAB_HEADER } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { AttentionRow } from "./AttentionRow";
@@ -48,7 +49,7 @@ export function AttentionScreen(props: {
 
     return (
         <View style={[styles.screen, { backgroundColor: theme.background }]}>
-            <AmbientGlow />
+            <PageBackdrop />
             <ScrollView
                 contentContainerStyle={{
                     paddingTop: headerHeight + 8,

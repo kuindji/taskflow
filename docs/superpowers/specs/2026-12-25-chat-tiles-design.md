@@ -64,6 +64,10 @@ is one WebP file at 2×, about 40 KB.
 The native view paints the background and the tile behind chats and saved transcripts only. The
 header and message box already fade into the plain background, so the tile fades out under them.
 
+Since TSK-97 the iPhone has the tile behind its other pages too (`PageBackdrop` in
+`packages/mobile/src/ui/PageBackdrop.tsx`), under their glow. Sheets and terminals stay plain, and so do
+the iPad's pages.
+
 ## Checks
 
 - Unit tests for the strength function: every bundled theme lands on the target, the cap holds,

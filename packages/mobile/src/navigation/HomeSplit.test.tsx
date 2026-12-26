@@ -45,6 +45,7 @@ await mock.module("../native/preferences", () => ({
 await mock.module("./tab-bar-clearance", () => ({ useTabBarClearance: () => 0 }));
 await mock.module("../ui/AppText", () => ({ AppText: Box }));
 await mock.module("../ui/Chrome", () => ({ GradientEdgeHeader: Box }));
+await mock.module("../ui/PageBackdrop", () => ({ PageTile: () => null }));
 await mock.module("../ui/Dropdown", () => ({ DropdownHost: Box, EnsureDropdownHost: Box }));
 await mock.module("../ui/GlassSurface", () => ({ GlassIconButton: () => null }));
 await mock.module("../chats/ChatsPanel", () => ({ ChatsPanel: () => null }));

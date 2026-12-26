@@ -6,8 +6,8 @@ import licensesJson from "../generated/licenses.json";
 import { FONT_SANS } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
-import { AmbientGlow } from "../ui/Chrome";
 import { NavBar } from "../ui/NavBar";
+import { PageBackdrop } from "../ui/PageBackdrop";
 import { PenIcon } from "../ui/PenIcon";
 import { CONTROL_HEIGHT, RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
@@ -36,7 +36,7 @@ export function LicenseScreen(props: { entryKey: string; onBack: () => void }): 
             <SafeAreaView
                 edges={["left", "right"]}
                 style={[styles.screen, { backgroundColor: theme.background }]}>
-                <AmbientGlow />
+                <PageBackdrop />
                 <View style={styles.screen}>
                     <NavBar
                         floating
@@ -53,7 +53,7 @@ export function LicenseScreen(props: { entryKey: string; onBack: () => void }): 
         <SafeAreaView
             edges={["left", "right"]}
             style={[styles.screen, { backgroundColor: theme.background }]}>
-            <AmbientGlow />
+            <PageBackdrop />
             <View style={styles.screen}>
                 <ScrollView
                     contentContainerStyle={[styles.textPad, { paddingTop: headerHeight + 8 }]}
@@ -113,7 +113,7 @@ export function LicensesScreen(props: {
         <SafeAreaView
             edges={["left", "right"]}
             style={[styles.screen, { backgroundColor: theme.background }]}>
-            <AmbientGlow />
+            <PageBackdrop />
             <View style={styles.screen}>
                 <View style={[styles.searchContainer, { paddingTop: headerHeight + 8 }]}>
                 <View style={[styles.searchPill, { backgroundColor: theme.secondary }]}>

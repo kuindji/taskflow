@@ -9,7 +9,8 @@ import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
-import { AmbientGlow, GradientEdgeHeader } from "../ui/Chrome";
+import { GradientEdgeHeader } from "../ui/Chrome";
+import { PageBackdrop } from "../ui/PageBackdrop";
 import { SPACING, TAB_COLUMN, TAB_HEADER } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { useUsageLimits } from "./useUsageLimits";
@@ -42,7 +43,7 @@ export function LimitsScreen(props: { selected: boolean }): ReactElement {
 
     return (
         <View style={[styles.screen, { backgroundColor: theme.background }]}>
-            <AmbientGlow />
+            <PageBackdrop />
             <ScrollView
                 contentContainerStyle={[
                     styles.content,

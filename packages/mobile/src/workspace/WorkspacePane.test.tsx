@@ -49,6 +49,7 @@ await mock.module("../sidebar/FailedWorktreeRecoveryBox", () => ({
 }));
 await mock.module("../ui/AppText", () => ({ AppText: Box }));
 await mock.module("../ui/Chrome", () => ({ GradientEdgeHeader: Box }));
+await mock.module("../ui/PageBackdrop", () => ({ PageTile: () => null }));
 await mock.module("../ui/Dropdown", () => ({ EnsureDropdownHost: Box }));
 await mock.module("../ui/GlassSurface", () => ({
     GlassIconButton: (props: { accessibilityLabel: string }) => {

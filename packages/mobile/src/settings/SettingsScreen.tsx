@@ -13,9 +13,10 @@ import { usePush } from "../push/usePush";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
-import { AmbientGlow, GradientEdgeHeader } from "../ui/Chrome";
+import { GradientEdgeHeader } from "../ui/Chrome";
 import { GlassPillButton } from "../ui/GlassSurface";
 import { ListSection } from "../ui/ListSection";
+import { PageBackdrop } from "../ui/PageBackdrop";
 import { PenIcon } from "../ui/PenIcon";
 import { SPACING, TAB_COLUMN, TAB_HEADER } from "../ui/tokens";
 import { TYPE } from "../ui/type";
@@ -62,7 +63,7 @@ export function SettingsScreen(props: {
 
     return (
         <View style={[styles.screen, { backgroundColor: theme.background }]}>
-            <AmbientGlow />
+            <PageBackdrop />
             <ScrollView
                 contentContainerStyle={[
                     styles.content,

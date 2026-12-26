@@ -15,6 +15,7 @@ import { AppText } from "../ui/AppText";
 import { GradientEdgeHeader } from "../ui/Chrome";
 import { EnsureDropdownHost } from "../ui/Dropdown";
 import { GlassIconButton } from "../ui/GlassSurface";
+import { PageTile } from "../ui/PageBackdrop";
 import { TYPE } from "../ui/type";
 import { TabBar } from "./TabBar";
 import { WorkspaceHeader } from "./WorkspaceHeader";
@@ -57,6 +58,7 @@ export function WorkspacePane(props: {
     if (!workspace) {
         return (
             <View style={[styles.empty, { backgroundColor: theme.background }]}>
+                <PageTile />
                 <AppText style={[styles.emptyText, { color: theme.mutedForeground }]}>
                     Pick a task
                 </AppText>

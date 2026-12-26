@@ -10,8 +10,8 @@ import { buildArchivedList } from "../lib/sidebar-model";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
-import { AmbientGlow } from "../ui/Chrome";
 import { NavBar } from "../ui/NavBar";
+import { PageBackdrop } from "../ui/PageBackdrop";
 import { PenIcon } from "../ui/PenIcon";
 import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
@@ -137,7 +137,7 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
         <SafeAreaView
             edges={["left", "right"]}
             style={[styles.screen, { backgroundColor: theme.background }]}>
-            <AmbientGlow />
+            <PageBackdrop />
             <View style={styles.screen}>
                 <LegendList
                 data={items}

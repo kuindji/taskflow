@@ -9,14 +9,14 @@ interface ChatBackgroundProps {
     /** 0 leaves the plain canvas. */
     tileOpacity: number;
     style?: StyleProp<ViewStyle>;
-    children: ReactNode;
+    children?: ReactNode;
 }
 
 const NativeView = requireOptionalNativeModule("TaskflowTileBackground")
     ? requireNativeView<ChatBackgroundProps>("TaskflowTileBackground")
     : null;
 
-/** What a chat sits on: the theme's background with a very faint tile, which doesn't scroll. */
+/** The theme's background with a very faint tile, which doesn't scroll: behind chats and pages. */
 export function ChatBackground(props: ChatBackgroundProps): ReactElement {
     if (NativeView) return <NativeView {...props} />;
     // An app built before the tile.
