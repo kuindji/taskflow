@@ -147,6 +147,7 @@ const styles = StyleSheet.create({
     expandedBody: {
         paddingLeft: SIDEBAR_RAIL.taskPadLeft,
         paddingRight: 12,
+        paddingTop: 8,
         paddingBottom: 6,
     },
     cardCollapsed: { borderRadius: 14 },

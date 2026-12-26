@@ -2,26 +2,23 @@ import type { ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
 import type { PillModel, WorkspaceModel } from "../lib/sidebar-model";
-import { useTheme } from "../theme/useTheme";
 import { Button } from "../ui/Button";
 import { FailedWorktreeRecoveryBox } from "./FailedWorktreeRecoveryBox";
 import { SessionRow } from "./SessionRow";
 
 /**
  * Inline expanded workspace inside an iPhone project row or task card.
- * Owns zero horizontal padding so the parent (`TaskCard` or `ProjectRow`) enforces the 44 pt rail.
+ * The parent (`TaskCard` or `ProjectRow`) sets the space around it, so it keeps the 44 pt rail.
  */
 export function ExpandedWorkspace(props: {
     workspace: WorkspaceModel;
     onOpenSession: (pill: PillModel) => void;
     onNewSession: () => void;
 }): ReactElement {
-    const theme = useTheme();
     const { workspace } = props;
 
     return (
         <View style={styles.container}>
-            <View style={[styles.divider, { backgroundColor: theme.selectedHairline }]} />
             {workspace.recovery ? (
                 <View style={styles.recoveryWrap}>
                     <FailedWorktreeRecoveryBox
@@ -53,11 +50,6 @@ export function ExpandedWorkspace(props: {
 
 const styles = StyleSheet.create({
     container: { paddingBottom: 3 },
-    divider: {
-        height: StyleSheet.hairlineWidth,
-        marginTop: 8,
-        marginBottom: 8,
-    },
     recoveryWrap: { marginBottom: 8 },
     newSession: { marginTop: 4 },
 });

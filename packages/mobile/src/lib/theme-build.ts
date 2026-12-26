@@ -48,8 +48,6 @@ export interface MobileTheme {
     /** `selected` for chosen options and pressed rows on cards, sheets and menus. */
     selectedOnCard: string;
     selectedForeground: string;
-    /** Hairlines inside a `selected` block. */
-    selectedHairline: string;
     warningTint: string;
     destructiveTint: string;
     destructiveTintForeground: string;
@@ -241,8 +239,6 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
     const selected =
         optionalTint(css, "--row-selected", background) ?? mixColors(accent, background, 0.15);
     const selectedOnCard = optionalTint(css, "--row-selected", card) ?? selected;
-    const selectedHairline =
-        optionalTint(css, "--row-ring", selected) ?? mixColors(accent, selected, 0.2);
     const selectedForeground = ensureContrast(
         foreground,
         [selected, selectedOnCard],
@@ -393,7 +389,6 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         selected,
         selectedOnCard,
         selectedForeground,
-        selectedHairline,
         warningTint,
         destructiveTint,
         destructiveTintForeground,
