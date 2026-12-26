@@ -60,6 +60,27 @@ export function findSessionContext(
     return null;
 }
 
+/** Where a session works: its project and the branch checked out there. */
+export interface SessionPlace {
+    name: string;
+    branch: string | null;
+}
+
+/** The session's project and branch; the master workspace has only its name. */
+export function sessionPlace(
+    { projects, tasks, changeStats }: Pick<MobileStoreState, "projects" | "tasks" | "changeStats">,
+    { projectId, workspaceId, workspaceTitle }: SessionContext,
+): SessionPlace {
+    if (projectId === undefined) return { name: workspaceTitle, branch: null };
+    const name = projects.find((project) => project.id === projectId)?.name ?? workspaceTitle;
+    const worktree = tasks.find((task) => task.id === workspaceId)?.worktree;
+    // A task without its own worktree works in the project's checkout.
+    const branch = worktree?.enabled
+        ? worktree.branch || null
+        : changeStats[projectId]?.branch || null;
+    return { name, branch };
+}
+
 /** Whether a loaded chat notifies even with "Show notifications" off. */
 export function hasChatSetToNotify({ projects, tasks, masterSessions }: SessionLists): boolean {
     const lists = [...projects, ...tasks].map((owner) => owner.sessions);

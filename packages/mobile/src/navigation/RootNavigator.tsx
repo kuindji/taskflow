@@ -13,7 +13,7 @@ import { useConnection } from "../connection/useConnection";
 import { buildAttentionList } from "../lib/attention-list";
 import { homeChrome, startsConnection, type HomeTab } from "../lib/home-tabs";
 import { chatsEntry, isRegularWidth } from "../lib/layout";
-import { useSessionContext } from "../lib/use-session-context";
+import { useSessionContext, useSessionPlace } from "../lib/use-session-context";
 import { workspaceOwner } from "../lib/sidebar-model";
 import { LimitsScreen } from "../limits/LimitsScreen";
 import { SessionMenuButton } from "../session/SessionMenuButton";
@@ -27,8 +27,6 @@ import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { DropdownHost } from "../ui/Dropdown";
 import { NavBar } from "../ui/NavBar";
-import { PenIcon } from "../ui/PenIcon";
-import { agentPenIconName } from "../ui/pen-icon-names";
 import { TYPE } from "../ui/type";
 import { ChatsRoute } from "./ChatsRoute";
 import { HomeSplit } from "./HomeSplit";
@@ -164,6 +162,7 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
     // An ended terminal stays on screen after its session has left the list, under its name.
     const [named, setNamed] = useState(context);
     if (context && context !== named) setNamed(context);
+    const place = useSessionPlace(named);
     useEffect(
         () =>
             navigation.addListener("blur", () => {
@@ -193,25 +192,38 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
     // The chat can go while its Chats screen is on top.
     const leave = () => leaveClosedSession(navigation, route.key, sessionId);
 
-    const subtitle = named ? (
-        <View style={styles.subtitleRow}>
-            <StatusDot status={status} interrupted={named.ref.state === "interrupted"} size={7} />
-            <PenIcon
-                name={agentPenIconName(named.ref.type)}
-                color={theme.mutedForeground}
-                size={12}
-            />
-            <AppText numberOfLines={1} style={[styles.subtitle, { color: theme.mutedForeground }]}>
-                {named.ref.type}
-            </AppText>
-            <AppText style={[styles.subtitleSlash, { color: theme.mutedForeground }]}>/</AppText>
-            <AppText
-                numberOfLines={1}
-                style={[styles.subtitleWorkspace, { color: theme.mutedForeground }]}>
-                {named.workspaceTitle}
-            </AppText>
-        </View>
-    ) : undefined;
+    const subtitle =
+        named && place ? (
+            <View style={styles.subtitleRow}>
+                <StatusDot
+                    status={status}
+                    interrupted={named.ref.state === "interrupted"}
+                    size={7}
+                />
+                <AppText
+                    numberOfLines={1}
+                    style={[
+                        styles.subtitleProject,
+                        place.branch !== null && styles.subtitleProjectBeside,
+                        { color: theme.mutedForeground },
+                    ]}>
+                    {place.name}
+                </AppText>
+                {place.branch !== null ? (
+                    <>
+                        <AppText style={[styles.subtitleSlash, { color: theme.mutedForeground }]}>
+                            /
+                        </AppText>
+                        <AppText
+                            mono
+                            numberOfLines={1}
+                            style={[styles.subtitleBranch, { color: theme.mutedForeground }]}>
+                            {place.branch}
+                        </AppText>
+                    </>
+                ) : null}
+            </View>
+        ) : undefined;
 
     return (
         <SafeAreaView
@@ -325,17 +337,19 @@ const styles = StyleSheet.create({
         gap: 5,
         maxWidth: "100%",
     },
-    subtitle: {
+    subtitleProject: {
         fontSize: TYPE.xs,
         lineHeight: 16,
-        flexShrink: 0,
+        flexShrink: 1,
     },
+    // A long project name leaves room for the branch; a long branch leaves the name whole.
+    subtitleProjectBeside: { flexShrink: 0, maxWidth: 110 },
     subtitleSlash: {
         fontSize: TYPE.xs,
         lineHeight: 16,
         opacity: 0.65,
     },
-    subtitleWorkspace: {
+    subtitleBranch: {
         fontSize: TYPE.xs,
         lineHeight: 16,
         flexShrink: 1,

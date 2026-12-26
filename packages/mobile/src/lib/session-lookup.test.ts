@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { Project, SessionRef, Task } from "@taskflow/shared";
 
-import { findSessionContext, hasChatSetToNotify } from "./session-lookup";
+import { findSessionContext, hasChatSetToNotify, sessionPlace } from "./session-lookup";
+import { makeProject, makeSession, makeTask } from "./sidebar-test-fixtures";
 
 const session = (id: string): SessionRef => ({
     id,
@@ -49,6 +50,68 @@ describe("findSessionContext", () => {
     });
     test("returns null for a missing session", () => {
         expect(findSessionContext(lists, "nope")).toBeNull();
+    });
+});
+
+describe("sessionPlace", () => {
+    const claude = (id: string) => makeSession({ id, type: "claude" });
+    const worktree = (branch: string | null) => ({ enabled: true, path: null, branch, pr: null });
+    const lists = {
+        projects: [makeProject({ id: "p1", name: "Demo", sessions: [claude("s1")] })],
+        tasks: [
+            makeTask({ id: "t1", projectId: "p1", title: "Fix", sessions: [claude("s2")] }),
+            makeTask({
+                id: "t2",
+                projectId: "p1",
+                title: "Own",
+                sessions: [claude("s3")],
+                worktree: worktree("task/own"),
+            }),
+            makeTask({
+                id: "t3",
+                projectId: "p1",
+                title: "Pending",
+                sessions: [claude("s4")],
+                worktree: worktree(null),
+            }),
+        ],
+        masterSessions: [claude("s5")],
+        changeStats: {
+            p1: {
+                additions: 0,
+                deletions: 0,
+                fileCount: 0,
+                branch: "main",
+                ahead: 0,
+                behind: 0,
+                hasChanges: false,
+                diffDisabled: false,
+                commitDisabled: false,
+            },
+        },
+    };
+    const place = (sessionId: string, input = lists) => {
+        const context = findSessionContext(input, sessionId);
+        return context && sessionPlace(input, context);
+    };
+
+    test("a project's chat, and a task's without a worktree, are on the project's branch", () => {
+        expect(place("s1")).toEqual({ name: "Demo", branch: "main" });
+        expect(place("s2")).toEqual({ name: "Demo", branch: "main" });
+    });
+    test("a task with a worktree is on its own branch, never the project's", () => {
+        expect(place("s3")).toEqual({ name: "Demo", branch: "task/own" });
+        expect(place("s4")).toEqual({ name: "Demo", branch: null });
+    });
+    test("the master workspace has only its name", () => {
+        expect(place("s5")).toEqual({ name: "Master Workspace", branch: null });
+    });
+    test("there is no branch until the machine sends one", () => {
+        const context = findSessionContext(lists, "s1");
+        expect(context && sessionPlace({ ...lists, changeStats: {} }, context)).toEqual({
+            name: "Demo",
+            branch: null,
+        });
     });
 });
 
