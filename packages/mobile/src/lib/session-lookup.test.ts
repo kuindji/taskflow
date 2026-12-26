@@ -55,63 +55,28 @@ describe("findSessionContext", () => {
 
 describe("sessionPlace", () => {
     const claude = (id: string) => makeSession({ id, type: "claude" });
-    const worktree = (branch: string | null) => ({ enabled: true, path: null, branch, pr: null });
     const lists = {
         projects: [makeProject({ id: "p1", name: "Demo", sessions: [claude("s1")] })],
         tasks: [
             makeTask({ id: "t1", projectId: "p1", title: "Fix", sessions: [claude("s2")] }),
-            makeTask({
-                id: "t2",
-                projectId: "p1",
-                title: "Own",
-                sessions: [claude("s3")],
-                worktree: worktree("task/own"),
-            }),
-            makeTask({
-                id: "t3",
-                projectId: "p1",
-                title: "Pending",
-                sessions: [claude("s4")],
-                worktree: worktree(null),
-            }),
+            makeTask({ id: "t2", projectId: "gone", title: "Lone", sessions: [claude("s3")] }),
         ],
-        masterSessions: [claude("s5")],
-        changeStats: {
-            p1: {
-                additions: 0,
-                deletions: 0,
-                fileCount: 0,
-                branch: "main",
-                ahead: 0,
-                behind: 0,
-                hasChanges: false,
-                diffDisabled: false,
-                commitDisabled: false,
-            },
-        },
+        masterSessions: [claude("s4")],
     };
-    const place = (sessionId: string, input = lists) => {
-        const context = findSessionContext(input, sessionId);
-        return context && sessionPlace(input, context);
+    const place = (sessionId: string) => {
+        const context = findSessionContext(lists, sessionId);
+        return context && sessionPlace(lists.projects, context);
     };
 
-    test("a project's chat, and a task's without a worktree, are on the project's branch", () => {
-        expect(place("s1")).toEqual({ name: "Demo", branch: "main" });
-        expect(place("s2")).toEqual({ name: "Demo", branch: "main" });
+    test("a task's chat has its project and the task", () => {
+        expect(place("s2")).toEqual({ name: "Demo", task: "Fix" });
     });
-    test("a task with a worktree is on its own branch, never the project's", () => {
-        expect(place("s3")).toEqual({ name: "Demo", branch: "task/own" });
-        expect(place("s4")).toEqual({ name: "Demo", branch: null });
+    test("a project's chat has only the project", () => {
+        expect(place("s1")).toEqual({ name: "Demo", task: null });
     });
-    test("the master workspace has only its name", () => {
-        expect(place("s5")).toEqual({ name: "Master Workspace", branch: null });
-    });
-    test("there is no branch until the machine sends one", () => {
-        const context = findSessionContext(lists, "s1");
-        expect(context && sessionPlace({ ...lists, changeStats: {} }, context)).toEqual({
-            name: "Demo",
-            branch: null,
-        });
+    test("the master workspace, and a task whose project isn't listed, have only their name", () => {
+        expect(place("s4")).toEqual({ name: "Master Workspace", task: null });
+        expect(place("s3")).toEqual({ name: "Lone", task: null });
     });
 });
 

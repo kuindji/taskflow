@@ -204,21 +204,20 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
                     numberOfLines={1}
                     style={[
                         styles.subtitleProject,
-                        place.branch !== null && styles.subtitleProjectBeside,
+                        place.task !== null && styles.subtitleProjectBeside,
                         { color: theme.mutedForeground },
                     ]}>
                     {place.name}
                 </AppText>
-                {place.branch !== null ? (
+                {place.task !== null ? (
                     <>
                         <AppText style={[styles.subtitleSlash, { color: theme.mutedForeground }]}>
                             /
                         </AppText>
                         <AppText
-                            mono
                             numberOfLines={1}
-                            style={[styles.subtitleBranch, { color: theme.mutedForeground }]}>
-                            {place.branch}
+                            style={[styles.subtitleTask, { color: theme.mutedForeground }]}>
+                            {place.task}
                         </AppText>
                     </>
                 ) : null}
@@ -342,14 +341,14 @@ const styles = StyleSheet.create({
         lineHeight: 16,
         flexShrink: 1,
     },
-    // A long project name leaves room for the branch; a long branch leaves the name whole.
+    // A long project name leaves room for the task; a long task name leaves the project whole.
     subtitleProjectBeside: { flexShrink: 0, maxWidth: 110 },
     subtitleSlash: {
         fontSize: TYPE.xs,
         lineHeight: 16,
         opacity: 0.65,
     },
-    subtitleBranch: {
+    subtitleTask: {
         fontSize: TYPE.xs,
         lineHeight: 16,
         flexShrink: 1,

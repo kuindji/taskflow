@@ -1,5 +1,5 @@
 import type { MobileSessionOwner, MobileStoreState } from "@taskflow/mobile-core";
-import { MASTER_WORKSPACE_TITLE, type SessionRef, type Task } from "@taskflow/shared";
+import { MASTER_WORKSPACE_TITLE, type Project, type SessionRef, type Task } from "@taskflow/shared";
 
 import { MASTER_WORKSPACE_ID } from "./sidebar-model";
 
@@ -60,25 +60,20 @@ export function findSessionContext(
     return null;
 }
 
-/** Where a session works: its project and the branch checked out there. */
+/** Where a session belongs: its project, and its task if it has one. */
 export interface SessionPlace {
     name: string;
-    branch: string | null;
+    task: string | null;
 }
 
-/** The session's project and branch; the master workspace has only its name. */
+/** The session's project and task. Outside a project there is only the workspace's name. */
 export function sessionPlace(
-    { projects, tasks, changeStats }: Pick<MobileStoreState, "projects" | "tasks" | "changeStats">,
-    { projectId, workspaceId, workspaceTitle }: SessionContext,
+    projects: readonly Project[],
+    { projectId, workspaceTitle, owner }: SessionContext,
 ): SessionPlace {
-    if (projectId === undefined) return { name: workspaceTitle, branch: null };
-    const name = projects.find((project) => project.id === projectId)?.name ?? workspaceTitle;
-    const worktree = tasks.find((task) => task.id === workspaceId)?.worktree;
-    // A task without its own worktree works in the project's checkout.
-    const branch = worktree?.enabled
-        ? worktree.branch || null
-        : changeStats[projectId]?.branch || null;
-    return { name, branch };
+    const project = projects.find(({ id }) => id === projectId);
+    if (!project) return { name: workspaceTitle, task: null };
+    return { name: project.name, task: "taskId" in owner ? workspaceTitle : null };
 }
 
 /** Whether a loaded chat notifies even with "Show notifications" off. */

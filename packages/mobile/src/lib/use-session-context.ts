@@ -19,13 +19,8 @@ export function useSessionContext(sessionId: string): SessionContext | null {
     );
 }
 
-/** The project and branch of a session's context, kept up to date; null without a context. */
+/** The project and task of a session's context, kept up to date; null without a context. */
 export function useSessionPlace(context: SessionContext | null): SessionPlace | null {
     const projects = useMobileStore((s) => s.projects);
-    const tasks = useMobileStore((s) => s.tasks);
-    const changeStats = useMobileStore((s) => s.changeStats);
-    return useMemo(
-        () => context && sessionPlace({ projects, tasks, changeStats }, context),
-        [projects, tasks, changeStats, context],
-    );
+    return useMemo(() => context && sessionPlace(projects, context), [projects, context]);
 }
