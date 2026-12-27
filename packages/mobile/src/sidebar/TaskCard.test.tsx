@@ -118,7 +118,8 @@ describe("a task card", () => {
 
     test("expanded: the session's row in place of its pill, the branch once, in the badge", () => {
         const text = taskText(true);
-        expect(count(text, "claude")).toBe(1);
+        // The agent is its icon there.
+        expect(text).not.toContain("claude");
         expect(text).toContain("Reviewing");
         expect(text).not.toContain("SDK");
         expect(count(text, "task/walls")).toBe(1);

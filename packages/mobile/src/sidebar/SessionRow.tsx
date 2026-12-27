@@ -28,11 +28,8 @@ export function SessionRow(props: { pill: PillModel; onPress: () => void }): Rea
             ]}>
             <StatusDot status={pill.status} interrupted={pill.state === "interrupted"} size={7} />
             <PenIcon name={agentPenIconName(pill.type)} color={theme.foreground} size={14} />
-            <AppText weight="semibold" style={[styles.who, { color: theme.foreground }]}>
-                {pill.type}
-            </AppText>
-            <AppText numberOfLines={1} style={[styles.what, { color: theme.mutedForeground }]}>
-                {pill.label}
+            <AppText numberOfLines={1} style={[styles.what, { color: theme.foreground }]}>
+                {pill.label || pill.type}
             </AppText>
             <AppText
                 weight={status.tone === "warning" ? "semibold" : "regular"}
@@ -59,7 +56,6 @@ const styles = StyleSheet.create({
         borderRadius: 13,
     },
     pressed: { opacity: 0.7 },
-    who: { fontSize: 14, lineHeight: 18 },
-    what: { flex: 1, minWidth: 0, fontSize: 12.5, lineHeight: 16 },
+    what: { flex: 1, minWidth: 0, fontSize: 14, lineHeight: 18 },
     status: { fontSize: 12, lineHeight: 16 },
 });
