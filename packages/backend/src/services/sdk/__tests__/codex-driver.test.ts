@@ -934,7 +934,10 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
             grantRoot: "/repo/outside",
             reason: "Write outside workspace",
         });
-        const fcReqId = lastOpenedRequest(cb.events).requestId;
+        const fcRequest = lastOpenedRequest(cb.events);
+        // It covers the folder for the rest of the session, so no notification gets buttons for it.
+        expect(fcRequest).toMatchObject({ requestKind: "permission" });
+        const fcReqId = fcRequest.requestId;
         await handle.respondRequest({ requestId: fcReqId, decision: "deny" });
 
         // 3. Permissions grant approval (allow_once -> { permissions, scope: "turn" })
@@ -2212,6 +2215,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
         expect(fcWithScope.kind).toBe("approval");
         if (fcWithScope.kind === "approval") {
             expect(fcWithScope.options).toEqual(["allow_once", "allow_session", "deny"]);
+            expect(fcWithScope.requestKind).toBe("file_change");
             expect(fcWithScope.detail).toContain("- edit src/app.ts");
             expect(fcWithScope.detail).toContain("- create src/new.ts");
         }

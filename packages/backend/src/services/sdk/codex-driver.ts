@@ -3219,7 +3219,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         sessionId: ctx.sessionId,
                         turnId,
                         kind: "approval",
-                        requestKind: "file_change",
+                        // A root allows writes under it for the rest of the session, not this change alone.
+                        requestKind: grantRoot ? "permission" : "file_change",
                         title: "Approve file changes",
                         detail,
                         ...(filePath ? { filePath } : {}),
