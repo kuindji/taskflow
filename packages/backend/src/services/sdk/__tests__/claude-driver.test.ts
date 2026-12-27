@@ -4479,7 +4479,7 @@ describe("ClaudeSdkDriver", () => {
                     { decisionReasonType: "subcommandResults", decisionReason: "Removes a folder" },
                     { decisionReasonType: "other", decisionReasonCode: "wide_removal" },
                     { decisionReasonType: "other", protectedFile: true },
-                    {},
+                    { decisionReasonType: "workingDir" },
                 ];
                 for (const reason of reasons) {
                     expect(await ask({ neverAsk, reason })).toEqual(ALLOWED);
@@ -4487,8 +4487,12 @@ describe("ClaudeSdkDriver", () => {
                 }
             });
 
-            test("the user's own rules, hooks, connectors, plans and questions still ask", async () => {
+            test("rules, hooks, policies, connectors, plans and unknown reasons still ask", async () => {
+                const org = { decisionReasonType: "other", decisionReasonCode: "org_ask_ceiling" };
                 const asks: Parameters<typeof ask>[0][] = [
+                    { reason: org },
+                    { reason: { decisionReasonType: "somethingNew" } },
+                    { reason: {} },
                     { reason: { decisionReasonType: "rule" } },
                     { reason: { decisionReasonType: "hook" } },
                     { reason: { decisionReasonType: "other", askRuleSource: "userSettings" } },
