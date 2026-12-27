@@ -11,6 +11,8 @@ export interface ApnsMessage extends PushRegistration {
     /** A notification replaces an earlier one with the same ID. */
     collapseId: string;
     data: PushAlertData;
+    /** Shows Approve and Deny on phones that know the category. */
+    answerable?: boolean;
     /** Milliseconds. Apple stops trying to deliver it after this. */
     expiresAt: number;
 }
@@ -46,6 +48,8 @@ const APPLE: Record<ApnsEnvironment, string> = {
     development: "https://api.sandbox.push.apple.com",
     production: "https://api.push.apple.com",
 };
+/** The phone registers its buttons under this name. */
+const ANSWERABLE_CATEGORY = "taskflow.request";
 const TIMEOUT_MS = 10_000;
 /** Apple wants a signature reused for at least 20 minutes and refuses one older than an hour. */
 const JWT_LIFETIME_MS = 50 * 60_000;
@@ -277,6 +281,7 @@ export function createApnsClient({
                         alert: { body: message.text },
                         sound: "default",
                         "thread-id": message.collapseId,
+                        ...(message.answerable && { category: ANSWERABLE_CATEGORY }),
                     },
                     taskflow: message.data,
                 }),

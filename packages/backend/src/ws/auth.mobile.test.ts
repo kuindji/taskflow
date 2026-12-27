@@ -880,6 +880,11 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
             headers,
         });
         expect(afterLogout.status).toBe(401);
+        const answerAfterLogout = await fetch(
+            `http://127.0.0.1:${h.port}/api/mobile/requests/answer`,
+            { method: "POST", headers, body: "{}" },
+        );
+        expect(answerAfterLogout.status).toBe(401);
 
         // Non-object JSON bodies on unauthenticated pair/exchange return 400 (never 500)
         for (const badBody of ["null", "42", '"hello"', "[1,2]"]) {

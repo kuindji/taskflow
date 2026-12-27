@@ -1,15 +1,34 @@
 import type { ApiRouter } from "../router";
 import type { MobileAuthService } from "../../services/mobile-auth";
+import type { SdkSessionManager } from "../../services/sdk/sdk-session-manager";
+import { isRecord } from "../../services/cli-probe";
 import { errorResponse, jsonResponse } from "./response-helpers";
 
 interface MobileRouteDeps {
     apiRouter: ApiRouter;
     mobileAuth?: MobileAuthService;
     connectedMobileSessionIds?: () => ReadonlySet<string>;
+    /** Takes the answers from notifications; without it they answer 404. */
+    chats?: Pick<SdkSessionManager, "isAnswerableByButton" | "respondRequest">;
+}
+
+interface PushAnswer {
+    sessionId: string;
+    requestId: string;
+    decision: "allow_once" | "deny";
+}
+
+async function readPushAnswer(req: Request): Promise<PushAnswer | null> {
+    const body: unknown = await req.json().catch(() => null);
+    if (!isRecord(body)) return null;
+    const { sessionId, requestId, decision } = body;
+    if (typeof sessionId !== "string" || typeof requestId !== "string") return null;
+    if (decision !== "allow_once" && decision !== "deny") return null;
+    return { sessionId, requestId, decision };
 }
 
 export function registerMobileRoutes(deps: MobileRouteDeps): void {
-    const { apiRouter, mobileAuth, connectedMobileSessionIds } = deps;
+    const { apiRouter, mobileAuth, connectedMobileSessionIds, chats } = deps;
     if (!mobileAuth) return;
 
     apiRouter.register("POST", "/api/mobile/pair/exchange", async (req) => {
@@ -82,6 +101,32 @@ export function registerMobileRoutes(deps: MobileRouteDeps): void {
             return errorResponse("Forbidden", 403);
         }
         await mobileAuth.revokeDevice(ctx.mobileSessionId);
+        return jsonResponse({ ok: true });
+    });
+
+    if (!chats) return;
+    /** A button on a notification. The phone sends it natively, with no socket open. */
+    apiRouter.register("POST", "/api/mobile/requests/answer", async (req, _params, ctx) => {
+        if (ctx?.principal !== "mobile") return errorResponse("Forbidden", 403);
+        const answer = await readPushAnswer(req);
+        if (!answer) return errorResponse("Invalid answer", 400);
+        const { sessionId, requestId, decision } = answer;
+        const { mobileSessionId } = ctx;
+        const gone = () => errorResponse("This request can't be answered any more", 409);
+        if (!chats.isAnswerableByButton(sessionId, requestId)) return gone();
+        try {
+            await chats.respondRequest(
+                sessionId,
+                { requestId, decision },
+                { clientId: `push:${mobileSessionId}`, principal: "mobile", mobileSessionId },
+            );
+        } catch (error) {
+            console.warn(
+                `[push] An answer from a notification failed for ${sessionId}:`,
+                error instanceof Error ? error.message : error,
+            );
+            return gone();
+        }
         return jsonResponse({ ok: true });
     });
 }

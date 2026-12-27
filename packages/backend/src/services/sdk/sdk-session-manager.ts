@@ -867,6 +867,12 @@ function fitPendingRequestToBudget(
     return budgeted;
 }
 
+/** The clients don't get all of its details, so nobody can approve it knowingly. */
+function isCutApproval(request: SdkPendingRequest): boolean {
+    const fitted = fitPendingRequestToBudget(request, SDK_MAX_LIVE_EVENT_BYTES);
+    return fitted.kind === "approval" && fitted.detailTruncated === true;
+}
+
 function fitSessionConfigToBudget(config: SdkSessionConfig, maxBytes: number): SdkSessionConfig {
     const build = (cap: number): SdkSessionConfig => {
         const next: SdkSessionConfig = {};
@@ -2727,6 +2733,24 @@ export class SdkSessionManager {
         return (
             session.pendingRequests.has(requestId) ||
             (secret !== undefined && isOpenSecretRequest(secret))
+        );
+    }
+
+    /**
+     * Whether a notification may offer Approve and Deny for this open request. Not for one that
+     * grants more than the action at hand, or whose details were too long to show.
+     */
+    isAnswerableByButton(sessionId: string, requestId: string): boolean {
+        const session = this.liveSessions.get(sessionId);
+        const request = session?.pendingRequests.get(requestId);
+        return (
+            session !== undefined &&
+            this.canPublishStatus(session) &&
+            request?.kind === "approval" &&
+            request.requestKind !== "permission" &&
+            request.options.includes("allow_once") &&
+            request.options.includes("deny") &&
+            !isCutApproval(request)
         );
     }
 
@@ -5752,25 +5776,22 @@ export class SdkSessionManager {
         payload: Omit<SdkSessionRespondRequestPayload, "sessionId">,
         callerCtx?: ClientContext,
     ): Promise<void> {
-        const session = this.requireMutableSession(sessionId);
+        this.requireMutableSession(sessionId);
         if (callerCtx?.principal === "mobile") {
             await this.assertMobileReadEligible(sessionId, callerCtx);
         }
         // Synchronous critical section right before invoking the driver.
-        this.requireMutableSession(sessionId);
-        this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+        const session = this.requireMutableSession(sessionId);
+        this.assertMobileMutationSync(sessionId, callerCtx);
         const pending = session.pendingRequests.get(payload.requestId);
         if (!pending) {
             throw new Error(`Pending request not found: ${payload.requestId}`);
         }
-        if (pending.kind === "approval" && payload.decision !== "deny") {
-            const budgeted = fitPendingRequestToBudget(pending, SDK_MAX_LIVE_EVENT_BYTES);
-            if (budgeted.kind === "approval" && budgeted.detailTruncated) {
-                throw new Error(
-                    "Cannot approve a request whose details exceeded the display budget",
-                );
-            }
+        if (payload.decision !== "deny" && isCutApproval(pending)) {
+            throw new Error("Cannot approve a request whose details exceeded the display budget");
         }
+        // Only now: an answer that comes too late must not tie the chat to the phone.
+        this.assertAndBindMobileMutationSync(sessionId, callerCtx);
         await session.handle.respondRequest(payload);
     }
 

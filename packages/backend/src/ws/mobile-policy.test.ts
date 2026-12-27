@@ -5,6 +5,7 @@ import { expectRejects } from "../../tests/expect-rejects";
 import {
     createMobileBroadcastFilter,
     createMobileWsGuard,
+    isMobileHttpRouteAllowed,
     type MobileWsGuardDeps,
 } from "./mobile-policy";
 import type { ClientContext } from "./router";
@@ -24,6 +25,14 @@ function createGuard(kind: "sdk" | "terminal" | null, deps: Partial<MobileWsGuar
     });
 }
 const guard = createGuard(null);
+
+test("a phone may answer a request over HTTP, and only once it is paired", () => {
+    const path = "/api/mobile/requests/answer";
+    expect(isMobileHttpRouteAllowed("POST", path, "mobile")).toBe(true);
+    expect(isMobileHttpRouteAllowed("GET", path, "mobile")).toBe(false);
+    expect(isMobileHttpRouteAllowed("POST", `${path}/x`, "mobile")).toBe(false);
+    expect(isMobileHttpRouteAllowed("POST", path, "mobile-public")).toBe(false);
+});
 
 describe("mobile WS allowlist", () => {
     test("git writes and diff reads are rejected", async () => {

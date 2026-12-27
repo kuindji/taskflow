@@ -597,7 +597,7 @@ describe("SdkSessionManager", () => {
             });
         }
 
-        function approval(sessionId: string, requestId: string): SdkPendingRequest {
+        function approval(sessionId: string, requestId: string): SdkPendingApprovalRequest {
             return {
                 requestId,
                 sessionId,
@@ -803,6 +803,63 @@ describe("SdkSessionManager", () => {
                 expect(manager.hasPendingRequest("s-req", "r2")).toBe(true);
                 expect(manager.hasPendingRequest("s-none", "r2")).toBe(false);
                 expect(openedRequests).toHaveLength(2);
+            });
+
+            test("which open requests a notification can answer", () => {
+                const reg = start("s-btn");
+                started(reg);
+                const request = (id: string, values: Partial<SdkPendingApprovalRequest>) =>
+                    reg.onEvent({
+                        type: "request.opened",
+                        request: { ...approval("s-btn", id), ...values },
+                    });
+                request("command", {});
+                request("plan", { requestKind: "plan", options: ["allow_once", "deny"] });
+                request("grant", { requestKind: "permission" });
+                request("deny-only", { options: ["deny"] });
+                request("always", { options: ["allow_always", "deny"] });
+                request("long", { command: "x".repeat(70 * 1024) });
+                reg.onEvent({
+                    type: "request.opened",
+                    request: {
+                        requestId: "question",
+                        sessionId: "s-btn",
+                        turnId: "turn-1",
+                        kind: "user_input",
+                        createdAt: at,
+                        questions: [],
+                    },
+                });
+                const answerable = (id: string) => manager.isAnswerableByButton("s-btn", id);
+                expect(["command", "plan"].map(answerable)).toEqual([true, true]);
+                for (const id of ["grant", "deny-only", "always", "long", "question", "none"]) {
+                    expect([id, answerable(id)]).toEqual([id, false]);
+                }
+                resolved(reg, "command");
+                expect(answerable("command")).toBe(false);
+                expect(manager.isAnswerableByButton("s-none", "plan")).toBe(false);
+            });
+
+            test("only an answer that is taken ties the chat to the phone", async () => {
+                const handle = new FakeHandle();
+                const reg = start("s-late", { handle });
+                manager.mintAgentToken("s-late");
+                started(reg);
+                opened(reg, "s-late", "r1");
+                opened(reg, "s-late", "r2");
+                resolved(reg, "r1");
+                const phone: ClientContext = {
+                    clientId: "push:mob-1",
+                    principal: "mobile",
+                    mobileSessionId: "mob-1",
+                };
+                const answer = (requestId: string) =>
+                    manager.respondRequest("s-late", { requestId, decision: "allow_once" }, phone);
+                await expectRejects(answer("r1"), "not found");
+                expect(manager.getLinkedPhones("s-late")).toEqual([]);
+                await answer("r2");
+                expect(manager.getLinkedPhones("s-late")).toEqual(["mob-1"]);
+                expect(handle.responses).toEqual([{ requestId: "r2", decision: "allow_once" }]);
             });
 
             test("a finished turn once, until it is seen", async () => {

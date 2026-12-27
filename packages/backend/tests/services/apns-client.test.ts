@@ -139,6 +139,11 @@ describe("apns client", () => {
             taskflow: { device: "pairing-1", sessionId: "session-1", requestId: "request-1" },
         });
 
+        await client.send(KEY, { ...MESSAGE, answerable: true }, always);
+        expect(JSON.parse(apple.received[1].body)).toMatchObject({
+            aps: { category: "taskflow.request" },
+        });
+
         expect(headers.authorization).toStartWith("bearer ");
         const [header, claims, signature] = apple.jwt(0).split(".");
         expect(decodePart(header)).toEqual({ alg: "ES256", kid: "ABC1234567" });

@@ -32,6 +32,8 @@ interface Chat {
     owner: SessionOwnerRef;
     notifications?: ChatNotifications;
     requests: Set<string>;
+    /** Its requests get buttons. */
+    answerable?: boolean;
     outcome: string | null;
     visible: boolean;
 }
@@ -196,6 +198,10 @@ describe("push notifier", () => {
             chats: {
                 hasPendingRequest: (id, requestId) =>
                     chats.get(id)?.requests.has(requestId) ?? false,
+                isAnswerableByButton: (id, requestId) => {
+                    const found = chats.get(id);
+                    return Boolean(found?.answerable && found.requests.has(requestId));
+                },
                 isWaitingUnseen: (id, outcome) => {
                     const found = chats.get(id);
                     return found?.outcome === outcome && found.requests.size === 0;
@@ -226,6 +232,24 @@ describe("push notifier", () => {
             for (const id of ["on", "chained", "default"]) ask(id);
             await advance(2_000);
             expect(sentTo()).toEqual(["on>token-a", "chained>token-a"]);
+        });
+
+        test("only a request that can be answered by button is sent as one", async () => {
+            phone("a", ON);
+            chat("command").answerable = true;
+            chat("question");
+            chat("done").answerable = true;
+            ask("command");
+            ask("question");
+            finish("done");
+            await advance(5_000);
+            await notifier.sendTest();
+            expect(sent.map((message) => Boolean(message.answerable))).toEqual([
+                true,
+                false,
+                false,
+                false,
+            ]);
         });
 
         test("a chat that is off beats a phone that is on", async () => {
@@ -318,6 +342,7 @@ describe("push notifier", () => {
                     environment: "development",
                     text: "Claude needs approval in Task t1",
                     collapseId: "s1",
+                    answerable: false,
                     data: { device: "a", sessionId: "s1", requestId: "r7" },
                     expiresAt: openedAt + HOUR,
                 },

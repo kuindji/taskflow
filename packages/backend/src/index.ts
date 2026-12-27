@@ -1130,6 +1130,7 @@ async function main() {
             isShutdownSignaling: () => sessionLifecycle.isShutdownSignaling() || simTeardownActive,
             mobileAuth,
             connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
+            chats: sdkSessionManager,
             mediaAccess,
             htmlRenderService,
             secretRequests,

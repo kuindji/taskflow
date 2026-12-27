@@ -125,7 +125,8 @@ const MOBILE_ATTACHED_TERMINAL_BROADCASTS = new Set<string>([
 /**
  * Enforces the explicit HTTP allowlist for mobile principals:
  * - `mobile-public`: ONLY `POST /api/mobile/pair/exchange`
- * - `mobile`: ONLY `GET /api/mobile/auth/status` and `POST /api/mobile/auth/logout`
+ * - `mobile`: ONLY `GET /api/mobile/auth/status`, `POST /api/mobile/auth/logout` and
+ *   `POST /api/mobile/requests/answer`
  */
 export function isMobileHttpRouteAllowed(
     method: string,
@@ -138,6 +139,7 @@ export function isMobileHttpRouteAllowed(
     }
     if (upper === "GET" && pathname === "/api/mobile/auth/status") return true;
     if (upper === "POST" && pathname === "/api/mobile/auth/logout") return true;
+    if (upper === "POST" && pathname === "/api/mobile/requests/answer") return true;
     return false;
 }
 

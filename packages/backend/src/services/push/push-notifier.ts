@@ -44,7 +44,10 @@ interface PushNotifierDeps {
         sessionId: string,
     ) => Promise<{ session: SessionRef; owner: SessionOwnerRef } | null>;
     taskStore: Pick<TaskStore, "getTask" | "getProject">;
-    chats: Pick<SdkSessionManager, "hasPendingRequest" | "isWaitingUnseen">;
+    chats: Pick<
+        SdkSessionManager,
+        "hasPendingRequest" | "isAnswerableByButton" | "isWaitingUnseen"
+    >;
     /** Returns how to cancel it. */
     schedule?: (run: () => void, delayMs: number) => () => void;
     now?: () => number;
@@ -199,6 +202,8 @@ export function createPushNotifier({
                 text,
                 collapseId: sessionId,
                 data: { device: phone, sessionId, ...about },
+                answerable:
+                    "requestId" in about && chats.isAnswerableByButton(sessionId, about.requestId),
                 expiresAt,
             },
             () => stillWanted(alert, phone, notifications)?.token === token,
