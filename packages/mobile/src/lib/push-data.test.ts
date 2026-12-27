@@ -17,6 +17,14 @@ describe("parsePushData", () => {
         expect(parsePushData(inTrigger({ device: "pairing-1" }))).toEqual({ device: "pairing-1" });
     });
 
+    test("reads our own notification, which has no payload, and prefers a push's", () => {
+        const data = { device: "pairing-1", sessionId: "s1" };
+        const content = { data: { taskflow: data, taskflowAnswer: REQUEST } };
+        expect(parsePushData({ request: { trigger: null, content } })).toEqual(data);
+        const pushed = inTrigger(REQUEST);
+        expect(parsePushData({ request: { ...pushed.request, content } })).toEqual(REQUEST);
+    });
+
     test("reads an outcome and leaves out what it doesn't know", () => {
         const data = { device: "pairing-1", sessionId: "s1", outcome: "o1" };
         expect(parsePushData(inTrigger({ ...data, extra: 1 }))).toEqual(data);
