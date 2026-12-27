@@ -117,6 +117,25 @@ it("runs an overridden built-in on Codex with its prompt, model and cwd", async 
     expect(calls[0].options.cwd).toBe("/repo");
 });
 
+it("puts the preface before the prompt, whatever the user made of it", async () => {
+    const runner = createBuiltinActionRunner({
+        builtinActions: actionsReturning({
+            ...BUILTIN_ACTION_DEFAULTS["builtin:chat-name"],
+            prompt: "Name {{message}}",
+            isModified: true,
+        }),
+        settingsStore,
+    });
+
+    await runner.runHeadless(
+        "builtin:chat-name",
+        { message: "Hi" },
+        { project: null, preface: "Project: {{message}}" },
+    );
+
+    expect(calls[0].stdin).toBe("Project: {{message}}\n\nName Hi");
+});
+
 it("reports the runs that leave a conversation in their folder, until they end", async () => {
     const reported: string[] = [];
     for (const sessionType of ["opencode", "codex"] as const) {

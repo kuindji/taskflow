@@ -17,16 +17,19 @@ describe("naming a chat", () => {
     /** What the naming agent answers. */
     let generate: (message: string) => Promise<string>;
     let messages: string[];
+    let prefaces: Array<string | undefined>;
     let nativeMessage: string | null | Promise<string | null>;
 
     beforeEach(async () => {
         messages = [];
+        prefaces = [];
         nativeMessage = null;
         generate = async () => "Fix login test";
         harness = await createSdkSessionHarness("taskflow-chat-namer-", {
             history: true,
-            generateChatName: (message) => {
+            generateChatName: (message, preface) => {
                 messages.push(message);
+                prefaces.push(preface);
                 return generate(message);
             },
             readFirstNativeMessage: async () => nativeMessage,
@@ -124,6 +127,30 @@ describe("naming a chat", () => {
         await settle();
         expect(failures).toBeGreaterThan(1);
         expect(await labelOf(id)).toBe("Generated");
+    });
+
+    it("tells the naming agent the chat's task and project, not only the message", async () => {
+        await harness.store.updateTask(taskId, { title: "Repair the login" });
+        await startSdk();
+        say("Do continue.");
+        await settle();
+        expect(prefaces).toHaveLength(1);
+        expect(prefaces[0]).toContain("- Task: Repair the login\n- Project: P\n");
+        expect(prefaces[0]).toContain(`- Project folder: ${harness.projectPath}\n`);
+        expect(prefaces[0]).toContain("Your current folder is not the chat's project.");
+    });
+
+    it("tells the naming agent of no place for a chat outside projects", async () => {
+        await harness.lifecycle.createSessionWithMeta({
+            owner: { master: true },
+            type: "claude",
+            mode: "sdk",
+        });
+        say("Do continue.");
+        await settle();
+        expect(prefaces).toHaveLength(1);
+        expect(prefaces[0]).toStartWith("Your current folder is not the chat's project.");
+        expect(prefaces[0]).not.toContain("- Project");
     });
 
     it("names it from the first message, once", async () => {

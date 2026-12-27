@@ -14,6 +14,8 @@ interface BuiltinRunContext {
     cwd?: string;
     /** The project the run belongs to, for its account override; null when none. */
     project: Project | null;
+    /** What the agent should know besides the action's prompt, which the user can change. */
+    preface?: string;
 }
 
 interface BuiltinActionRunner {
@@ -48,7 +50,8 @@ function createBuiltinActionRunner({
                     await settingsStore.get(),
                     context.project,
                 );
-                const { cwd = process.cwd() } = context;
+                const { cwd = process.cwd(), preface } = context;
+                const prompt = renderPromptTemplate(action.prompt, vars);
                 const type = action.sessionType;
                 const end = LEAVES_CONVERSATION.has(type)
                     ? onConversation?.({ type, cwd })
@@ -57,7 +60,7 @@ function createBuiltinActionRunner({
                     return await runHeadlessAgent({
                         type,
                         options: action.agentOptions,
-                        prompt: renderPromptTemplate(action.prompt, vars),
+                        prompt: preface ? `${preface}\n\n${prompt}` : prompt,
                         cwd,
                         env,
                     });

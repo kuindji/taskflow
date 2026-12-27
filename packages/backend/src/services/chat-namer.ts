@@ -1,5 +1,5 @@
 import { isAgentType } from "@taskflow/shared";
-import type { SessionOwnerRef } from "@taskflow/shared";
+import type { Project, SessionOwnerRef, Task } from "@taskflow/shared";
 import { config } from "../config";
 import type { BuiltinActionRunner } from "./builtin-action-runner";
 import { isNamingText, readFirstNativeMessage } from "./first-message";
@@ -71,6 +71,28 @@ function cleanName(output: string): string {
     return cut(name, MAX_NAME_LENGTH);
 }
 
+/**
+ * Where the chat is. The naming agent runs in a folder of Taskflow's, and takes that for
+ * the chat's project when a message like "continue" names no subject.
+ */
+function describePlace(task: Task | null, project: Project | null): string {
+    const title = task?.title.trim() || null;
+    const place = [
+        title && `- Task: ${title}`,
+        project && `- Project: ${project.name}`,
+        project && `- Project folder: ${project.path}`,
+    ].filter(Boolean);
+    return [
+        ...(place.length > 0 ? ["Where the chat is:", ...place, ""] : []),
+        "Your current folder is not the chat's project. Its name, path and files have nothing to do with the chat: never use them in the name.",
+        project && "The name is shown inside the project, so leave the project's name out.",
+        title &&
+            'A message like "continue" or "where were we?" is about the task: the name must then say what the task is, not that work is resumed.',
+    ]
+        .filter((line) => typeof line === "string")
+        .join("\n");
+}
+
 export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
     const { findChat, applyLabel, taskStore, builtinActionRunner } = deps;
     const readFirstMessage = deps.readFirstNativeMessage ?? readFirstNativeMessage;
@@ -93,19 +115,25 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
         return null;
     }
 
-    async function findProject({ taskId, projectId }: SessionOwnerRef) {
-        const id = taskId ? (await taskStore.getTask(taskId))?.projectId : projectId;
-        return id ? taskStore.getProject(id) : null;
+    async function findPlace({ taskId, projectId }: SessionOwnerRef) {
+        const task = taskId ? await taskStore.getTask(taskId) : null;
+        const id = task?.projectId ?? projectId;
+        return { task, project: id ? await taskStore.getProject(id) : null };
     }
 
     async function generate(message: string, owner: SessionOwnerRef): Promise<string> {
         try {
+            const { task, project } = await findPlace(owner);
             const output = await builtinActionRunner.runHeadless(
                 "builtin:chat-name",
                 { message },
                 // Some agents keep a conversation of this, so it doesn't run where chats do.
                 // In Taskflow's own folder nobody else can leave settings for the agent.
-                { project: await findProject(owner), cwd: config.agentSkillsDir },
+                {
+                    project,
+                    cwd: config.agentSkillsDir,
+                    preface: describePlace(task, project),
+                },
             );
             return cleanName(output);
         } catch {

@@ -214,7 +214,7 @@ export async function createSdkSessionHarness(
         /** The conversations on disk. Without it, no agent ever writes one. */
         nativeSessionDiscovery?: SessionLifecycleDeps["nativeSessionDiscovery"];
         /** The agent that names chats. Without it, no chat gets a name. */
-        generateChatName?: (message: string) => Promise<string>;
+        generateChatName?: (message: string, preface?: string) => Promise<string>;
         /** The first message in an agent's own files. Without it, there is none. */
         readFirstNativeMessage?: typeof readFirstNativeMessage;
         /** Gets the work nobody awaits. */
@@ -263,8 +263,8 @@ export async function createSdkSessionHarness(
               applyLabel: (id, label) => lifecycle.applyGeneratedLabel(id, label),
               taskStore: store,
               builtinActionRunner: {
-                  runHeadless: (_id, vars) =>
-                      generateChatName("message" in vars ? vars.message : ""),
+                  runHeadless: (_id, vars, { preface }) =>
+                      generateChatName("message" in vars ? vars.message : "", preface),
               },
               readFirstNativeMessage: opts.readFirstNativeMessage ?? (async () => null),
               track: (work) => {
