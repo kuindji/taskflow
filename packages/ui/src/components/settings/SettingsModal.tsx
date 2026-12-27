@@ -40,6 +40,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { confirm } from "@/stores/dialog-store";
 import { useAgentAvailability, isAgentAvailable } from "@/hooks/useAgentAvailability";
 import { useRemoteAgentStatus } from "@/hooks/useRemoteAgentStatus";
@@ -53,6 +54,7 @@ import { KimiSection } from "./sections/KimiSection";
 import { AntigravitySection } from "./sections/AntigravitySection";
 import { ClaudeOptions } from "@/components/shared/ClaudeOptions";
 import { AutoCompactRow } from "./sections/AutoCompactRow";
+import { SettingRow } from "./sections/SettingRow";
 import { ClaudeSdkRow } from "./sections/ClaudeSdkRow";
 import { RemoteSection } from "./sections/RemoteSection";
 import { MobileAccessSection } from "./sections/MobileAccessSection";
@@ -333,6 +335,13 @@ function SettingsModal() {
         [updateSettings],
     );
 
+    const handleNeverAskInBypass = useCallback(
+        (neverAskInBypass: boolean) => {
+            void updateSettings({ claude: { neverAskInBypass } });
+        },
+        [updateSettings],
+    );
+
     const handleClaudeAutoCompact = useCallback(
         (autoCompactTokens: number | null) => {
             void updateSettings({ claude: { autoCompactTokens } });
@@ -605,6 +614,15 @@ function SettingsModal() {
                                     onEffortChange={handleClaudeEffort}
                                     onPermissionModeChange={handleClaudePermissionMode}
                                 />
+                                <SettingRow
+                                    label="Never ask in bypass mode"
+                                    hint="SDK chats in bypass mode run the commands and file changes Claude still asks about, such as deletions it can't check. Plans, questions, connectors and your own ask rules still ask.">
+                                    <Switch
+                                        aria-label="Never ask in bypass mode"
+                                        checked={settings.claude.neverAskInBypass}
+                                        onCheckedChange={handleNeverAskInBypass}
+                                    />
+                                </SettingRow>
                                 <AutoCompactRow
                                     agent="claude"
                                     value={settings.claude.autoCompactTokens}

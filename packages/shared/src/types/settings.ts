@@ -34,6 +34,8 @@ export interface ClaudeSettings {
     defaultAccount: string;
     /** SDK sessions stay on the SDK this release was built with. */
     useBuiltInSdk: boolean;
+    /** An SDK chat in bypass mode doesn't put the commands and file changes to the owner that Claude still asks about. */
+    neverAskInBypass: boolean;
     /** Context size in tokens at which the agent compacts by itself. Unset: the CLI decides. */
     autoCompactTokens?: number;
 }

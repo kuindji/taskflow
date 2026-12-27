@@ -98,6 +98,7 @@ const DEFAULTS: AppSettings = {
         accounts: [],
         defaultAccount: "default",
         useBuiltInSdk: false,
+        neverAskInBypass: false,
     },
     codex: {
         defaultModel: "",
@@ -333,6 +334,10 @@ function normalizeClaudeSettings(settings: ClaudeSettings, defaults: ClaudeSetti
 
     if (typeof settings.useBuiltInSdk !== "boolean") {
         settings.useBuiltInSdk = defaults.useBuiltInSdk;
+        changed = true;
+    }
+    if (typeof settings.neverAskInBypass !== "boolean") {
+        settings.neverAskInBypass = defaults.neverAskInBypass;
         changed = true;
     }
 

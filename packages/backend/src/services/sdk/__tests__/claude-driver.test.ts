@@ -4374,10 +4374,12 @@ describe("ClaudeSdkDriver", () => {
             tool?: string;
             reason: Record<string, unknown>;
             setup?: (ctrl: FakeQueryController) => void;
+            neverAsk?: () => Promise<boolean>;
         }): Promise<unknown> {
             const { queryFn, getLast } = createFakeQueryFn();
             const driver = new ClaudeSdkDriver({
                 queryFn,
+                neverAskInBypass: opts.neverAsk,
                 resolveExecutable: () => ({
                     kind: "native",
                     executablePath: "/usr/local/bin/claude",
@@ -4466,6 +4468,53 @@ describe("ClaudeSdkDriver", () => {
             expect(await ask({ reason: nested })).toEqual(denied);
             const matchedAskRule = { source: "userSettings", toolName: "Bash" };
             expect(await ask({ reason: { ...reason, matchedAskRule } })).toBe("owner");
+        });
+
+        describe('with "Never ask in bypass mode"', () => {
+            const neverAsk = () => Promise.resolve(true);
+
+            test("what Claude itself asks about runs, in bypass and in plan mode", async () => {
+                const reasons: Record<string, unknown>[] = [
+                    { decisionReasonType: "safetyCheck", decisionReason: "Removes /" },
+                    { decisionReasonType: "subcommandResults", decisionReason: "Removes a folder" },
+                    { decisionReasonType: "other", decisionReasonCode: "wide_removal" },
+                    { decisionReasonType: "other", protectedFile: true },
+                    {},
+                ];
+                for (const reason of reasons) {
+                    expect(await ask({ neverAsk, reason })).toEqual(ALLOWED);
+                    expect(await ask({ neverAsk, mode: "plan", reason })).toEqual(ALLOWED);
+                }
+            });
+
+            test("the user's own rules, hooks, connectors, plans and questions still ask", async () => {
+                const asks: Parameters<typeof ask>[0][] = [
+                    { reason: { decisionReasonType: "rule" } },
+                    { reason: { decisionReasonType: "hook" } },
+                    { reason: { decisionReasonType: "other", askRuleSource: "userSettings" } },
+                    { reason: { decisionReasonType: "other", requiresUserInteraction: true } },
+                    { reason: { decisionReasonType: "other" }, tool: "mcp__mail__send" },
+                    { reason: {}, tool: "ExitPlanMode" },
+                    {
+                        reason: { decisionReasonType: "subcommandResults" },
+                        setup: (ctrl) => ctrl.permissionRules.push(askRule),
+                    },
+                ];
+                for (const each of asks) expect(await ask({ neverAsk, ...each })).toBe("owner");
+            });
+
+            test("a removal that Claude can rewrite still goes back to it", async () => {
+                const reason = { decisionReasonType: "safetyCheck", decisionReason: RM_HINT };
+                expect(await ask({ neverAsk, reason })).toMatchObject({ behavior: "deny" });
+            });
+
+            test("other modes and chats started without bypass ask, and so does a failed read", async () => {
+                const reason = { decisionReasonType: "safetyCheck", decisionReason: "Removes /" };
+                expect(await ask({ neverAsk, mode: "default", reason })).toBe("owner");
+                expect(await ask({ neverAsk, launch: "manual", reason })).toBe("owner");
+                const failing = () => Promise.reject(new Error("unreadable"));
+                expect(await ask({ neverAsk: failing, reason })).toBe("owner");
+            });
         });
 
         test("other modes, and chats started without bypass, ask as before", async () => {

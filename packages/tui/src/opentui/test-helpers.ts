@@ -117,6 +117,7 @@ function fullSettings(panels: Partial<AppSettings["layout"]["panels"]> = {}): Ap
             accounts: [],
             defaultAccount: "default",
             useBuiltInSdk: false,
+            neverAskInBypass: false,
         },
         codex: {
             defaultModel: "",

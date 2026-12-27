@@ -559,6 +559,8 @@ async function main() {
                 new ClaudeSdkDriver({
                     sdkStore: claudeSdkStore,
                     useBuiltInSdk: useBuiltInClaudeSdk,
+                    neverAskInBypass: async () =>
+                        (await settingsStore.get()).claude.neverAskInBypass,
                     // Never to the store: a session that outlived an update runs the old CLI.
                     onCliVersion: (version) => providerUpdates.reportVersion("claude", version),
                 }),

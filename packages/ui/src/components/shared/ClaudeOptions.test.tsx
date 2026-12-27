@@ -45,6 +45,7 @@ function claudeSettings(overrides: Partial<ClaudeSettings> = {}): ClaudeSettings
         accounts: [],
         defaultAccount: "default",
         useBuiltInSdk: false,
+        neverAskInBypass: false,
         ...overrides,
     };
 }

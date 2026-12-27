@@ -42,6 +42,7 @@ export function settingsWith(internalEditor: string): AppSettings {
             accounts: [],
             defaultAccount: "default",
             useBuiltInSdk: false,
+            neverAskInBypass: false,
         },
         codex: {
             defaultModel: "",

@@ -81,6 +81,7 @@ function seed() {
             defaultEffort: "default",
             permissionMode: "default",
             useBuiltInSdk: false,
+            neverAskInBypass: false,
         },
         codex: {
             accounts: [{ id: "work", name: "remote work", homeDir: "/remote/home" }],

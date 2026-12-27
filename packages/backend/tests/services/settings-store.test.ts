@@ -43,6 +43,7 @@ const DEFAULT_CLAUDE = {
     accounts: [],
     defaultAccount: "default",
     useBuiltInSdk: false,
+    neverAskInBypass: false,
 };
 const DEFAULT_CODEX = {
     defaultModel: "",
@@ -636,6 +637,7 @@ describe("SettingsStore", () => {
                     defaultEffort: "turbo",
                     permissionMode: "reckless",
                     useBuiltInSdk: "yes",
+                    neverAskInBypass: "yes",
                 },
                 remoteAgent: { permissionMode: "reckless" },
             }),
@@ -651,6 +653,12 @@ describe("SettingsStore", () => {
         expect((await store.get()).claude.useBuiltInSdk).toBe(true);
         await store.update({ claude: { defaultModel: "opus" } });
         expect((await store.get()).claude.useBuiltInSdk).toBe(true);
+    });
+
+    it("saves the choice never to ask in bypass mode", async () => {
+        await store.update({ claude: { neverAskInBypass: true } });
+        await store.update({ claude: { defaultModel: "opus" } });
+        expect((await store.get()).claude.neverAskInBypass).toBe(true);
     });
 
     it("keeps a usable auto-compact limit, repairs others, and clears it", async () => {

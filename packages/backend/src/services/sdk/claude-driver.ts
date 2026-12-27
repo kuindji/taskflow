@@ -144,6 +144,8 @@ export interface ClaudeSdkDriverDeps {
     sdkStore?: Pick<ClaudeSdkStore, "active" | "builtIn" | "markBad">;
     /** Asked at every start: another backend may have changed the settings file. */
     useBuiltInSdk?: () => Promise<boolean>;
+    /** Asked at every ask, so a change counts for running chats too. */
+    neverAskInBypass?: () => Promise<boolean>;
     /** The version of the CLI a session runs on, once per session. */
     onCliVersion?: CliVersionListener;
     resolveExecutable?: (pathEnv: string) => ClaudeLaunchDescriptor;
@@ -1216,6 +1218,9 @@ function askReason(options: object): {
     };
 }
 
+/** Reasons that come from the user's own configuration, not from Claude's checks. */
+const CONFIGURED_ASK_REASONS: ReadonlySet<string> = new Set(["rule", "hook"]);
+
 /** Reasons that only say a call isn't read-only. A rule, a hook or a safety check has its own. */
 const PLAN_MODE_ASK_REASONS: ReadonlySet<string> = new Set(["other", "mode", "workingDir"]);
 
@@ -1343,6 +1348,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
     private readonly queryFn: ClaudeQueryFn | undefined;
     private readonly sdkStore: ClaudeSdkDriverDeps["sdkStore"];
     private readonly useBuiltInSdk: () => Promise<boolean>;
+    private readonly neverAskInBypass: () => Promise<boolean>;
     private readonly onCliVersion: CliVersionListener;
     private readonly resolveExecutable: (pathEnv: string) => ClaudeLaunchDescriptor;
     private readonly stopProcessTree: StopProcess;
@@ -1364,6 +1370,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         this.queryFn = deps.queryFn;
         this.sdkStore = deps.sdkStore;
         this.useBuiltInSdk = deps.useBuiltInSdk ?? (() => Promise.resolve(false));
+        this.neverAskInBypass = deps.neverAskInBypass ?? (() => Promise.resolve(false));
         this.onCliVersion = deps.onCliVersion ?? (() => {});
         this.resolveExecutable =
             deps.resolveExecutable ?? ((pathEnv) => resolveClaudeLaunchDescriptor({ pathEnv }));
@@ -2414,10 +2421,14 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             });
         };
 
+        /** A setting that can't be read asks. */
+        const neverAsks = () => this.neverAskInBypass().catch(() => false);
+
         /**
          * The answer to an ask that a chat started in bypass mode doesn't put to the owner; null
          * for the rest. As in a terminal, its plan mode runs commands without asking. A removal
-         * that Claude can't check, but can write in a safer way, goes back to it to rewrite.
+         * that Claude can't check, but can write in a safer way, goes back to it to rewrite. With
+         * "Never ask in bypass mode" only the user's own rules, hooks and connectors still ask.
          */
         const answerInBypass = async (
             toolName: string,
@@ -2430,11 +2441,22 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             if (reason.personOnly) return null;
             // In a compound command the check is nested, and only its text is passed on.
             const nested = reason.type === "subcommandResults" && Boolean(ask.decisionReason);
-            if (reason.type === "safetyCheck" || nested) {
-                return ask.decisionReason?.includes("(rewrite it as ")
-                    ? { behavior: "deny", message: ask.decisionReason }
-                    : null;
+            const isCheck = reason.type === "safetyCheck" || nested;
+            if (isCheck && ask.decisionReason?.includes("(rewrite it as ")) {
+                return { behavior: "deny", message: ask.decisionReason };
             }
+            if (await neverAsks()) {
+                if (toolName.startsWith("mcp__")) return null;
+                if (reason.type !== undefined && CONFIGURED_ASK_REASONS.has(reason.type)) {
+                    return null;
+                }
+                // One of the commands may be under an ask rule: the reason doesn't say.
+                if (reason.type === "subcommandResults" && (await hasAskRules(queryRuntime))) {
+                    return null;
+                }
+                return { behavior: "allow" };
+            }
+            if (isCheck) return null;
             if (mode !== "plan" || reason.code || reason.warns) return null;
             // Connectors have ask policies of their own, which look like any other ask.
             if (toolName.startsWith("mcp__")) return null;

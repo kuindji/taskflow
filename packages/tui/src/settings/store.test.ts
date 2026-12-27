@@ -44,6 +44,7 @@ function settings(): AppSettings {
             accounts: [],
             defaultAccount: "default",
             useBuiltInSdk: false,
+            neverAskInBypass: false,
         },
         codex: {
             defaultModel: "gpt-current",

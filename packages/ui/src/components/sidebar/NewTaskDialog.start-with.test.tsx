@@ -93,6 +93,7 @@ function machineSettings(claudeAccounts: AppSettings["claude"]["accounts"]): App
             defaultEffort: "default",
             permissionMode: "default",
             useBuiltInSdk: false,
+            neverAskInBypass: false,
         },
         codex: {
             accounts: [],
