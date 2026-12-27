@@ -76,6 +76,7 @@ import {
     type NotificationClickPayload,
 } from "./notification-poller";
 import { registerIpcHandlers } from "./ipc-handlers";
+import { createLoginItem } from "./login-item";
 import { createBackendFetch } from "./backend-fetch";
 import { backendOrigin } from "./backend-url";
 import { LOCAL_BACKEND_ID, listAttachedBackends } from "./attached-backends";
@@ -204,6 +205,7 @@ const updateController = initAutoUpdater({
         exitConfirmed = value;
     },
     onInstallFailed: () => restartWait.installFailed(),
+    onAppImageRenamed: (path) => loginItem.follow(path),
 });
 
 const windowFreeze = createWindowFreeze({
@@ -357,6 +359,14 @@ async function openNotification(payload: NotificationClickPayload | null): Promi
     else pendingNotificationClick = payload;
 }
 
+const loginItem = createLoginItem({
+    app,
+    platform: process.platform,
+    env: process.env,
+    home: homedir(),
+    execPath: process.execPath,
+});
+
 registerIpcHandlers({
     backendFetch,
     getBackendToken,
@@ -376,6 +386,7 @@ registerIpcHandlers({
     setConfirmBeforeExit: (value) => {
         confirmBeforeExit = value;
     },
+    loginItem,
     updateController,
     restartWait,
     windowFreeze,
@@ -453,6 +464,7 @@ void app.whenReady().then(async () => {
                 detail: "Taskflow is running the previous version and will offer the update again.",
             });
         }
+        loginItem.follow();
         await clearUpdaterCache();
         setupAutoUpdater();
     } catch (err) {

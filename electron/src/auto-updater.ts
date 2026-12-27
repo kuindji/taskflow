@@ -9,6 +9,8 @@ interface AutoUpdaterDeps {
     buildAppMenu: () => void;
     setExitConfirmed: (value: boolean) => void;
     onInstallFailed: () => void;
+    /** Linux: an update went in under another file name. The app may be about to exit. */
+    onAppImageRenamed: (path: string) => void;
 }
 
 let controller: UpdateController;
@@ -43,6 +45,7 @@ function initAutoUpdater(deps: AutoUpdaterDeps): UpdateController {
         },
         onInstallFailed: deps.onInstallFailed,
     });
+    if (app.isPackaged) autoUpdater.on("appimage-filename-updated", deps.onAppImageRenamed);
     return controller;
 }
 

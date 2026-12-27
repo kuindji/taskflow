@@ -5,6 +5,7 @@ import type {
     DesktopUpdateState,
     ForceRestartOptions,
     MenuEntry,
+    OpenAtLoginState,
     RestartReason,
     RestartView,
     TunnelFailure,
@@ -72,6 +73,9 @@ interface TaskflowBridge {
     onToggleWordWrap(callback: () => void): () => void;
     sendWordWrapState(enabled: boolean): void;
     sendConfirmBeforeExitState(enabled: boolean): void;
+    /** Null where the app can't be opened at login: a development build. */
+    getOpenAtLogin(): Promise<OpenAtLoginState | null>;
+    setOpenAtLogin(enabled: boolean): Promise<OpenAtLoginState | null>;
     onFocusPanelLeft(callback: () => void): () => void;
     onFocusPanelRight(callback: () => void): () => void;
     onWindowFocusChanged(callback: (focused: boolean) => void): () => void;

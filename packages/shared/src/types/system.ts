@@ -36,6 +36,9 @@ export interface SystemInfo {
     terminals?: { version: 1 };
 }
 
+/** `needs-approval`: registered, but macOS waits for the owner to allow it in System Settings. */
+export type OpenAtLoginState = "on" | "off" | "needs-approval";
+
 export interface DesktopUpdateState {
     status: "idle" | "checking" | "available" | "downloading" | "ready" | "installing" | "error";
     availableVersion: string | null;

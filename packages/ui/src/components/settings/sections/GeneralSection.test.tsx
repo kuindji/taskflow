@@ -12,9 +12,10 @@ afterEach(() => {
     window.taskflow = original;
 });
 async function mount(showAccessToken: boolean) {
-    window.taskflow = { getLocalApiToken: async () => "abcdef" + "a".repeat(37) } as NonNullable<
-        Window["taskflow"]
-    >;
+    window.taskflow = {
+        getLocalApiToken: async () => "abcdef" + "a".repeat(37),
+        getOpenAtLogin: async () => null,
+    } as NonNullable<Window["taskflow"]>;
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);

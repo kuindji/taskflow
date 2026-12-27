@@ -4,6 +4,7 @@ import type {
     DesktopUpdateState,
     ForceRestartOptions,
     MenuEntry,
+    OpenAtLoginState,
     RestartReason,
     RestartView,
     TunnelFailure,
@@ -228,6 +229,10 @@ contextBridge.exposeInMainWorld("taskflow", {
     sendWordWrapState: (enabled: boolean) => {
         ipcRenderer.send("word-wrap-state-changed", enabled);
     },
+    getOpenAtLogin: () =>
+        ipcRenderer.invoke("get-open-at-login") as Promise<OpenAtLoginState | null>,
+    setOpenAtLogin: (enabled: boolean) =>
+        ipcRenderer.invoke("set-open-at-login", enabled) as Promise<OpenAtLoginState | null>,
     sendConfirmBeforeExitState: (enabled: boolean) => {
         ipcRenderer.send("confirm-before-exit-changed", enabled);
     },

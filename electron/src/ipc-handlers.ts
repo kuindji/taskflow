@@ -8,6 +8,7 @@ import type { ForceRestartOptions, TunnelFailure } from "@taskflow/shared";
 import { downloadArtifact, isArtifactUrl } from "./artifact-download";
 import { createLastPathTracker } from "./dialog-last-path";
 import { openExternalUrl } from "./external-url";
+import type { LoginItem } from "./login-item";
 import { downloadMediaUrl } from "./media-download";
 import { LOCAL_BACKEND_ID, listAttachedBackends } from "./attached-backends";
 import type { BackendRegistry, TunnelManager } from "@taskflow/shared/remote";
@@ -35,6 +36,7 @@ interface IpcHandlersDeps {
     setBroadcastEnabled: (value: boolean) => void;
     setWordWrapChecked: (value: boolean) => void;
     setConfirmBeforeExit: (value: boolean) => void;
+    loginItem: Pick<LoginItem, "get" | "set">;
     updateController: UpdateController;
     restartWait: RestartWait;
     windowFreeze: WindowFreeze;
@@ -284,6 +286,9 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
     ipcMain.on("confirm-before-exit-changed", (_event, enabled: boolean) => {
         deps.setConfirmBeforeExit(enabled);
     });
+
+    ipcMain.handle("get-open-at-login", () => deps.loginItem.get());
+    ipcMain.handle("set-open-at-login", (_event, enabled: boolean) => deps.loginItem.set(enabled));
 
     registerBackendHandlers(deps);
 }

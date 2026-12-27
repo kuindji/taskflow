@@ -6,6 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { AccessTokenRow } from "./AccessTokenRow";
+import { OpenAtLoginRow } from "./OpenAtLoginRow";
 import { SettingRow } from "./SettingRow";
 
 interface DataDirInfo {
@@ -106,6 +107,8 @@ function GeneralSection({
                     </p>
                 )}
             </div>
+
+            <OpenAtLoginRow />
 
             <SettingRow
                 label="Ask before exit"
