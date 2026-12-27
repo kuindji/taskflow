@@ -11,6 +11,7 @@ import {
 
 import { sameAssistantRow, type FeedRow } from "../lib/feed-rows";
 import { isRegularWidth } from "../lib/layout";
+import { MARKDOWN_LINK_RECOGNITION } from "../lib/web-link";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
@@ -67,6 +68,7 @@ export function ThemedMarkdown(props: {
                         selectable
                         streaming={props.streaming}
                         renderers={MARKDOWN_RENDERERS}
+                        linkRecognition={MARKDOWN_LINK_RECOGNITION}
                         resolveImageSource={media.resolveImageSource}
                         onImagePress={media.onImagePress}
                         onLinkPress={media.onLinkPress}

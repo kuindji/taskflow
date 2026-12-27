@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { webLinkUrl } from "./web-link";
+import { MARKDOWN_LINK_RECOGNITION, webLinkUrl } from "./web-link";
 
 describe("webLinkUrl", () => {
     test("http and https links open", () => {
@@ -15,5 +15,35 @@ describe("webLinkUrl", () => {
         expect(webLinkUrl("#heading")).toBeNull();
         expect(webLinkUrl("src/app.ts")).toBeNull();
         expect(webLinkUrl("https://")).toBeNull();
+    });
+});
+
+describe("MARKDOWN_LINK_RECOGNITION", () => {
+    // The renderer takes a code span only when the pattern matches all of it.
+    const { source, flags } = MARKDOWN_LINK_RECOGNITION.inlineCode;
+    const isLink = (code: string) => new RegExp(`^(?:${source})$`, flags).test(code);
+
+    test("a code span that is a web URL is a link, and the tap opens it", () => {
+        for (const url of [
+            "https://example.com/mail/trackers.json",
+            "http://localhost:3000/?a=1#b",
+            "HTTPS://example.com",
+            "https://example.com/search?q=release*",
+        ]) {
+            expect(isLink(url)).toBe(true);
+            expect(webLinkUrl(url)).toBe(url);
+        }
+    });
+    test("commands, paths, placeholders and other schemes stay code", () => {
+        for (const code of [
+            "curl https://example.com",
+            "https://example.com -v",
+            "src/app.ts",
+            "https://<host>/api",
+            "https://*.example.com",
+            "taskflow://pair",
+        ]) {
+            expect(isLink(code)).toBe(false);
+        }
     });
 });
