@@ -89,6 +89,9 @@ export function htmlRenderThemeFromCssVariables(
             name === "--background" ||
             name.startsWith("--sidebar-") ||
             name.startsWith("--ansi-") ||
+            // Optional tints of the app itself, set by some themes in terms of its other variables.
+            name.startsWith("--message-") ||
+            name.startsWith("--row-") ||
             ["--island-base", "--dialog-shell", "--window-shell-fullscreen"].includes(name)
         )
             continue;

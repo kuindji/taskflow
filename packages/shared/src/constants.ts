@@ -367,7 +367,7 @@ export const MSG = {
     SYSTEM_CLIENTS: "system:clients",
 } as const;
 
-export const DEFAULT_THEME_ID = "catppuccin-mocha";
+export const DEFAULT_THEME_ID = "baby-sleep";
 
 export const DEFAULT_GENERAL_FONT_FAMILY = '"CaskaydiaCove Nerd Font Mono", monospace';
 export const DEFAULT_GENERAL_FONT_SIZE = 13;

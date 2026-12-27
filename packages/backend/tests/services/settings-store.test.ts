@@ -74,7 +74,7 @@ const DEFAULT_ANTIGRAVITY = {
     dangerouslySkipPermissions: false,
     remoteControl: false,
 };
-const DEFAULT_APPEARANCE = { theme: "catppuccin-mocha" };
+const DEFAULT_APPEARANCE = { theme: "baby-sleep" };
 const DEFAULT_NETWORK = { discoverable: true, displayName: "" };
 const DEFAULT_REMOTE_AGENT = {
     autoStart: false,
