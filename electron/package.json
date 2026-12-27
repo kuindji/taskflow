@@ -61,6 +61,7 @@
             "entitlements": "entitlements.mac.plist",
             "entitlementsInherit": "entitlements.inherit.mac.plist",
             "provisioningProfile": "build/embedded.provisionprofile",
+            "signIgnore": "\\.(pak|ttf|woff2?|png|icns)$",
             "extendInfo": {
                 "NSLocalNetworkUsageDescription": "Taskflow finds other Taskflow backends on your local network so you can connect to them."
             },
