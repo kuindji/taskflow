@@ -1,31 +1,15 @@
-import {
-    createContext,
-    memo,
-    useContext,
-    useEffect,
-    useId,
-    useMemo,
-    useRef,
-    useState,
-    type ReactNode,
-} from "react";
+import { createContext, memo, useContext, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import {
-    MSG,
-    type SdkSessionHistoryPagePayload,
-    type SdkSessionHistoryPageResponse,
-} from "@taskflow/shared";
 import {
     useMediaItemUrl,
     useSeen,
-    useSdkSessionStore,
+    useChatImages,
     useSessionMedia,
     type MediaItem,
     type SdkTransport,
 } from "@taskflow/session-ui";
 import { Button } from "@/components/ui/button";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
-import { chatImages } from "./chat-images";
 
 // Only the focused SDK pane contributes a button. Keep its state and viewer in the pane.
 const Header = createContext<HTMLElement | null>(null);
@@ -51,82 +35,16 @@ interface GalleryProps {
     transport: SdkTransport;
 }
 
-// Search pages outside the visible transcript without prepending them to the timeline.
-// Older backends return ordinary history pages, which use the same item and cursor format.
-function useEarlierImages({ sessionKey, sessionId, transport }: GalleryProps) {
-    const epoch = useSdkSessionStore((s) => s.sessions[sessionKey]?.snapshotEpoch);
-    const [earlier, setEarlier] = useState<MediaItem[]>([]);
-    useEffect(() => {
-        let cancelled = false;
-        setEarlier([]);
-        let cursor = useSdkSessionStore.getState().sessions[sessionKey]?.historyCursor;
-        if (!cursor) return;
-        let reading = false;
-        async function read() {
-            while (cursor && !cancelled) {
-                const payload: SdkSessionHistoryPagePayload = {
-                    sessionId,
-                    cursor,
-                    imageCandidatesOnly: true,
-                };
-                const page = await transport.sendRequest<SdkSessionHistoryPageResponse>(
-                    MSG.SDK_SESSION_HISTORY_PAGE,
-                    payload,
-                );
-                if (cancelled) return;
-                const images = page.items.flatMap(chatImages);
-                if (images.length) setEarlier((current) => [...images, ...current]);
-                cursor =
-                    page.hasMore && page.nextCursor !== cursor
-                        ? (page.nextCursor ?? undefined)
-                        : undefined;
-            }
-        }
-        // A delta reconnect keeps the snapshot. Resume at the first missing page.
-        function resume() {
-            if (!cursor || reading || cancelled) return;
-            reading = true;
-            void read()
-                .catch(() => {})
-                .finally(() => {
-                    reading = false;
-                });
-        }
-        const off = transport.onReconnect?.(resume);
-        resume();
-        return () => {
-            cancelled = true;
-            off?.();
-        };
-    }, [epoch, sessionKey, sessionId, transport]);
-    return earlier;
+export function ChatGallery({ sessionKey, sessionId, transport, focused }: GalleryProps) {
+    const images = useChatImages(sessionKey, sessionId, transport);
+    return focused ? <FocusedGallery images={images} /> : null;
 }
 
-export function ChatGallery(props: GalleryProps) {
-    const earlier = useEarlierImages(props);
-    return props.focused ? (
-        <FocusedGallery sessionKey={props.sessionKey} earlier={earlier} />
-    ) : null;
-}
-
-function FocusedGallery({ sessionKey, earlier }: { sessionKey: string; earlier: MediaItem[] }) {
+function FocusedGallery({ images }: { images: MediaItem[] }) {
     const target = useContext(Header);
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     const panelId = useId();
-    const order = useSdkSessionStore((s) => s.sessions[sessionKey]?.itemOrder);
-    const items = useSdkSessionStore((s) => s.sessions[sessionKey]?.itemsById);
-    const images = useMemo(() => {
-        const unique = new Map(earlier.map((image) => [image.key, image]));
-        if (items && order) {
-            for (const id of order) {
-                const item = items[id];
-                if (item) for (const image of chatImages(item)) unique.set(image.key, image);
-            }
-        }
-        return [...unique.values()];
-    }, [earlier, order, items]);
-
     if (!target || !images.length) return null;
     const label = open ? "Hide chat gallery" : "Show chat gallery";
     const close = () => {

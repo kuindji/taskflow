@@ -1,5 +1,6 @@
 import type { SdkTurnItem } from "@taskflow/shared";
-import { messageMediaItems, viewedImageItem, type MediaItem } from "@taskflow/session-ui";
+import { messageMediaItems, type MediaItem } from "./media-items";
+import { viewedImageItem } from "./work-group-media";
 
 // Stream updates replace the changed row. Avoid parsing the rest of the transcript again.
 const byItem = new WeakMap<SdkTurnItem, MediaItem[]>();

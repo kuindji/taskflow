@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
-import { forwardRef, useImperativeHandle, type ReactNode } from "react";
+import { forwardRef, useImperativeHandle, useLayoutEffect, type ReactNode } from "react";
 import { useMobileStore } from "@taskflow/mobile-core";
 import {
     makeSdkSessionKey,
+    SessionMediaContext,
+    type MediaItem,
     useSdkSessionStore,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
@@ -13,6 +15,7 @@ import { sdkState } from "../lib/session-test-fixtures";
 import { act, createElement, createRoot } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
 import { sessionUi } from "./session-ui-store";
+import { useMessageMedia } from "./media/MessageMediaContext";
 
 const closeCalls: { sessionId: string; interrupted: boolean }[] = [];
 let mockTransport: SdkTransport | null = null;
@@ -22,9 +25,20 @@ const prompts: { current?: string; rename: (name: string) => void }[] = [];
 
 await mock.module("react-native", () => {
     const View = forwardRef(function MockView(
-        props: { children?: ReactNode; accessibilityRole?: string; accessibilityLabel?: string },
+        props: {
+            children?: ReactNode;
+            accessibilityRole?: string;
+            accessibilityLabel?: string;
+            onLayout?: (event: {
+                nativeEvent: { layout: { width: number; height: number } };
+            }) => void;
+        },
         ref,
     ) {
+        const { onLayout } = props;
+        useLayoutEffect(() => {
+            onLayout?.({ nativeEvent: { layout: { width: 390, height: 600 } } });
+        }, [onLayout]);
         useImperativeHandle(ref, () => ({
             measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) =>
                 cb(336, 54, 40, 40),
@@ -94,6 +108,13 @@ await mock.module("react-native", () => {
             ),
         Platform: { OS: "ios", Version: "18.4", isPad: false },
         Pressable,
+        FlatList: ({
+            data,
+            renderItem,
+        }: {
+            data: MediaItem[];
+            renderItem: (row: { item: MediaItem }) => ReactNode;
+        }) => data.map((item) => createElement("div", { key: item.key }, renderItem({ item }))),
         ScrollView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
         StyleSheet: {
             absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
@@ -138,6 +159,38 @@ await mock.module("../native/preferences", () => ({
     },
 }));
 
+let activePreview: MediaItem[] | null = null;
+const previews: { names: string[]; index: number }[] = [];
+await mock.module("./media/MediaProvider", () => ({
+    MediaProvider: ({ sessionId, children }: { sessionId: string; children: ReactNode }) =>
+        createElement(
+            SessionMediaContext.Provider,
+            {
+                value: {
+                    sessionId,
+                    cache: null,
+                    attachmentsSupported: true,
+                    htmlRenderSupported: false,
+                    host: {},
+                    openViewer: (items, index) => {
+                        activePreview = items;
+                        previews.push({ names: items.map((item) => item.name), index });
+                    },
+                    closeViewer: (items) => {
+                        if (activePreview === items) activePreview = null;
+                    },
+                },
+            },
+            children,
+        ),
+}));
+await mock.module("./media/ChatImage", () => ({
+    ChatImage: ({ item }: { item: MediaItem }) => {
+        const { openItem } = useMessageMedia();
+        return createElement("button", { "aria-label": item.name, onClick: () => openItem(item) });
+    },
+}));
+
 await mock.module("./close-session", () => ({
     confirmAndCloseSession: ({ session }: { session: { id: string; state?: string } }) => {
         closeCalls.push({
@@ -150,6 +203,7 @@ await mock.module("./close-session", () => ({
 const { ConnectionContext } = await import("../connection/useConnection");
 const { ThemeProvider } = await import("../theme/ThemeProvider");
 const { DropdownHost } = await import("../ui/Dropdown");
+const { ChatGalleryHost } = await import("./media/ChatGallerySheet");
 const { SessionMenuButton } = await import("./SessionMenuButton");
 
 const theme = buildMobileTheme(bundledThemes[0].source);
@@ -199,6 +253,8 @@ afterEach(() => {
     cleanups.splice(0).forEach((fn) => fn());
     document.body.innerHTML = "";
     closeCalls.length = 0;
+    previews.length = 0;
+    activePreview = null;
     mockTransport = null;
     useMobileStore.setState({ projects: [], tasks: [], sessionStatuses: {} });
     useSdkSessionStore.setState({ sessions: {} });
@@ -218,9 +274,11 @@ async function mountMenu(sessionId: string, onChats?: () => void, terminalsSuppo
         root.render(
             <ConnectionContext.Provider value={connection}>
                 <ThemeProvider theme={theme}>
-                    <DropdownHost>
-                        <SessionMenuButton sessionId={sessionId} onChats={onChats} />
-                    </DropdownHost>
+                    <ChatGalleryHost>
+                        <DropdownHost>
+                            <SessionMenuButton sessionId={sessionId} onChats={onChats} />
+                        </DropdownHost>
+                    </ChatGalleryHost>
                 </ThemeProvider>
             </ConnectionContext.Provider>,
         );
@@ -241,6 +299,67 @@ async function openMenu(container: HTMLElement) {
 }
 
 describe("SessionMenuButton", () => {
+    test("Chat gallery opens the SDK chat's unique images and disappears when it has none", async () => {
+        mockTransport = {
+            sendRequest: async <TRes,>() => ({}) as TRes,
+            subscribeEvents: () => () => {},
+        };
+        seedProject({ id: "s1", type: "claude", mode: "sdk", label: "Claude" });
+        const key = seedLiveSdkSession("s1", null);
+        const { container } = await mountMenu("s1");
+        await openMenu(container);
+        const gallery = () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label="Chat gallery"]');
+        expect(gallery()).toBeNull();
+        await act(async () => {
+            useSdkSessionStore.setState({
+                sessions: {
+                    [key]: sdkState([
+                        {
+                            id: "first",
+                            kind: "file_read",
+                            turnId: "t",
+                            createdAt: "",
+                            path: "/a.png",
+                            status: "completed",
+                        },
+                        {
+                            id: "second",
+                            kind: "assistant_message",
+                            turnId: "t",
+                            createdAt: "",
+                            text: "![a](/a.png) ![b](/b.jpg)",
+                            streaming: false,
+                        },
+                    ]),
+                },
+            });
+        });
+        expect(gallery()).toBeTruthy();
+        await act(async () => gallery()?.click());
+        await act(async () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label="b.jpg"]')?.click(),
+        );
+        expect(previews).toEqual([{ names: ["a.png", "b.jpg"], index: 1 }]);
+        // The first snapshot after reconnect can have no images until older pages arrive.
+        await act(async () => {
+            useSdkSessionStore.setState({
+                sessions: { [key]: sdkState([], [], { snapshotEpoch: 2 }) },
+            });
+        });
+        expect(container.textContent).toContain("b.jpg");
+        expect(activePreview).not.toBeNull();
+        const close = container.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
+        await act(async () => close?.click());
+        expect(container.textContent).not.toContain("a.png");
+        expect(activePreview).toBeNull();
+        await act(async () => {
+            seedLiveSdkSession("s1", null);
+        });
+        await openMenu(container);
+        expect(gallery()).toBeNull();
+    });
+
     test("exposes Session options, Stop (when working), and Close session for a live SDK session", async () => {
         const requests: { type: string; payload: unknown }[] = [];
         mockTransport = {

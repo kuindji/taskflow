@@ -24,6 +24,8 @@ export {
     type SdkSubscribeOptions,
 } from "./store/sdk-session-store";
 
+export { useChatImages } from "./media/use-chat-images";
+
 export { useChatStarters } from "./store/use-chat-starters";
 
 export { createDraftSync, type DraftSync } from "./store/draft-sync";

@@ -15,6 +15,7 @@ import { RootNavigator } from "./navigation/RootNavigator";
 import { pendingPairLink } from "./navigation/pending-pair-link";
 import { PushProvider } from "./push/PushProvider";
 import { HtmlRenderFullscreenHost } from "./session/html-render/HtmlRenderFullscreenHost";
+import { ChatGalleryHost } from "./session/media/ChatGallerySheet";
 import { SvgRasteriserHost } from "./session/media/SvgRasteriserHost";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { mobileThemeById } from "./theme/theme";
@@ -96,16 +97,18 @@ function Navigation(): ReactElement {
         <AlertProvider navigationRef={navigationRef}>
             <StatusBar barStyle={isLight ? "dark-content" : "light-content"} />
             <PushProvider navigationRef={navigationRef} navigationReady={readyKey === resetKey}>
-                <NavigationContainer
-                    key={resetKey}
-                    ref={navigationRef}
-                    theme={navTheme}
-                    onReady={() => {
-                        links.onReady();
-                        setReadyKey(resetKey);
-                    }}>
-                    <RootNavigator />
-                </NavigationContainer>
+                <ChatGalleryHost key={resetKey}>
+                    <NavigationContainer
+                        key={resetKey}
+                        ref={navigationRef}
+                        theme={navTheme}
+                        onReady={() => {
+                            links.onReady();
+                            setReadyKey(resetKey);
+                        }}>
+                        <RootNavigator />
+                    </NavigationContainer>
+                </ChatGalleryHost>
             </PushProvider>
             <HtmlRenderFullscreenHost />
         </AlertProvider>

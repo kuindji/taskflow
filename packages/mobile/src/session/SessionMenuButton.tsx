@@ -3,6 +3,7 @@ import {
     makeSdkSessionKey,
     resolvePermissionFieldValue,
     sessionTurnKey,
+    useChatImages,
     useSdkComposerConfigOptions,
     useSdkSessionStore,
 } from "@taskflow/session-ui/core";
@@ -23,6 +24,7 @@ import { terminalFontSize, useTerminalFontSize } from "../terminal/terminal-font
 import { useTheme } from "../theme/useTheme";
 import type { DropdownOption } from "../ui/dropdown-context";
 import { GlassMenuButton } from "../ui/GlassMenuButton";
+import { useGalleryOpener } from "./media/chat-gallery-context";
 import { confirmAndCloseSession } from "./close-session";
 import { promptRenameSession } from "./rename-session";
 import { SessionOptionsSheet, type MobileConfigPatch } from "./SessionOptionsSheet";
@@ -30,10 +32,17 @@ import { sessionUi, useSessionUi } from "./session-ui-store";
 import { refreshStopClock, useSessionStopMode } from "./use-session-stop-mode";
 
 type SessionMenuAction =
-    "chats" | "options" | "smaller-text" | "larger-text" | "rename" | "close" | `stop:${string}`;
+    | "chats"
+    | "gallery"
+    | "options"
+    | "smaller-text"
+    | "larger-text"
+    | "rename"
+    | "close"
+    | `stop:${string}`;
 
 /**
- * Header `…` action menu. For a chat: Chats (where no panel has them), Session options, Stop / Force
+ * Header `…` action menu. For a chat: Chats (where no panel has them), Chat gallery, Session options, Stop / Force
  * stop while a turn is running, and Close session. For a terminal: Chats, text size, Rename and
  * Close session. Shared by the iPhone `NavBar` and iPad `WorkspaceHeader`.
  */
@@ -77,6 +86,9 @@ export function SessionMenuButton(props: {
     const canControlTerminal = ref !== undefined && ref.mode !== "sdk" && terminalsSupported;
     const textSize = useTerminalFontSize();
     const view = resolveSessionView(ref, status, sdk);
+    const galleryKey = view === "chat" || view === "transcript" ? sessionKey : null;
+    const images = useChatImages(galleryKey, sessionId, transport);
+    const openGallery = useGalleryOpener(galleryKey, sessionId, transport, props.dismissKey);
     const meta = sdk?.snapshotMeta;
     const closed = meta?.state === "closed";
     const canControlLive = view === "chat" && !closed && sessionKey !== null;
@@ -127,6 +139,8 @@ export function SessionMenuButton(props: {
         if (!transport || !ref) return [];
         const list: DropdownOption<SessionMenuAction>[] = [];
         if (hasChats) list.push({ value: "chats", label: "Chats", icon: "chats" });
+        if (images.length)
+            list.push({ value: "gallery", label: "Chat gallery", codeWell: String(images.length) });
         if (ref.mode !== "sdk" && !canControlTerminal) return list;
         if (canControlTerminal) {
             list.push(
@@ -174,6 +188,7 @@ export function SessionMenuButton(props: {
         transport,
         ref,
         hasChats,
+        images.length,
         canControlTerminal,
         textSize,
         canControlLive,
@@ -293,6 +308,11 @@ export function SessionMenuButton(props: {
                 if (transport && ref) promptRenameSession(transport, ref);
                 return;
             }
+            if (action === "gallery") {
+                Keyboard.dismiss();
+                openGallery(images);
+                return;
+            }
             if (action === "options") {
                 if (!canControlLive) return;
                 Keyboard.dismiss();
@@ -316,6 +336,8 @@ export function SessionMenuButton(props: {
         },
         [
             onChats,
+            openGallery,
+            images,
             canControlLive,
             pressStop,
             transport,
