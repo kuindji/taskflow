@@ -190,6 +190,7 @@ describe("SDK flow steps", () => {
             expect((await refs()).map((ref) => ref.id)).toEqual([second]);
             expect((await run()).status).toBe("running");
             expect(h.closedChats.get(first)?.ref).not.toHaveProperty("flow");
+            expect(h.closedChats.get(first)?.ref.automatedOpening).toBe(true);
         });
 
         test.each(["action-complete", "complete"])(

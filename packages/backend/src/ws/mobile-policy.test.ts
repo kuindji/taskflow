@@ -67,14 +67,13 @@ describe("mobile WS allowlist", () => {
         await expectRejects(guard(MSG.SDK_SESSION_VISIT, { sessionId: "s1", outcome: "o1" }, ctx));
     });
 
-    test("agent commands are session-scoped", async () => {
+    test("agent commands and previous opening messages are session-scoped", async () => {
         const eligible = createGuard("sdk");
-        await expectRejects(guard(MSG.SDK_SESSION_COMMANDS, {}, ctx), /sessionId/);
-        await expectRejects(
-            guard(MSG.SDK_SESSION_COMMANDS, { sessionId: "s1" }, ctx),
-            /not accessible/,
-        );
-        await eligible(MSG.SDK_SESSION_COMMANDS, { sessionId: "s1" }, ctx);
+        for (const type of [MSG.SDK_SESSION_COMMANDS, MSG.SDK_SESSION_STARTERS]) {
+            await expectRejects(guard(type, {}, ctx), /sessionId/);
+            await expectRejects(guard(type, { sessionId: "s1" }, ctx), /not accessible/);
+            await eligible(type, { sessionId: "s1" }, ctx);
+        }
     });
 
     test("a chat's notification setting is session-scoped", async () => {

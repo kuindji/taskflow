@@ -1300,6 +1300,36 @@ describe("SdkComposer slash menu", () => {
         return { textarea, sent, interrupts, needed, render, type, press, moveCaret };
     }
 
+    test("Up selects a previous opening, editing is separate from sending", async () => {
+        const { textarea, sent, press, type } = await renderMenu({
+            starters: ["Newest", "Check\nthe build"],
+        });
+        expect(await press("ArrowUp")).toBe(true);
+        expect(document.activeElement?.textContent).toBe("Newest");
+        const keyOnChoice = (key: string) =>
+            act(() => {
+                document.activeElement?.dispatchEvent(
+                    new KeyboardEvent("keydown", { key, bubbles: true }),
+                );
+            });
+        keyOnChoice("ArrowUp");
+        const choice = document.activeElement;
+        if (!(choice instanceof HTMLButtonElement)) throw new Error("no opening focused");
+        expect(choice.textContent).toBe("Check\nthe build");
+        keyOnChoice("Enter");
+        act(() => choice.click());
+        expect(document.activeElement).toBe(textarea);
+        expect(textarea.value).toBe("Check\nthe build");
+        expect(textarea.selectionStart).toBe(textarea.value.length);
+        expect(document.body.textContent).not.toContain("Recent opening messages");
+        await press("Enter", { repeat: true });
+        expect(sent).toEqual([]);
+        await type("Check\nthe new build");
+        expect(await press("ArrowUp")).toBe(false);
+        await press("Enter");
+        expect(sent.map((item) => item.text)).toEqual(["Check\nthe new build"]);
+    });
+
     const listbox = () => document.querySelector<HTMLElement>("[role='listbox']");
     const options = () =>
         Array.from(document.querySelectorAll<HTMLElement>("[role='listbox'] [role='option']"));

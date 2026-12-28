@@ -26,7 +26,11 @@ export function closedChatEntry(ref: SessionRef, owner: SessionOwnerRef): Closed
     const { closedAt, restoreError, flow: _flow, internal: _internal, ...stored } = ref;
     return {
         version: 1,
-        ref: stored,
+        // Restoring a chat mustn't restart a flow or schedule. Keep only the origin of its text.
+        ref:
+            ref.mode === "sdk" && (ref.flow || ref.internal)
+                ? { ...stored, automatedOpening: true }
+                : stored,
         owner,
         closedAt: closedAt ?? new Date().toISOString(),
         ...(restoreError !== undefined && { restoreError }),

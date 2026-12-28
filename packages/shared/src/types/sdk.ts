@@ -571,6 +571,15 @@ export interface SdkCommand {
     kind: "command" | "skill";
 }
 
+/** Opening messages from other chats in this chat's workspace, newest first. */
+export interface SdkSessionStartersPayload {
+    sessionId: string;
+}
+
+export interface SdkSessionStartersResponse {
+    starters: string[];
+}
+
 export interface SdkSessionCommandsPayload {
     sessionId: string;
 }

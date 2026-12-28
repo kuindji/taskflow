@@ -133,6 +133,7 @@ describe("a hidden chat", () => {
         expect(await storedRefs()).toEqual([]);
         expect(history()).toMatchObject([{ ref: { id, label: "[Scheduled] Nightly" } }]);
         expect(history()[0].ref).not.toHaveProperty("internal");
+        expect(history()[0].ref.automatedOpening).toBe(true);
         expect(mentions(id)).toEqual([]);
         expect(h.sdkManager.isInternal(id)).toBe(false);
     });

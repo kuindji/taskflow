@@ -172,6 +172,7 @@ export const MSG = {
     SDK_SESSION_SET_CONFIG: "sdk-session:set-config",
     SDK_SESSION_ITEM_DETAIL: "sdk-session:item-detail",
     /** The commands and skills a live session's agent can run right now. */
+    SDK_SESSION_STARTERS: "sdk-session:starters",
     SDK_SESSION_COMMANDS: "sdk-session:commands",
     SDK_SESSION_EVENT: "sdk-session:event",
     SDK_SESSION_QUEUE_CHANGED: "sdk-session:queue-changed",

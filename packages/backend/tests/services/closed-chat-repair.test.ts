@@ -446,7 +446,7 @@ describe("repairClosedChats", () => {
             const { taskStore, store } = await startUp();
 
             const [closed] = store.list({ taskId });
-            expect(closed.ref).toEqual(ref("s1"));
+            expect(closed.ref).toEqual(ref("s1", { automatedOpening: true }));
             expect(Date.now() - Date.parse(closed.closedAt)).toBeLessThan(60_000);
             expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
             expect(await content(sessionLog("s1"))).toBeNull();

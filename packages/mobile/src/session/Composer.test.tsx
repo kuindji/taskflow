@@ -75,6 +75,10 @@ function FakeTextInput(props: {
             entry.clearCalls += 1;
         },
         isFocused: () => entry.focused,
+        focus: () => {
+            entry.focused = true;
+            nextFocused = true;
+        },
         setSelection: (start: number, end: number) => {
             setSelectionCalls.push([start, end]);
         },
@@ -231,6 +235,55 @@ function mountComposer(transport: SdkTransport, sessionId = "s1") {
 }
 
 describe("Composer", () => {
+    test("an opening goes into the editable draft without sending or replacing typed text", async () => {
+        const calls: string[] = [];
+        const { container, sessionKey } = mountComposer({
+            sendRequest: async <TRes,>(name: string) => {
+                calls.push(name);
+                return { starters: ["Review this"] } as TRes;
+            },
+            subscribeEvents: () => () => {},
+        });
+        await act(async () => {
+            useSdkSessionStore.setState({ sessions: { [sessionKey]: sdkState() } });
+        });
+        await press(container, "Review this");
+        expect(mountedInputs.at(-1)?.focused).toBe(true);
+        expect(mountedInputs.at(-1)?.value).toBe("Review this");
+        expect(setSelectionCalls.at(-1)).toEqual([11, 11]);
+        expect(container.textContent).not.toContain("Recent opening messages");
+        await type("Review this file");
+        expect(useSdkSessionStore.getState().draftsBySession[sessionKey]).toBe("Review this file");
+        expect(calls).toEqual([MSG.SDK_SESSION_STARTERS]);
+    });
+    test("a late list cannot replace a draft or appear over a started chat", async () => {
+        const answer = Promise.withResolvers<{ starters: string[] }>();
+        const calls: string[] = [];
+        const { container, sessionKey } = mountComposer({
+            sendRequest: async <TRes,>(name: string) => {
+                calls.push(name);
+                return (await answer.promise) as TRes;
+            },
+            subscribeEvents: () => () => {},
+        });
+        act(() => useSdkSessionStore.setState({ sessions: { [sessionKey]: sdkState() } }));
+        await type("Already typing");
+        await act(async () => {
+            answer.resolve({ starters: ["A previous draft"] });
+        });
+        expect(container.textContent).not.toContain("Recent opening messages");
+        expect(mountedInputs.at(-1)?.value).toBe("Already typing");
+        await type("");
+        expect(container.textContent).toContain("Recent opening messages");
+        act(() =>
+            useSdkSessionStore.setState({
+                sessions: { [sessionKey]: sdkState([], [], { hasMoreHistory: true }) },
+            }),
+        );
+        expect(container.textContent).not.toContain("Recent opening messages");
+        expect(calls).toEqual([MSG.SDK_SESSION_STARTERS]);
+    });
+
     test("clears draft, resets native TextInput, preserves focus, and drops stale onChangeText after send", async () => {
         const sent: unknown[] = [];
         const transport: SdkTransport = {

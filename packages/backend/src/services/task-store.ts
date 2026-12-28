@@ -27,6 +27,7 @@ import { addAttribute, editAttribute, removeAttribute } from "./attribute-mutati
 import { ConflictError, NotFoundError } from "./errors";
 import { acquireFileMutationLock } from "./file-mutation-lock";
 import { ownerKey } from "./session-owner";
+import { readChatStarter } from "./first-message";
 import { isTerminalGrid } from "./terminal-grid";
 import { joinTerminalHistory, type TerminalHistoryEntry } from "./terminal-history";
 import { parseMessageSender } from "./sdk/agent-message";
@@ -1177,6 +1178,10 @@ export class TaskStore {
             ),
         );
         return sizes.some((size) => size > 0);
+    }
+
+    readSdkChatStarter(ownerId: string, sessionId: string): Promise<string | null> {
+        return readChatStarter(this.sdkSessionLogPath(ownerId, sessionId));
     }
 
     async readSdkSessionEvents(ownerId: string, sessionId: string): Promise<string[]> {

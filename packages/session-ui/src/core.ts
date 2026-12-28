@@ -24,6 +24,8 @@ export {
     type SdkSubscribeOptions,
 } from "./store/sdk-session-store";
 
+export { useChatStarters } from "./store/use-chat-starters";
+
 export { createDraftSync, type DraftSync } from "./store/draft-sync";
 
 export { caretAfterMerge, type DraftSyncRecord } from "./store/draft-merge";

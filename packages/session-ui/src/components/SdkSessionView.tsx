@@ -41,6 +41,7 @@ import {
     useOlderPages,
     useQueueKnown,
 } from "../store/lost-answer";
+import { useChatStarters } from "../store/use-chat-starters";
 import { SdkMediaProvider } from "../media/MediaContext";
 import { openExternalUrl } from "../media/open-external-url";
 import {
@@ -694,6 +695,7 @@ export const SdkSessionView = memo(function SdkSessionView({
         [notifications, sessionKey],
     );
 
+    const starters = useChatStarters(sessionKey, sessionId, transport, queueKnown);
     const commands = useSdkSessionStore((state) => state.commandsBySession[sessionKey]);
     const handleCommandsNeeded = useCallback(() => {
         void useSdkSessionStore.getState().loadCommands(sessionKey, transport, sessionId);
@@ -946,6 +948,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                                 onInputChange={onComposerInputChange}
                                 waitingLabel={formatBackgroundWork(snapshotMeta?.backgroundWork)}
                                 notice={composerNotice}
+                                starters={starters}
                                 commands={commands}
                                 onCommandsNeeded={handleCommandsNeeded}
                                 placeholder={

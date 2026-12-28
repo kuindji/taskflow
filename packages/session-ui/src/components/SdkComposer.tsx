@@ -156,6 +156,8 @@ export interface SdkComposerProps {
     notice?: string | null;
     /** What the agent can run, for the `/` menu. */
     commands?: SdkCommandsState;
+    /** Opening messages to offer in a new chat, newest first. */
+    starters?: string[];
     /** The `/` menu opened: the host refreshes `commands`. */
     onCommandsNeeded?: () => void;
     className?: string;
@@ -268,6 +270,7 @@ export const SdkComposer = memo(function SdkComposer({
     waitingLabel = null,
     notice = null,
     commands,
+    starters,
     onCommandsNeeded,
     className,
 }: SdkComposerProps) {
@@ -710,7 +713,7 @@ export const SdkComposer = memo(function SdkComposer({
     }, [disabled, sending, onResumeQueue]);
 
     /** The last key the menu took; until it is pressed anew, its repeats are the same press. */
-    const slashHeldKeyRef = useRef<string | null>(null);
+    const menuHeldKeyRef = useRef<string | null>(null);
     /** The open menu's keys; false leaves the key to the composer. */
     const handleSlashKey = (event: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
         if (!slashOpen || slashWord === null) return false;
@@ -748,15 +751,49 @@ export const SdkComposer = memo(function SdkComposer({
         }
     };
 
+    const starterList = useRef<HTMLDivElement>(null);
+    const showStarters =
+        starters?.length &&
+        !text &&
+        !disabled &&
+        !isRunning &&
+        !sending &&
+        !submitting &&
+        !editingQueued &&
+        !hasAttachmentContent;
+    // On short windows the most recent opening would otherwise start below the fold.
+    useLayoutEffect(() => {
+        const list = starterList.current;
+        if (showStarters && list) list.scrollTop = list.scrollHeight;
+    }, [showStarters, starters]);
+    const pickStarter = (prompt: string) => {
+        if (textareaRef.current?.value !== "") return;
+        nextCaretRef.current = { text: prompt, caret: prompt.length };
+        updateText(prompt);
+        textareaRef.current.focus();
+    };
+
     const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
         // The text stays as it is until it is known to be sent; Escape would drop an edit.
         if (sending) return;
         if (!event.nativeEvent.isComposing) {
             // A key held past the menu's closing does nothing more: Enter must not go on to
             // send the pick, nor Escape to interrupt.
-            const sameKey = slashHeldKeyRef.current === event.key;
+            if (
+                showStarters &&
+                event.key === "ArrowUp" &&
+                !event.shiftKey &&
+                !event.altKey &&
+                !event.metaKey &&
+                !event.ctrlKey
+            ) {
+                event.preventDefault();
+                starterList.current?.querySelector<HTMLButtonElement>("button:last-child")?.focus();
+                return;
+            }
+            const sameKey = menuHeldKeyRef.current === event.key;
             if (handleSlashKey(event)) {
-                slashHeldKeyRef.current = event.key;
+                menuHeldKeyRef.current = event.key;
                 event.preventDefault();
                 return;
             }
@@ -764,7 +801,7 @@ export const SdkComposer = memo(function SdkComposer({
                 event.preventDefault();
                 return;
             }
-            if (sameKey) slashHeldKeyRef.current = null;
+            if (sameKey) menuHeldKeyRef.current = null;
         }
         const modPressed = isMac
             ? event.metaKey && !event.ctrlKey
@@ -906,6 +943,53 @@ export const SdkComposer = memo(function SdkComposer({
                 className,
             )}>
             <div className="flex w-full flex-col gap-2.5">
+                {showStarters && starters ? (
+                    <div role="group" aria-label="Recent opening messages" className="min-w-0">
+                        <div className="text-muted-foreground flex justify-between px-3 pb-1 text-xs">
+                            Recent opening messages
+                            <span aria-hidden="true">↑ to choose</span>
+                        </div>
+                        <div ref={starterList} className="max-h-[25vh] overflow-y-auto">
+                            {/* Most recent nearest the input, like the first Up in a shell. */}
+                            {[...starters].reverse().map((prompt) => (
+                                <button
+                                    key={prompt}
+                                    type="button"
+                                    title={prompt}
+                                    onClick={() => pickStarter(prompt)}
+                                    onKeyDown={(event) => {
+                                        const button = event.currentTarget;
+                                        if (event.key === "Enter") {
+                                            // A held Enter mustn't send the text we just picked.
+                                            menuHeldKeyRef.current = event.key;
+                                            return;
+                                        }
+                                        if (
+                                            event.key === "ArrowUp" ||
+                                            event.key === "ArrowDown" ||
+                                            event.key === "Escape"
+                                        ) {
+                                            event.preventDefault();
+                                            const next =
+                                                event.key === "ArrowUp"
+                                                    ? button.previousElementSibling
+                                                    : button.nextElementSibling;
+                                            if (
+                                                event.key !== "Escape" &&
+                                                next instanceof HTMLElement
+                                            )
+                                                next.focus();
+                                            else if (event.key !== "ArrowUp")
+                                                textareaRef.current?.focus();
+                                        }
+                                    }}
+                                    className="text-foreground hover:bg-accent/10 focus-visible:bg-accent/15 focus-visible:ring-ring block w-full truncate rounded-lg px-3 py-1.5 text-left text-sm focus-visible:ring-1 focus-visible:outline-none focus-visible:ring-inset">
+                                    {prompt}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                ) : null}
                 {notice ? (
                     <div
                         role="status"

@@ -91,6 +91,72 @@ describe("closed chat requests", () => {
         expect(await list({ projectId })).toMatchObject({ chats: [{ id: "project" }] });
     });
 
+    it("offers unique opening texts from open and closed chats in this workspace only", async () => {
+        const { store, router } = harness;
+        const start = async () =>
+            (
+                (await router.handle(MSG.SESSION_CREATE, {
+                    taskId,
+                    type: "claude",
+                    mode: "sdk",
+                })) as { sessionId: string }
+            ).sessionId;
+        const message = (text: string, extra = {}) =>
+            JSON.stringify({
+                v: 1,
+                event: { type: "item.upsert", item: { kind: "user_message", text, ...extra } },
+            });
+        const old = await start();
+        await store.appendSdkSessionEvents(taskId, old, [
+            message("Open chat"),
+            message("Follow-up"),
+        ]);
+        const closedAt = "2026-12-12T10:00:00.000Z";
+        for (const [id, line] of Object.entries({
+            first: message("Review\nthis change", { attachments: [{ id: "old" }] }),
+            duplicate: message("Open chat"),
+            command: message("/compact"),
+            agent: message("From agent", { sender: { sessionId: "agent" } }),
+            truncated: message("Part", { textTruncated: true }),
+            huge: message("x".repeat(70000)),
+            internal: message("Automation"),
+            automated: message("Closed step"),
+            legacy: message("Old step"),
+            elsewhere: message("Project chat"),
+        })) {
+            const elsewhere = id === "elsewhere";
+            await store.appendSdkSessionEvents(elsewhere ? projectId : taskId, id, [
+                line,
+                message("Second"),
+            ]);
+            await addEntry(
+                id,
+                elsewhere ? { projectId } : { taskId },
+                closedAt,
+                id === "internal"
+                    ? { internal: true }
+                    : id === "automated"
+                      ? { automatedOpening: true }
+                      : id === "legacy"
+                        ? { labelSource: "fixed" }
+                        : {},
+            );
+        }
+        const sessionId = await start();
+        await store.appendSdkSessionEvents(taskId, sessionId, [message("Self")]);
+        const payload = { sessionId, projectId };
+        expect(await router.handle(MSG.SDK_SESSION_STARTERS, payload)).toEqual({
+            starters: ["Open chat", "Review\nthis change"],
+        });
+        expect(
+            await router.handle(MSG.SDK_SESSION_STARTERS, payload, {
+                principal: "mobile",
+                clientId: "phone",
+                mobileSessionId: "revoked",
+            }),
+        ).toEqual({ starters: [] });
+    });
+
     it("needs exactly one owner", async () => {
         await expectRejects(list({}), "Either 'taskId' or 'projectId' is required");
         await expectRejects(list({ taskId, projectId }), "Either 'taskId' or 'projectId'");

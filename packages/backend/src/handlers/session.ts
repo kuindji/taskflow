@@ -6,6 +6,8 @@ import type {
     SdkBroadcastTargetsResponse,
     SdkMediaResource,
     SdkSessionCommandsPayload,
+    SdkSessionStartersPayload,
+    SdkSessionStartersResponse,
     SdkSessionHistoryPagePayload,
     SdkSessionInterruptPayload,
     SdkSessionVisitPayload,
@@ -663,6 +665,14 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         const { sessionId, itemId, field, offset, limit } = payload as SdkSessionItemDetailPayload;
         return requireSdkManager().getItemDetail(sessionId, itemId, field, offset, limit, ctx);
     });
+
+    router.register(
+        MSG.SDK_SESSION_STARTERS,
+        async (payload, ctx): Promise<SdkSessionStartersResponse> => {
+            const { sessionId } = payload as SdkSessionStartersPayload;
+            return { starters: await sessionLifecycle.chatStarters(sessionId, ctx) };
+        },
+    );
 
     router.register(MSG.SDK_SESSION_COMMANDS, async (payload, ctx) => {
         const { sessionId } = payload as SdkSessionCommandsPayload;

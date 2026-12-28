@@ -6,6 +6,7 @@ import { withoutKimiInstructions } from "./internal-agent-skill";
 import { antigravityHome, findConversationFile, openCodeDbPath } from "./native-session-discovery";
 import { queryReadOnly } from "./read-only-db";
 import { readLines } from "./read-lines";
+import { readSenderLine } from "./sdk/agent-message";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -166,6 +167,31 @@ export function firstMessageFromTranscript(records: readonly string[]): string |
             text = event.delta;
         }
         if (typeof text === "string" && isNamingText(text)) return text;
+    }
+    return null;
+}
+
+/** Read only the start of a transcript. A partial message or a follow-up is no substitute
+ * for the opening, even if it would be good enough to name the chat. */
+export async function readChatStarter(path: string): Promise<string | null> {
+    try {
+        const prefix = await Bun.file(path)
+            .slice(0, 64 * 1024)
+            .text();
+        for (const line of prefix.split("\n")) {
+            if (!line) continue;
+            const record = parseRecord(line);
+            if (!record.v && !record.event) return null;
+            const event = asRecord(record.event);
+            if (event.type === "turn.completed" || event.type === "session.usage") return null;
+            if (event.type !== "item.upsert") continue;
+            const item = asRecord(event.item);
+            if (item.kind !== "user_message" || item.sender || item.textTruncated) return null;
+            const text = typeof item.text === "string" ? item.text.trim() : "";
+            return text.length <= 8192 && isNamingText(text) && !readSenderLine(text) ? text : null;
+        }
+    } catch {
+        // A chat may have moved or been deleted since it was listed.
     }
     return null;
 }

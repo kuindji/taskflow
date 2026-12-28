@@ -7,6 +7,7 @@ import {
     sessionTurnKey,
     slashQuery,
     useArrivedDraft,
+    useChatStarters,
     useDraftNeedsOlderPage,
     useOlderPages,
     useQueueKnown,
@@ -42,6 +43,7 @@ import {
     Keyboard,
     Platform,
     Pressable,
+    ScrollView,
     StyleSheet,
     TextInput,
     useWindowDimensions,
@@ -61,7 +63,7 @@ import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { PenIcon } from "../ui/PenIcon";
 import { Reveal } from "../ui/Reveal";
-import { RADIUS } from "../ui/tokens";
+import { CONTROL_HEIGHT, RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { attachmentDrafts } from "./attachment-drafts-store";
 import { AvailableHeightContext } from "./available-height";
@@ -174,6 +176,16 @@ export function Composer(props: {
 
     /** Where a pick puts the caret, once the input shows the picked text. */
     const pickedCaretRef = useRef<{ text: string; caret: number } | null>(null);
+    const pickStarter = (text: string) => {
+        if (
+            activeSessionKeyRef.current !== sessionKey ||
+            useSdkSessionStore.getState().draftsBySession[sessionKey]
+        )
+            return;
+        pickedCaretRef.current = { text, caret: text.length };
+        setDraft(sessionKey, text);
+        inputRef.current?.focus();
+    };
     const pickSlashCommand = useCallback(
         (name: string) => {
             const live = useSdkSessionStore.getState().draftsBySession[sessionKey] ?? "";
@@ -254,6 +266,7 @@ export function Composer(props: {
 
     // A message whose answer was lost may have arrived: as a draft it would go out twice.
     const queueKnown = useQueueKnown(sessionKey);
+    const starters = useChatStarters(sessionKey, sessionId, transport, queueKnown);
     useOlderPages(useDraftNeedsOlderPage(sessionKey, queueKnown), sessionKey, sessionId, transport);
     const forgetArrived = useCallback(
         ({ attachmentIds }: SdkSentMessage) => {
@@ -470,6 +483,35 @@ export function Composer(props: {
                     </View>
                 ) : null}
             </Reveal>
+            {starters && !draft && !sending && !preparing && !drafts.length && !requests.length ? (
+                <View style={[styles.starters, { backgroundColor: theme.card }]}>
+                    <AppText
+                        weight="medium"
+                        style={[styles.startersHeading, { color: theme.cardMutedForeground }]}>
+                        Recent opening messages
+                    </AppText>
+                    <ScrollView style={styles.starterList} keyboardShouldPersistTaps="always">
+                        {starters.map((prompt) => (
+                            <Pressable
+                                key={prompt}
+                                accessibilityRole="button"
+                                accessibilityLabel={prompt}
+                                accessibilityHint="Edit this opening message"
+                                onPress={() => pickStarter(prompt)}
+                                style={({ pressed }) => [
+                                    styles.starter,
+                                    pressed && { backgroundColor: theme.selectedOnCard },
+                                ]}>
+                                <AppText
+                                    numberOfLines={2}
+                                    style={{ fontSize: TYPE.sm, color: theme.cardForeground }}>
+                                    {prompt}
+                                </AppText>
+                            </Pressable>
+                        ))}
+                    </ScrollView>
+                </View>
+            ) : null}
             {slashOpen ? (
                 // Keyed by the query, so each new list starts at its best match.
                 <SlashMenu
@@ -599,6 +641,15 @@ const styles = StyleSheet.create({
         justifyContent: "flex-end",
         paddingHorizontal: 12,
         paddingTop: 6,
+    },
+    starters: { flexShrink: 1, marginBottom: 8, borderRadius: RADIUS.md, overflow: "hidden" },
+    startersHeading: { fontSize: TYPE.xs, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 },
+    starterList: { flexGrow: 0, maxHeight: 3 * CONTROL_HEIGHT.md },
+    starter: {
+        minHeight: CONTROL_HEIGHT.md,
+        justifyContent: "center",
+        paddingHorizontal: 14,
+        paddingVertical: 5,
     },
     statusRow: {
         flexDirection: "row",

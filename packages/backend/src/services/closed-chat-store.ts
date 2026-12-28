@@ -2,6 +2,7 @@ import type { SessionOwnerRef, SessionRef } from "@taskflow/shared";
 import { mkdir, readFile, readdir, rm, stat } from "fs/promises";
 import { join } from "path";
 import type { MediaStore } from "./media/media-store";
+import { readChatStarter } from "./first-message";
 import { ownerIdOf, sameOwner } from "./session-owner";
 import type { TaskStore } from "./task-store";
 import { isJsonParseError, isMissingFileError } from "./task-store-helpers";
@@ -37,6 +38,7 @@ export interface ClosedChatStore {
     init(): Promise<void>;
     /** Newest first. */
     list(owner: SessionOwnerRef): ClosedChatEntry[];
+    readStarter(sessionId: string): Promise<string | null>;
     get(sessionId: string): ClosedChatEntry | undefined;
     all(): ClosedChatEntry[];
     /** Every session with an entry here, including the entries `init` could not read. */
@@ -278,6 +280,7 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
         },
         list: (owner) =>
             newestFirst([...entries.values()].filter((entry) => sameOwner(entry.owner, owner))),
+        readStarter: (sessionId) => readChatStarter(transcriptPath(sessionId)),
         get: (sessionId) => entries.get(sessionId),
         all: () => [...entries.values()],
         sessionIds: () => new Set([...entries.keys(), ...unreadable]),

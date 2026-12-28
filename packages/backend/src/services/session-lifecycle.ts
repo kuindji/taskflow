@@ -62,6 +62,7 @@ import { dirname } from "path";
 import { config } from "../config";
 import {
     filterMasterSessions,
+    filterOwnerSessions,
     filterProjectSessions,
     filterTaskSessions,
     registerSessionVisibilityGate,
@@ -2427,6 +2428,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         opts.resumeSession?.label ??
                         getDefaultSessionLabel(type, accountName),
                     ...startLabelSource(opts),
+                    automatedOpening: opts.resumeSession
+                        ? opts.resumeSession.automatedOpening
+                        : Boolean(flow || opts.internal),
                     createdAt: opts.resumeSession?.createdAt ?? new Date().toISOString(),
                     instance: config.instanceId,
                     bootId: config.bootId,
@@ -3222,6 +3226,68 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         if (sdkSessionManager?.has(sessionId)) return true;
         const found = await findSession(sessionId);
         return found?.session.mode === "sdk";
+    }
+
+    /** The caller names the new chat, never the workspace or the files to read. */
+    async function chatStarters(sessionId: string, ctx: ClientContext): Promise<string[]> {
+        const owner = getLiveOrStartingOwner(sessionId);
+        if (
+            !owner ||
+            !sdkSessionManager?.isLive(sessionId) ||
+            sdkSessionManager.isInternal(sessionId)
+        )
+            return [];
+
+        const open = filterOwnerSessions(
+            await listOwnedSessionRefs(owner),
+            config.instanceId,
+            ownerKey(owner),
+        );
+        const closed = closedChats?.list(owner) ?? [];
+        const candidates = [
+            ...open.map((ref) => ({ ref, closed: false })),
+            ...closed.map(({ ref }) => ({ ref, closed: true })),
+        ]
+            .filter(
+                ({ ref }) =>
+                    ref.id !== sessionId &&
+                    ref.instance === config.instanceId &&
+                    ref.mode === "sdk" &&
+                    !ref.flow &&
+                    !ref.internal &&
+                    // Older history dropped origin. A fixed name can be a flow step or schedule.
+                    !(
+                        ref.automatedOpening ??
+                        (ref.labelSource === "fixed" || ref.label.startsWith("[Scheduled] "))
+                    ),
+            )
+            .sort((a, b) => Date.parse(b.ref.createdAt) - Date.parse(a.ref.createdAt));
+
+        // Cap both the number of files opened and the size of each prefix, even when
+        // this workspace has hundreds of empty or identical chats.
+        const starters = new Set<string>();
+        for (const { ref, closed: inHistory } of candidates.slice(0, 20)) {
+            const text = inHistory
+                ? await closedChats?.readStarter(ref.id)
+                : await taskStore.readSdkChatStarter(ownerIdOf(owner), ref.id);
+            if (text) starters.add(text);
+            if (starters.size === 5) break;
+        }
+        if (
+            ctx.principal === "mobile" &&
+            (!(await isOwnerActiveForMobile(owner)) || !isMobilePairingActive(ctx.mobileSessionId))
+        )
+            return [];
+        const current = getLiveOrStartingOwner(sessionId);
+        if (
+            !current ||
+            !sameOwner(current, owner) ||
+            isOwnerRemoving(ownerKey(owner)) ||
+            !sdkSessionManager.isLive(sessionId) ||
+            sdkSessionManager.isClosing(sessionId)
+        )
+            return [];
+        return [...starters];
     }
 
     async function isSessionMobileEligible(sessionId: string): Promise<boolean> {
@@ -4842,6 +4908,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         getLiveOrStartingOwner,
         countLiveSessionsByAgent,
         isSdkSession,
+        chatStarters,
         isSessionMobileEligible,
         chatDraftState,
         isTerminalMobileEligible,

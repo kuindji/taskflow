@@ -20,6 +20,8 @@ export interface SessionRef {
     trayExclude?: boolean;
     /** A chat Taskflow runs in the background. Clients see it only once it is in history. */
     internal?: true;
+    /** Whether a flow or schedule supplied the opening. Survives restoring it as a regular chat. */
+    automatedOpening?: boolean;
     /** The remote agent's Claude Remote Control session. It dies with its backend and is never restored. */
     remoteControl?: boolean;
     /** Backend lifetime that most recently owned the live PTY or SDK session. */
