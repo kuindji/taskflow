@@ -7,18 +7,35 @@ import { mobileThemeById } from "../../theme/theme";
 
 const box = ({ children }: { children?: ReactNode }) => createElement("div", null, children);
 let initialRow = 0;
+let flatListStyle: { minWidth?: number } | undefined;
+let flatListContentStyle: { paddingVertical?: number } | undefined;
+let scrollContentStyle: { paddingVertical?: number } | undefined;
+let codeNumberOfLines: number | undefined;
 await mock.module("react-native", () => ({
     ActivityIndicator: () => null,
     View: box,
-    Text: box,
-    ScrollView: box,
+    Text: (props: { children?: ReactNode; numberOfLines?: number; selectable?: boolean }) => {
+        if (props.selectable) codeNumberOfLines = props.numberOfLines;
+        return createElement("span", null, props.children);
+    },
+    ScrollView: (props: {
+        children?: ReactNode;
+        contentContainerStyle?: { paddingVertical?: number };
+    }) => {
+        scrollContentStyle = props.contentContainerStyle;
+        return createElement("div", null, props.children);
+    },
     Modal: box,
     FlatList: (props: {
         data: unknown[];
+        style?: { minWidth?: number };
+        contentContainerStyle?: { paddingVertical?: number };
         initialScrollIndex: number;
         renderItem: (row: { item: unknown; index: number }) => ReactNode;
     }) => {
         initialRow = props.initialScrollIndex;
+        flatListStyle = props.style;
+        flatListContentStyle = props.contentContainerStyle;
         return props.data.map((item, index) =>
             createElement("div", { key: index }, props.renderItem({ item, index })),
         );
@@ -84,4 +101,20 @@ test("failed previews can retry and explain a binary response", async () => {
     expect(container.textContent).toContain("File unavailable");
     await act(async () => container.querySelector("button")?.click());
     expect(container.textContent).toContain("binary file");
+});
+
+test("long lines widen the list for horizontal scroll and minified lines skip highlighting", async () => {
+    await show(async () => ({ content: `const x = "${"a".repeat(200)}";` }));
+    expect(flatListStyle?.minWidth).toBeGreaterThan(1500);
+    expect(flatListContentStyle?.paddingVertical).toBe(10);
+    expect(scrollContentStyle?.paddingVertical).toBeUndefined();
+    expect(codeNumberOfLines).toBe(1);
+    // Highlighted code wraps tokens in nested spans inside the code span.
+    expect(container.querySelectorAll("span span").length).toBeGreaterThan(0);
+
+    act(() => root.unmount());
+    await show(async () => ({ content: `const x = "${"a".repeat(1200)}";` }));
+    // Minified single-line files stay plain text (no nested token spans).
+    expect(container.querySelectorAll("span span").length).toBe(0);
+    expect(flatListStyle?.minWidth).toBeGreaterThan(10_000);
 });

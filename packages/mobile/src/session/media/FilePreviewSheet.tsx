@@ -19,21 +19,44 @@ import { SheetHeader } from "../../ui/SheetChrome";
 import { TYPE } from "../../ui/type";
 
 const LINE_HEIGHT = 22;
+const NUMBER_WIDTH = 62;
+const ROW_PADDING_RIGHT = 16;
+const MAX_HIGHLIGHT_CHARS = 32_000;
+const MAX_HIGHLIGHT_LINE_CHARS = 1_000;
+// Monospace with allowFontScaling=false: Menlo/SF Mono at 13pt is ~7.8pt per glyph; 8.5pt
+// leaves headroom for wider glyphs without clipping long lines. Cap at 16,000pt to stay safe
+// for CoreAnimation backing layers on single-line minified files.
+const CHAR_WIDTH = 8.5;
+const MAX_CONTENT_WIDTH = 16_000;
 
 function SourceLines({ content, path, line }: { content: string; path: string; line?: number }) {
     const theme = useTheme();
-    const lines = useMemo(() => {
+    const { lines, contentWidth } = useMemo(() => {
         const code = content.replace(/\r\n?/g, "\n").replace(/\t/g, "    ");
+        const rawLines = code.split("\n");
+        let maxChars = 0;
+        for (const raw of rawLines) {
+            if (raw.length > maxChars) maxChars = raw.length;
+        }
         // Large or minified files stay plain. Only visible rows mount native Text views.
         const language = /\.([a-z0-9]+)$/i.exec(path)?.[1];
-        if (code.length < 32000 && language) return highlightCode(code, language);
-        return code.split("\n");
+        const renderedLines =
+            code.length < MAX_HIGHLIGHT_CHARS && maxChars <= MAX_HIGHLIGHT_LINE_CHARS && language
+                ? highlightCode(code, language)
+                : rawLines;
+        const estimatedWidth = NUMBER_WIDTH + ROW_PADDING_RIGHT + Math.ceil(maxChars * CHAR_WIDTH);
+        return {
+            lines: renderedLines,
+            contentWidth: Math.min(estimatedWidth, MAX_CONTENT_WIDTH),
+        };
     }, [content, path]);
     const selected = line && line <= lines.length ? line : 0;
     return (
         <ScrollView horizontal contentContainerStyle={styles.source}>
             <FlatList<(typeof lines)[number]>
                 data={lines}
+                style={{ minWidth: contentWidth }}
+                contentContainerStyle={styles.listContent}
                 initialScrollIndex={Math.max(0, selected - 4)}
                 getItemLayout={(_, index) => ({
                     length: LINE_HEIGHT,
@@ -64,6 +87,7 @@ function SourceLines({ content, path, line }: { content: string; path: string; l
                         <AppText
                             mono
                             allowFontScaling={false}
+                            numberOfLines={1}
                             selectable
                             style={[styles.code, { color: theme.foreground }]}>
                             {typeof item === "string"
@@ -171,8 +195,14 @@ const styles = StyleSheet.create({
         borderBottomWidth: StyleSheet.hairlineWidth,
     },
     message: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20, gap: 12 },
-    source: { flexGrow: 1, paddingVertical: 10 },
-    row: { flexDirection: "row", height: LINE_HEIGHT, alignItems: "center", paddingRight: 16 },
-    number: { width: 62, paddingRight: 12, textAlign: "right", fontSize: TYPE.xs },
+    source: { flexGrow: 1 },
+    listContent: { paddingVertical: 10 },
+    row: {
+        flexDirection: "row",
+        height: LINE_HEIGHT,
+        alignItems: "center",
+        paddingRight: ROW_PADDING_RIGHT,
+    },
+    number: { width: NUMBER_WIDTH, paddingRight: 12, textAlign: "right", fontSize: TYPE.xs },
     code: { fontSize: TYPE.caption, lineHeight: LINE_HEIGHT },
 });
