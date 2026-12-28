@@ -119,13 +119,19 @@ function clockTime(date: Date): string {
     return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function usageResetsLabel(resetsAt: string): string {
-    const date = new Date(resetsAt);
-    return `resets ${WEEKDAYS[date.getDay()]} ${clockTime(date)}`;
+function dayAndTime(date: Date): string {
+    return `${WEEKDAYS[date.getDay()]} ${clockTime(date)}`;
 }
 
-export function usageAsOfLabel(readAt: string): string {
-    return `as of ${clockTime(new Date(readAt))}`;
+function usageResetsLabel(resetsAt: string): string {
+    return `resets ${dayAndTime(new Date(resetsAt))}`;
+}
+
+/** Names the day too when it isn't today, so an old reading doesn't pass for a new one. */
+export function usageAsOfLabel(readAt: string, now: Date): string {
+    const date = new Date(readAt);
+    const today = date.toDateString() === now.toDateString();
+    return `as of ${today ? clockTime(date) : dayAndTime(date)}`;
 }
 
 /** What a row says about its account. One that was never read has nothing to say. */

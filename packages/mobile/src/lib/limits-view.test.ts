@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { UsageLimitAccount } from "@taskflow/shared";
 
-import { limitRowLabel, limitsNotice, limitsPlaceholder } from "./limits-view";
+import { isUpdatingLimits, limitRowLabel, limitsNotice, limitsPlaceholder } from "./limits-view";
 import type { UsageLimitsLoad } from "./usage-limits-load";
 
 const NONE: UsageLimitsLoad = { accounts: null, status: "idle" };
@@ -110,23 +110,44 @@ describe("limitsNotice", () => {
     });
 });
 
+describe("isUpdatingLimits", () => {
+    const rows = [account()];
+
+    test("only while rows on screen are being read again", () => {
+        expect(isUpdatingLimits(true, { accounts: rows, status: "loading" })).toBe(true);
+        for (const status of ["idle", "failed", "unsupported"] as const) {
+            expect(isUpdatingLimits(true, { accounts: rows, status })).toBe(false);
+        }
+    });
+
+    test("without rows the placeholder says it", () => {
+        expect(isUpdatingLimits(true, LOADING)).toBe(false);
+        expect(isUpdatingLimits(true, { accounts: [], status: "loading" })).toBe(false);
+    });
+
+    test("not while the machine reconnects: nothing can arrive", () => {
+        expect(isUpdatingLimits(false, { accounts: rows, status: "loading" })).toBe(false);
+    });
+});
+
 describe("limitRowLabel", () => {
     const readAt = new Date(2026, 11, 22, 16, 18).toISOString();
     const resetsAt = new Date(2026, 11, 26, 21, 11).toISOString();
+    const now = new Date(2026, 11, 22, 16, 30);
 
     test("reads a row as one sentence", () => {
         const weekly = { usedPercent: 60.6, resetsAt, windowMinutes: 10_080 };
-        expect(limitRowLabel(account({ weekly, readAt }))).toBe(
+        expect(limitRowLabel(account({ weekly, readAt }), now)).toBe(
             "Codex Pro, 61 percent used, resets Sat 21:11, as of 16:18",
         );
     });
 
     test("without a reading it says why", () => {
-        expect(limitRowLabel(account({ plan: null, readAt }))).toBe(
+        expect(limitRowLabel(account({ plan: null, readAt }), now)).toBe(
             "Codex, No weekly limit, as of 16:18",
         );
         const error = { kind: "signed-out", message: "Not signed in", retryAt: null } as const;
-        expect(limitRowLabel(account({ error }))).toBe("Codex Pro, Not signed in");
-        expect(limitRowLabel(account())).toBe("Codex Pro, no reading yet");
+        expect(limitRowLabel(account({ error }), now)).toBe("Codex Pro, Not signed in");
+        expect(limitRowLabel(account(), now)).toBe("Codex Pro, no reading yet");
     });
 });

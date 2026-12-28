@@ -11,7 +11,13 @@ import {
     type UsageLimitWeekly,
 } from "@taskflow/shared";
 import type { ReactElement, ReactNode } from "react";
-import { StyleSheet, useWindowDimensions, View, type DimensionValue } from "react-native";
+import {
+    ActivityIndicator,
+    StyleSheet,
+    useWindowDimensions,
+    View,
+    type DimensionValue,
+} from "react-native";
 
 import { limitRowLabel } from "../lib/limits-view";
 import type { MobileTheme } from "../lib/theme-build";
@@ -102,7 +108,7 @@ function LimitRow({ account, now }: { account: UsageLimitAccount; now: Date }): 
     const status = usageStatusLabel(account);
     const quiet = { color: theme.cardMutedForeground };
     return (
-        <View accessible accessibilityLabel={limitRowLabel(account)} style={styles.row}>
+        <View accessible accessibilityLabel={limitRowLabel(account, now)} style={styles.row}>
             <View style={[styles.titleRow, largeText && styles.wrap]}>
                 <View style={styles.account}>
                     <PenIcon
@@ -132,10 +138,29 @@ function LimitRow({ account, now }: { account: UsageLimitAccount; now: Date }): 
                 <View style={[styles.noteRow, styles.wrap]}>
                     <AppText style={[styles.note, quiet]}>{status}</AppText>
                     {readAt ? (
-                        <AppText style={[styles.note, quiet]}>{usageAsOfLabel(readAt)}</AppText>
+                        <AppText style={[styles.note, quiet]}>
+                            {usageAsOfLabel(readAt, now)}
+                        </AppText>
                     ) : null}
                 </View>
             ) : null}
+        </View>
+    );
+}
+
+/** Says that the rows are the previous ones, with new ones on their way. */
+function Updating(): ReactElement {
+    const theme = useTheme();
+    return (
+        <View style={styles.updating}>
+            <ActivityIndicator
+                size="small"
+                color={theme.mutedForeground}
+                style={styles.updatingSpinner}
+            />
+            <AppText style={[styles.updatingText, { color: theme.mutedForeground }]}>
+                Updating…
+            </AppText>
         </View>
     );
 }
@@ -145,6 +170,8 @@ export function WeeklyLimitsCard(props: {
     accounts: readonly UsageLimitAccount[];
     /** On screen, so the pace moves. */
     live: boolean;
+    /** The rows are being read again. */
+    updating: boolean;
     /** A line above the rows, for a problem that isn't one account's. */
     notice: string | null;
     /** Shown instead of rows while there are none. */
@@ -167,7 +194,9 @@ export function WeeklyLimitsCard(props: {
                     </AppText>
                 ) : null,
             )}
-            <ListSection title="Weekly limits">
+            <ListSection
+                title="Weekly limits"
+                titleAccessory={props.updating ? <Updating /> : null}>
                 {accounts.length > 0
                     ? accounts.map((account) => (
                           <LimitRow key={account.id} account={account} now={now} />
@@ -219,6 +248,10 @@ const styles = StyleSheet.create({
     },
     noteRow: { flexDirection: "row", justifyContent: "space-between", gap: SPACING.sm },
     note: { fontSize: TYPE.xs, lineHeight: 16, fontVariant: ["tabular-nums"] },
+    updating: { flexDirection: "row", alignItems: "center", gap: 5 },
+    // The small spinner is 20 pt; the title's line is lower and must not grow with it.
+    updatingSpinner: { width: 14, height: 14, transform: [{ scale: 0.7 }] },
+    updatingText: { fontSize: TYPE.caption },
     error: {
         fontSize: TYPE.caption,
         lineHeight: 18,

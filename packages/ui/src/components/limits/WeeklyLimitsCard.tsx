@@ -110,7 +110,7 @@ function LimitRow({ account, now }: { account: UsageLimitAccount; now: Date }) {
             {(status || readAt) && (
                 <div className="text-ansi-comment flex justify-between gap-2 text-[11px] tabular-nums">
                     <span>{status}</span>
-                    {readAt && <span>{usageAsOfLabel(readAt)}</span>}
+                    {readAt && <span>{usageAsOfLabel(readAt, now)}</span>}
                 </div>
             )}
         </li>

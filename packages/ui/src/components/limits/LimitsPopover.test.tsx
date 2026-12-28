@@ -40,7 +40,7 @@ function account(label: string): UsageLimitAccount {
         label,
         plan: null,
         weekly: { usedPercent: 32, resetsAt: null, windowMinutes: 10_080 },
-        readAt: new Date(2026, 11, 22, 16, 18).toISOString(),
+        readAt: new Date(new Date().setHours(16, 18, 0, 0)).toISOString(),
         error: null,
     };
 }

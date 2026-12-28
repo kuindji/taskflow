@@ -3,7 +3,7 @@ import { useState, type ReactElement } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
-import { limitsNotice, limitsPlaceholder } from "../lib/limits-view";
+import { isUpdatingLimits, limitsNotice, limitsPlaceholder } from "../lib/limits-view";
 import { useForeground } from "../native/use-foreground";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
@@ -62,6 +62,7 @@ export function LimitsScreen(props: { selected: boolean }): ReactElement {
                     <WeeklyLimitsCard
                         accounts={accounts}
                         live={active && foreground}
+                        updating={isUpdatingLimits(limits.ready, limits)}
                         notice={
                             accounts.length > 0
                                 ? limitsNotice(state.kind, limits.ready, limits)

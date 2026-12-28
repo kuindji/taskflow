@@ -9,6 +9,8 @@ import { TYPE } from "./type";
 export interface ListSectionProps {
     /** Optional section heading (`Rubik-SemiBold`, `13 pt`, muted). */
     title?: string;
+    /** Shown at the far end of the title's line. */
+    titleAccessory?: ReactNode;
     /** Optional footer caption rendered beneath the grouped card (`12 pt`, muted). */
     footer?: string;
     /** Leading inset in points for internal hairline row dividers (default `16`). */
@@ -24,6 +26,7 @@ export interface ListSectionProps {
  */
 export function ListSection({
     title,
+    titleAccessory,
     footer,
     dividerInset = SPACING.md,
     style,
@@ -36,9 +39,14 @@ export function ListSection({
     return (
         <View style={style}>
             {title ? (
-                <AppText weight="semibold" style={[styles.title, { color: theme.mutedForeground }]}>
-                    {title}
-                </AppText>
+                <View style={styles.titleRow}>
+                    <AppText
+                        weight="semibold"
+                        style={[styles.title, { color: theme.mutedForeground }]}>
+                        {title}
+                    </AppText>
+                    {titleAccessory}
+                </View>
             ) : null}
             <View style={[styles.card, { backgroundColor: theme.card }, cardStyle]}>
                 {items.map((child, index) => (
@@ -69,11 +77,15 @@ export function ListSection({
 }
 
 const styles = StyleSheet.create({
-    title: {
-        fontSize: TYPE.caption,
+    titleRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: SPACING.sm,
         marginBottom: SPACING.sm,
         paddingHorizontal: SPACING.xs,
     },
+    title: { fontSize: TYPE.caption, flexShrink: 1 },
     card: {
         borderRadius: RADIUS.md,
         overflow: "hidden",

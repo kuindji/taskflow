@@ -55,8 +55,13 @@ export function limitsNotice(
     return status === "failed" && ready ? FAILED : null;
 }
 
+/** Whether the rows on screen are being read again. `ready` as above. */
+export function isUpdatingLimits(ready: boolean, { accounts, status }: UsageLimitsLoad): boolean {
+    return ready && status === "loading" && accounts !== null && accounts.length > 0;
+}
+
 /** A whole row for VoiceOver. */
-export function limitRowLabel(account: UsageLimitAccount): string {
+export function limitRowLabel(account: UsageLimitAccount, now: Date): string {
     const { label, plan, weekly, readAt } = account;
     const status = usageStatusLabel(account);
     const used = weekly && `${usagePercentLabel(weekly.usedPercent).replace("%", " percent")} used`;
@@ -64,7 +69,7 @@ export function limitRowLabel(account: UsageLimitAccount): string {
         plan ? `${label} ${plan}` : label,
         used ?? (status ? null : "no reading yet"),
         status,
-        readAt && usageAsOfLabel(readAt),
+        readAt && usageAsOfLabel(readAt, now),
     ]
         .filter(Boolean)
         .join(", ");

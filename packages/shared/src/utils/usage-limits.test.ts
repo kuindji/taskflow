@@ -177,7 +177,14 @@ describe("labels", () => {
         expect(usageStatusLabel(account({ weekly: weekly(61, resetsAt) }))).toBe(
             "resets Sat 21:11",
         );
-        expect(usageAsOfLabel(new Date(2026, 11, 22, 9, 7).toISOString())).toBe("as of 09:07");
+        const readAt = new Date(2026, 11, 22, 9, 7).toISOString();
+        expect(usageAsOfLabel(readAt, new Date(2026, 11, 22, 23, 59))).toBe("as of 09:07");
+    });
+
+    test("names the day of a reading that isn't from today", () => {
+        const readAt = new Date(2026, 11, 22, 23, 50).toISOString();
+        expect(usageAsOfLabel(readAt, new Date(2026, 11, 23, 0, 5))).toBe("as of Tue 23:50");
+        expect(usageAsOfLabel(readAt, new Date(2026, 11, 29, 23, 50))).toBe("as of Tue 23:50");
     });
 });
 
