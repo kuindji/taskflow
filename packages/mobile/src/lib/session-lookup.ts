@@ -8,6 +8,8 @@ export type SessionLists = Pick<MobileStoreState, "projects" | "tasks" | "master
 
 export interface SessionContext {
     ref: SessionRef;
+    /** The same base as the backend uses for relative media paths. */
+    cwd?: string;
     workspaceId: string;
     workspaceTitle: string;
     projectId?: string;
@@ -29,6 +31,11 @@ export function findSessionContext(
         if (ref) {
             return {
                 ref,
+                cwd:
+                    ref.cwd ??
+                    (task.worktree?.enabled && task.worktree.path
+                        ? task.worktree.path
+                        : projects.find((p) => p.id === task.projectId)?.path),
                 workspaceId: task.id,
                 workspaceTitle: taskWorkspaceTitle(task),
                 projectId: task.projectId,
@@ -41,6 +48,7 @@ export function findSessionContext(
         if (ref) {
             return {
                 ref,
+                cwd: ref.cwd ?? project.path,
                 workspaceId: `project:${project.id}`,
                 workspaceTitle: project.name,
                 projectId: project.id,
@@ -52,6 +60,7 @@ export function findSessionContext(
     if (ref) {
         return {
             ref,
+            cwd: ref.cwd,
             workspaceId: MASTER_WORKSPACE_ID,
             workspaceTitle: MASTER_WORKSPACE_TITLE,
             owner: { master: true },

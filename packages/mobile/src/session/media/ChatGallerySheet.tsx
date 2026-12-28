@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useConnection } from "../../connection/useConnection";
+import { workspaceTarget } from "../../navigation/workspace-target";
 import { useTheme } from "../../theme/useTheme";
 import { AppText } from "../../ui/AppText";
 import { SheetHeader } from "../../ui/SheetChrome";
@@ -18,6 +19,10 @@ import { MessageMediaContext } from "./MessageMediaContext";
 export function ChatGalleryHost({ children }: { children: ReactNode }) {
     const [entry, setEntry] = useState<GalleryEntry | null>(null);
     const { transport } = useConnection();
+    // A notification for this same chat only changes request focus, without blurring the route.
+    useEffect(() => {
+        if (entry) return workspaceTarget.subscribe(() => setEntry(null));
+    }, [entry]);
     return (
         <GalleryContext value={setEntry}>
             {children}

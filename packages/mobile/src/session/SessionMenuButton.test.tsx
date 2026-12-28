@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, mock, test } from "bun:test";
 import { forwardRef, useImperativeHandle, useLayoutEffect, type ReactNode } from "react";
 import { useMobileStore } from "@taskflow/mobile-core";
 import {
@@ -14,6 +14,7 @@ import type { ConnectionContextValue } from "../connection/useConnection";
 import { sdkState } from "../lib/session-test-fixtures";
 import { act, createElement, createRoot } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
+import { workspaceTarget } from "../navigation/workspace-target";
 import { sessionUi } from "./session-ui-store";
 import { useMessageMedia } from "./media/MessageMediaContext";
 
@@ -251,6 +252,8 @@ function seedLiveSdkSession(sessionId: string, activeTurnId: string | null): str
 
 afterEach(() => {
     cleanups.splice(0).forEach((fn) => fn());
+    jest.useRealTimers();
+    workspaceTarget.clear();
     document.body.innerHTML = "";
     closeCalls.length = 0;
     previews.length = 0;
@@ -320,7 +323,7 @@ describe("SessionMenuButton", () => {
                             kind: "file_read",
                             turnId: "t",
                             createdAt: "",
-                            path: "/a.png",
+                            path: "/tmp/tf/a.png",
                             status: "completed",
                         },
                         {
@@ -328,7 +331,7 @@ describe("SessionMenuButton", () => {
                             kind: "assistant_message",
                             turnId: "t",
                             createdAt: "",
-                            text: "![a](/a.png) ![b](/b.jpg)",
+                            text: "![a](./a.png) ![b](/b.jpg)",
                             streaming: false,
                         },
                     ]),
@@ -358,6 +361,94 @@ describe("SessionMenuButton", () => {
         });
         await openMenu(container);
         expect(gallery()).toBeNull();
+    });
+
+    test("a timed-out page retries on a live socket and a same-chat alert closes the gallery and pager", async () => {
+        jest.useFakeTimers();
+        const cursors: string[] = [];
+        mockTransport = {
+            sendRequest: async <TRes,>(type: string, payload: unknown) => {
+                if (type !== MSG.SDK_SESSION_HISTORY_PAGE) return {} as TRes;
+                cursors.push((payload as { cursor: string }).cursor);
+                if (cursors.length === 2) throw new Error("Timeout");
+                return (
+                    cursors.length === 1
+                        ? { items: [], hasMore: true, nextCursor: "5" }
+                        : {
+                              items: [
+                                  { kind: "file_read", path: "/older.png", status: "completed" },
+                              ],
+                              hasMore: false,
+                          }
+                ) as TRes;
+            },
+            subscribeEvents: () => () => {},
+        };
+        seedProject({ id: "s1", type: "claude", mode: "sdk", label: "Claude" });
+        const key = seedLiveSdkSession("s1", null);
+        useSdkSessionStore.setState({
+            sessions: { [key]: sdkState([], [], { hasMoreHistory: true, historyCursor: "12" }) },
+        });
+        const { container } = await mountMenu("s1");
+        expect(cursors).toEqual(["12", "5"]);
+        await act(async () => {
+            jest.advanceTimersByTime(500);
+        });
+        expect(cursors).toEqual(["12", "5", "5"]);
+        jest.useRealTimers();
+        await openMenu(container);
+        const tap = async (name: string) =>
+            act(async () =>
+                container.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)?.click(),
+            );
+        await tap("Chat gallery");
+        await tap("older.png");
+        expect(activePreview).not.toBeNull();
+        await act(async () => {
+            workspaceTarget.post({
+                workspaceId: "project:p1",
+                sessionId: "s1",
+                requestId: "r1",
+                reveal: false,
+            });
+        });
+        expect(container.textContent).not.toContain("older.png");
+        expect(activePreview).toBeNull();
+    });
+
+    test("stops retrying a failing gallery page and cancels a pending retry on session reset", async () => {
+        jest.useFakeTimers();
+        let attempts = 0;
+        mockTransport = {
+            sendRequest: async <TRes,>(type: string) => {
+                if (type !== MSG.SDK_SESSION_HISTORY_PAGE) return {} as TRes;
+                attempts++;
+                throw new Error("Timeout");
+            },
+            subscribeEvents: () => () => {},
+        };
+        seedProject({ id: "s1", type: "claude", mode: "sdk", label: "Claude" });
+        const key = seedLiveSdkSession("s1", null);
+        const older = sdkState([], [], { hasMoreHistory: true, historyCursor: "12" });
+        useSdkSessionStore.setState({ sessions: { [key]: older } });
+        await mountMenu("s1");
+        const wait = async () =>
+            act(async () => {
+                jest.advanceTimersByTime(5000);
+            });
+        await wait();
+        await wait();
+        await wait();
+        expect(attempts).toBe(3);
+        await act(async () => {
+            useSdkSessionStore.setState({ sessions: { [key]: { ...older, snapshotEpoch: 2 } } });
+        });
+        expect(attempts).toBe(4);
+        await act(async () => {
+            useSdkSessionStore.setState({ sessions: {} });
+        });
+        await wait();
+        expect(attempts).toBe(4);
     });
 
     test("exposes Session options, Stop (when working), and Close session for a live SDK session", async () => {

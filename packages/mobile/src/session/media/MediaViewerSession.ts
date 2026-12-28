@@ -22,7 +22,7 @@ export interface MediaViewerDeps {
     native: Pick<
         typeof MediaViewerNative,
         "presentFiles" | "updateFile" | "presentVideo" | "dismissFile" | "isFilePreviewFinished"
-    >;
+    > & { watchImagePages?: typeof MediaViewerNative.watchImagePages };
     localOriginalFor: MediaFileCache["localOriginalFor"];
     /**
      * Sanitises the SVG at `svgUri` and draws it as a PNG whose long side is ≤ `maxPixel`. The
@@ -90,12 +90,7 @@ export function createMediaViewerSession(deps: MediaViewerDeps): MediaViewerSess
      * Makes a presentation current until its promise settles. `hold` keeps a lease until then, or
      * releases it at once (returning false) once the viewer has closed.
      */
-    function track(
-        id: string,
-        items: MediaItem[],
-        selectedKey: string,
-        presenting: Promise<void>,
-    ): { hold(file: LeasedFile): boolean; isOpen(): boolean } {
+    function track(id: string, items: MediaItem[], selectedKey: string, presenting: Promise<void>) {
         const leases: LeasedFile[] = [];
         let open = true;
         const settled = presenting.then(
@@ -110,7 +105,8 @@ export function createMediaViewerSession(deps: MediaViewerDeps): MediaViewerSess
             for (const lease of leases.splice(0)) lease.release();
         });
         return {
-            hold(file) {
+            settled,
+            hold(file: LeasedFile) {
                 if (!open) {
                     file.release();
                     return false;
@@ -168,13 +164,15 @@ export function createMediaViewerSession(deps: MediaViewerDeps): MediaViewerSess
             selected.key,
             native.presentFiles(call.uris, call.names, target.index, call.sourceIds, id),
         );
-        pager.forEach((item, index) => {
-            const localUri = call.uris[index];
-            // A local bitmap is shown in place: keep its file until the viewer closes.
-            if (typeof localUri === "string") {
-                presentation.hold({ uri: localUri, release: deps.holdLocalFile(localUri) });
-                return;
-            }
+        // Native already has the local draft URLs. Hold them even before the user swipes there.
+        for (const uri of call.uris) {
+            if (uri !== null) presentation.hold({ uri, release: deps.holdLocalFile(uri) });
+        }
+        const requested = new Set<number>();
+        function request(index: number) {
+            const item = pager[index];
+            if (!item || call.uris[index] !== null || requested.has(index)) return;
+            requested.add(index);
             pageFile(context, item, presentation.hold).then(
                 (files) => {
                     if (files === null) return;
@@ -187,7 +185,17 @@ export function createMediaViewerSession(deps: MediaViewerDeps): MediaViewerSess
                         void native.updateFile(id, index, null).catch(() => undefined);
                 },
             );
-        });
+        }
+        function show(index: number) {
+            if (current?.id !== id) return;
+            request(index);
+            request(index - 1);
+            request(index + 1);
+        }
+        const stop = native.watchImagePages?.(id, show);
+        show(target.index);
+        if (stop) void presentation.settled.then(stop);
+        else pager.forEach((_, index) => request(index));
     }
 
     async function videoUrl(context: ViewerContext, item: MediaItem): Promise<string> {

@@ -767,6 +767,7 @@ describe("SdkSessionPane", () => {
     test("older images appear without expanding the timeline and a delta reconnect resumes the missing page", async () => {
         let subscriptions = 0;
         let pages = 0;
+        let recovering = false;
         const { requests, server } = await attach((type) => {
             if (type === MSG.SDK_SESSION_SUBSCRIBE && subscriptions++ > 0)
                 return { kind: "delta", generation: "gen-1", events: [], lastSequence: 1 };
@@ -777,7 +778,8 @@ describe("SdkSessionPane", () => {
                 };
             if (type === MSG.SDK_SESSION_HISTORY_PAGE) {
                 pages++;
-                if (pages === 2) return new Error("Disconnected");
+                // A timer may retry on the original connection before the test drops it.
+                if (pages > 1 && !recovering) return new Error("Disconnected");
                 const name = pages === 1 ? "before" : "first";
                 return {
                     items: [
@@ -820,14 +822,16 @@ describe("SdkSessionPane", () => {
             el.querySelector<HTMLButtonElement>('[aria-label="Show chat gallery"]')?.click(),
         );
         expect(el.querySelector("aside")?.textContent).toContain("before.png");
-        expect(pages).toBe(2);
+        expect(pages).toBeGreaterThanOrEqual(2);
         server.drop();
         await settle();
+        const beforeReconnect = pages;
+        recovering = true;
         await act(async () => {
             await openConnection(BACKEND, server.origin);
         });
         await settle();
-        expect(pages).toBe(3);
+        expect(pages).toBe(beforeReconnect + 1);
         expect(
             requests.filter((r) => r.type === MSG.SDK_SESSION_HISTORY_PAGE).at(-1)?.payload,
         ).toMatchObject({ cursor: "12" });

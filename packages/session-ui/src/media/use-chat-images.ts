@@ -6,16 +6,19 @@ import {
 } from "@taskflow/shared";
 import type { SdkTransport } from "../types";
 import { useSdkSessionStore } from "../store/sdk-session-store";
-import { chatImages } from "./chat-images";
+import { chatImageKey, chatImages } from "./chat-images";
 import type { MediaItem } from "./media-items";
 
 const EMPTY: MediaItem[] = [];
+const RETRY_DELAYS_MS = [500, 1500];
 // Search pages outside the visible transcript without prepending them to the timeline.
 // Older backends return ordinary history pages, which use the same item and cursor format.
 export function useChatImages(
     sessionKey: string | null,
     sessionId: string,
     transport: SdkTransport | null,
+    cwd: string | null | undefined,
+    windows: boolean,
 ): MediaItem[] {
     const epoch = useSdkSessionStore((s) =>
         sessionKey ? s.sessions[sessionKey]?.snapshotEpoch : undefined,
@@ -36,6 +39,8 @@ export function useChatImages(
         let cursor = useSdkSessionStore.getState().sessions[sessionKey]?.historyCursor;
         if (!cursor) return;
         let reading = false;
+        let failures = 0;
+        let retry: ReturnType<typeof setTimeout> | undefined;
         async function read() {
             while (cursor && !cancelled) {
                 const payload: SdkSessionHistoryPagePayload = {
@@ -58,22 +63,32 @@ export function useChatImages(
                     page.hasMore && page.nextCursor !== cursor
                         ? (page.nextCursor ?? undefined)
                         : undefined;
+                failures = 0;
             }
         }
         // A delta reconnect keeps the snapshot. Resume at the first missing page.
         function resume() {
             if (!cursor || reading || cancelled) return;
+            clearTimeout(retry);
             reading = true;
             void read()
-                .catch(() => {})
+                .catch(() => {
+                    // A timeout need not disconnect the socket. Retry only the missing page.
+                    const delay = RETRY_DELAYS_MS[failures++];
+                    if (!cancelled && delay !== undefined) retry = setTimeout(resume, delay);
+                })
                 .finally(() => {
                     reading = false;
                 });
         }
-        const off = transport.onReconnect?.(resume);
+        const off = transport.onReconnect?.(() => {
+            failures = 0;
+            resume();
+        });
         resume();
         return () => {
             cancelled = true;
+            clearTimeout(retry);
             off?.();
         };
     }, [epoch, sessionKey, sessionId, transport]);
@@ -85,13 +100,17 @@ export function useChatImages(
         sessionKey ? s.sessions[sessionKey]?.itemsById : undefined,
     );
     return useMemo(() => {
-        const unique = new Map(earlier.map((image) => [image.key, image]));
+        const unique = new Map<string, MediaItem>();
+        function add(image: MediaItem) {
+            unique.set(chatImageKey(image, cwd, windows), image);
+        }
+        earlier.forEach(add);
         if (items && order) {
             for (const id of order) {
                 const item = items[id];
-                if (item) for (const image of chatImages(item)) unique.set(image.key, image);
+                if (item) chatImages(item).forEach(add);
             }
         }
         return [...unique.values()];
-    }, [earlier, order, items]);
+    }, [earlier, order, items, cwd, windows]);
 }

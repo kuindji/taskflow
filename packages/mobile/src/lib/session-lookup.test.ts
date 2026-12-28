@@ -21,6 +21,23 @@ describe("findSessionContext", () => {
     const projects = [project("p1", "Demo", [session("s3")])];
     const lists = { projects, tasks, masterSessions: [session("s4")] };
 
+    test("media resolves against a session cwd, then the task worktree or project", () => {
+        const project = makeProject({ id: "p", name: "Repo" });
+        const task = makeTask({
+            id: "t",
+            projectId: project.id,
+            title: "Fix",
+            sessions: [session("s")],
+        });
+        const context = () =>
+            findSessionContext({ projects: [project], tasks: [task], masterSessions: [] }, "s");
+        expect(context()?.cwd).toBe(project.path);
+        task.worktree = { ...task.worktree, enabled: true, path: "/worktree" };
+        expect(context()?.cwd).toBe("/worktree");
+        task.sessions[0].cwd = "/override";
+        expect(context()?.cwd).toBe("/override");
+    });
+
     test("finds a task session with its title, falling back to the description", () => {
         expect(findSessionContext(lists, "s1")).toMatchObject({
             workspaceId: "t1",

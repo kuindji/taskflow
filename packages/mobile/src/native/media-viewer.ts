@@ -11,6 +11,11 @@ import { View, type ViewProps } from "react-native";
  * Share and Save reject.
  */
 interface NativeMediaViewerModule {
+    readonly supportsImagePageChanges?: boolean;
+    addListener(
+        event: "onImagePageChange",
+        listener: (page: { id: string; index: number }) => void,
+    ): { remove(): void };
     /** Images in the native pager; a null URI is still resolving and arrives through `updateFile`. */
     presentFiles(
         uris: (string | null)[],
@@ -50,6 +55,15 @@ interface PresentationSourceProps extends ViewProps {
 const native = requireOptionalNativeModule<NativeMediaViewerModule>("TaskflowMediaViewer");
 
 const unavailable = () => Promise.reject(new Error("The media viewer is not in this build."));
+
+/** Older builds need all slots supplied at opening because they cannot report swipes. */
+export function watchImagePages(id: string, onPage: (index: number) => void) {
+    if (!native?.supportsImagePageChanges) return null;
+    const subscription = native.addListener("onImagePageChange", (page) => {
+        if (page.id === id) onPage(page.index);
+    });
+    return () => subscription.remove();
+}
 
 export const presentFiles: NativeMediaViewerModule["presentFiles"] = (
     uris,

@@ -18,12 +18,14 @@ const shown = {
     selectTab: (_sessionId: string): void => {},
     closeTab: (_sessionId: string): void => {},
     menuClosed: (): void => {},
+    dismissKey: undefined as string | number | undefined,
     pressWorkspace: (_id: string): void => {},
     newSession: (): void => {},
     sheetWorkspace: null as WorkspaceModel | null,
     onClosed: undefined as (() => void) | undefined,
 };
 let mounts = 0;
+let focused = true;
 
 await mock.module("react-native", () => ({
     PanResponder: { create: () => ({ panHandlers: {} }) },
@@ -31,7 +33,7 @@ await mock.module("react-native", () => ({
     useWindowDimensions: () => ({ width: 1300, height: 900 }),
     View: Box,
 }));
-await mock.module("@react-navigation/native", () => ({ useIsFocused: () => true }));
+await mock.module("@react-navigation/native", () => ({ useIsFocused: () => focused }));
 await mock.module("expo-haptics", () => ({ selectionAsync: () => Promise.resolve() }));
 await mock.module("react-native-safe-area-context", () => ({
     SafeAreaView: Box,
@@ -79,7 +81,8 @@ await mock.module("../session/SessionScreen", () => ({
     },
 }));
 await mock.module("../session/SessionMenuButton", () => ({
-    SessionMenuButton: (props: { onClosed?: () => void }) => {
+    SessionMenuButton: (props: { onClosed?: () => void; dismissKey?: string | number }) => {
+        shown.dismissKey = props.dismissKey;
         shown.menuClosed = () => props.onClosed?.();
         return null;
     },
@@ -168,6 +171,8 @@ const list = (...sessions: SessionRef[]) =>
 
 let root: ReturnType<typeof createRoot>;
 beforeEach(async () => {
+    focused = true;
+    shown.dismissKey = undefined;
     sent = [];
     shown.session = null;
     shown.sheetWorkspace = null;
@@ -201,6 +206,18 @@ afterEach(() => {
 });
 
 describe("HomeSplit", () => {
+    test("covering the iPad workspace dismisses the gallery without replacing its chat", async () => {
+        const chat: SessionRef = { ...terminal("b"), type: "claude", mode: "sdk" };
+        await list(chat);
+        const key = shown.dismissKey;
+        const mount = shown.session?.mount;
+        expect(key).toBeDefined();
+        focused = false;
+        await list(chat);
+        expect(shown.session?.mount).toBe(mount);
+        expect(shown.dismissKey).not.toBe(key);
+    });
+
     test("a terminal that ends stays in the pane, the same screen, until another tab is picked", async () => {
         const before = shown.session;
         expect(before?.sessionId).toBe("b");

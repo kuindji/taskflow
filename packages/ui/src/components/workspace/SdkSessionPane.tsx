@@ -303,6 +303,8 @@ function SdkSessionPane({
                     sidePanel={
                         <ChatGallery
                             key={sessionKey}
+                            cwd={cwd}
+                            windows={backendPathFlavour(backendId) === "windows"}
                             focused={paneFocused}
                             sessionKey={sessionKey}
                             sessionId={sessionId}

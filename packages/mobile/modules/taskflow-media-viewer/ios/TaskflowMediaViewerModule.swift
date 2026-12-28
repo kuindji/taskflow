@@ -40,6 +40,8 @@ public final class TaskflowMediaViewerModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("TaskflowMediaViewer")
+    Events("onImagePageChange")
+    Constant("supportsImagePageChanges") { true }
 
     // `output` has no extension: ".png" (alpha) or ".jpg" is appended.
     AsyncFunction("makeThumbnail") {
@@ -136,6 +138,9 @@ public final class TaskflowMediaViewerModule: Module {
         if let error { promise.reject(error) } else { promise.resolve(nil) }
       }
     )
+    viewer.onPageChange = { [weak self] index in
+      self?.sendEvent("onImagePageChange", ["id": identifier, "index": index])
+    }
     imageViewer = viewer
     viewer.present(urls: urls, titles: titles, selectedIndex: selectedIndex, from: presenter)
   }

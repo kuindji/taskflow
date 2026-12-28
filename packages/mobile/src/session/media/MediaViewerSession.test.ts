@@ -50,6 +50,8 @@ function harness(options?: { mounted?: string[]; mint?: Promise<{ url: string }>
     const calls: Call[] = [];
     const presentations = new Map<string, Deferred<undefined>>();
     const originals = new Map<string, Original>();
+    const requests: string[] = [];
+    const watchers = new Map<string, (index: number) => void>();
     const rasters: { svg: string; released: number }[] = [];
     const finished = new Set<string>();
     const mints: string[] = [];
@@ -79,6 +81,10 @@ function harness(options?: { mounted?: string[]; mint?: Promise<{ url: string }>
     };
     const deps: MediaViewerDeps = {
         native: {
+            watchImagePages: (id, onPage) => {
+                watchers.set(id, onPage);
+                return () => watchers.delete(id);
+            },
             presentFiles: (uris, names, selectedIndex, sourceIds, id) => {
                 calls.push(["presentFiles", uris, names, selectedIndex, sourceIds, id]);
                 const presentation = deferred<undefined>();
@@ -105,6 +111,7 @@ function harness(options?: { mounted?: string[]; mint?: Promise<{ url: string }>
             isFilePreviewFinished: (id) => finished.has(id),
         },
         localOriginalFor: async ({ item: requested }) => {
+            requests.push(requested.name);
             const entry = original(requested.key);
             const file = await entry.deferred.promise;
             return {
@@ -143,6 +150,8 @@ function harness(options?: { mounted?: string[]; mint?: Promise<{ url: string }>
         session,
         context,
         original,
+        requests,
+        watchers,
         rasters,
         mints,
         localHolds,
@@ -153,6 +162,37 @@ function harness(options?: { mounted?: string[]; mint?: Promise<{ url: string }>
 }
 
 describe("MediaViewerSession", () => {
+    test("a chat loads the selected original first and only its neighbours, following swipes", async () => {
+        const h = harness();
+        const items = Array.from({ length: 100 }, (_, i) => item(`/repo/img${i}.png`));
+        h.session.open(h.context, items, 77);
+        expect(h.requests).toEqual(["img77.png", "img76.png", "img78.png"]);
+        const id = h.presentedId();
+        const swipe = h.watchers.get(id);
+        if (!swipe) throw new Error("Missing page listener");
+        swipe(78);
+        swipe(77);
+        expect(h.requests).toEqual(["img77.png", "img76.png", "img78.png", "img79.png"]);
+        swipe(99);
+        expect(h.requests.slice(4)).toEqual(["img99.png", "img98.png"]);
+        h.original(items[99].key).deferred.resolve({ uri: "file:///img99.png", mimeType: null });
+        await tick();
+        expect(h.updates()).toEqual([["updateFile", id, 99, "file:///img99.png"]]);
+        h.session.close(items);
+        await tick();
+        expect(h.watchers.size).toBe(0);
+        swipe(0);
+        expect(h.requests).toHaveLength(6);
+        expect(h.original(items[99].key).released).toBe(1);
+    });
+
+    test("older native builds without page events still get every slot", () => {
+        const h = harness();
+        h.deps.native.watchImagePages = () => null;
+        h.session.open(h.context, [item("a.png"), item("b.png"), item("c.png")], 0);
+        expect(h.requests).toEqual(["a.png", "b.png", "c.png"]);
+    });
+
     test("presents at once with null slots, then fills them from leased originals", async () => {
         const h = harness();
         const [a, b, c] = [item("/w/a.png"), item("/w/b.png"), item("/w/c.png")];

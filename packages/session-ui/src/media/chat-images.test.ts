@@ -1,8 +1,31 @@
 import { expect, test } from "bun:test";
 import type { SdkTurnItem } from "@taskflow/shared";
-import { chatImages } from "./chat-images";
+import { chatImageKey, chatImages } from "./chat-images";
 
 const base = { id: "row", turnId: "turn", createdAt: "" };
+
+test("deduplication uses the backend working directory and keeps distinct file and URL identities", () => {
+    const key = (path: string, cwd: string | null = "/repo", windows = false) => {
+        const [image] = chatImages({ ...base, kind: "file_read", path, status: "completed" });
+        return chatImageKey(image, cwd, windows);
+    };
+    expect(key("./sub/../shot.png")).toBe(key("/repo/shot.png"));
+    expect(key("shot.png")).not.toBe(key("/other/shot.png"));
+    expect(key("shot.png", null)).not.toBe(key("/repo/shot.png", null));
+    expect(key("SHOT.png")).not.toBe(key("shot.png"));
+    expect(key("a%20b.png")).not.toBe(key("a b.png"));
+    expect(key("a\\b.png")).not.toBe(key("a/b.png"));
+    expect(key("sub/shot.png", "C:\\Repo", true)).toBe(
+        key("c:\\repo\\sub\\SHOT.png", "C:\\Repo", true),
+    );
+    const [web] = chatImages({
+        ...base,
+        kind: "assistant_message",
+        text: "![](https://example.test/shot.png)",
+        streaming: false,
+    });
+    expect(chatImageKey(web, "/repo", false)).toBe(web.key);
+});
 
 test("the gallery includes attachments, completed reads, tool outputs, plans, embeds, local links and generated images", () => {
     const rows: SdkTurnItem[] = [

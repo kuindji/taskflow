@@ -523,6 +523,7 @@ export function HomeSplit(props: {
                                         projectName={selectedEntry?.projectName ?? ""}
                                         activeSessionId={activeSessionId}
                                         obscured={
+                                            !isFocused ||
                                             newTaskOpen ||
                                             broadcastOpen ||
                                             newSessionWorkspace !== null

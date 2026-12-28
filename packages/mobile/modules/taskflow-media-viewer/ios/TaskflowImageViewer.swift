@@ -11,6 +11,7 @@ final class TaskflowImageViewer: NSObject {
   let identifier: String
   private let completion: (Error?) -> Void
   private let onFinish: () -> Void
+  var onPageChange: ((Int) -> Void)?
   private weak var sources: TaskflowPresentationSources?
   private let sourceIdentifiers: [String]
   private var titles: [String] = []
@@ -132,10 +133,10 @@ final class TaskflowImageViewer: NSObject {
     }
   }
 
-  /// Every original downloads up front, but a decoded one costs far more memory than its file,
-  /// so only pages next to the current one decode, and pages further away fall back to their thumbnail.
+  /// JS supplies originals as they approach the visible page. Keep only nearby decodes.
   private func show(page index: Int) {
     currentIndex = index
+    onPageChange?(index)
     for other in decoded where !isNearCurrent(other) {
       decoded.remove(other)
       controller?.release(at: other, placeholder: placeholders[other])

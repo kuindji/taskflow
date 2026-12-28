@@ -1,10 +1,19 @@
-import type { SdkTurnItem } from "@taskflow/shared";
+import { isAbsolutePath, joinRelative, type SdkTurnItem } from "@taskflow/shared";
 import { messageMediaItems, type MediaItem } from "./media-items";
 import { viewedImageItem } from "./work-group-media";
 
 // Stream updates replace the changed row. Avoid parsing the rest of the transcript again.
 const byItem = new WeakMap<SdkTurnItem, MediaItem[]>();
 const empty: MediaItem[] = [];
+
+/** Compare paths as the session's backend would, leaving the original resource and cache key intact. */
+export function chatImageKey(image: MediaItem, cwd: string | null | undefined, windows: boolean) {
+    if (!image.path || !cwd || !isAbsolutePath(cwd)) return image.key;
+    // A backslash in a POSIX filename is literal. joinRelative treats it as a separator.
+    if (!windows && (image.path.includes("\\") || cwd.includes("\\"))) return image.key;
+    const path = joinRelative(cwd, image.path, { decode: false });
+    return "file:" + (windows ? path.toLowerCase() : path);
+}
 
 export function chatImages(item: SdkTurnItem): MediaItem[] {
     const cached = byItem.get(item);

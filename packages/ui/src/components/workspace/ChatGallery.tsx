@@ -30,13 +30,22 @@ export function ChatGallerySlot() {
 
 interface GalleryProps {
     focused: boolean;
+    cwd: string | null;
+    windows: boolean;
     sessionKey: string;
     sessionId: string;
     transport: SdkTransport;
 }
 
-export function ChatGallery({ sessionKey, sessionId, transport, focused }: GalleryProps) {
-    const images = useChatImages(sessionKey, sessionId, transport);
+export function ChatGallery({
+    sessionKey,
+    sessionId,
+    transport,
+    focused,
+    cwd,
+    windows,
+}: GalleryProps) {
+    const images = useChatImages(sessionKey, sessionId, transport, cwd, windows);
     return focused ? <FocusedGallery images={images} /> : null;
 }
 

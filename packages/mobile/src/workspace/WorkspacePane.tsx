@@ -120,6 +120,7 @@ export function WorkspacePane(props: {
                                     <SessionMenuButton
                                         key={activePill.sessionId}
                                         sessionId={activePill.sessionId}
+                                        dismissKey={props.obscured ? "covered" : "visible"}
                                         onClosed={() => leaveTab(activePill.sessionId)}
                                     />
                                 ) : null}

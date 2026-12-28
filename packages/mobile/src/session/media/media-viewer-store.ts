@@ -13,6 +13,7 @@ import {
     presentFiles,
     presentVideo,
     updateFile,
+    watchImagePages,
 } from "../../native/media-viewer";
 import { mediaErrorText } from "./media-error";
 import { createMediaViewerSession, type MediaViewerSession } from "./MediaViewerSession";
@@ -23,7 +24,14 @@ let instance: MediaViewerSession | null = null;
 /** One viewer for the app: opening another item replaces the open one. */
 export function mediaViewerSession(): MediaViewerSession {
     instance ??= createMediaViewerSession({
-        native: { presentFiles, updateFile, presentVideo, dismissFile, isFilePreviewFinished },
+        native: {
+            presentFiles,
+            updateFile,
+            presentVideo,
+            dismissFile,
+            isFilePreviewFinished,
+            watchImagePages,
+        },
         localOriginalFor: (request) => mediaFileCache().localOriginalFor(request),
         rasteriseSvg: (svgUri, maxPixel) => svgRasteriser().rasterise(svgUri, maxPixel),
         isSourceMounted: isPresentationSourceMounted,

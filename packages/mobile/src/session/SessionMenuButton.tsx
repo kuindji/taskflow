@@ -58,7 +58,7 @@ export function SessionMenuButton(props: {
     const theme = useTheme();
     const { sessionId, onChats } = props;
     const hasChats = onChats !== undefined;
-    const { backendId, transport, terminalsSupported } = useConnection();
+    const { backendId, transport, terminalsSupported, platform } = useConnection();
     const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
 
@@ -87,7 +87,13 @@ export function SessionMenuButton(props: {
     const textSize = useTerminalFontSize();
     const view = resolveSessionView(ref, status, sdk);
     const galleryKey = view === "chat" || view === "transcript" ? sessionKey : null;
-    const images = useChatImages(galleryKey, sessionId, transport);
+    const images = useChatImages(
+        galleryKey,
+        sessionId,
+        transport,
+        context?.cwd,
+        platform === "win32",
+    );
     const openGallery = useGalleryOpener(galleryKey, sessionId, transport, props.dismissKey);
     const meta = sdk?.snapshotMeta;
     const closed = meta?.state === "closed";
