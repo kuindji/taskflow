@@ -28,6 +28,8 @@ export { useChatImages } from "./media/use-chat-images";
 
 export { useChatStarters } from "./store/use-chat-starters";
 
+export { hasOwnMessage, recallableMessages } from "./store/recall";
+
 export { createDraftSync, type DraftSync } from "./store/draft-sync";
 
 export { caretAfterMerge, type DraftSyncRecord } from "./store/draft-merge";

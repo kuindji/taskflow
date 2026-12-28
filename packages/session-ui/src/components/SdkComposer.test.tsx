@@ -1300,34 +1300,132 @@ describe("SdkComposer slash menu", () => {
         return { textarea, sent, interrupts, needed, render, type, press, moveCaret };
     }
 
-    test("Up selects a previous opening, editing is separate from sending", async () => {
-        const { textarea, sent, press, type } = await renderMenu({
-            starters: ["Newest", "Check\nthe build"],
-        });
+    const reel = () => document.querySelector<HTMLElement>("[aria-label='Previous messages']");
+    const olderThanInput = () =>
+        Array.from(reel()?.querySelectorAll("[aria-selected='false']") ?? [], (o) => o.textContent);
+    const RECALLABLE = { getRecallable: () => ["Go ahead", "Check\nthe build", "First"] };
+
+    test("Up brings the newest message into the input and Enter sends it", async () => {
+        const { textarea, sent, press } = await renderMenu(RECALLABLE);
+        expect(reel()).toBeNull();
         expect(await press("ArrowUp")).toBe(true);
-        expect(document.activeElement?.textContent).toBe("Newest");
-        const keyOnChoice = (key: string) =>
-            act(() => {
-                document.activeElement?.dispatchEvent(
-                    new KeyboardEvent("keydown", { key, bubbles: true }),
-                );
-            });
-        keyOnChoice("ArrowUp");
-        const choice = document.activeElement;
-        if (!(choice instanceof HTMLButtonElement)) throw new Error("no opening focused");
-        expect(choice.textContent).toBe("Check\nthe build");
-        keyOnChoice("Enter");
-        act(() => choice.click());
+        expect(textarea.value).toBe("Go ahead");
+        expect(textarea.selectionStart).toBe(8);
         expect(document.activeElement).toBe(textarea);
-        expect(textarea.value).toBe("Check\nthe build");
-        expect(textarea.selectionStart).toBe(textarea.value.length);
-        expect(document.body.textContent).not.toContain("Recent opening messages");
-        await press("Enter", { repeat: true });
-        expect(sent).toEqual([]);
-        await type("Check\nthe new build");
-        expect(await press("ArrowUp")).toBe(false);
+        expect(olderThanInput()).toEqual(["Check\nthe build", "First"]);
         await press("Enter");
-        expect(sent.map((item) => item.text)).toEqual(["Check\nthe new build"]);
+        expect(sent.map((item) => item.text)).toEqual(["Go ahead"]);
+        expect(textarea.value).toBe("");
+    });
+
+    test("Up and Down step through the messages; Down past the newest empties the input", async () => {
+        const { textarea, press } = await renderMenu(RECALLABLE);
+        for (const shown of ["Go ahead", "Check\nthe build", "First", "First"]) {
+            expect(await press("ArrowUp")).toBe(true);
+            expect(textarea.value).toBe(shown);
+        }
+        for (const shown of ["Check\nthe build", "Go ahead", ""]) {
+            expect(await press("ArrowDown")).toBe(true);
+            expect(textarea.value).toBe(shown);
+        }
+        expect(await press("ArrowDown")).toBe(false);
+    });
+
+    test("Escape puts the message away, held or not, and only the next one interrupts", async () => {
+        const { textarea, interrupts, press } = await renderMenu({
+            ...RECALLABLE,
+            isRunning: true,
+            activeTurnId: "t1",
+        });
+        await press("ArrowUp");
+        expect(await press("Escape")).toBe(true);
+        expect(textarea.value).toBe("");
+        await press("Escape", { repeat: true });
+        expect(interrupts).toEqual([]);
+        await press("Escape");
+        expect(interrupts).toEqual([false]);
+    });
+
+    test("browsing is no draft; editing makes it one and closes the reel", async () => {
+        const drafts: string[] = [];
+        const { textarea, press, type, render } = await renderMenu({
+            ...RECALLABLE,
+            value: "",
+            onValueChange: (next) => drafts.push(next),
+        });
+        await press("ArrowUp");
+        await press("ArrowUp");
+        await press("Escape");
+        await press("ArrowUp");
+        expect(drafts).toEqual([]);
+        await type("Go ahead now");
+        expect(drafts).toEqual(["Go ahead now"]);
+        await render({ value: "Go ahead now" });
+        expect(textarea.value).toBe("Go ahead now");
+        expect(await press("ArrowUp")).toBe(false);
+        expect(textarea.value).toBe("Go ahead now");
+    });
+
+    test("a draft from another device replaces the message", async () => {
+        const { textarea, press, render } = await renderMenu({
+            ...RECALLABLE,
+            value: "",
+            onValueChange: () => {},
+        });
+        await press("ArrowUp");
+        await render({ value: "From the phone" });
+        expect(textarea.value).toBe("From the phone");
+        await render({ value: "" });
+        expect(textarea.value).toBe("");
+    });
+
+    test("a failed send leaves the message in the input", async () => {
+        const { textarea, press } = await renderMenu({
+            ...RECALLABLE,
+            onSendPrompt: () => Promise.reject(new Error("offline")),
+        });
+        await press("ArrowUp");
+        await press("Enter");
+        expect(textarea.value).toBe("Go ahead");
+    });
+
+    test("a command brought back doesn't open the / menu", async () => {
+        const { textarea, sent, press } = await renderMenu({
+            getRecallable: () => ["/compact", "First"],
+        });
+        await press("ArrowUp");
+        expect(listbox()).toBe(reel());
+        await press("ArrowUp");
+        expect(textarea.value).toBe("First");
+        await press("ArrowDown");
+        await press("Enter");
+        expect(sent.map((item) => item.text)).toEqual(["/compact"]);
+    });
+
+    test("a click on an older message brings it in", async () => {
+        const { textarea, sent, press } = await renderMenu(RECALLABLE);
+        await press("ArrowUp");
+        const first = Array.from(document.querySelectorAll<HTMLElement>("[role='option']")).at(-1);
+        await act(async () => first?.click());
+        expect(textarea.value).toBe("First");
+        expect(olderThanInput()).toEqual([]);
+        expect(sent).toEqual([]);
+    });
+
+    test("Up stays an ordinary key with a modifier, with text and with nothing to bring back", async () => {
+        const { textarea, press, type, render } = await renderMenu(RECALLABLE);
+        expect(await press("ArrowUp", { shiftKey: true })).toBe(false);
+        await type("Typed");
+        expect(await press("ArrowUp")).toBe(false);
+        await type("");
+        await render({
+            editingQueued: { promptId: "q1", promptRevision: 1, existingAttachments: [] },
+        });
+        expect(await press("ArrowUp")).toBe(false);
+        await render({ editingQueued: null, getRecallable: () => [] });
+        expect(await press("ArrowUp")).toBe(false);
+        expect(textarea.value).toBe("");
+        expect(reel()).toBeNull();
     });
 
     const listbox = () => document.querySelector<HTMLElement>("[role='listbox']");

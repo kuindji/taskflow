@@ -59,6 +59,8 @@ import { cn } from "../utils/cn";
 import { SELECTED_ROW } from "../utils/selected-row";
 import { FORCE_STOP_AFTER_MS } from "../timeline/segments";
 import { turnKeyFor } from "../timeline/turn-key";
+import { recallOptionId, type Recall } from "../store/recall";
+import { SdkRecallReel } from "./SdkRecallReel";
 import { SdkSlashMenu } from "./SdkSlashMenu";
 
 export type SdkConfigPatch = Omit<SdkSessionSetConfigPayload, "sessionId">;
@@ -156,8 +158,8 @@ export interface SdkComposerProps {
     notice?: string | null;
     /** What the agent can run, for the `/` menu. */
     commands?: SdkCommandsState;
-    /** Opening messages to offer in a new chat, newest first. */
-    starters?: string[];
+    /** The messages that Up brings back into the empty input, newest first; asked when pressed. */
+    getRecallable?: () => string[];
     /** The `/` menu opened: the host refreshes `commands`. */
     onCommandsNeeded?: () => void;
     className?: string;
@@ -270,7 +272,7 @@ export const SdkComposer = memo(function SdkComposer({
     waitingLabel = null,
     notice = null,
     commands,
-    starters,
+    getRecallable,
     onCommandsNeeded,
     className,
 }: SdkComposerProps) {
@@ -280,9 +282,16 @@ export const SdkComposer = memo(function SdkComposer({
     const [isDragOver, setIsDragOver] = useState(false);
     const [isTextareaFocused, setIsTextareaFocused] = useState(false);
     const uncontrolledRevRef = useRef(0);
-    const text = value ?? uncontrolledText;
+    const ownText = value ?? uncontrolledText;
+    /** An earlier message in the input. The host has it as the draft once it is edited or sent. */
+    const [recall, setRecall] = useState<Recall | null>(null);
+    // Another device wrote a draft meanwhile, or a queued message is edited now.
+    if (recall && (ownText || editingQueued || disabled)) setRecall(null);
+    const recalled = recall?.messages[recall.index];
+    const text = ownText || (recalled ?? "");
     const updateText = useCallback(
         (next: string) => {
+            setRecall(null);
             if (onValueChange) {
                 onValueChange(next);
             } else {
@@ -320,7 +329,12 @@ export const SdkComposer = memo(function SdkComposer({
     const [slashDismissed, setSlashDismissed] = useState(false);
     if (slashDismissed && !text.startsWith("/")) setSlashDismissed(false);
     const slashWord =
-        slashCaret?.text === text && isTextareaFocused && !slashDismissed && !disabled && !sending
+        slashCaret?.text === text &&
+        recall === null &&
+        isTextareaFocused &&
+        !slashDismissed &&
+        !disabled &&
+        !sending
             ? slashQuery(text, slashCaret.caret)
             : null;
     const slashWanted = slashWord !== null;
@@ -375,6 +389,7 @@ export const SdkComposer = memo(function SdkComposer({
         highlightSlash(row);
     };
     const slashListboxId = useId();
+    const recallListboxId = useId();
     const notificationsHintId = useId();
 
     /** Where an insertion puts the caret, once the textarea shows its text. */
@@ -632,6 +647,8 @@ export const SdkComposer = memo(function SdkComposer({
             const trimmed = text.trim();
             const attachmentIds = readyIds();
             if (attachmentIds === null) return;
+            // From here on it is a draft like any other: a failed send leaves it in the input.
+            if (recalled !== undefined) updateText(text);
             const submittedRev = uncontrolledRevRef.current;
             const sendOptions: SdkComposerSendOptions = {};
             if (editingQueued) {
@@ -681,6 +698,8 @@ export const SdkComposer = memo(function SdkComposer({
         [
             canSend,
             text,
+            recalled,
+            updateText,
             readyIds,
             editingQueued,
             canPromoteEdit,
@@ -751,26 +770,39 @@ export const SdkComposer = memo(function SdkComposer({
         }
     };
 
-    const starterList = useRef<HTMLDivElement>(null);
-    const showStarters =
-        starters?.length &&
-        !text &&
-        !disabled &&
-        !isRunning &&
-        !sending &&
-        !submitting &&
-        !editingQueued &&
-        !hasAttachmentContent;
-    // On short windows the most recent opening would otherwise start below the fold.
-    useLayoutEffect(() => {
-        const list = starterList.current;
-        if (showStarters && list) list.scrollTop = list.scrollHeight;
-    }, [showStarters, starters]);
-    const pickStarter = (prompt: string) => {
-        if (textareaRef.current?.value !== "") return;
-        nextCaretRef.current = { text: prompt, caret: prompt.length };
-        updateText(prompt);
-        textareaRef.current.focus();
+    /** Brings an earlier message into the input; null, or one past the newest, empties it again. */
+    const showRecalled = (next: Recall | null) => {
+        const message = next?.messages[next.index];
+        setRecall(message === undefined ? null : next);
+        nextCaretRef.current = { text: message ?? "", caret: message?.length ?? 0 };
+    };
+    /** The keys for earlier messages; false leaves the key to the composer. */
+    const handleRecallKey = (event: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+        if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
+        if (!recall) {
+            if (event.key !== "ArrowUp" || text || editingQueued || hasAttachmentContent) {
+                return false;
+            }
+            const messages = getRecallable?.() ?? [];
+            if (messages.length === 0) return false;
+            showRecalled({ messages, index: 0 });
+            return true;
+        }
+        switch (event.key) {
+            case "ArrowUp":
+                if (recall.index < recall.messages.length - 1) {
+                    showRecalled({ ...recall, index: recall.index + 1 });
+                }
+                return true;
+            case "ArrowDown":
+                showRecalled({ ...recall, index: recall.index - 1 });
+                return true;
+            case "Escape":
+                showRecalled(null);
+                return true;
+            default:
+                return false;
+        }
     };
 
     const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -779,20 +811,8 @@ export const SdkComposer = memo(function SdkComposer({
         if (!event.nativeEvent.isComposing) {
             // A key held past the menu's closing does nothing more: Enter must not go on to
             // send the pick, nor Escape to interrupt.
-            if (
-                showStarters &&
-                event.key === "ArrowUp" &&
-                !event.shiftKey &&
-                !event.altKey &&
-                !event.metaKey &&
-                !event.ctrlKey
-            ) {
-                event.preventDefault();
-                starterList.current?.querySelector<HTMLButtonElement>("button:last-child")?.focus();
-                return;
-            }
             const sameKey = menuHeldKeyRef.current === event.key;
-            if (handleSlashKey(event)) {
+            if (handleSlashKey(event) || handleRecallKey(event)) {
                 menuHeldKeyRef.current = event.key;
                 event.preventDefault();
                 return;
@@ -943,53 +963,6 @@ export const SdkComposer = memo(function SdkComposer({
                 className,
             )}>
             <div className="flex w-full flex-col gap-2.5">
-                {showStarters && starters ? (
-                    <div role="group" aria-label="Recent opening messages" className="min-w-0">
-                        <div className="text-muted-foreground flex justify-between px-3 pb-1 text-xs">
-                            Recent opening messages
-                            <span aria-hidden="true">↑ to choose</span>
-                        </div>
-                        <div ref={starterList} className="max-h-[25vh] overflow-y-auto">
-                            {/* Most recent nearest the input, like the first Up in a shell. */}
-                            {[...starters].reverse().map((prompt) => (
-                                <button
-                                    key={prompt}
-                                    type="button"
-                                    title={prompt}
-                                    onClick={() => pickStarter(prompt)}
-                                    onKeyDown={(event) => {
-                                        const button = event.currentTarget;
-                                        if (event.key === "Enter") {
-                                            // A held Enter mustn't send the text we just picked.
-                                            menuHeldKeyRef.current = event.key;
-                                            return;
-                                        }
-                                        if (
-                                            event.key === "ArrowUp" ||
-                                            event.key === "ArrowDown" ||
-                                            event.key === "Escape"
-                                        ) {
-                                            event.preventDefault();
-                                            const next =
-                                                event.key === "ArrowUp"
-                                                    ? button.previousElementSibling
-                                                    : button.nextElementSibling;
-                                            if (
-                                                event.key !== "Escape" &&
-                                                next instanceof HTMLElement
-                                            )
-                                                next.focus();
-                                            else if (event.key !== "ArrowUp")
-                                                textareaRef.current?.focus();
-                                        }
-                                    }}
-                                    className="text-foreground hover:bg-accent/10 focus-visible:bg-accent/15 focus-visible:ring-ring block w-full truncate rounded-lg px-3 py-1.5 text-left text-sm focus-visible:ring-1 focus-visible:outline-none focus-visible:ring-inset">
-                                    {prompt}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                ) : null}
                 {notice ? (
                     <div
                         role="status"
@@ -1017,7 +990,7 @@ export const SdkComposer = memo(function SdkComposer({
                                 </span>
                             </span>
                         ) : null}
-                        {isRunning && interruptOnEscape && isTextareaFocused ? (
+                        {isRunning && interruptOnEscape && isTextareaFocused && !recall ? (
                             <span className="hidden sm:inline">
                                 Press{" "}
                                 <kbd className="border-border bg-card rounded border px-1 py-0.5 font-mono text-[10px] text-[var(--ansi-comment,var(--muted-foreground))]">
@@ -1049,402 +1022,429 @@ export const SdkComposer = memo(function SdkComposer({
                     />
                 ) : null}
 
-                <div
-                    ref={setCapsule}
-                    data-composer-capsule=""
-                    className={cn(
-                        // The input's own color; its buttons use it too.
-                        planActive
-                            ? "[--composer-tone:var(--ansi-magenta,var(--accent))]"
-                            : "[--composer-tone:var(--accent)]",
-                        "border transition-[border-radius,border-color,box-shadow,background-color] duration-300",
-                        EASE_OUT,
-                        roundedExpanded ? "rounded-[18px]" : "rounded-[22px]",
-                        planActive
-                            ? "border-[color-mix(in_srgb,var(--composer-tone)_65%,var(--border))] bg-[color-mix(in_srgb,var(--composer-tone)_7%,color-mix(in_srgb,var(--card)_93%,var(--foreground)))] shadow-[0_6px_22px_rgba(0,0,0,0.18),0_0_0_2px_color-mix(in_srgb,var(--composer-tone)_14%,transparent)] focus-within:border-[var(--composer-tone)] focus-within:shadow-[0_8px_24px_rgba(0,0,0,0.22),0_0_0_3px_color-mix(in_srgb,var(--composer-tone)_20%,transparent)]"
-                            : "border-[color-mix(in_srgb,var(--card)_88%,var(--foreground))] bg-[color-mix(in_srgb,var(--card)_93%,var(--foreground))] shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_6%,transparent),0_6px_22px_rgba(0,0,0,0.18)] focus-within:border-[color-mix(in_srgb,var(--card)_79%,var(--foreground))] focus-within:shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_7%,transparent),0_8px_26px_rgba(0,0,0,0.22)]",
-                        isDragOver &&
-                            "border-accent focus-within:border-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_24%,transparent)] focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_24%,transparent)]",
-                    )}>
-                    <AnimatedHeight>
-                        {editingQueued ? (
-                            <div
-                                data-testid="sdk-composer-editing-bar"
-                                className="border-border/50 flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs">
-                                <span className="text-foreground font-medium">
-                                    Editing queued message
-                                </span>
-                                <button
-                                    type="button"
-                                    disabled={sending}
-                                    onClick={() => onCancelEditingQueued?.()}
-                                    className="text-muted-foreground hover:text-foreground focus-visible:ring-ring rounded px-1.5 py-0.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
-                                    Cancel
-                                </button>
-                            </div>
-                        ) : null}
-
-                        {hasAttachmentContent ? (
-                            <div className="border-border/50 border-b px-3 pt-2.5 pb-2">
-                                <ComposerAttachmentStrip
-                                    drafts={drafts}
-                                    existingAttachments={existingAttachments}
-                                    errors={attachments.errors}
-                                    locked={sending}
-                                    onOpen={openDraft}
-                                    onRemove={attachments.remove}
-                                    onRetry={attachments.retry}
-                                    onRemoveExisting={onRemoveEditingAttachment}
-                                />
-                            </div>
-                        ) : null}
-                    </AnimatedHeight>
-
-                    <div className="flex items-end gap-1 px-1.5 py-1.5">
-                        {takesFiles ? (
-                            <>
-                                <button
-                                    type="button"
-                                    disabled={!attachEnabled}
-                                    aria-label={attachLabel}
-                                    title={attachLabel}
-                                    onClick={() => fileInputRef.current?.click()}
-                                    className="text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:ring-ring inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
-                                    <svg
-                                        aria-hidden
-                                        viewBox="0 0 24 24"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        strokeWidth="2"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        className="size-4">
-                                        <path d={PAPERCLIP_PATH} />
-                                    </svg>
-                                </button>
-                                <input
-                                    ref={fileInputRef}
-                                    type="file"
-                                    accept={filePathText ? undefined : ATTACH_ACCEPT}
-                                    multiple
-                                    hidden
-                                    tabIndex={-1}
-                                    onChange={(event) => {
-                                        const input = event.currentTarget;
-                                        const files = input.files ? Array.from(input.files) : [];
-                                        // The same file can be picked again after a removal.
-                                        input.value = "";
-                                        attachFiles(files);
-                                    }}
-                                />
-                            </>
-                        ) : null}
-
-                        {hasConfigBar ? (
-                            <Popover.Root open={optionsOpen} onOpenChange={handleOptionsOpenChange}>
-                                <Popover.Trigger asChild>
+                {/* Without a gap of its own, so that the closed reel takes no room. */}
+                <div>
+                    <SdkRecallReel
+                        recall={recall}
+                        listboxId={recallListboxId}
+                        textareaRef={textareaRef}
+                        onPick={(index) => {
+                            if (recall) showRecalled({ ...recall, index });
+                        }}
+                    />
+                    <div
+                        ref={setCapsule}
+                        data-composer-capsule=""
+                        className={cn(
+                            // The input's own color; its buttons use it too.
+                            planActive
+                                ? "[--composer-tone:var(--ansi-magenta,var(--accent))]"
+                                : "[--composer-tone:var(--accent)]",
+                            "border transition-[border-radius,border-color,box-shadow,background-color] duration-300",
+                            EASE_OUT,
+                            roundedExpanded ? "rounded-[18px]" : "rounded-[22px]",
+                            planActive
+                                ? "border-[color-mix(in_srgb,var(--composer-tone)_65%,var(--border))] bg-[color-mix(in_srgb,var(--composer-tone)_7%,color-mix(in_srgb,var(--card)_93%,var(--foreground)))] shadow-[0_6px_22px_rgba(0,0,0,0.18),0_0_0_2px_color-mix(in_srgb,var(--composer-tone)_14%,transparent)] focus-within:border-[var(--composer-tone)] focus-within:shadow-[0_8px_24px_rgba(0,0,0,0.22),0_0_0_3px_color-mix(in_srgb,var(--composer-tone)_20%,transparent)]"
+                                : "border-[color-mix(in_srgb,var(--card)_88%,var(--foreground))] bg-[color-mix(in_srgb,var(--card)_93%,var(--foreground))] shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_6%,transparent),0_6px_22px_rgba(0,0,0,0.18)] focus-within:border-[color-mix(in_srgb,var(--card)_79%,var(--foreground))] focus-within:shadow-[inset_0_1px_0_color-mix(in_srgb,var(--foreground)_7%,transparent),0_8px_26px_rgba(0,0,0,0.22)]",
+                            isDragOver &&
+                                "border-accent focus-within:border-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_24%,transparent)] focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_24%,transparent)]",
+                        )}>
+                        <AnimatedHeight>
+                            {editingQueued ? (
+                                <div
+                                    data-testid="sdk-composer-editing-bar"
+                                    className="border-border/50 flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs">
+                                    <span className="text-foreground font-medium">
+                                        Editing queued message
+                                    </span>
                                     <button
                                         type="button"
-                                        disabled={disabled}
-                                        aria-label={
-                                            permissionLabel
-                                                ? `Session options (permissions: ${permissionLabel})`
-                                                : "Session options"
-                                        }
-                                        title="Session options"
-                                        className={cn(
-                                            "focus-visible:ring-ring inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50",
-                                            planActive
-                                                ? "border border-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_40%,transparent)] bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,var(--card))] px-2.5 text-[var(--ansi-magenta,var(--accent))]"
-                                                : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground -ml-[5px] min-w-8 px-1.5",
-                                        )}>
-                                        {optionsIcon ?? <span aria-hidden>Options</span>}
-                                        {planActive ? <span>{permissionLabel}</span> : null}
+                                        disabled={sending}
+                                        onClick={() => onCancelEditingQueued?.()}
+                                        className="text-muted-foreground hover:text-foreground focus-visible:ring-ring rounded px-1.5 py-0.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
+                                        Cancel
                                     </button>
-                                </Popover.Trigger>
-                                <Popover.Portal>
-                                    <Popover.Content
-                                        side="top"
-                                        align="start"
-                                        sideOffset={8}
-                                        aria-label="Session options"
-                                        className="border-border bg-popover text-popover-foreground z-50 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl border p-3 shadow-xl">
-                                        {hasModelSection ? (
-                                            <div className="flex flex-col gap-1.5">
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
-                                                        Model
-                                                    </span>
-                                                    {modelsLoading ? (
-                                                        <span className="text-muted-foreground text-[10.5px]">
-                                                            Loading…
-                                                        </span>
-                                                    ) : modelsError && onRetryModels ? (
-                                                        <button
-                                                            type="button"
-                                                            onClick={onRetryModels}
-                                                            className="text-accent text-[10.5px] font-medium hover:underline">
-                                                            Retry
-                                                        </button>
-                                                    ) : null}
-                                                </div>
-                                                {modelOptions.length > 0 ? (
-                                                    <RadioGroup.Root
-                                                        aria-label="Model"
-                                                        disabled={disabled}
-                                                        value={config?.model ?? ""}
-                                                        onValueChange={(next) => {
-                                                            if (next) {
-                                                                void onSetConfig?.({ model: next });
-                                                            }
-                                                        }}
-                                                        className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
-                                                        {modelOptions.map((opt) => {
-                                                            const active =
-                                                                config?.model === opt.value;
-                                                            return (
-                                                                <RadioGroup.Item
-                                                                    key={opt.value}
-                                                                    value={opt.value}
-                                                                    className={cn(
-                                                                        "focus-visible:ring-ring flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
-                                                                        active
-                                                                            ? [
-                                                                                  "text-foreground font-semibold",
-                                                                                  SELECTED_ROW,
-                                                                              ]
-                                                                            : "text-foreground hover:bg-secondary/70",
-                                                                    )}>
-                                                                    <span className="truncate">
-                                                                        {opt.label}
-                                                                    </span>
-                                                                    {active ? (
-                                                                        <span
-                                                                            aria-hidden="true"
-                                                                            className="shrink-0 text-[var(--ansi-accent,var(--accent))]">
-                                                                            ✓
-                                                                        </span>
-                                                                    ) : null}
-                                                                </RadioGroup.Item>
-                                                            );
-                                                        })}
-                                                    </RadioGroup.Root>
-                                                ) : (
-                                                    <span className="text-muted-foreground px-1 text-xs">
-                                                        {modelsLoading
-                                                            ? "Loading models…"
-                                                            : "Couldn't load models."}
-                                                    </span>
-                                                )}
-                                            </div>
-                                        ) : null}
+                                </div>
+                            ) : null}
 
-                                        {hasEffortSection ? (
-                                            <div className="flex flex-col gap-1.5">
-                                                <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
-                                                    Effort
-                                                </span>
-                                                <SegmentedChoices
-                                                    label="Effort"
-                                                    options={effortOptions}
-                                                    maxColumns={4}
-                                                    disabled={disabled}
-                                                    value={config?.effort ?? ""}
-                                                    onValueChange={(next) => {
-                                                        if (next) {
-                                                            void onSetConfig?.({ effort: next });
-                                                        }
-                                                    }}
-                                                />
-                                            </div>
-                                        ) : null}
-
-                                        {hasPermissionSection ? (
-                                            <div className="flex flex-col gap-1.5">
-                                                <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
-                                                    Permissions
-                                                </span>
-                                                <SegmentedChoices
-                                                    label="Permission mode"
-                                                    options={permissionOptions}
-                                                    maxColumns={3}
-                                                    disabled={disabled}
-                                                    value={currentPermissionValue ?? ""}
-                                                    onValueChange={handlePermissionChange}
-                                                />
-                                            </div>
-                                        ) : null}
-
-                                        {notifications ? (
-                                            <div className="flex flex-col gap-1.5">
-                                                <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
-                                                    Notifications
-                                                </span>
-                                                <SegmentedChoices
-                                                    label="Notifications"
-                                                    describedBy={notificationsHintId}
-                                                    options={CHAT_NOTIFICATION_OPTIONS}
-                                                    maxColumns={3}
-                                                    disabled={disabled}
-                                                    value={chatNotificationsToOption(
-                                                        notifications.value,
-                                                    )}
-                                                    onValueChange={(next) =>
-                                                        void notifications.onChange(
-                                                            chatNotificationsFromOption(next),
-                                                        )
-                                                    }
-                                                />
-                                                <span
-                                                    id={notificationsHintId}
-                                                    className="text-muted-foreground text-[11px]">
-                                                    For your phone. Chats started from this one get
-                                                    the same setting.
-                                                </span>
-                                            </div>
-                                        ) : null}
-                                    </Popover.Content>
-                                </Popover.Portal>
-                            </Popover.Root>
-                        ) : null}
-
-                        <AnimatedHeight className="min-w-0 flex-1">
-                            <textarea
-                                ref={textareaRef}
-                                rows={1}
-                                value={text}
-                                disabled={disabled}
-                                // Not disabled while sending: that would take the focus away.
-                                readOnly={sending}
-                                onChange={(event) => {
-                                    trackCaret(event.target);
-                                    updateText(event.target.value);
-                                }}
-                                onSelect={(event) => trackCaret(event.currentTarget)}
-                                onFocus={() => setIsTextareaFocused(true)}
-                                onBlur={() => setIsTextareaFocused(false)}
-                                onKeyDown={handleKeyDown}
-                                placeholder={placeholder}
-                                aria-label="Prompt input"
-                                aria-autocomplete="list"
-                                aria-controls={slashRows.length > 0 ? slashListboxId : undefined}
-                                aria-activedescendant={
-                                    slashRows.length > 0
-                                        ? slashOptionId(slashListboxId, slashIndex)
-                                        : undefined
-                                }
-                                // The size of the messages. One line is as tall as the buttons beside it.
-                                className="text-foreground placeholder:text-muted-foreground read-only:text-muted-foreground block field-sizing-content max-h-[8lh] min-h-8 w-full resize-none bg-transparent px-1.5 py-[max(0px,calc((2rem-1lh)/2))] text-sm leading-[calc(20/14)] transition-colors focus:outline-none disabled:opacity-50"
-                            />
+                            {hasAttachmentContent ? (
+                                <div className="border-border/50 border-b px-3 pt-2.5 pb-2">
+                                    <ComposerAttachmentStrip
+                                        drafts={drafts}
+                                        existingAttachments={existingAttachments}
+                                        errors={attachments.errors}
+                                        locked={sending}
+                                        onOpen={openDraft}
+                                        onRemove={attachments.remove}
+                                        onRetry={attachments.retry}
+                                        onRemoveExisting={onRemoveEditingAttachment}
+                                    />
+                                </div>
+                            ) : null}
                         </AnimatedHeight>
 
-                        <div className="flex shrink-0 items-center gap-1.5">
-                            {isRunning ? (
-                                <button
-                                    key="stop-control"
-                                    type="button"
-                                    disabled={disabled}
-                                    aria-label={stopButtonText}
-                                    title={stopButtonText}
-                                    onClick={handleInterruptClick}
-                                    className={cn(
-                                        "focus-visible:ring-ring inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50",
-                                        showForceStop
-                                            ? "bg-destructive text-destructive-foreground hover:bg-destructive/90 px-3"
-                                            : stopButtonCompact
-                                              ? "size-8 border border-[color-mix(in_srgb,var(--foreground)_14%,var(--card))] bg-[color-mix(in_srgb,var(--foreground)_8%,var(--card))] text-[var(--composer-tone)] hover:bg-[color-mix(in_srgb,var(--foreground)_13%,var(--card))]"
-                                              : "border border-[color-mix(in_srgb,var(--foreground)_14%,var(--card))] bg-[color-mix(in_srgb,var(--foreground)_8%,var(--card))] px-3 text-[var(--composer-tone)]",
-                                    )}>
-                                    <svg
-                                        aria-hidden="true"
-                                        viewBox="0 0 10 10"
-                                        fill="currentColor"
-                                        className="size-2.5">
-                                        <rect width="10" height="10" rx="2" />
-                                    </svg>
-                                    {stopButtonCompact ? null : <span>{stopButtonText}</span>}
-                                </button>
+                        <div className="flex items-end gap-1 px-1.5 py-1.5">
+                            {takesFiles ? (
+                                <>
+                                    <button
+                                        type="button"
+                                        disabled={!attachEnabled}
+                                        aria-label={attachLabel}
+                                        title={attachLabel}
+                                        onClick={() => fileInputRef.current?.click()}
+                                        className="text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:ring-ring inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
+                                        <svg
+                                            aria-hidden
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            className="size-4">
+                                            <path d={PAPERCLIP_PATH} />
+                                        </svg>
+                                    </button>
+                                    <input
+                                        ref={fileInputRef}
+                                        type="file"
+                                        accept={filePathText ? undefined : ATTACH_ACCEPT}
+                                        multiple
+                                        hidden
+                                        tabIndex={-1}
+                                        onChange={(event) => {
+                                            const input = event.currentTarget;
+                                            const files = input.files
+                                                ? Array.from(input.files)
+                                                : [];
+                                            // The same file can be picked again after a removal.
+                                            input.value = "";
+                                            attachFiles(files);
+                                        }}
+                                    />
+                                </>
                             ) : null}
 
-                            {showSendButton ? (
-                                <button
-                                    key="send-control"
-                                    type="button"
-                                    aria-label={sendAriaLabel}
-                                    title={sendTitle}
-                                    disabled={showResumeButton ? disabled || sending : !canSend}
-                                    onClick={() => {
-                                        void (showResumeButton
-                                            ? handleResumeClick()
-                                            : handleSend());
-                                        textareaRef.current?.focus();
-                                    }}
-                                    className="text-accent-foreground focus-visible:ring-ring inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--composer-tone)] transition-[background-color,opacity] duration-300 hover:bg-[color-mix(in_srgb,var(--composer-tone)_90%,transparent)] focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-35">
-                                    {sendButtonKind === "resume" ? (
-                                        <svg
-                                            aria-hidden="true"
-                                            viewBox="0 0 24 24"
-                                            fill="currentColor"
-                                            className="size-3.5 translate-x-[1px]">
-                                            <polygon points="6 3 20 12 6 21 6 3" />
-                                        </svg>
-                                    ) : sendButtonKind === "save_edit" ? (
-                                        <svg
-                                            aria-hidden="true"
-                                            viewBox="0 0 24 24"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            strokeWidth="2.4"
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                            className="size-4">
-                                            <polyline points="20 6 9 17 4 12" />
-                                        </svg>
-                                    ) : sendButtonKind === "queue" ? (
-                                        <svg
-                                            aria-hidden="true"
-                                            viewBox="0 0 24 24"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            strokeWidth="2.2"
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                            className="size-4">
-                                            <path d="M11 12H3" />
-                                            <path d="M16 6H3" />
-                                            <path d="M16 18H3" />
-                                            <path d="M18 9v6" />
-                                            <path d="M21 12h-6" />
-                                        </svg>
-                                    ) : sendButtonKind === "steer" ? (
-                                        <svg
-                                            aria-hidden="true"
-                                            viewBox="0 0 24 24"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            strokeWidth="2.2"
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                            className="size-4">
-                                            <polyline points="15 14 20 9 15 4" />
-                                            <path d="M4 20v-7a4 4 0 0 1 4-4h12" />
-                                        </svg>
-                                    ) : (
-                                        <svg
-                                            aria-hidden="true"
-                                            viewBox="0 0 24 24"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            strokeWidth="2.4"
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                            className="size-4">
-                                            <path d="M12 19V5" />
-                                            <path d="m5 12 7-7 7 7" />
-                                        </svg>
-                                    )}
-                                </button>
+                            {hasConfigBar ? (
+                                <Popover.Root
+                                    open={optionsOpen}
+                                    onOpenChange={handleOptionsOpenChange}>
+                                    <Popover.Trigger asChild>
+                                        <button
+                                            type="button"
+                                            disabled={disabled}
+                                            aria-label={
+                                                permissionLabel
+                                                    ? `Session options (permissions: ${permissionLabel})`
+                                                    : "Session options"
+                                            }
+                                            title="Session options"
+                                            className={cn(
+                                                "focus-visible:ring-ring inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50",
+                                                planActive
+                                                    ? "border border-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_40%,transparent)] bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,var(--card))] px-2.5 text-[var(--ansi-magenta,var(--accent))]"
+                                                    : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground -ml-[5px] min-w-8 px-1.5",
+                                            )}>
+                                            {optionsIcon ?? <span aria-hidden>Options</span>}
+                                            {planActive ? <span>{permissionLabel}</span> : null}
+                                        </button>
+                                    </Popover.Trigger>
+                                    <Popover.Portal>
+                                        <Popover.Content
+                                            side="top"
+                                            align="start"
+                                            sideOffset={8}
+                                            aria-label="Session options"
+                                            className="border-border bg-popover text-popover-foreground z-50 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl border p-3 shadow-xl">
+                                            {hasModelSection ? (
+                                                <div className="flex flex-col gap-1.5">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
+                                                            Model
+                                                        </span>
+                                                        {modelsLoading ? (
+                                                            <span className="text-muted-foreground text-[10.5px]">
+                                                                Loading…
+                                                            </span>
+                                                        ) : modelsError && onRetryModels ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={onRetryModels}
+                                                                className="text-accent text-[10.5px] font-medium hover:underline">
+                                                                Retry
+                                                            </button>
+                                                        ) : null}
+                                                    </div>
+                                                    {modelOptions.length > 0 ? (
+                                                        <RadioGroup.Root
+                                                            aria-label="Model"
+                                                            disabled={disabled}
+                                                            value={config?.model ?? ""}
+                                                            onValueChange={(next) => {
+                                                                if (next) {
+                                                                    void onSetConfig?.({
+                                                                        model: next,
+                                                                    });
+                                                                }
+                                                            }}
+                                                            className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
+                                                            {modelOptions.map((opt) => {
+                                                                const active =
+                                                                    config?.model === opt.value;
+                                                                return (
+                                                                    <RadioGroup.Item
+                                                                        key={opt.value}
+                                                                        value={opt.value}
+                                                                        className={cn(
+                                                                            "focus-visible:ring-ring flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
+                                                                            active
+                                                                                ? [
+                                                                                      "text-foreground font-semibold",
+                                                                                      SELECTED_ROW,
+                                                                                  ]
+                                                                                : "text-foreground hover:bg-secondary/70",
+                                                                        )}>
+                                                                        <span className="truncate">
+                                                                            {opt.label}
+                                                                        </span>
+                                                                        {active ? (
+                                                                            <span
+                                                                                aria-hidden="true"
+                                                                                className="shrink-0 text-[var(--ansi-accent,var(--accent))]">
+                                                                                ✓
+                                                                            </span>
+                                                                        ) : null}
+                                                                    </RadioGroup.Item>
+                                                                );
+                                                            })}
+                                                        </RadioGroup.Root>
+                                                    ) : (
+                                                        <span className="text-muted-foreground px-1 text-xs">
+                                                            {modelsLoading
+                                                                ? "Loading models…"
+                                                                : "Couldn't load models."}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            ) : null}
+
+                                            {hasEffortSection ? (
+                                                <div className="flex flex-col gap-1.5">
+                                                    <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
+                                                        Effort
+                                                    </span>
+                                                    <SegmentedChoices
+                                                        label="Effort"
+                                                        options={effortOptions}
+                                                        maxColumns={4}
+                                                        disabled={disabled}
+                                                        value={config?.effort ?? ""}
+                                                        onValueChange={(next) => {
+                                                            if (next) {
+                                                                void onSetConfig?.({
+                                                                    effort: next,
+                                                                });
+                                                            }
+                                                        }}
+                                                    />
+                                                </div>
+                                            ) : null}
+
+                                            {hasPermissionSection ? (
+                                                <div className="flex flex-col gap-1.5">
+                                                    <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
+                                                        Permissions
+                                                    </span>
+                                                    <SegmentedChoices
+                                                        label="Permission mode"
+                                                        options={permissionOptions}
+                                                        maxColumns={3}
+                                                        disabled={disabled}
+                                                        value={currentPermissionValue ?? ""}
+                                                        onValueChange={handlePermissionChange}
+                                                    />
+                                                </div>
+                                            ) : null}
+
+                                            {notifications ? (
+                                                <div className="flex flex-col gap-1.5">
+                                                    <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
+                                                        Notifications
+                                                    </span>
+                                                    <SegmentedChoices
+                                                        label="Notifications"
+                                                        describedBy={notificationsHintId}
+                                                        options={CHAT_NOTIFICATION_OPTIONS}
+                                                        maxColumns={3}
+                                                        disabled={disabled}
+                                                        value={chatNotificationsToOption(
+                                                            notifications.value,
+                                                        )}
+                                                        onValueChange={(next) =>
+                                                            void notifications.onChange(
+                                                                chatNotificationsFromOption(next),
+                                                            )
+                                                        }
+                                                    />
+                                                    <span
+                                                        id={notificationsHintId}
+                                                        className="text-muted-foreground text-[11px]">
+                                                        For your phone. Chats started from this one
+                                                        get the same setting.
+                                                    </span>
+                                                </div>
+                                            ) : null}
+                                        </Popover.Content>
+                                    </Popover.Portal>
+                                </Popover.Root>
                             ) : null}
+
+                            <AnimatedHeight className="min-w-0 flex-1">
+                                <textarea
+                                    ref={textareaRef}
+                                    rows={1}
+                                    value={text}
+                                    disabled={disabled}
+                                    // Not disabled while sending: that would take the focus away.
+                                    readOnly={sending}
+                                    onChange={(event) => {
+                                        trackCaret(event.target);
+                                        updateText(event.target.value);
+                                    }}
+                                    onSelect={(event) => trackCaret(event.currentTarget)}
+                                    onFocus={() => setIsTextareaFocused(true)}
+                                    onBlur={() => setIsTextareaFocused(false)}
+                                    onKeyDown={handleKeyDown}
+                                    placeholder={placeholder}
+                                    aria-label="Prompt input"
+                                    aria-autocomplete="list"
+                                    aria-controls={
+                                        recall
+                                            ? recallListboxId
+                                            : slashRows.length > 0
+                                              ? slashListboxId
+                                              : undefined
+                                    }
+                                    aria-activedescendant={
+                                        recall
+                                            ? recallOptionId(recallListboxId, recall.index)
+                                            : slashRows.length > 0
+                                              ? slashOptionId(slashListboxId, slashIndex)
+                                              : undefined
+                                    }
+                                    // The size of the messages. One line is as tall as the buttons beside it.
+                                    className="text-foreground placeholder:text-muted-foreground read-only:text-muted-foreground block field-sizing-content max-h-[8lh] min-h-8 w-full resize-none bg-transparent px-1.5 py-[max(0px,calc((2rem-1lh)/2))] text-sm leading-[calc(20/14)] transition-colors focus:outline-none disabled:opacity-50"
+                                />
+                            </AnimatedHeight>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                                {isRunning ? (
+                                    <button
+                                        key="stop-control"
+                                        type="button"
+                                        disabled={disabled}
+                                        aria-label={stopButtonText}
+                                        title={stopButtonText}
+                                        onClick={handleInterruptClick}
+                                        className={cn(
+                                            "focus-visible:ring-ring inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50",
+                                            showForceStop
+                                                ? "bg-destructive text-destructive-foreground hover:bg-destructive/90 px-3"
+                                                : stopButtonCompact
+                                                  ? "size-8 border border-[color-mix(in_srgb,var(--foreground)_14%,var(--card))] bg-[color-mix(in_srgb,var(--foreground)_8%,var(--card))] text-[var(--composer-tone)] hover:bg-[color-mix(in_srgb,var(--foreground)_13%,var(--card))]"
+                                                  : "border border-[color-mix(in_srgb,var(--foreground)_14%,var(--card))] bg-[color-mix(in_srgb,var(--foreground)_8%,var(--card))] px-3 text-[var(--composer-tone)]",
+                                        )}>
+                                        <svg
+                                            aria-hidden="true"
+                                            viewBox="0 0 10 10"
+                                            fill="currentColor"
+                                            className="size-2.5">
+                                            <rect width="10" height="10" rx="2" />
+                                        </svg>
+                                        {stopButtonCompact ? null : <span>{stopButtonText}</span>}
+                                    </button>
+                                ) : null}
+
+                                {showSendButton ? (
+                                    <button
+                                        key="send-control"
+                                        type="button"
+                                        aria-label={sendAriaLabel}
+                                        title={sendTitle}
+                                        disabled={showResumeButton ? disabled || sending : !canSend}
+                                        onClick={() => {
+                                            void (showResumeButton
+                                                ? handleResumeClick()
+                                                : handleSend());
+                                            textareaRef.current?.focus();
+                                        }}
+                                        className="text-accent-foreground focus-visible:ring-ring inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--composer-tone)] transition-[background-color,opacity] duration-300 hover:bg-[color-mix(in_srgb,var(--composer-tone)_90%,transparent)] focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-35">
+                                        {sendButtonKind === "resume" ? (
+                                            <svg
+                                                aria-hidden="true"
+                                                viewBox="0 0 24 24"
+                                                fill="currentColor"
+                                                className="size-3.5 translate-x-[1px]">
+                                                <polygon points="6 3 20 12 6 21 6 3" />
+                                            </svg>
+                                        ) : sendButtonKind === "save_edit" ? (
+                                            <svg
+                                                aria-hidden="true"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth="2.4"
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                                className="size-4">
+                                                <polyline points="20 6 9 17 4 12" />
+                                            </svg>
+                                        ) : sendButtonKind === "queue" ? (
+                                            <svg
+                                                aria-hidden="true"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth="2.2"
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                                className="size-4">
+                                                <path d="M11 12H3" />
+                                                <path d="M16 6H3" />
+                                                <path d="M16 18H3" />
+                                                <path d="M18 9v6" />
+                                                <path d="M21 12h-6" />
+                                            </svg>
+                                        ) : sendButtonKind === "steer" ? (
+                                            <svg
+                                                aria-hidden="true"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth="2.2"
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                                className="size-4">
+                                                <polyline points="15 14 20 9 15 4" />
+                                                <path d="M4 20v-7a4 4 0 0 1 4-4h12" />
+                                            </svg>
+                                        ) : (
+                                            <svg
+                                                aria-hidden="true"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth="2.4"
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                                className="size-4">
+                                                <path d="M12 19V5" />
+                                                <path d="m5 12 7-7 7 7" />
+                                            </svg>
+                                        )}
+                                    </button>
+                                ) : null}
+                            </div>
                         </div>
                     </div>
                 </div>
