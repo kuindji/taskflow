@@ -28,6 +28,8 @@ export interface SessionUiState {
     sending: boolean;
     /** The last composer error (a failed send, interrupt or setting), shown under the field. */
     composerError: string | null;
+    /** The open list of earlier messages, newest first; null while it is closed. */
+    recall: string[] | null;
     /** Approval and answer replies in flight, and their errors. */
     submit: SubmitState;
     stop: ComposerStopState;
@@ -42,6 +44,7 @@ export const EMPTY_SESSION_UI: SessionUiState = {
     workOpen: {},
     sending: false,
     composerError: null,
+    recall: null,
     submit: EMPTY_SUBMIT_STATE,
     stop: NO_STOP,
     synced: false,
@@ -118,6 +121,10 @@ export function setSending(state: SessionUiState, sending: boolean): SessionUiSt
 
 export function setComposerError(state: SessionUiState, error: string | null): SessionUiState {
     return state.composerError === error ? state : { ...state, composerError: error };
+}
+
+export function setRecall(state: SessionUiState, recall: string[] | null): SessionUiState {
+    return state.recall === recall ? state : { ...state, recall };
 }
 
 export function setSubmit(state: SessionUiState, submit: SubmitState): SessionUiState {

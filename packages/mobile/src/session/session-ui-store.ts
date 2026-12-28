@@ -13,6 +13,7 @@ import {
     setDenyReason,
     setComposerError,
     setQuestionDrafts,
+    setRecall,
     setSending,
     setStop,
     setSubmit,
@@ -79,6 +80,10 @@ export const sessionUi = {
     },
     setComposerError(sessionKey: string, error: string | null): void {
         update(sessionKey, (ui) => setComposerError(ui, error));
+    },
+    /** Opens the list of earlier messages, or closes it with null. */
+    setRecall(sessionKey: string, messages: string[] | null): void {
+        update(sessionKey, (ui) => setRecall(ui, messages));
     },
     updateSubmit(sessionKey: string, change: (submit: SubmitState) => SubmitState): void {
         update(sessionKey, (ui) => setSubmit(ui, change(ui.submit)));

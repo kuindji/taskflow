@@ -6,6 +6,7 @@ import { createElement } from "./test-react";
 export const instantAnimations = {
     Animated: {
         Value: class {
+            setValue() {}
             interpolate() {
                 return this;
             }

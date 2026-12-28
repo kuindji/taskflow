@@ -42,7 +42,8 @@ reduced motion.
   input's own shape, which grows upward. **The input stays empty.**
 - Tapping a message rolls it into the input and closes the list. The button is the orange send again.
   So "Go ahead" is three taps: open, choose, send.
-- The list scrolls; about 3 lines show, newest at the bottom, with the same fade as on desktop.
+- The list scrolls; about 3 lines show, newest at the bottom, fading with age but never below
+  64%, so that older ones can be read when scrolled to.
 - While the list is open the button points down and closes it. Tapping the chat or typing closes it too.
 - The keyboard stays as it was: choosing a message doesn't open it.
 - "Resume queue" keeps the button while the queue is paused. With nothing to offer, the button is

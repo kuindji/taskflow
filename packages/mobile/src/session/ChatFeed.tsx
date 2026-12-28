@@ -180,6 +180,7 @@ export function ChatFeed(props: {
         <View
             // Never smaller than the header over it: the dock below must not grow under that.
             style={[styles.fill, { minHeight: topInset + BOTTOM_DOCK_OVERLAP }]}
+            onTouchEnd={() => sessionUi.setRecall(sessionKey, null)}
             onLayout={(event) => {
                 const nextWidth = event.nativeEvent.layout.width;
                 if (nextWidth > 0 && nextWidth !== layoutWidth) setLayoutWidth(nextWidth);

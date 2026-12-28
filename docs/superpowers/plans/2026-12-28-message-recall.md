@@ -65,10 +65,10 @@ of `starters`; it is asked on `↑`, so a streaming chat doesn't render the comp
 ### Task 3: Phone
 
 **Files:** create `packages/mobile/src/session/RecallList.tsx`; modify `Composer.tsx`,
-`SessionScreen.tsx`, `session-ui-store.ts`, `lib/session-ui-state.ts`; test `Composer.test.tsx`.
+`ChatFeed.tsx`, `session-ui-store.ts`, `lib/session-ui-state.ts`; test `Composer.test.tsx`.
 
-**Consumes:** `recallableMessages`, `hasOwnMessage`. **Produces:** `recallOpen: boolean` in
-`SessionUiState` with `sessionUi.setRecallOpen(sessionKey, open)`, so a touch on the chat can close it.
+**Consumes:** `recallableMessages`, `hasOwnMessage`. **Produces:** `recall: string[] | null` in
+`SessionUiState` with `sessionUi.setRecall(sessionKey, messages)`, so a touch on the chat can close it.
 
 - Inverted `FlatList`: newest at the bottom, only visible rows are mounted. As it scrolls, rows fade to
   0.64 and no further.

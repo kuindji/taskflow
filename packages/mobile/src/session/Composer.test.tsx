@@ -138,6 +138,15 @@ await mock.module("react-native", () => ({
                 ? props.children({ pressed: false })
                 : props.children,
         ),
+    FlatList: (props: {
+        data: string[];
+        renderItem: (row: { item: string; index: number }) => ReactNode;
+    }) =>
+        createElement(
+            "div",
+            { "data-list": "" },
+            ...props.data.map((item, index) => props.renderItem({ item, index })),
+        ),
     ScrollView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
     StyleSheet: {
         create: <T extends Record<string, unknown>>(styles: T): T => styles,
@@ -235,7 +244,26 @@ function mountComposer(transport: SdkTransport, sessionId = "s1") {
 }
 
 describe("Composer", () => {
-    test("an opening goes into the editable draft without sending or replacing typed text", async () => {
+    const said = (id: string, text: string): SdkUserMessageItem => ({
+        id,
+        turnId: "t1",
+        createdAt: "2026-12-28T08:00:00.000Z",
+        kind: "user_message",
+        text,
+    });
+    const quiet: SdkTransport = {
+        sendRequest: async <TRes,>() => ({}) as TRes,
+        subscribeEvents: () => () => {},
+    };
+    const listed = (container: HTMLElement) =>
+        Array.from(
+            container.querySelectorAll("[data-list] button"),
+            (row) => row.getAttribute("aria-label") ?? "",
+        );
+    const hasButton = (container: HTMLElement, label: string) =>
+        container.querySelector(`button[aria-label="${label}"]`) !== null;
+
+    test("a new chat offers openings only when asked, and picking one sends nothing", async () => {
         const calls: string[] = [];
         const { container, sessionKey } = mountComposer({
             sendRequest: async <TRes,>(name: string) => {
@@ -247,41 +275,98 @@ describe("Composer", () => {
         await act(async () => {
             useSdkSessionStore.setState({ sessions: { [sessionKey]: sdkState() } });
         });
+        expect(listed(container)).toEqual([]);
+        await press(container, "Previous messages");
+        expect(listed(container)).toEqual(["Review this"]);
+        expect(mountedInputs.at(-1)?.value).toBe("");
         await press(container, "Review this");
-        expect(mountedInputs.at(-1)?.focused).toBe(true);
         expect(mountedInputs.at(-1)?.value).toBe("Review this");
-        expect(setSelectionCalls.at(-1)).toEqual([11, 11]);
-        expect(container.textContent).not.toContain("Recent opening messages");
-        await type("Review this file");
-        expect(useSdkSessionStore.getState().draftsBySession[sessionKey]).toBe("Review this file");
+        expect(mountedInputs.at(-1)?.focused).toBe(false);
+        expect(listed(container)).toEqual([]);
+        expect(hasButton(container, "Send")).toBe(true);
         expect(calls).toEqual([MSG.SDK_SESSION_STARTERS]);
     });
-    test("a late list cannot replace a draft or appear over a started chat", async () => {
-        const answer = Promise.withResolvers<{ starters: string[] }>();
-        const calls: string[] = [];
-        const { container, sessionKey } = mountComposer({
-            sendRequest: async <TRes,>(name: string) => {
-                calls.push(name);
-                return (await answer.promise) as TRes;
-            },
-            subscribeEvents: () => () => {},
-        });
-        act(() => useSdkSessionStore.setState({ sessions: { [sessionKey]: sdkState() } }));
-        await type("Already typing");
-        await act(async () => {
-            answer.resolve({ starters: ["A previous draft"] });
-        });
-        expect(container.textContent).not.toContain("Recent opening messages");
-        expect(mountedInputs.at(-1)?.value).toBe("Already typing");
+
+    test("a started chat offers its own messages; the button or typing closes the list", async () => {
+        const { container, sessionKey } = mountComposer(quiet);
+        const items = [said("1", "Go ahead"), said("2", "Commit it"), said("3", "Go ahead")];
+        act(() => useSdkSessionStore.setState({ sessions: { [sessionKey]: sdkState(items) } }));
+        await press(container, "Previous messages");
+        expect(listed(container)).toEqual(["Go ahead", "Commit it"]);
+        await press(container, "Close previous messages");
+        expect(listed(container)).toEqual([]);
+        await press(container, "Previous messages");
+        await type("N");
+        expect(listed(container)).toEqual([]);
         await type("");
-        expect(container.textContent).toContain("Recent opening messages");
+        expect(listed(container)).toEqual([]);
+        expect(hasButton(container, "Previous messages")).toBe(true);
+    });
+
+    test("a picked command keeps the / menu closed, with the caret at its end", async () => {
+        nextFocused = true;
+        const { transport, commandRequests } = commandTransport({ s1: COMMANDS });
+        const { container, sessionKey } = mountComposer(transport);
         act(() =>
             useSdkSessionStore.setState({
-                sessions: { [sessionKey]: sdkState([], [], { hasMoreHistory: true }) },
+                sessions: { [sessionKey]: sdkState([said("1", "/compact")]) },
             }),
         );
-        expect(container.textContent).not.toContain("Recent opening messages");
-        expect(calls).toEqual([MSG.SDK_SESSION_STARTERS]);
+        focusInput();
+        await press(container, "Previous messages");
+        await press(container, "/compact");
+        expect(mountedInputs.at(-1)?.value).toBe("/compact");
+        expect(setSelectionCalls.at(-1)).toEqual([8, 8]);
+        expect(rowLabels(container)).toEqual([]);
+        expect(commandRequests()).toEqual([]);
+    });
+
+    test("an open list stays with its chat and is closed on the way back", async () => {
+        const { container, show } = mountComposer(quiet);
+        act(() =>
+            useSdkSessionStore.setState({
+                sessions: {
+                    [makeSdkSessionKey("b1", "s1")]: sdkState([said("1", "First chat")]),
+                    [makeSdkSessionKey("b1", "s2")]: sdkState([said("1", "Second chat")]),
+                },
+            }),
+        );
+        await press(container, "Previous messages");
+        show("s2");
+        await settle();
+        expect(listed(container)).toEqual([]);
+        show("s1");
+        await settle();
+        expect(listed(container)).toEqual([]);
+    });
+
+    test("a paused queue keeps its button; with nothing to offer Send stays disabled", async () => {
+        const { container, sessionKey } = mountComposer(quiet);
+        act(() =>
+            useSdkSessionStore.setState({
+                sessions: {
+                    [sessionKey]: sdkState([said("1", "Go ahead")], [], {
+                        queueHeld: true,
+                        queuedPrompts: [
+                            {
+                                id: "q1",
+                                revision: 1,
+                                text: "Next",
+                                createdAt: "2026-12-28T08:01:00.000Z",
+                            },
+                        ],
+                    }),
+                },
+            }),
+        );
+        expect(hasButton(container, "Resume queue")).toBe(true);
+        expect(hasButton(container, "Previous messages")).toBe(false);
+        act(() => useSdkSessionStore.setState({ sessions: { [sessionKey]: sdkState() } }));
+        await settle();
+        expect(hasButton(container, "Previous messages")).toBe(false);
+        expect(
+            container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled,
+        ).toBe(true);
     });
 
     test("clears draft, resets native TextInput, preserves focus, and drops stale onChangeText after send", async () => {

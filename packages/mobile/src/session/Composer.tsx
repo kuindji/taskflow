@@ -3,7 +3,9 @@ import {
     buildSlashMenu,
     caretAfterMerge,
     draftTypedSince,
+    hasOwnMessage,
     outcomeOf,
+    recallableMessages,
     sessionTurnKey,
     slashQuery,
     useArrivedDraft,
@@ -40,10 +42,11 @@ import {
     type ReactElement,
 } from "react";
 import {
+    Animated,
+    Easing,
     Keyboard,
     Platform,
     Pressable,
-    ScrollView,
     StyleSheet,
     TextInput,
     useWindowDimensions,
@@ -56,6 +59,7 @@ import { prepareComposerImage } from "../lib/composer-images";
 import { attachPhotos, canSendComposer, errorMessage, sendComposer } from "../lib/composer-state";
 import { composerImageDeps } from "../native/composer-image-deps";
 import { localFileHolds } from "../native/local-file-holds-store";
+import { useReduceMotion } from "../native/use-reduce-motion";
 import { useKeyboardVisible } from "../native/use-keyboard-visible";
 import { StatusDot } from "../sidebar/StatusDot";
 import { FONT_SANS } from "../theme/ThemeProvider";
@@ -63,11 +67,12 @@ import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { PenIcon } from "../ui/PenIcon";
 import { Reveal } from "../ui/Reveal";
-import { CONTROL_HEIGHT, RADIUS } from "../ui/tokens";
+import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { attachmentDrafts } from "./attachment-drafts-store";
 import { AvailableHeightContext } from "./available-height";
 import { ComposerAttachments } from "./media/ComposerAttachments";
+import { RecallList } from "./RecallList";
 import { RequestPanel, usePanelRequests } from "./RequestPanel";
 import { sessionUi, useSessionUi } from "./session-ui-store";
 import { SlashMenu } from "./SlashMenu";
@@ -79,6 +84,8 @@ const MAX_INPUT_HEIGHT = MAX_LINES * LINE_HEIGHT;
 /** Most of the chat the request panel takes. */
 const PANEL_SHARE = 0.6;
 const MIN_PANEL_ROOM = 160;
+const ROLL_MS = 260;
+const ATTACH_WIDTH = 34;
 const NO_DRAFTS: AttachmentDraft[] = [];
 const noSubscription = () => () => {};
 const notPreparing = () => false;
@@ -110,6 +117,8 @@ export function Composer(props: {
     /** The last reported caret, with the text it was in. */
     const [slashCaret, setSlashCaret] = useState<{ text: string; caret: number } | null>(null);
     const [slashDismissed, setSlashDismissed] = useState(false);
+    /** The capsule keeps its open shape until the list of earlier messages has closed. */
+    const [recallShown, setRecallShown] = useState(false);
     const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
     if (prevSessionKey !== sessionKey) {
         setPrevSessionKey(sessionKey);
@@ -118,6 +127,7 @@ export function Composer(props: {
         setFocusedInput(null);
         setSlashCaret(null);
         setSlashDismissed(false);
+        setRecallShown(false);
     }
     const draft = useSdkSessionStore((s) => s.draftsBySession[sessionKey] ?? "");
     const setDraft = useSdkSessionStore((s) => s.setDraft);
@@ -176,15 +186,32 @@ export function Composer(props: {
 
     /** Where a pick puts the caret, once the input shows the picked text. */
     const pickedCaretRef = useRef<{ text: string; caret: number } | null>(null);
-    const pickStarter = (text: string) => {
+    const recall = useSessionUi(sessionKey, (ui) => ui.recall);
+    // Left open, it would still be open on the way back.
+    useEffect(() => () => sessionUi.setRecall(sessionKey, null), [sessionKey]);
+    if (recall && !recallShown) setRecallShown(true);
+    const reduceMotion = useReduceMotion();
+    /** 0 to 1 while a picked message rolls down into the input. */
+    const [roll] = useState(() => new Animated.Value(1));
+    const pickRecalled = (text: string) => {
+        sessionUi.setRecall(sessionKey, null);
         if (
             activeSessionKeyRef.current !== sessionKey ||
             useSdkSessionStore.getState().draftsBySession[sessionKey]
         )
             return;
-        pickedCaretRef.current = { text, caret: text.length };
+        // The keyboard stays as it is: the message may go out unchanged.
+        if (inputRef.current?.isFocused()) pickedCaretRef.current = { text, caret: text.length };
+        setSlashDismissed(true);
         setDraft(sessionKey, text);
-        inputRef.current?.focus();
+        if (reduceMotion) return;
+        roll.setValue(0);
+        Animated.timing(roll, {
+            toValue: 1,
+            duration: ROLL_MS,
+            easing: Easing.bezier(0.22, 1, 0.36, 1),
+            useNativeDriver: true,
+        }).start();
     };
     const pickSlashCommand = useCallback(
         (name: string) => {
@@ -296,6 +323,27 @@ export function Composer(props: {
         queuedCount > 0 &&
         draft.trim().length === 0 &&
         drafts.length === 0;
+
+    const chatHasMessage = useSdkSessionStore((s) => hasOwnMessage(s.sessions[sessionKey]));
+    /** With nothing to send, the send button offers earlier messages. */
+    const showRecall =
+        !closed &&
+        !sending &&
+        !preparing &&
+        !showResume &&
+        draft === "" &&
+        drafts.length === 0 &&
+        (chatHasMessage || starters !== undefined);
+    useEffect(() => {
+        if (!showRecall) sessionUi.setRecall(sessionKey, null);
+    }, [showRecall, sessionKey]);
+    const toggleRecall = () => {
+        const { sessions } = useSdkSessionStore.getState();
+        sessionUi.setRecall(
+            sessionKey,
+            recall ? null : recallableMessages(sessions[sessionKey], starters),
+        );
+    };
 
     const resume = async () => {
         if (closed || sessionUi.isSending(sessionKey)) return;
@@ -420,6 +468,7 @@ export function Composer(props: {
     const planActive = meta?.config?.permissionMode === "plan" || meta?.config?.mode === "plan";
     const planPillFill = mixColors(theme.planAccent, theme.planTint, 0.16);
     const expandedCapsule =
+        recallShown ||
         drafts.length > 0 ||
         (draft.length > 0 && (draft.includes("\n") || inputHeight > LINE_HEIGHT + 18));
 
@@ -483,35 +532,6 @@ export function Composer(props: {
                     </View>
                 ) : null}
             </Reveal>
-            {starters && !draft && !sending && !preparing && !drafts.length && !requests.length ? (
-                <View style={[styles.starters, { backgroundColor: theme.card }]}>
-                    <AppText
-                        weight="medium"
-                        style={[styles.startersHeading, { color: theme.cardMutedForeground }]}>
-                        Recent opening messages
-                    </AppText>
-                    <ScrollView style={styles.starterList} keyboardShouldPersistTaps="always">
-                        {starters.map((prompt) => (
-                            <Pressable
-                                key={prompt}
-                                accessibilityRole="button"
-                                accessibilityLabel={prompt}
-                                accessibilityHint="Edit this opening message"
-                                onPress={() => pickStarter(prompt)}
-                                style={({ pressed }) => [
-                                    styles.starter,
-                                    pressed && { backgroundColor: theme.selectedOnCard },
-                                ]}>
-                                <AppText
-                                    numberOfLines={2}
-                                    style={{ fontSize: TYPE.sm, color: theme.cardForeground }}>
-                                    {prompt}
-                                </AppText>
-                            </Pressable>
-                        ))}
-                    </ScrollView>
-                </View>
-            ) : null}
             {slashOpen ? (
                 // Keyed by the query, so each new list starts at its best match.
                 <SlashMenu
@@ -550,6 +570,20 @@ export function Composer(props: {
                         />
                     </View>
                 ) : null}
+                <RecallList
+                    key={sessionKey}
+                    messages={recall}
+                    textStart={
+                        attachEnabled
+                            ? styles.attach.marginLeft +
+                              ATTACH_WIDTH +
+                              styles.boxRow.gap +
+                              styles.input.paddingHorizontal
+                            : styles.inputLeadingPad.paddingLeft
+                    }
+                    onPick={pickRecalled}
+                    onClosed={() => setRecallShown(false)}
+                />
                 <View style={styles.boxRow}>
                     {attachEnabled ? (
                         <Pressable
@@ -561,66 +595,108 @@ export function Composer(props: {
                             <PenIcon name="photo-add" color={theme.mutedForeground} size={18} />
                         </Pressable>
                     ) : null}
-                    <TextInput
-                        key={inputKey}
-                        ref={inputRef}
-                        accessibilityLabel="Message"
-                        autoFocus={inputReset.autoFocus}
-                        multiline
-                        editable={!closed}
-                        value={draft}
-                        onChange={({ nativeEvent: { text, selection } }) => {
-                            if (inputNonceRef.current !== inputReset.nonce) return;
-                            inputTextRef.current = { sessionKey, text };
-                            setDraft(sessionKey, text);
-                            // An edit that leaves the caret's offset in place sends no other event.
-                            if (selection) trackCaret(text, selection);
-                        }}
-                        onSelectionChange={({ nativeEvent: { selection } }) => {
-                            if (inputNonceRef.current !== inputReset.nonce) return;
-                            // iOS reports a new text before its caret, so this is the caret's text.
-                            const { draftsBySession } = useSdkSessionStore.getState();
-                            trackCaret(draftsBySession[sessionKey] ?? "", selection);
-                        }}
-                        onFocus={() => setFocusedInput(inputKey)}
-                        onBlur={() => setFocusedInput((prev) => (prev === inputKey ? null : prev))}
-                        onContentSizeChange={(event) => {
-                            const next = Math.round(event.nativeEvent.contentSize.height);
-                            if (next !== inputHeight) setInputHeight(next);
-                        }}
-                        placeholder={
-                            closed
-                                ? "Session closed"
-                                : turnKey
-                                  ? "Queue a message"
-                                  : "Message the agent…"
-                        }
-                        placeholderTextColor={theme.mutedForeground}
+                    <Animated.View
                         style={[
-                            styles.input,
-                            !attachEnabled && styles.inputLeadingPad,
-                            { color: theme.foreground, fontFamily: FONT_SANS.regular },
-                            // React Native measures a text that isn't typed one change too late. A
-                            // difference that no pixel shows makes it measure again.
-                            { maxHeight: MAX_INPUT_HEIGHT + (arrivals % 2) / 100 },
-                        ]}
-                    />
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={showResume ? "Resume queue" : "Send"}
-                        accessibilityState={{ disabled: showResume ? false : !canSend }}
-                        disabled={showResume ? false : !canSend}
-                        onPress={() => void (showResume ? resume() : send())}
-                        style={[styles.sendHit, !showResume && !canSend && styles.dim]}>
-                        <View style={[styles.send, { backgroundColor: theme.accent }]}>
-                            <PenIcon
-                                name={showResume ? "restart" : "arrow"}
-                                turn={showResume ? undefined : "up"}
-                                color={theme.accentForeground}
-                                size={17}
-                            />
-                        </View>
-                    </Pressable>
+                            styles.inputWrap,
+                            {
+                                opacity: roll,
+                                transform: [
+                                    {
+                                        translateY: roll.interpolate({
+                                            inputRange: [0, 1],
+                                            outputRange: [-14, 0],
+                                        }),
+                                    },
+                                ],
+                            },
+                        ]}>
+                        <TextInput
+                            key={inputKey}
+                            ref={inputRef}
+                            accessibilityLabel="Message"
+                            autoFocus={inputReset.autoFocus}
+                            multiline
+                            editable={!closed}
+                            value={draft}
+                            onChange={({ nativeEvent: { text, selection } }) => {
+                                if (inputNonceRef.current !== inputReset.nonce) return;
+                                inputTextRef.current = { sessionKey, text };
+                                setDraft(sessionKey, text);
+                                // An edit that leaves the caret's offset in place sends no other event.
+                                if (selection) trackCaret(text, selection);
+                            }}
+                            onSelectionChange={({ nativeEvent: { selection } }) => {
+                                if (inputNonceRef.current !== inputReset.nonce) return;
+                                // iOS reports a new text before its caret, so this is the caret's text.
+                                const { draftsBySession } = useSdkSessionStore.getState();
+                                trackCaret(draftsBySession[sessionKey] ?? "", selection);
+                            }}
+                            onFocus={() => setFocusedInput(inputKey)}
+                            onBlur={() =>
+                                setFocusedInput((prev) => (prev === inputKey ? null : prev))
+                            }
+                            onContentSizeChange={(event) => {
+                                const next = Math.round(event.nativeEvent.contentSize.height);
+                                if (next !== inputHeight) setInputHeight(next);
+                            }}
+                            placeholder={
+                                closed
+                                    ? "Session closed"
+                                    : turnKey
+                                      ? "Queue a message"
+                                      : "Message the agent…"
+                            }
+                            placeholderTextColor={theme.mutedForeground}
+                            style={[
+                                styles.input,
+                                !attachEnabled && styles.inputLeadingPad,
+                                { color: theme.foreground, fontFamily: FONT_SANS.regular },
+                                // React Native measures a text that isn't typed one change too late. A
+                                // difference that no pixel shows makes it measure again.
+                                { maxHeight: MAX_INPUT_HEIGHT + (arrivals % 2) / 100 },
+                            ]}
+                        />
+                    </Animated.View>
+                    {showRecall ? (
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={
+                                recall ? "Close previous messages" : "Previous messages"
+                            }
+                            onPress={toggleRecall}
+                            style={styles.sendHit}>
+                            <View
+                                style={[
+                                    styles.send,
+                                    styles.recall,
+                                    { borderColor: theme.mutedForeground },
+                                ]}>
+                                <PenIcon
+                                    name="arrow"
+                                    turn={recall ? "down" : "up"}
+                                    color={theme.mutedForeground}
+                                    size={17}
+                                />
+                            </View>
+                        </Pressable>
+                    ) : (
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={showResume ? "Resume queue" : "Send"}
+                            accessibilityState={{ disabled: showResume ? false : !canSend }}
+                            disabled={showResume ? false : !canSend}
+                            onPress={() => void (showResume ? resume() : send())}
+                            style={[styles.sendHit, !showResume && !canSend && styles.dim]}>
+                            <View style={[styles.send, { backgroundColor: theme.accent }]}>
+                                <PenIcon
+                                    name={showResume ? "restart" : "arrow"}
+                                    turn={showResume ? undefined : "up"}
+                                    color={theme.accentForeground}
+                                    size={17}
+                                />
+                            </View>
+                        </Pressable>
+                    )}
                 </View>
             </View>
             {error ? (
@@ -641,15 +717,6 @@ const styles = StyleSheet.create({
         justifyContent: "flex-end",
         paddingHorizontal: 12,
         paddingTop: 6,
-    },
-    starters: { flexShrink: 1, marginBottom: 8, borderRadius: RADIUS.md, overflow: "hidden" },
-    startersHeading: { fontSize: TYPE.xs, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 },
-    starterList: { flexGrow: 0, maxHeight: 3 * CONTROL_HEIGHT.md },
-    starter: {
-        minHeight: CONTROL_HEIGHT.md,
-        justifyContent: "center",
-        paddingHorizontal: 14,
-        paddingVertical: 5,
     },
     statusRow: {
         flexDirection: "row",
@@ -685,14 +752,14 @@ const styles = StyleSheet.create({
         gap: 2,
     },
     attach: {
-        width: 34,
+        width: ATTACH_WIDTH,
         height: 44,
         marginLeft: 4,
         alignItems: "center",
         justifyContent: "center",
     },
+    inputWrap: { flex: 1 },
     input: {
-        flex: 1,
         minHeight: 44,
         fontSize: TYPE.md,
         lineHeight: LINE_HEIGHT,
@@ -716,6 +783,8 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "center",
     },
+    /** An outline, so that it doesn't pass for a send button. */
+    recall: { borderWidth: 1.5, opacity: 0.7 },
     dim: { opacity: 0.5 },
     error: { fontSize: TYPE.caption, paddingTop: 6, paddingHorizontal: 8 },
 });
