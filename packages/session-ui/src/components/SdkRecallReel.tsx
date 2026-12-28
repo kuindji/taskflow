@@ -6,6 +6,7 @@ import { cn } from "../utils/cn";
 /** By distance from the input. Its length is how many lines show at most. */
 const LINE_OPACITY = [0.85, 0.64, 0.48, 0.34];
 const LINE_EM = 2;
+/** Between the nearest line and the input. */
 const GAP_EM = 0.4;
 const ROLL_MS = 260;
 
@@ -93,11 +94,12 @@ export function SdkRecallReel({
                                 onMouseDown={(event) => event.preventDefault()}
                                 onClick={() => onPick(at)}
                                 className={cn(
-                                    "text-foreground absolute inset-x-0 bottom-0 origin-bottom-left cursor-pointer truncate pr-12 transition-[transform,opacity] duration-[260ms] hover:opacity-100! starting:opacity-0!",
+                                    "text-foreground absolute inset-x-0 origin-bottom-left cursor-pointer truncate pr-12 transition-[transform,opacity] duration-[260ms] hover:opacity-100! starting:opacity-0!",
                                     EASE_OUT,
                                     distance === -1 && "pointer-events-none opacity-0!",
                                 )}
                                 style={{
+                                    bottom: `${GAP_EM}em`,
                                     height: `${LINE_EM}em`,
                                     lineHeight: `${LINE_EM}em`,
                                     marginLeft: textStart,
