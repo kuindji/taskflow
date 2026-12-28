@@ -42,8 +42,6 @@ import {
     type ReactElement,
 } from "react";
 import {
-    Animated,
-    Easing,
     Keyboard,
     Platform,
     Pressable,
@@ -59,7 +57,6 @@ import { prepareComposerImage } from "../lib/composer-images";
 import { attachPhotos, canSendComposer, errorMessage, sendComposer } from "../lib/composer-state";
 import { composerImageDeps } from "../native/composer-image-deps";
 import { localFileHolds } from "../native/local-file-holds-store";
-import { useReduceMotion } from "../native/use-reduce-motion";
 import { useKeyboardVisible } from "../native/use-keyboard-visible";
 import { StatusDot } from "../sidebar/StatusDot";
 import { FONT_SANS } from "../theme/ThemeProvider";
@@ -74,6 +71,7 @@ import { AvailableHeightContext } from "./available-height";
 import { ComposerAttachments } from "./media/ComposerAttachments";
 import { RecallList } from "./RecallList";
 import { RequestPanel, usePanelRequests } from "./RequestPanel";
+import { RollIn } from "./RollIn";
 import { sessionUi, useSessionUi } from "./session-ui-store";
 import { SlashMenu } from "./SlashMenu";
 import { useSessionStopMode } from "./use-session-stop-mode";
@@ -85,7 +83,6 @@ const MAX_INPUT_HEIGHT = MAX_LINES * LINE_HEIGHT;
 const PANEL_SHARE = 0.6;
 const MIN_PANEL_ROOM = 160;
 const MIN_CAPSULE_HEIGHT = LINE_HEIGHT + 30;
-const ROLL_MS = 260;
 const ATTACH_WIDTH = 34;
 const NO_DRAFTS: AttachmentDraft[] = [];
 const noSubscription = () => () => {};
@@ -191,9 +188,8 @@ export function Composer(props: {
     // Left open, it would still be open on the way back.
     useEffect(() => () => sessionUi.setRecall(sessionKey, null), [sessionKey]);
     if (recall && !recallShown) setRecallShown(true);
-    const reduceMotion = useReduceMotion();
-    /** 0 to 1 while a picked message rolls down into the input. */
-    const [roll] = useState(() => new Animated.Value(1));
+    /** Messages picked so far; each rolls down into the input. */
+    const [pickCount, setPickCount] = useState(0);
     const pickRecalled = (text: string) => {
         sessionUi.setRecall(sessionKey, null);
         if (
@@ -205,14 +201,7 @@ export function Composer(props: {
         if (inputRef.current?.isFocused()) pickedCaretRef.current = { text, caret: text.length };
         setSlashDismissed(true);
         setDraft(sessionKey, text);
-        if (reduceMotion) return;
-        roll.setValue(0);
-        Animated.timing(roll, {
-            toValue: 1,
-            duration: ROLL_MS,
-            easing: Easing.bezier(0.22, 1, 0.36, 1),
-            useNativeDriver: true,
-        }).start();
+        setPickCount((count) => count + 1);
     };
     const pickSlashCommand = useCallback(
         (name: string) => {
@@ -592,21 +581,7 @@ export function Composer(props: {
                             <PenIcon name="photo-add" color={theme.mutedForeground} size={18} />
                         </Pressable>
                     ) : null}
-                    <Animated.View
-                        style={[
-                            styles.inputWrap,
-                            {
-                                opacity: roll,
-                                transform: [
-                                    {
-                                        translateY: roll.interpolate({
-                                            inputRange: [0, 1],
-                                            outputRange: [-14, 0],
-                                        }),
-                                    },
-                                ],
-                            },
-                        ]}>
+                    <RollIn count={pickCount}>
                         <TextInput
                             key={inputKey}
                             ref={inputRef}
@@ -653,7 +628,7 @@ export function Composer(props: {
                                 { maxHeight: MAX_INPUT_HEIGHT + (arrivals % 2) / 100 },
                             ]}
                         />
-                    </Animated.View>
+                    </RollIn>
                     {showRecall ? (
                         <Pressable
                             accessibilityRole="button"
@@ -755,7 +730,6 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "center",
     },
-    inputWrap: { flex: 1 },
     input: {
         minHeight: 44,
         fontSize: TYPE.md,
