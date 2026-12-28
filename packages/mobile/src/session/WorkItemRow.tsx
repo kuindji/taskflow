@@ -1,5 +1,10 @@
 import { mixColors, type SdkToolCallItem } from "@taskflow/shared";
-import { messageMediaItems, useSdkSessionStore, viewedImageItem } from "@taskflow/session-ui/core";
+import {
+    messageMediaItems,
+    useSdkSessionStore,
+    useSessionMedia,
+    viewedImageItem,
+} from "@taskflow/session-ui/core";
 import { memo, useMemo, type ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -71,17 +76,29 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
 }): ReactElement | null {
     const theme = useTheme();
     const { sessionKey } = useSessionActions();
+    const openFile = useSessionMedia()?.host.onOpenFile;
     const item = useSdkSessionStore((state) => state.sessions[sessionKey]?.itemsById[props.itemId]);
     if (!item) return null;
 
-    const line = (kind: string, text: string, accent: string, suffix?: string) => (
+    const line = (
+        kind: string,
+        text: string,
+        accent: string,
+        suffix?: string,
+        onPress?: () => void,
+    ) => (
         <View style={styles.line}>
             <View style={[styles.badge, { backgroundColor: mixColors(accent, theme.card, 0.14) }]}>
                 <AppText mono weight="semibold" style={[styles.kind, { color: accent }]}>
                     {kind}
                 </AppText>
             </View>
-            <AppText mono selectable style={[styles.code, { color: theme.cardForeground }]}>
+            <AppText
+                mono
+                selectable={!onPress}
+                onPress={onPress}
+                accessibilityRole={onPress ? "link" : undefined}
+                style={[styles.code, { color: onPress ? theme.accent : theme.cardForeground }]}>
                 {text}
             </AppText>
             {suffix ? (
@@ -125,11 +142,19 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
                 item.operation,
                 item.path,
                 item.operation === "delete" ? theme.ansiRed : theme.ansiGreen,
+                undefined,
+                item.operation === "delete" || !openFile ? undefined : () => openFile(item.path),
             );
         case "file_read":
             return (
                 <View>
-                    {line("read", item.path, theme.ansiCyan)}
+                    {line(
+                        "read",
+                        item.path,
+                        theme.ansiCyan,
+                        undefined,
+                        openFile ? () => openFile(item.path, item.startLine) : undefined,
+                    )}
                     {item.status === "failed" ? null : (
                         <ViewedImage path={item.path} pending={item.status === "running"} />
                     )}

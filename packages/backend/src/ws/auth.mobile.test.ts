@@ -3,7 +3,7 @@ import { expectRejects } from "../../tests/expect-rejects";
 import { NO_CONVERSATIONS } from "../../tests/fake-sdk";
 import { createFakeTerminals } from "../../tests/fake-terminals";
 import { themeColors } from "../../tests/theme-colors";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -1150,6 +1150,39 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
                 );
             }
         }
+    });
+
+    test("a paired phone can preview text only in the chat workspace, without editor access", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+        const { sessionId } = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            projectId: h.projectId,
+            type: "claude",
+            mode: "sdk",
+        });
+        const preview = (path: string) =>
+            mobile.request(MSG.SDK_SESSION_FILE_PREVIEW, { sessionId, path });
+        const path = join(h.projectPath, "main.ts");
+        await writeFile(path, "const x = 1;\n");
+        expect(await preview("main.ts")).toEqual({ content: "const x = 1;\n" });
+        expect(await preview(path)).toEqual({ content: "const x = 1;\n" });
+        await writeFile(join(h.projectPath, "blob"), "a\0b");
+        expect(await preview("blob")).toEqual({ state: "binary" });
+        await writeFile(join(h.projectPath, "large"), Buffer.alloc(512 * 1024 + 1));
+        expect(await preview("large")).toEqual({ state: "tooLarge" });
+        const other = join(h.tempDir, "other");
+        await mkdir(other);
+        await h.store.addProject({ name: "Other", path: other });
+        await writeFile(join(other, "file.txt"), "another project");
+        await symlink(join(other, "file.txt"), join(h.projectPath, "link.txt"));
+        for (const outside of ["../other/file.txt", "link.txt", "missing.ts", "."]) {
+            await expectRejects(preview(outside), /File unavailable/);
+        }
+        await expectRejects(mobile.request(MSG.SDK_SESSION_FILE_PREVIEW, { path }), /sessionId/);
+        await expectRejects(mobile.request(MSG.FILE_READ, { path }), /not permitted/);
+        await expectRejects(mobile.request(MSG.FILE_WRITE, { path, content: "" }), /not permitted/);
     });
 
     test("MEDIA_URL_CREATE is session-scoped for mobile: eligible SDK sessions mint and the URL loads on the Tailnet host", async () => {

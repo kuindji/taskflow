@@ -175,6 +175,9 @@ export function useMessageMarkdownMedia(
             case "audio":
                 setAudioItem(route.item);
                 return;
+            case "file":
+                latest.current.media?.host.onOpenFile?.(route.path, route.line);
+                return;
             case "web":
                 Linking.openURL(route.url).catch(() => {});
                 return;

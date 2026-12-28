@@ -88,6 +88,8 @@ describe("routeLinkPress", () => {
         if (route?.kind !== "viewer") throw new Error("expected the viewer");
         expect(route.items[0]?.kind).toBe("video");
         expect(route.fragment).toBe("#t=12");
+        const timed = routeLinkPress([], "/tmp/clip.mp4#t=1:30");
+        expect(timed).toMatchObject({ kind: "viewer", fragment: "#t=1:30" });
     });
 
     test("an audio link opens the audio sheet", () => {
@@ -104,9 +106,35 @@ describe("routeLinkPress", () => {
         });
     });
 
-    test("other links do nothing", () => {
+    test("file links open the source sheet at the requested line", () => {
+        expect(routeLinkPress([], "src/index.ts")).toEqual({ kind: "file", path: "src/index.ts" });
+        expect(routeLinkPress([], "app.ts:15:6")).toEqual({
+            kind: "file",
+            path: "app.ts",
+            line: 15,
+        });
+        expect(routeLinkPress([], "file:///project/a%20b.swift#L23-L31")).toEqual({
+            kind: "file",
+            path: "/project/a b.swift",
+            line: 23,
+        });
+        expect(routeLinkPress([], "C:\\repo\\src\\main.rs:42")).toEqual({
+            kind: "file",
+            path: "C:\\repo\\src\\main.rs",
+            line: 42,
+        });
+        expect(routeLinkPress([], "images/pic%20one.PNG:1")?.kind).toBe("viewer");
+        expect(routeLinkPress([], "http://localhost:3000")).toEqual({
+            kind: "web",
+            url: "http://localhost:3000",
+        });
+    });
+
+    test("unsupported schemes and fragment links do nothing", () => {
         expect(routeLinkPress([], "taskflow://open")).toBeNull();
-        expect(routeLinkPress([], "src/index.ts")).toBeNull();
+        expect(routeLinkPress([], "#heading")).toBeNull();
+        expect(routeLinkPress([], "javascript:alert(1)")).toBeNull();
+        expect(routeLinkPress([], "file://server/project/main.ts")).toBeNull();
     });
 });
 

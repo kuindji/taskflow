@@ -20,7 +20,7 @@ interface PreviewHandle {
 
 async function readFilePreview(
     path: string,
-    deps: { open(path: string): Promise<PreviewHandle> } = {
+    deps: { open(path: string): Promise<PreviewHandle>; maxBytes?: number } = {
         open: async (path) => {
             const handle = await open(path, "r");
             return {
@@ -31,17 +31,18 @@ async function readFilePreview(
         },
     },
 ): Promise<FileDiskReadResponse> {
+    const limit = deps.maxBytes ?? PREVIEW_BYTES;
     const handle = await deps.open(path);
     try {
-        if ((await handle.size()) > PREVIEW_BYTES) return { state: "tooLarge" };
+        if ((await handle.size()) > limit) return { state: "tooLarge" };
         const chunks: Buffer[] = [];
         let size = 0;
-        while (size <= PREVIEW_BYTES) {
-            const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, PREVIEW_BYTES + 1 - size));
+        while (size <= limit) {
+            const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, limit + 1 - size));
             const count = await handle.read(buffer);
             if (!count) break;
             size += count;
-            if (size > PREVIEW_BYTES) return { state: "tooLarge" };
+            if (size > limit) return { state: "tooLarge" };
             chunks.push(buffer.subarray(0, count));
         }
         const bytes = Buffer.concat(chunks, size);

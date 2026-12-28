@@ -20,6 +20,7 @@ import { webLinkUrl } from "./web-link";
 export type MediaPressRoute =
     | { kind: "viewer"; items: MediaItem[]; index: number; fragment?: string }
     | { kind: "audio"; item: MediaItem }
+    | { kind: "file"; path: string; line?: number }
     | { kind: "web"; url: string };
 
 /**
@@ -59,14 +60,25 @@ export function routeImagePress(items: MediaItem[], url: string): MediaPressRout
 /**
  * A link's tap (`onLinkPress`, linked thumbnails included: they report their link target).
  * Image and video targets open the viewer on this message's gallery, a file link keeping its
- * `#t=…`; audio opens the audio sheet; web pages open in the browser; anything else is inert.
+ * `#t=…`; audio opens the audio sheet. Local text files open in the chat's read-only sheet.
  */
 export function routeLinkPress(items: MediaItem[], url: string): MediaPressRoute | null {
-    const item = isMediaLinkTarget(url) ? mediaItemFromDestination(url) : null;
+    // Strip a source location before classifying: "main.ts:8" otherwise looks like a URI scheme.
+    const suffix = /[?#]|^https?:/i.test(url) ? null : /:(\d+)(?:[-:]\d+)?$/.exec(url);
+    const target =
+        suffix && /[./\\]/.test(url.slice(0, suffix.index)) ? url.slice(0, suffix.index) : url;
+    const item = isMediaLinkTarget(target) ? mediaItemFromDestination(target) : null;
+    const source = classifyMarkdownMediaSource(target);
     if (item) {
         if (item.kind === "audio") return { kind: "audio", item };
-        const source = classifyMarkdownMediaSource(url);
         return viewerRoute(items, item, source.kind === "file" ? source.fragment : undefined);
+    }
+    if (source.kind === "file") {
+        const line = Number.parseInt(
+            (target !== url ? suffix?.[1] : /^#L(\d+)/i.exec(source.fragment)?.[1]) ?? "",
+            10,
+        );
+        return { kind: "file", path: source.path, ...(line > 0 && { line }) };
     }
     const web = webLinkUrl(url);
     return web ? { kind: "web", url: web } : null;

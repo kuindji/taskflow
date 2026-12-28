@@ -42,6 +42,7 @@ import {
 } from "./terminal-history";
 import type { TaskStore } from "./task-store";
 import type { ChatDraftService } from "./chat-draft-service";
+import { readChatFile } from "./chat-file-preview";
 import type { ClosedChatEntry, ClosedChatStore } from "./closed-chat-store";
 import type { ChatNamer } from "./chat-namer";
 import { belongsInHistory, closedChatEntry } from "./closed-chat-policy";
@@ -3290,6 +3291,18 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return [...starters];
     }
 
+    async function previewChatFile(sessionId: string, path: string, ctx: ClientContext) {
+        const context = await getMediaSessionContext(sessionId);
+        if (!context?.cwd) throw new Error("File unavailable");
+        const preview = await readChatFile(taskStore, context.cwd, path);
+        // The chat may have been archived or the phone unpaired during the read.
+        if (ctx.principal === "mobile") {
+            if (!(await isSessionMobileEligible(sessionId))) throw new Error("File unavailable");
+            assertPaired(ctx);
+        }
+        return preview;
+    }
+
     async function isSessionMobileEligible(sessionId: string): Promise<boolean> {
         if (ptyManager.has(sessionId) || sdkSessionManager?.isInternal(sessionId)) return false;
         const liveOwner = getLiveOrStartingOwner(sessionId);
@@ -4914,6 +4927,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         isTerminalMobileEligible,
         assertLiveTerminalForMobile,
         getMediaSessionContext,
+        previewChatFile,
         loadSdkTranscript,
         isSessionVisibleToMobileBroadcast,
         getCliStatuses,

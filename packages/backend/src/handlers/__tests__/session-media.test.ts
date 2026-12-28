@@ -56,6 +56,7 @@ describe("MEDIA_URL_CREATE", () => {
     let ptyManager: FakePtyManager;
     let router: TestRouter;
     let mobileEnabled: boolean;
+    let pairings: Set<string>;
     let task: Task;
     let imagePath: string;
     let mediaAccess: MediaAccess;
@@ -69,6 +70,7 @@ describe("MEDIA_URL_CREATE", () => {
         });
         ({ tempDir, projectPath, store, lifecycle, sdkManager, ptyManager, driver } = h);
         mobileEnabled = true;
+        pairings = h.activeMobileSessions;
         mediaStore = createMediaStore(join(tempDir, "data"), "test");
         await mediaStore.init();
         mediaAccess = createMediaAccess({
@@ -155,6 +157,18 @@ describe("MEDIA_URL_CREATE", () => {
             ),
         ).toMatchObject({ message: "Invalid media request" });
         mintSpy.mockRestore();
+    });
+
+    test("a chat preview cannot return text to a phone unpaired during the read", async () => {
+        const sessionId = await liveSdkSession();
+        await writeFile(join(projectPath, "app.ts"), "export {}");
+        const pending = router.handle(
+            MSG.SDK_SESSION_FILE_PREVIEW,
+            { sessionId, path: "app.ts" },
+            MOBILE,
+        );
+        pairings.clear();
+        await expectRejects(pending, /revoked/);
     });
 
     test("local mints for an image file in the temp dir", async () => {

@@ -34,11 +34,24 @@ describe("MARKDOWN_LINK_RECOGNITION", () => {
             expect(webLinkUrl(url)).toBe(url);
         }
     });
-    test("commands, paths, placeholders and other schemes stay code", () => {
+    test("file references in prose and code include the path and line, dropping punctuation", () => {
+        for (const path of [
+            "src/app.ts",
+            "Main.swift:12:3",
+            "a/b.tsx#L20",
+            "/tmp/shot.PNG",
+            "C:\\repo\\app.rs",
+        ]) {
+            expect(isLink(path)).toBe(true);
+            expect(MARKDOWN_LINK_RECOGNITION.text.exec("See " + path + ".")?.[0]).toBe(path);
+        }
+        expect(MARKDOWN_LINK_RECOGNITION.text.test("https://example.com/src/app.ts")).toBe(false);
+    });
+    test("commands, placeholders and other schemes stay code", () => {
         for (const code of [
             "curl https://example.com",
             "https://example.com -v",
-            "src/app.ts",
+            "bun run src/app.ts",
             "https://<host>/api",
             "https://*.example.com",
             "taskflow://pair",

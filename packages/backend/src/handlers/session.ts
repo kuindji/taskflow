@@ -661,6 +661,17 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         return { success: true };
     });
 
+    router.register(MSG.SDK_SESSION_FILE_PREVIEW, async (payload, ctx) => {
+        if (
+            !isRecord(payload) ||
+            typeof payload.sessionId !== "string" ||
+            typeof payload.path !== "string"
+        ) {
+            throw new Error("Invalid file preview request");
+        }
+        return sessionLifecycle.previewChatFile(payload.sessionId.trim(), payload.path, ctx);
+    });
+
     router.register(MSG.SDK_SESSION_ITEM_DETAIL, async (payload, ctx) => {
         const { sessionId, itemId, field, offset, limit } = payload as SdkSessionItemDetailPayload;
         return requireSdkManager().getItemDetail(sessionId, itemId, field, offset, limit, ctx);

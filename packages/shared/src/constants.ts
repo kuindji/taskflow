@@ -171,6 +171,7 @@ export const MSG = {
     SDK_SESSION_ANSWER_SECRET: "sdk-session:answer-secret",
     SDK_SESSION_SET_CONFIG: "sdk-session:set-config",
     SDK_SESSION_ITEM_DETAIL: "sdk-session:item-detail",
+    SDK_SESSION_FILE_PREVIEW: "sdk-session:file-preview",
     /** The commands and skills a live session's agent can run right now. */
     SDK_SESSION_STARTERS: "sdk-session:starters",
     SDK_SESSION_COMMANDS: "sdk-session:commands",

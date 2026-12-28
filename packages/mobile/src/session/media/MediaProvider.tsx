@@ -1,6 +1,7 @@
 import {
     SessionMediaContext,
     acquireMediaUrlCache,
+    mediaItemFromFilePath,
     type MediaItem,
     type MediaUrlCache,
     type SdkTransport,
@@ -19,6 +20,7 @@ import {
 import { useConnection } from "../../connection/useConnection";
 import { mediaFileCache } from "../../native/media-file-store";
 import { AudioSheet } from "./AudioSheet";
+import { FilePreviewSheet } from "./FilePreviewSheet";
 import { mediaViewerSession } from "./media-viewer-store";
 import { MobileMediaContext, type MobileMedia } from "./mobile-media";
 
@@ -91,6 +93,16 @@ export function MediaProvider(props: {
         [sessionId, cache],
     );
 
+    const [file, setFile] = useState<{ path: string; line?: number } | null>(null);
+    const onOpenFile = useCallback(
+        (path: string, line?: number) => {
+            const item = mediaItemFromFilePath(path);
+            if (item) openViewer([item], 0);
+            else setFile({ path, line });
+        },
+        [openViewer],
+    );
+
     const value = useMemo<SessionMedia>(
         () => ({
             sessionId,
@@ -99,9 +111,9 @@ export function MediaProvider(props: {
             htmlRenderSupported,
             openViewer,
             closeViewer: (items) => mediaViewerSession().close(items),
-            host: {},
+            host: { onOpenFile },
         }),
-        [sessionId, cache, attachmentsSupported, htmlRenderSupported, openViewer],
+        [sessionId, cache, attachmentsSupported, htmlRenderSupported, openViewer, onOpenFile],
     );
     const mobile = useMemo<MobileMedia>(() => ({ generation }), [generation]);
 
@@ -110,6 +122,15 @@ export function MediaProvider(props: {
             <MobileMediaContext.Provider value={mobile}>
                 {machineSet || machineId === null ? props.children : null}
                 {audioItem ? <AudioSheet item={audioItem} onClose={closeAudio} /> : null}
+                {file ? (
+                    <FilePreviewSheet
+                        key={file.path}
+                        {...file}
+                        sessionId={sessionId}
+                        transport={transport}
+                        onClose={() => setFile(null)}
+                    />
+                ) : null}
             </MobileMediaContext.Provider>
         </SessionMediaContext.Provider>
     );

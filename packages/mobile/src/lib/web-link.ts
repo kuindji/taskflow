@@ -8,11 +8,12 @@ export function webLinkUrl(raw: string): string | null {
     return url;
 }
 
-/**
- * Agents often write a URL as inline code. A code span that is one whole web URL is a link, too;
- * `<`, and `*` in the host, are left out because they mark placeholders. The native side compiles
- * the pattern as well, so it stays within the syntax all engines share.
- */
+// Only common file extensions in prose, so dotted identifiers don't all turn into links.
+// Explicit Markdown destinations can still name any file. Native compiles these patterns too.
+const file =
+    /(?:[a-z]:)?[\w@.+%/\\-]+\.(?:[cm]?[jt]sx?|jsonc?|html?|css|scss|vue|svelte|swift|m|mm|h|hpp|c|cc|cpp|cs|go|rs|rb|py|php|java|kt|kts|sh|bash|sql|ya?ml|toml|xml|mdx?|markdown|txt|diff|patch|log|csv|png|apng|jpe?g|jfif|gif|webp|avif|svg|bmp|ico|heic|heif|tiff?)(?::\d+(?:[-:]\d+)?|#L\d+(?:-L?\d+)?)?/i;
+const web = /https?:\/\/[^\s<>*/?#]+(?:[/?#][^\s<>]*)?/i;
 export const MARKDOWN_LINK_RECOGNITION = {
-    inlineCode: /https?:\/\/[^\s<>*/?#]+(?:[/?#][^\s<>]*)?/i,
+    text: new RegExp("(?<![\\w:/\\\\@.])" + file.source + "(?![\\w/]|\\.\\w)", "i"),
+    inlineCode: new RegExp(web.source + "|" + file.source, "i"),
 };
