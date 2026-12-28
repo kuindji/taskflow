@@ -57,6 +57,19 @@ describe("GET /api/file/raw", () => {
         expect(await res.text()).toBe("PNGDATA");
     });
 
+    it.each([
+        ["photo #1.JFIF", "image/jpeg"],
+        ["animation.apng", "image/apng"],
+        ["clip.mp4", "application/octet-stream"],
+    ])(
+        "uses the explorer's image types for %s, leaving other files as bytes",
+        async (name, mime) => {
+            const path = join(projectDir, name);
+            await writeFile(path, "data");
+            expect((await get(path)).headers.get("content-type")).toBe(mime);
+        },
+    );
+
     it("rejects a path outside every workspace root", async () => {
         const res = await get(join(outsideDir, "secret.txt"));
         expect(res.status).toBe(403);

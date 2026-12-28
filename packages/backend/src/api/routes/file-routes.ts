@@ -1,5 +1,5 @@
 import { stat } from "fs/promises";
-import { extname } from "path";
+import { fileMediaMimeType } from "@taskflow/shared";
 import type { ApiRouter } from "../router";
 import type { TaskStore } from "../../services/task-store";
 import { assertWorkspacePath } from "../../utils/path-validation";
@@ -9,21 +9,9 @@ interface FileRouteDeps {
     taskStore: TaskStore;
 }
 
-const CONTENT_TYPES: Record<string, string> = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".avif": "image/avif",
-    ".bmp": "image/bmp",
-    ".ico": "image/x-icon",
-    ".svg": "image/svg+xml",
-};
-
 function registerFileRoutes({ apiRouter, taskStore }: FileRouteDeps): void {
     /**
-     * Serve raw bytes for an asset referenced from a markdown preview.
+     * Serve raw bytes for Markdown and file explorer previews.
      *
      * This is a security boundary: `assertWorkspacePath` resolves the real path
      * (following symlinks) and requires the result to sit inside a known project
@@ -49,8 +37,8 @@ function registerFileRoutes({ apiRouter, taskStore }: FileRouteDeps): void {
         }
         if (isDirectory) return new Response("Forbidden", { status: 403 });
 
-        const extension = extname(resolved).toLowerCase();
-        const contentType = CONTENT_TYPES[extension] ?? "application/octet-stream";
+        const mime = fileMediaMimeType(resolved);
+        const contentType = mime?.startsWith("image/") ? mime : "application/octet-stream";
         const headers: Record<string, string> = {
             "Content-Type": contentType,
             "X-Content-Type-Options": "nosniff",
@@ -58,7 +46,8 @@ function registerFileRoutes({ apiRouter, taskStore }: FileRouteDeps): void {
         };
         // An SVG served same-origin can carry script; an <img> will not run it,
         // but a direct navigation would. Deny every subresource for these bytes.
-        if (extension === ".svg") headers["Content-Security-Policy"] = "default-src 'none'";
+        if (contentType === "image/svg+xml")
+            headers["Content-Security-Policy"] = "default-src 'none'";
 
         return new Response(Bun.file(resolved), { headers });
     });

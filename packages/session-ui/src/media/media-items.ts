@@ -27,7 +27,7 @@ export type MediaItem = {
     source:
         | { kind: "direct"; uri: string }
         | { kind: "resource"; resource: SdkMediaResource }
-        /** A client-side file (composer drafts, picker results), never a backend path. */
+        /** A private display URI (drafts, picker results, workspace previews), never a shareable link. */
         | { kind: "local"; uri: string };
     isSvg: boolean;
     /** The file path of a `file` resource. */
@@ -134,7 +134,7 @@ export function mediaItemFromFilePath(path: string): MediaItem | null {
     return kind ? fileItem(path, kind) : null;
 }
 
-/** A client-side file: composer drafts, picker results. */
+/** A private display URI, excluded from Open original and Copy URL. */
 export function localMediaItem(uri: string, name: string, mimeType: string): MediaItem {
     return {
         key: JSON.stringify(["local", uri]),

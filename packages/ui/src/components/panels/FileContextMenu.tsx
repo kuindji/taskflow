@@ -7,7 +7,7 @@ import {
     ContextMenuSeparator,
 } from "@/components/ui/context-menu";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
-import { MSG } from "@taskflow/shared";
+import { fileMediaMimeType, MSG } from "@taskflow/shared";
 import type { ShellListResponse } from "@taskflow/shared";
 import { useFileStore } from "@/stores/file-store";
 import { useSessionStore } from "@/stores/session-store";
@@ -19,6 +19,7 @@ import { LOCAL_ONLY_SUFFIX, useLocalOnlyHint } from "@/hooks/useIsLocalBackend";
 import { DEFAULT_TERMINAL_SHELL } from "@taskflow/shared";
 import { getShellSessionLabel, resolveTerminalShellPath } from "@/lib/terminal-shells";
 import { isMarkdownPath } from "@/lib/open-file-plan";
+import { openFileInApp } from "@/lib/open-file";
 import { RenameFileDialog } from "./RenameFileDialog";
 import { DeleteFileDialog } from "./DeleteFileDialog";
 import { CreateFileDialog } from "./CreateFileDialog";
@@ -69,10 +70,15 @@ function FileContextMenu({ children, filePath, isDirectory, rootPath }: FileCont
     const workspace = useActiveWorkspace();
 
     const isMarkdown = !isDirectory && isMarkdownPath(filePath);
+    const isSvg = !isDirectory && fileMediaMimeType(filePath) === "image/svg+xml";
 
     const handleOpenInEditor = useCallback(() => {
         const workspaceKey = workspace.workspaceKey;
         if (!workspaceKey) return;
+        if (isSvg) {
+            void openFileInApp(filePath, workspaceKey);
+            return;
+        }
         const store = useSessionStore.getState();
         const existingTabs = store.tabsByWorkspace[workspaceKey] ?? [];
         const existing = existingTabs.find((t) => t.type === "markdown" && t.filePath === filePath);
@@ -91,7 +97,7 @@ function FileContextMenu({ children, filePath, isDirectory, rootPath }: FileCont
             history: [filePath],
             historyIndex: 0,
         });
-    }, [filePath, workspace.workspaceKey]);
+    }, [filePath, isSvg, workspace.workspaceKey]);
 
     const handleCopyPath = useCallback(() => {
         void navigator.clipboard.writeText(filePath);
@@ -174,7 +180,7 @@ function FileContextMenu({ children, filePath, isDirectory, rootPath }: FileCont
                         Copy Relative Path
                     </ContextMenuItem>
                     <ContextMenuSeparator />
-                    {isMarkdown && (
+                    {(isMarkdown || isSvg) && (
                         <ContextMenuItem onSelect={handleOpenInEditor}>
                             <PenIcon name="edit" />
                             Open in Editor

@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo } from "react";
-import type { FileNode } from "@taskflow/shared";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { fileMediaMimeType, type FileNode } from "@taskflow/shared";
+import { galleryAt, localMediaItem, MediaLightbox } from "@taskflow/session-ui";
 import ignore from "ignore";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useFileStore } from "@/stores/file-store";
 import { useUIStore } from "@/stores/ui-store";
 import { openFileInApp } from "@/lib/open-file";
+import { rawFileUrl } from "@/lib/backend-url";
+import { useOverlayRef } from "@/lib/overlay-registry";
+import { findParent } from "@/lib/tree-walker";
 import { useActiveWorkspace } from "@/hooks/useActiveWorkspace";
 import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
 import { Button } from "@/components/ui/button";
@@ -13,6 +17,14 @@ import useIsElectron from "@/hooks/useIsElectron";
 import { FileTree } from "./FileTree";
 import { MoveFileDialog } from "./MoveFileDialog";
 import { useFileExplorerNavigation } from "./hooks/useFileExplorerNavigation";
+
+function previewImage(backendId: string, path: string) {
+    const mime = fileMediaMimeType(path);
+    if (!mime?.startsWith("image/")) return null;
+    const url = rawFileUrl(backendId, path);
+    // This URL can carry a machine token. Never offer it as an external link.
+    return url ? localMediaItem(url, path.split("/").at(-1) ?? path, mime) : null;
+}
 
 function FileExplorer() {
     useFileExplorerNavigation();
@@ -105,13 +117,27 @@ function FileExplorer() {
     const taskId = workspace.task?.id;
     const projectId = workspace.project?.id;
     const workspaceKey = workspace.workspaceKey;
+    const [gallery, setGallery] = useState<ReturnType<typeof galleryAt> | null>(null);
+    const overlayRef = useOverlayRef<HTMLDivElement>();
+    useEffect(() => setGallery(null), [backendId, workspaceKey]);
 
     const handleFileClick = useCallback(
         (path: string) => {
+            if (!backendId || !tree) return;
+            const image = previewImage(backendId, path);
+            if (image) {
+                // Keep the order stable if the file watcher refreshes the folder.
+                const siblings = findParent(tree, path)?.children ?? [];
+                const images = siblings.flatMap((node) =>
+                    node.type === "file" ? (previewImage(backendId, node.path) ?? []) : [],
+                );
+                setGallery(galleryAt(images, image));
+                return;
+            }
             const owner = taskId ? { taskId } : projectId ? { projectId } : undefined;
             void openFileInApp(path, workspaceKey, owner);
         },
-        [taskId, projectId, workspaceKey],
+        [taskId, projectId, workspaceKey, backendId, tree],
     );
 
     const setOnOpenFile = useFileStore((s) => s.setOnOpenFile);
@@ -198,6 +224,9 @@ function FileExplorer() {
                     </div>
                 )}
             </div>
+            {gallery && (
+                <MediaLightbox ref={overlayRef} {...gallery} onClose={() => setGallery(null)} />
+            )}
             {pendingMove && (
                 <MoveFileDialog
                     open={true}

@@ -6,6 +6,7 @@ import {
     useState,
     type KeyboardEvent,
     type ReactNode,
+    type Ref,
     type SyntheticEvent,
 } from "react";
 import type { SdkMediaResource } from "@taskflow/shared";
@@ -55,6 +56,8 @@ function sameMint(a: MintKey | null, b: MintKey | null): boolean {
 }
 
 interface MediaLightboxProps {
+    /** Lets the desktop host keep native browser tabs behind the preview. */
+    ref?: Ref<HTMLDivElement>;
     items: MediaItem[];
     index: number;
     /** Appended to the start item's URL (a media link's `#t=…`, an SVG's `#view`). */
@@ -68,6 +71,7 @@ interface MediaLightboxProps {
  * their URI.
  */
 export function MediaLightbox({
+    ref,
     items,
     index: startIndex,
     fragment = "",
@@ -264,6 +268,8 @@ export function MediaLightbox({
             <Dialog.Portal>
                 <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80" />
                 <Dialog.Content
+                    ref={ref}
+                    data-slot="dialog-content"
                     aria-describedby={undefined}
                     onKeyDown={onKeyDown}
                     onOpenAutoFocus={(event) => {

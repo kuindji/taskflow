@@ -59,25 +59,20 @@ function getLastItem(root: FileNode, expandedDirs: Set<string>): string | null {
     return items[items.length - 1];
 }
 
-function getParentPath(root: FileNode, targetPath: string): string | null {
-    let found: string | null = null;
-
-    function walk(node: FileNode): boolean {
-        if (node.children) {
-            for (const child of node.children) {
-                if (child.path === targetPath) {
-                    // Don't return root path as parent (root is the working dir, not shown)
-                    found = node.path === root.path ? null : node.path;
-                    return true;
-                }
-                if (walk(child)) return true;
-            }
-        }
-        return false;
+function findParent(root: FileNode, targetPath: string): FileNode | null {
+    if (!root.children) return null;
+    for (const child of root.children) {
+        if (child.path === targetPath) return root;
+        const parent = findParent(child, targetPath);
+        if (parent) return parent;
     }
+    return null;
+}
 
-    walk(root);
-    return found;
+function getParentPath(root: FileNode, targetPath: string): string | null {
+    const parent = findParent(root, targetPath);
+    // Keyboard navigation skips the workspace root.
+    return parent === root ? null : (parent?.path ?? null);
 }
 
 function findNode(root: FileNode, path: string): FileNode | null {
@@ -90,4 +85,12 @@ function findNode(root: FileNode, path: string): FileNode | null {
     return null;
 }
 
-export { getNextItem, getPreviousItem, getFirstItem, getLastItem, getParentPath, findNode };
+export {
+    getNextItem,
+    getPreviousItem,
+    getFirstItem,
+    getLastItem,
+    getParentPath,
+    findParent,
+    findNode,
+};
