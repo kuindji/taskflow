@@ -14,6 +14,8 @@ import type { RunActionOverride } from "@/lib/run-menu";
 import { TabBar } from "./TabBar";
 import { TabContent } from "./TabContent";
 import { requestCloseTab } from "./close-tab";
+import { baseWorkspaceKey } from "@/stores/session-helpers";
+import { MASTER_WORKSPACE_KEY } from "@/hooks/useActiveWorkspace";
 import { cn } from "@/lib/utils";
 
 interface WorkspacePaneProps {
@@ -106,6 +108,9 @@ export function WorkspacePane({
             style={style}
             onPointerDown={onFocus}>
             <TabBar
+                showGallerySlot={
+                    isFocused && baseWorkspaceKey(workspaceKey) === MASTER_WORKSPACE_KEY
+                }
                 tabs={tabs}
                 activeTabId={activeTabId}
                 projectPath={projectPath}

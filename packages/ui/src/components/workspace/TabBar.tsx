@@ -24,8 +24,10 @@ import type { RunActionOverride } from "@/lib/run-menu";
 import { AgentDropdownMenu } from "./AgentDropdownMenu";
 import { TabItem, TabItemOverlay } from "./TabItem";
 import { useSessionMoveDrag } from "./useSessionMoveDrag";
+import { ChatGallerySlot } from "./ChatGallery";
 
 interface TabBarProps {
+    showGallerySlot?: boolean;
     tabs: Tab[];
     activeTabId: string;
     projectPath?: string | null;
@@ -56,6 +58,7 @@ interface TabBarProps {
 }
 
 export function TabBar({
+    showGallerySlot,
     tabs,
     activeTabId,
     projectPath,
@@ -197,6 +200,8 @@ export function TabBar({
                     </DragOverlay>
                 </DndContext>
             )}
+            {/* The master workspace has no separate task header. */}
+            {showGallerySlot && <ChatGallerySlot />}
         </div>
     );
 }

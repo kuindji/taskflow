@@ -13,6 +13,7 @@ import {
     summarizePendingKind,
     NO_BACKGROUND_WORK,
     hasBackgroundWork,
+    mediaKindFromPath,
     withoutDevServers,
     type AgentChatMessage,
     type AgentChatMessages,
@@ -1205,21 +1206,55 @@ function tokensMatch(a: string, b: string): boolean {
     return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
+/** Only the renderer parses Markdown. Keep potential embeds and file links for it. */
+function imageCandidate(item: SdkTurnItem): SdkTurnItem | null {
+    switch (item.kind) {
+        case "user_message":
+            return item.attachments?.length ? { ...item, text: "" } : null;
+        case "assistant_message":
+            if (item.text.includes("[")) return item;
+            return item.generatedImages?.length ? { ...item, text: "" } : null;
+        case "proposed_plan":
+            return item.markdown.includes("[") ? item : null;
+        case "file_read":
+            return item.status === "completed" && mediaKindFromPath(item.path) === "image"
+                ? { ...item, content: undefined }
+                : null;
+        case "tool_call":
+            return item.outputImages?.length
+                ? {
+                      id: item.id,
+                      turnId: item.turnId,
+                      createdAt: item.createdAt,
+                      kind: item.kind,
+                      toolName: item.toolName,
+                      status: item.status,
+                      outputImages: item.outputImages,
+                  }
+                : null;
+        default:
+            return null;
+    }
+}
+
 /** Older items ending before `endIdx`, newest-first filled up to `budget` bytes. */
 function buildHistoryPage(
     state: SdkSessionState,
     endIdx: number,
     budget: number,
+    imageCandidatesOnly: boolean,
 ): SdkSessionHistoryPageResponse {
     const end = Math.min(state.items.length, endIdx);
     const pageReversed: SdkTurnItem[] = [];
     let usedBytes = 0;
     let startIdx = end;
     for (let i = end - 1; i >= 0; i -= 1) {
-        const budgeted = fitItemToBudget(
-            state.items[i],
-            Math.min(SDK_MAX_LIVE_EVENT_BYTES, budget),
-        );
+        const item = imageCandidatesOnly ? imageCandidate(state.items[i]) : state.items[i];
+        if (!item) {
+            startIdx = i;
+            continue;
+        }
+        const budgeted = fitItemToBudget(item, Math.min(SDK_MAX_LIVE_EVENT_BYTES, budget));
         const itemBytes = jsonByteLength(budgeted) + 1;
         if (usedBytes + itemBytes > budget && pageReversed.length > 0) {
             break;
@@ -3925,6 +3960,7 @@ export class SdkSessionManager {
         cursor: string,
         limitBytes?: number,
         callerCtx?: ClientContext,
+        imageCandidatesOnly = false,
     ): Promise<SdkSessionHistoryPageResponse> {
         // Payloads are untyped JSON at runtime; reject anything but a digit string.
         const rawCursor: unknown = cursor;
@@ -3941,7 +3977,7 @@ export class SdkSessionManager {
         );
         const endIdx = Number.parseInt(cursor, 10);
         return this.readLiveOrTranscript(sessionId, callerCtx, (state) =>
-            buildHistoryPage(state, endIdx, budget),
+            buildHistoryPage(state, endIdx, budget, imageCandidatesOnly),
         );
     }
 

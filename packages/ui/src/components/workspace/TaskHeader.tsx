@@ -31,6 +31,7 @@ import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { PenIconName } from "@/components/pen-icons/types";
 import useIsElectron from "@/hooks/useIsElectron";
 import { Toolbar } from "@/components/ui/toolbar";
+import { ChatGallerySlot } from "./ChatGallery";
 
 interface TaskHeaderProps {
     task?: Scoped<Task>;
@@ -509,6 +510,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                         className="[-webkit-app-region:no-drag]">
                         <PenIcon name="columns" className="h-4 w-4" />
                     </Button>
+                    <ChatGallerySlot />
                     <Button
                         variant={taskInfoOpen ? "secondary" : "ghost"}
                         size="icon-xs"

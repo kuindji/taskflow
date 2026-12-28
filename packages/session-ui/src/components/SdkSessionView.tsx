@@ -115,6 +115,8 @@ export interface SdkSessionViewProps {
     readOnly?: boolean;
     /** The backend's media support; absent, minted media shows as unavailable. */
     media?: SdkSessionMedia;
+    /** Host panel sharing the chat's media cache, actions and viewer. */
+    sidePanel?: ReactNode;
     /** Hide thinking steps, tool calls, and commands; show only a minimal working indicator. */
     hideWorkDetails?: boolean;
     /** Default follow-up behavior when sending while an SDK turn is active. */
@@ -146,6 +148,7 @@ export const SdkSessionView = memo(function SdkSessionView({
     composerOptionsIcon,
     readOnly = false,
     media,
+    sidePanel,
     hideWorkDetails = false,
     followUpBehavior = DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
     composerImages,
@@ -980,6 +983,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                     )}
                 </div>
             </div>
+            {sidePanel}
         </SdkMediaProvider>
     );
 });

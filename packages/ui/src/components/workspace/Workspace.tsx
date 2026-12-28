@@ -16,6 +16,7 @@ import { sendRequest } from "@/lib/connection-registry";
 import { openHostedBrowserTab } from "@/lib/hosted-browser";
 import { ArchivedTaskView } from "./ArchivedTaskView";
 import { TaskHeader } from "./TaskHeader";
+import { ChatGalleryHost } from "./ChatGallery";
 import { SplitContainer } from "./SplitContainer";
 import { openSingletonTab } from "./open-singleton-tab";
 import { FlowInputDialog } from "@/components/flows/FlowInputDialog";
@@ -44,6 +45,14 @@ import { useWorkspaceKeyboardShortcuts } from "./hooks/useWorkspaceKeyboardShort
 import { useWorkspaceTabOps } from "./hooks/useWorkspaceTabOps";
 
 export function Workspace() {
+    return (
+        <ChatGalleryHost>
+            <WorkspaceContent />
+        </ChatGalleryHost>
+    );
+}
+
+function WorkspaceContent() {
     const isElectron = useIsElectron();
     const workspace = useActiveWorkspace();
     const archivedTask = useActiveArchivedTask();

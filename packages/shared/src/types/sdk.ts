@@ -418,6 +418,8 @@ export interface SdkSessionHistoryPagePayload {
     sessionId: string;
     cursor: string;
     limitBytes?: number;
+    /** Gallery lookup. Skip unrelated rows and large tool outputs, keeping transcript cursors. */
+    imageCandidatesOnly?: boolean;
 }
 
 export interface SdkSessionHistoryPageResponse {

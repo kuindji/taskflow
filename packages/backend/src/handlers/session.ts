@@ -444,8 +444,15 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
     });
 
     router.register(MSG.SDK_SESSION_HISTORY_PAGE, async (payload, ctx) => {
-        const { sessionId, cursor, limitBytes } = payload as SdkSessionHistoryPagePayload;
-        return requireSdkManager().getHistoryPage(sessionId, cursor, limitBytes, ctx);
+        const { sessionId, cursor, limitBytes, imageCandidatesOnly } =
+            payload as SdkSessionHistoryPagePayload;
+        return requireSdkManager().getHistoryPage(
+            sessionId,
+            cursor,
+            limitBytes,
+            ctx,
+            imageCandidatesOnly === true,
+        );
     });
 
     const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;

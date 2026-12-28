@@ -149,8 +149,8 @@ export function localMediaItem(uri: string, name: string, mimeType: string): Med
  * Image destinations in document order, raw as authored, including reference-style images
  * resolved through their definitions. Images in code are not images.
  */
-export function markdownImageSources(markdown: string): string[] {
-    if (!markdown.includes("![")) return [];
+export function markdownImageSources(markdown: string, includeFileLinks = false): string[] {
+    if (!markdown.includes(includeFileLinks ? "[" : "![")) return [];
     const root: MarkdownNode = markdownParser.parse(markdown);
     const definitions = new Map<string, string>();
     const collectDefinitions = (node: MarkdownNode) => {
@@ -164,6 +164,11 @@ export function markdownImageSources(markdown: string): string[] {
 
     const sources = new Set<string>();
     const visit = (node: MarkdownNode) => {
+        if (includeFileLinks && (node.type === "link" || node.type === "linkReference")) {
+            // A link alone shouldn't cause a request to an external site.
+            const dest = node.url ?? definitions.get(node.identifier ?? "");
+            if (dest && classifyMarkdownMediaSource(dest).kind === "file") sources.add(dest);
+        }
         if (node.type === "image" && node.url !== undefined) sources.add(node.url);
         if (node.type === "imageReference" && node.identifier !== undefined) {
             const url = definitions.get(node.identifier);
@@ -186,6 +191,7 @@ function outputImageName(image: SdkOutputImage): string {
  */
 export function messageMediaItems(input: {
     markdown?: string;
+    includeFileLinks?: boolean;
     attachments?: SdkImageAttachment[];
     viewedPaths?: string[];
     outputImages?: { itemId: string; images: SdkOutputImage[] }[];
@@ -202,7 +208,7 @@ export function messageMediaItems(input: {
             ),
         );
     }
-    for (const dest of markdownImageSources(input.markdown ?? "")) {
+    for (const dest of markdownImageSources(input.markdown ?? "", input.includeFileLinks)) {
         // As the renderers do: a file embed without a media extension shows as a file link.
         const source = classifyMarkdownMediaSource(dest);
         if (source.kind === "file" && mediaKindFromPath(source.path) === null) continue;

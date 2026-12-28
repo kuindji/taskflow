@@ -32,6 +32,8 @@ import { terminalCache, type CachedTerminal } from "@/components/panes/terminal/
 import { requestCloseTab } from "./close-tab";
 import { TabContent } from "./TabContent";
 import { TabItem } from "./TabItem";
+import { ChatGalleryHost } from "./ChatGallery";
+import { TaskHeader } from "./TaskHeader";
 
 const BACKEND = "sdk-ui";
 const OTHER_BACKEND = "sdk-ui-primary";
@@ -703,6 +705,135 @@ describe("SdkSessionPane", () => {
         expect(
             requests.filter((req) => req.type === MSG.FILE_STAT).map((req) => req.payload),
         ).toContainEqual({ path: "/repo/p1/todo.txt" });
+    });
+
+    test("the header gallery tracks the focused chat, including live images, with one shared viewer", async () => {
+        const { server } = await attach((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE ? { kind: "snapshot", snapshot: snapshot() } : {},
+        );
+        const view = (focused: boolean) => (
+            <ChatGalleryHost>
+                <TaskHeader project={project} />
+                <TabContent
+                    tabs={[sdkTab]}
+                    activeTabId={sdkTab.id}
+                    workspaceKey={WORKSPACE}
+                    paneFocused={focused}
+                />
+            </ChatGalleryHost>
+        );
+        const el = mount(view(true));
+        await settle();
+        const trigger = () =>
+            el.querySelector<HTMLButtonElement>('[aria-label="Show chat gallery"]');
+        expect(trigger()).toBeNull();
+        server.broadcast(
+            MSG.SDK_SESSION_EVENT,
+            envelope(2, {
+                type: "item.upsert",
+                item: {
+                    id: "a-2",
+                    turnId: "turn-1",
+                    createdAt: "2026-12-16T00:00:04.000Z",
+                    kind: "assistant_message",
+                    streaming: false,
+                    text: "![a](https://example.test/a.png) ![again](https://example.test/a.png) ![b](https://example.test/b.jpg)",
+                },
+            }),
+        );
+        await settle();
+        expect(trigger()).toBeTruthy();
+        await act(async () => trigger()?.click());
+        const panel = el.querySelector('aside[aria-label="Chat gallery"]');
+        expect(panel?.querySelectorAll("img").length).toBe(2);
+        await act(async () =>
+            panel?.querySelector<HTMLButtonElement>('[aria-label="Preview b.jpg"]')?.click(),
+        );
+        expect(document.querySelector("[data-lightbox-title]")?.textContent).toBe("b.jpg (2/2)");
+        await withPortalClickGuard(async () => {
+            await act(async () =>
+                document.querySelector<HTMLButtonElement>('[aria-label="Close preview"]')?.click(),
+            );
+        });
+        await act(async () =>
+            panel?.querySelector<HTMLButtonElement>('[aria-label="Close chat gallery"]')?.click(),
+        );
+        expect(document.activeElement).toBe(trigger());
+        await act(async () => root?.render(view(false)));
+        expect(trigger()).toBeNull();
+        expect(el.querySelector("aside")).toBeNull();
+    });
+
+    test("older images appear without expanding the timeline and a delta reconnect resumes the missing page", async () => {
+        let subscriptions = 0;
+        let pages = 0;
+        const { requests, server } = await attach((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE && subscriptions++ > 0)
+                return { kind: "delta", generation: "gen-1", events: [], lastSequence: 1 };
+            if (type === MSG.SDK_SESSION_SUBSCRIBE)
+                return {
+                    kind: "snapshot",
+                    snapshot: snapshot({ hasMoreHistory: true, historyCursor: "50" }),
+                };
+            if (type === MSG.SDK_SESSION_HISTORY_PAGE) {
+                pages++;
+                if (pages === 2) return new Error("Disconnected");
+                const name = pages === 1 ? "before" : "first";
+                return {
+                    items: [
+                        {
+                            id: name,
+                            turnId: "t0",
+                            createdAt: "",
+                            kind: "assistant_message",
+                            streaming: false,
+                            text: `Older text ![image](https://example.test/${name}.png)`,
+                        },
+                    ],
+                    nextCursor: pages === 1 ? "12" : null,
+                    hasMore: pages === 1,
+                };
+            }
+            return {};
+        });
+        const el = mount(
+            <ChatGalleryHost>
+                <TaskHeader project={project} />
+                <TabContent
+                    tabs={[sdkTab]}
+                    activeTabId={sdkTab.id}
+                    workspaceKey={WORKSPACE}
+                    paneFocused
+                />
+            </ChatGalleryHost>,
+        );
+        await settle();
+        await settle();
+        expect(
+            requests.filter((r) => r.type === MSG.SDK_SESSION_HISTORY_PAGE).map((r) => r.payload),
+        ).toContainEqual({
+            sessionId: sdkTab.sessionId,
+            cursor: "50",
+            imageCandidatesOnly: true,
+        });
+        await act(async () =>
+            el.querySelector<HTMLButtonElement>('[aria-label="Show chat gallery"]')?.click(),
+        );
+        expect(el.querySelector("aside")?.textContent).toContain("before.png");
+        expect(pages).toBe(2);
+        server.drop();
+        await settle();
+        await act(async () => {
+            await openConnection(BACKEND, server.origin);
+        });
+        await settle();
+        expect(pages).toBe(3);
+        expect(
+            requests.filter((r) => r.type === MSG.SDK_SESSION_HISTORY_PAGE).at(-1)?.payload,
+        ).toMatchObject({ cursor: "12" });
+        expect(el.querySelector("aside")?.textContent).toContain("first.png");
+        expect(el.querySelector("aside")?.textContent).toContain("before.png");
+        expect(el.textContent).not.toContain("Older text");
     });
 
     test("saving an image downloads it from the pane's own backend while another is primary", async () => {

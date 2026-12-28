@@ -1,4 +1,5 @@
 export * from "./core";
+export { useSeen } from "./utils/use-seen";
 
 export { githubHeadingSlug } from "./markdown/headingSlug";
 export {

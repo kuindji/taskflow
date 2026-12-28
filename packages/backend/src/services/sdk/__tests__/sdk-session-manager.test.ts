@@ -280,6 +280,58 @@ describe("SdkSessionManager", () => {
         expect(staleSub.kind).toBe("snapshot");
     });
 
+    test("gallery pages skip unrelated rows, retain transcript cursors, and leave tool content behind", async () => {
+        owners.set("gallery", { taskId: "t1" });
+        const reg = manager.registerLiveSession({
+            sessionId: "gallery",
+            agentType: "claude",
+            handle: new FakeHandle(),
+        });
+        const base = { turnId: "t1", createdAt: "2026-12-11T10:00:00.000Z" };
+        for (const [id, text] of [
+            "plain",
+            "![first](first.png)" + "z".repeat(750),
+            "plain",
+            "[second](second.jpg)" + "z".repeat(750),
+        ].entries()) {
+            reg.onEvent({
+                type: "item.upsert",
+                item: {
+                    ...base,
+                    id: String(id),
+                    kind: "assistant_message",
+                    text,
+                    streaming: false,
+                },
+            });
+        }
+        reg.onEvent({
+            type: "item.upsert",
+            item: {
+                ...base,
+                id: "read",
+                kind: "file_read",
+                status: "completed",
+                path: "/tmp/photo.png",
+                content: "long".repeat(3000),
+            },
+        });
+        let cursor: string | null = "5";
+        const ids: string[] = [];
+        while (cursor !== null) {
+            const page = await manager.getHistoryPage("gallery", cursor, 1024, undefined, true);
+            expect(page.nextCursor).not.toBe(cursor);
+            for (const item of page.items) {
+                ids.push(item.id);
+                if (item.kind === "file_read") expect(item.content).toBeUndefined();
+            }
+            cursor = page.nextCursor;
+        }
+        expect(ids).toHaveLength(3);
+        expect(ids.sort()).toEqual(["1", "3", "read"]);
+        expect((await manager.getHistoryPage("gallery", "5")).items).toHaveLength(5);
+    });
+
     test("enforces whole-frame byte budgets, supports getHistoryPage and paginated getItemDetail", async () => {
         owners.set("s-budget", { taskId: "t1" });
         const handle = new FakeHandle();

@@ -31,6 +31,7 @@ export const PLUGIN_ICONS = {
     globe: ["lucide", "globe"],
     help: ["lucide", "circle-question-mark"],
     history: ["lucide", "history"],
+    images: ["lucide", "images"],
     maximize: ["lucide", "maximize-2"],
     minus: ["lucide", "minus"],
     monitor: ["lucide", "monitor"],

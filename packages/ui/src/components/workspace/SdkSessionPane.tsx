@@ -44,6 +44,7 @@ import { Button } from "@/components/ui/button";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { openSingletonTab } from "./open-singleton-tab";
 import { UnsentText } from "./UnsentText";
+import { ChatGallery } from "./ChatGallery";
 
 const COMPOSER_OPTIONS_ICON = <PenIcon name="settings" className="h-4 w-4" />;
 const RESTART_NOTICE = "Taskflow is about to restart. Messages will be sent afterwards.";
@@ -281,29 +282,42 @@ function SdkSessionPane({
     return (
         <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col" style={fontStyle}>
             {banner}
-            <SdkSessionView
-                backendId={backendId}
-                sessionId={sessionId}
-                transport={transport}
-                agentType={agentType}
-                workspaceRoot={cwd ?? undefined}
-                callbacks={callbacks}
-                configOptions={configOptions}
-                modelsLoading={modelsLoading}
-                modelsError={modelsError}
-                onRetryModels={retryModels}
-                onOptionsOpenChange={setOptionsOpen}
-                notifications={notifications}
-                interruptOnEscape
-                composerOptionsIcon={COMPOSER_OPTIONS_ICON}
-                readOnly={interrupted}
-                media={media}
-                composerImages={composerImages(sessionKey)}
-                onComposerInputChange={setComposerInput}
-                composerNotice={isLocal && restartWaiting ? RESTART_NOTICE : null}
-                hideWorkDetails={chatSettings?.hideWorkDetails ?? false}
-                followUpBehavior={chatSettings?.followUpBehavior ?? DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR}
-            />
+            <div className="@container relative flex min-h-0 min-w-0 flex-1">
+                <SdkSessionView
+                    backendId={backendId}
+                    sessionId={sessionId}
+                    transport={transport}
+                    agentType={agentType}
+                    workspaceRoot={cwd ?? undefined}
+                    callbacks={callbacks}
+                    configOptions={configOptions}
+                    modelsLoading={modelsLoading}
+                    modelsError={modelsError}
+                    onRetryModels={retryModels}
+                    onOptionsOpenChange={setOptionsOpen}
+                    notifications={notifications}
+                    interruptOnEscape
+                    composerOptionsIcon={COMPOSER_OPTIONS_ICON}
+                    readOnly={interrupted}
+                    media={media}
+                    sidePanel={
+                        <ChatGallery
+                            key={sessionKey}
+                            focused={paneFocused}
+                            sessionKey={sessionKey}
+                            sessionId={sessionId}
+                            transport={transport}
+                        />
+                    }
+                    composerImages={composerImages(sessionKey)}
+                    onComposerInputChange={setComposerInput}
+                    composerNotice={isLocal && restartWaiting ? RESTART_NOTICE : null}
+                    hideWorkDetails={chatSettings?.hideWorkDetails ?? false}
+                    followUpBehavior={
+                        chatSettings?.followUpBehavior ?? DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR
+                    }
+                />
+            </div>
         </div>
     );
 }

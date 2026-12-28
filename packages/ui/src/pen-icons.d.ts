@@ -31,6 +31,7 @@ declare module "pen-icons/react" {
     export const LucideGitPullRequestCreateArrow: PenIcon;
     export const LucideGlobe: PenIcon;
     export const LucideHistory: PenIcon;
+    export const LucideImages: PenIcon;
     export const LucideLoaderCircle: PenIcon;
     export const LucideMaximize2: PenIcon;
     export const LucideMessageCircle: PenIcon;
@@ -93,6 +94,7 @@ declare module "~pen-icons/react" {
     export const LucideGitPullRequestCreateArrow: PenIcon;
     export const LucideGlobe: PenIcon;
     export const LucideHistory: PenIcon;
+    export const LucideImages: PenIcon;
     export const LucideLoaderCircle: PenIcon;
     export const LucideMaximize2: PenIcon;
     export const LucideMessageCircle: PenIcon;

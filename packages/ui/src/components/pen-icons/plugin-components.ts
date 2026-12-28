@@ -29,6 +29,7 @@ import LucideGitFork from "pen-icons/react/lucide/git-fork";
 import LucideGlobe from "pen-icons/react/lucide/globe";
 import LucideCircleQuestionMark from "pen-icons/react/lucide/circle-question-mark";
 import LucideHistory from "pen-icons/react/lucide/history";
+import LucideImages from "pen-icons/react/lucide/images";
 import LucideMaximize2 from "pen-icons/react/lucide/maximize-2";
 import LucideMinus from "pen-icons/react/lucide/minus";
 import LucideMonitor from "pen-icons/react/lucide/monitor";
@@ -89,6 +90,7 @@ export const PLUGIN_COMPONENTS: Readonly<Record<keyof typeof PLUGIN_ICONS, PenIc
     globe: LucideGlobe,
     help: LucideCircleQuestionMark,
     history: LucideHistory,
+    images: LucideImages,
     maximize: LucideMaximize2,
     minus: LucideMinus,
     monitor: LucideMonitor,
