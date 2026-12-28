@@ -162,3 +162,21 @@ test("the SVG context menu can still open the source for editing", async () => {
     });
     expect(preview()).toBeNull();
 });
+
+test("Windows backslash paths show only the filename in the lightbox title", async () => {
+    const tree = useFileStore.getState().tree;
+    if (!tree?.children) throw new Error("Missing tree");
+    act(() =>
+        useFileStore.setState({
+            tree: {
+                ...tree,
+                children: tree.children?.map((node) => ({
+                    ...node,
+                    path: "C:\\art\\" + node.name,
+                })),
+            },
+        }),
+    );
+    await act(async () => click("b #1.PNG"));
+    expect(document.querySelector("[data-lightbox-title]")?.textContent).toBe("b #1.PNG (2/2)");
+});

@@ -23,7 +23,7 @@ function previewImage(backendId: string, path: string) {
     if (!mime?.startsWith("image/")) return null;
     const url = rawFileUrl(backendId, path);
     // This URL can carry a machine token. Never offer it as an external link.
-    return url ? localMediaItem(url, path.split("/").at(-1) ?? path, mime) : null;
+    return url ? localMediaItem(url, path.split(/[\\/]/).at(-1) ?? path, mime) : null;
 }
 
 function FileExplorer() {
