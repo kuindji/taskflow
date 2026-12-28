@@ -5,6 +5,7 @@ import { isTaskflowToolName } from "./taskflow-tool-name";
 export const CHAT_LIST_TOOL_NAME = "chat_list";
 export const CHAT_READ_TOOL_NAME = "chat_read";
 export const CHAT_SEND_TOOL_NAME = "chat_send";
+export const USAGE_LIMITS_TOOL_NAME = "usage_limits";
 
 /** The tools on Taskflow's own server. None of them needs the owner's approval. */
 export const TASKFLOW_TOOL_NAMES = [
@@ -14,6 +15,7 @@ export const TASKFLOW_TOOL_NAMES = [
     CHAT_LIST_TOOL_NAME,
     CHAT_READ_TOOL_NAME,
     CHAT_SEND_TOOL_NAME,
+    USAGE_LIMITS_TOOL_NAME,
 ] as const;
 
 /** Whether an agent means one of Taskflow's own tools, not one of that name on another server. */

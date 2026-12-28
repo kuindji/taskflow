@@ -687,6 +687,14 @@ describe("taskflow-cli binary: --mode", () => {
     });
 });
 
+it("taskflow-cli binary reads usage limits without starting an agent", async () => {
+    const requests = startFakeApi(200, { accounts: [] });
+    const result = await runBin(["agent", "limits"], {});
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('{"accounts":[]}');
+    expect(requests).toMatchObject([{ method: "GET", path: "/api/usage-limits", body: "" }]);
+});
+
 describe("taskflow-cli binary: messages between agents", () => {
     it("lists, reads and messages chats as the session it runs in", async () => {
         const text = 'Need the "iPad"\nfor 10 min \\ ok?';

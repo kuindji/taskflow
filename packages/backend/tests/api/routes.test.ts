@@ -7,6 +7,7 @@ import {
     type AppSettings,
     type SessionOwnerRef,
     type WsEvent,
+    type UsageLimitAccount,
     type SessionSnapshotResponse,
 } from "@taskflow/shared";
 import type { BrowserTabService } from "../../src/services/browser-tab-service";
@@ -103,8 +104,10 @@ describe("api routes", () => {
     let tempDir: string;
     let trayStateTracker: FakeTrayStateTracker;
     let ptyManager: FakePtyManager;
+    let accounts: UsageLimitAccount[];
 
     beforeEach(async () => {
+        accounts = [];
         moveCalls.length = 0;
         tempDir = await mkdtemp(join(tmpdir(), "taskflow-api-routes-"));
         apiRouter = new ApiRouter();
@@ -115,6 +118,7 @@ describe("api routes", () => {
             apiRouter,
             taskStore: {} as never,
             ptyManager: ptyManager as never,
+            usageLimitsService: { get: async () => ({ accounts }) },
             broadcast: (event) => {
                 events.push(event);
             },
@@ -131,6 +135,110 @@ describe("api routes", () => {
 
     afterEach(async () => {
         await rm(tempDir, { recursive: true, force: true });
+    });
+
+    it("terminal and SDK agents get weekly usage and pace on both sides of the budget", async () => {
+        const now = Date.now();
+        const resetsAt = new Date(now + 3.5 * 86_400_000).toISOString();
+        const account: UsageLimitAccount = {
+            id: "codex:work",
+            agent: "codex",
+            label: "Work",
+            plan: "Pro",
+            weekly: { usedPercent: 62.5, windowMinutes: 10_080, resetsAt },
+            readAt: new Date(now - 60_000).toISOString(),
+            error: null,
+        };
+        accounts.push(account, {
+            ...account,
+            id: "claude:default",
+            agent: "claude",
+            label: "Claude",
+            weekly: { usedPercent: 30, windowMinutes: 10_080, resetsAt },
+        });
+        const cli = await apiRouter.handle(new Request("http://localhost/api/usage-limits"));
+        expect(cli?.status).toBe(200);
+        const data = (await cli?.json()) as { accounts: unknown[] };
+        expect(data.accounts).toMatchObject([
+            {
+                id: "codex:work",
+                readAt: account.readAt,
+                weekly: {
+                    usedPercent: 62.5,
+                    remainingPercent: 37.5,
+                    pacePercent: 50,
+                    overPacePoints: 12.5,
+                    stale: false,
+                    resetsAt,
+                },
+            },
+            {
+                id: "claude:default",
+                weekly: { remainingPercent: 70, pacePercent: 50, overPacePoints: -20 },
+            },
+        ]);
+
+        const mcp = await apiRouter.handle(
+            new Request("http://localhost/api/mcp", {
+                method: "POST",
+                body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    method: "tools/call",
+                    id: 1,
+                    params: { name: "usage_limits" },
+                }),
+            }),
+            { principal: "sdk-agent", sessionId: "s1", owner: { master: true } },
+        );
+        if (!mcp) throw new Error("Missing MCP route");
+        const { result } = (await mcp.json()) as {
+            result: { structuredContent: unknown; content: { text: string }[] };
+        };
+        expect(result.structuredContent).toMatchObject({ accounts: data.accounts });
+        expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
+    });
+
+    it("distinguishes unknown pace from stale or unavailable balances", async () => {
+        const now = new Date().toISOString();
+        const account: UsageLimitAccount = {
+            id: "claude:default",
+            agent: "claude",
+            label: "Claude",
+            plan: null,
+            weekly: null,
+            readAt: now,
+            error: null,
+        };
+        const weekly = { usedPercent: 80, windowMinutes: 10_080, resetsAt: null };
+        const error = { kind: "failed" as const, message: "Couldn't read limits", retryAt: now };
+        accounts.push(
+            account,
+            { ...account, id: "claude:unknown", weekly },
+            { ...account, id: "claude:reset", weekly: { ...weekly, resetsAt: now } },
+            { ...account, id: "claude:failed", weekly, error },
+        );
+        const response = await apiRouter.handle(new Request("http://localhost/api/usage-limits"));
+        const stale = {
+            stale: true,
+            remainingPercent: null,
+            pacePercent: null,
+            overPacePoints: null,
+        };
+        expect(await response?.json()).toMatchObject({
+            accounts: [
+                { weekly: null },
+                {
+                    weekly: {
+                        stale: false,
+                        remainingPercent: 20,
+                        pacePercent: null,
+                        overPacePoints: null,
+                    },
+                },
+                { weekly: stale },
+                { weekly: stale, readAt: now, error },
+            ],
+        });
     });
 
     it("the snapshot route returns the awaited snapshot", async () => {

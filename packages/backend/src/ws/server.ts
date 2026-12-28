@@ -382,6 +382,8 @@ export function createServer(
                     // for failed. Changes can wait much longer for an init command, an agent's
                     // start or a cleanup; each of those has its own limit.
                     if (req.method !== "GET") server.timeout(req, 0);
+                    // A usage reader can take 25 s, plus account folder lookups.
+                    else if (path === "/api/usage-limits") server.timeout(req, 35);
                     const response = await apiRouter.handle(req, authCtx);
                     if (response) return response;
                 }

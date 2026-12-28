@@ -1134,6 +1134,7 @@ async function main() {
             mediaAccess,
             htmlRenderService,
             secretRequests,
+            usageLimitsService,
             agentMessages: createAgentMessageService({
                 chats: sdkSessionManager,
                 ptyManager,

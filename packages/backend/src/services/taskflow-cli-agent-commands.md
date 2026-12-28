@@ -1,4 +1,7 @@
-## Agent commands (Use these commands only if asked by the user. These commands open a new tab visible to the user.)
+## Agent commands
+`taskflow-cli agent limits` Check weekly usage, remaining allowance and resets per Claude, Codex and Antigravity account. `pacePercent` is the percentage of the window elapsed. Positive `overPacePoints` means usage is above even pace, negative means below. A null pace is unknown. Check `readAt` and `error` for stale readings.
+
+### Listing and running agents (Use these commands only if asked by the user. Running an agent opens a new tab visible to the user.)
 `taskflow-cli agent list` List available agents (type, availability, version)
 `taskflow-cli agent run --prompt "<prompt>"` Start default agent with prompt
 `taskflow-cli agent run --task <id>` Start default agent session on a specific task (uses task description)

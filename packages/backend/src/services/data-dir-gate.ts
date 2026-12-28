@@ -154,6 +154,7 @@ const UNGATED_MESSAGES = new Set<string>([
 ]);
 const UNGATED_API_PATHS = new Set<string>([
     "/api/settings",
+    "/api/usage-limits",
     "/api/system/shutdown",
     "/api/system/restart",
 ]);

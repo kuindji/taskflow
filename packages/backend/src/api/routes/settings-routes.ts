@@ -11,6 +11,8 @@ import type {
     SettingsUpdatePayload,
 } from "@taskflow/shared";
 import { jsonResponse, errorResponse } from "./response-helpers";
+import { agentUsageLimits } from "../../services/usage-limits/agent-view";
+import type { UsageLimitsService } from "../../services/usage-limits/service";
 import { getResolvedCliHelp } from "../../services/internal-agent-skill";
 
 interface SettingsRouteDeps {
@@ -19,6 +21,7 @@ interface SettingsRouteDeps {
     trayStateTracker: TrayStateTracker;
     remoteAgentService: RemoteAgentService;
     agents: AgentAvailability[];
+    usageLimitsService?: Pick<UsageLimitsService, "get">;
     shells: ShellInfo[];
     systemShellPath: string | null;
     runtimes: RuntimeInfo[];
@@ -35,6 +38,7 @@ function registerSettingsRoutes(deps: SettingsRouteDeps): void {
         trayStateTracker,
         remoteAgentService,
         agents,
+        usageLimitsService,
         shells,
         systemShellPath,
         runtimes,
@@ -76,6 +80,12 @@ function registerSettingsRoutes(deps: SettingsRouteDeps): void {
     apiRouter.register("GET", "/api/agents", async () => {
         return jsonResponse({ agents });
     });
+
+    if (usageLimitsService) {
+        apiRouter.register("GET", "/api/usage-limits", async () =>
+            jsonResponse(agentUsageLimits(await usageLimitsService.get())),
+        );
+    }
 
     // ── System info ────────────────────────────────────────────────
 

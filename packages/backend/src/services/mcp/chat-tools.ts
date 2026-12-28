@@ -1,7 +1,7 @@
 // Ported from t3code (MIT): t3_thread_list, t3_thread_read and t3_thread_send in apps/server/src/mcp/toolkits/orchestrator/tools.ts at 6d49115c (reworded).
 import { CHAT_LIST_TOOL_NAME, CHAT_READ_TOOL_NAME, CHAT_SEND_TOOL_NAME } from "@taskflow/shared";
 import { isAgentMessageError, type AgentMessageService } from "../agent-message-service";
-import type { McpTool, McpToolResult } from "./json-rpc";
+import { toolResult, type McpTool, type McpToolResult } from "./json-rpc";
 
 const CHAT_ID = { type: "string", description: "The chat's ID, from chat_list." };
 const annotations = (title: string, readOnlyHint: boolean): McpTool["annotations"] => ({
@@ -11,13 +11,6 @@ const annotations = (title: string, readOnlyHint: boolean): McpTool["annotations
     idempotentHint: readOnlyHint,
     openWorldHint: false,
 });
-
-function toolResult(value: object): McpToolResult {
-    return {
-        structuredContent: { ...value },
-        content: [{ type: "text", text: JSON.stringify(value) }],
-    };
-}
 
 /** Runs a call; what it rejects with is for the agent to read. */
 async function answer(run: () => Promise<McpToolResult>): Promise<McpToolResult> {

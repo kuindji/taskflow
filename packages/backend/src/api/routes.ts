@@ -43,6 +43,8 @@ import { registerAgentMessageRoutes } from "./routes/agent-message-routes";
 import { registerMcpRoutes } from "./routes/mcp-routes";
 import { htmlRenderTool, htmlPreviewTool } from "../services/mcp/html-tools";
 import { requestSecretTool } from "../services/mcp/secret-tool";
+import { usageLimitsTool } from "../services/mcp/usage-limits-tool";
+import type { UsageLimitsService } from "../services/usage-limits/service";
 import { chatTools } from "../services/mcp/chat-tools";
 import type { AgentMessageService } from "../services/agent-message-service";
 import type { SdkSessionManager } from "../services/sdk/sdk-session-manager";
@@ -102,6 +104,7 @@ interface ApiRouteDeps {
     htmlRenderService?: HtmlRenderService;
     secretRequests?: Pick<SecretRequestService, "request">;
     agentMessages?: AgentMessageService;
+    usageLimitsService?: Pick<UsageLimitsService, "get">;
     chats?: Pick<SdkSessionManager, "isAnswerableByButton" | "respondRequest">;
 }
 
@@ -138,6 +141,7 @@ function registerApiRoutes(deps: ApiRouteDeps): void {
             ? [htmlRenderTool(deps.htmlRenderService), htmlPreviewTool(deps.htmlRenderService)]
             : []),
         ...(deps.secretRequests ? [requestSecretTool(deps.secretRequests)] : []),
+        ...(deps.usageLimitsService ? [usageLimitsTool(deps.usageLimitsService)] : []),
         ...(deps.agentMessages ? chatTools(deps.agentMessages) : []),
     ];
     if (tools.length > 0) registerMcpRoutes(deps.apiRouter, { tools });

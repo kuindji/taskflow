@@ -7,7 +7,7 @@ import appPackage from "../../../../../electron/package.json";
  * about 250 characters. Without it Codex asks for a key in the chat.
  */
 const INSTRUCTIONS =
-    "Need an API key, password or other secret? Call request_secret; never ask for it in chat. To talk to other running agents, e.g. about a shared device: chat_list, chat_send. HTML in the chat: html_render, html_preview.";
+    "Need an API key, password or other secret? Call request_secret. Never ask in chat. Reach other agents with chat_list and chat_send. Check weekly limits and pace with usage_limits. Show HTML with html_render and html_preview.";
 
 /** "dropped": the client was gone before the reply was written and the stream had ended. */
 export type HandOver = "sent" | "dropped";
@@ -18,6 +18,14 @@ export interface McpToolResult {
     /** Only for a `longRunning` tool, and never sent: told once what became of the result. */
     handedOver?: (result: HandOver) => Promise<void>;
 }
+
+export function toolResult(value: object): McpToolResult {
+    return {
+        structuredContent: { ...value },
+        content: [{ type: "text", text: JSON.stringify(value) }],
+    };
+}
+
 export interface McpTool {
     name: string;
     description: string;

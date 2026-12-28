@@ -422,6 +422,21 @@ describe("taskflow-cli", () => {
         }
     });
 
+    it("reads usage limits without starting an agent", async () => {
+        const { cliPath, captureFile, env } = await setupCliHarness();
+        const result = runCli(cliPath, ["agent", "limits"], {
+            ...env,
+            CURL_RESPONSE: '{"accounts":[]}',
+        });
+        expect(result.status).toBe(0);
+        expect(String(result.stdout).trim()).toBe('{"accounts":[]}');
+        expect(await readCapturedRequest(captureFile)).toEqual({
+            method: "GET",
+            url: "http://localhost:1234/api/usage-limits",
+            data: "",
+        });
+    });
+
     it("lists, reads and messages chats as the session it runs in", async () => {
         const { cliPath, captureFile, env } = await setupCliHarness();
         const text = 'Need the "iPad"\nfor 10 min \\ ok?';

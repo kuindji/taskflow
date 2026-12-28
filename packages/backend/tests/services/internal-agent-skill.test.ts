@@ -49,6 +49,14 @@ describe("internal agent skill", () => {
         }
     });
 
+    it("explains how to check usage before choosing a reviewer even without the CLI help", () => {
+        for (const prompt of [buildSystemPrompt(false), buildSystemPrompt(true, true, false)]) {
+            expect(prompt).toContain("`usage_limits`");
+            expect(prompt).toContain("`taskflow-cli agent limits`");
+        }
+        expect(getResolvedCliHelp()).toContain("overPacePoints");
+    });
+
     it("the CLI help has the commands for messages between agents", () => {
         const help = getResolvedCliHelp();
         for (const command of ["list", "messages <sessionId>", "send <sessionId>"]) {

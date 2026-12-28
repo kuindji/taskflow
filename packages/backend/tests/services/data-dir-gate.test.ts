@@ -4,6 +4,7 @@ import {
     DataDirChangingError,
     DataDirGate,
     isUngatedMessage,
+    isUngatedApiPath,
 } from "../../src/services/data-dir-gate";
 import { expectRejects } from "../expect-rejects";
 
@@ -140,6 +141,7 @@ it("opens at once when the close is aborted", async () => {
 });
 
 it("lets a usage limits read through: it can outlast the wait for running requests", () => {
+    expect(isUngatedApiPath("/api/usage-limits")).toBe(true);
     expect(isUngatedMessage(MSG.USAGE_LIMITS_GET)).toBe(true);
     expect(isUngatedMessage(MSG.DEV_SERVER_LIST)).toBe(true);
     expect(isUngatedMessage(MSG.DEV_SERVER_STOP)).toBe(false);

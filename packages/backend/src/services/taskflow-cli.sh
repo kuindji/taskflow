@@ -1360,6 +1360,9 @@ case "$cmd" in
       list)
         api_request GET "$TASKFLOW_API_URL/api/agents"
         ;;
+      limits)
+        api_request GET "$TASKFLOW_API_URL/api/usage-limits"
+        ;;
       run)
         # First positional arg is agent type (optional — if it starts with --, it's a flag)
         agent_type=""
@@ -1541,7 +1544,7 @@ case "$cmd" in
         api_request POST "$TASKFLOW_API_URL/api/sessions" "{$payload}"
         ;;
       *)
-        echo "Usage: taskflow-cli agent <list|run>" >&2
+        echo "Usage: taskflow-cli agent <list|limits|run>" >&2
         exit 1
         ;;
     esac

@@ -1346,6 +1346,9 @@ async function handleAgent(args: string[]): Promise<void> {
         case "list":
             process.stdout.write(await api("GET", "/api/agents"));
             break;
+        case "limits":
+            process.stdout.write(await api("GET", "/api/usage-limits"));
+            break;
         case "run": {
             // First positional arg is agent type (optional — if it starts with --, it's a flag)
             let agentType = "";
@@ -1456,7 +1459,7 @@ async function handleAgent(args: string[]): Promise<void> {
             break;
         }
         default:
-            process.stderr.write("Usage: taskflow-cli agent <list|run>\n");
+            process.stderr.write("Usage: taskflow-cli agent <list|limits|run>\n");
             process.exit(1);
     }
 }

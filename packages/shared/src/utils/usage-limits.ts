@@ -70,6 +70,17 @@ function clampFraction(value: number): number {
     return Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : 0;
 }
 
+/** Fraction of the allowance an even pace would have used, including when usage exceeds it. */
+export function usageWindow(weekly: UsageLimitWeekly | null, now: Date) {
+    if (!weekly?.resetsAt) return null;
+    const duration = weekly.windowMinutes * 60_000;
+    const remaining = Date.parse(weekly.resetsAt) - now.getTime();
+    if (!(remaining > 0) || !Number.isFinite(duration) || duration <= 0) return null;
+
+    const elapsed = Math.max(duration - remaining, 0);
+    return { duration, elapsed, pace: elapsed / duration };
+}
+
 /**
  * Days count from the start of the window, not from midnight: a limit that resets
  * at 10:59 has days that end at 10:59. Each marker closes one day, so today's is
@@ -77,15 +88,9 @@ function clampFraction(value: number): number {
  */
 export function usageMeter(weekly: UsageLimitWeekly | null, now: Date): UsageMeter {
     const fill = clampFraction((weekly?.usedPercent ?? 0) / 100);
-    const bare: UsageMeter = { fill, ghost: null, overBudgetFrom: null, markers: [] };
-    if (!weekly?.resetsAt) return bare;
-
-    const duration = weekly.windowMinutes * 60_000;
-    const remaining = Date.parse(weekly.resetsAt) - now.getTime();
-    if (!(remaining > 0) || !Number.isFinite(duration) || duration <= 0) return bare;
-
-    const elapsed = Math.max(duration - remaining, 0);
-    const pace = elapsed / duration;
+    const current = usageWindow(weekly, now);
+    if (!current) return { fill, ghost: null, overBudgetFrom: null, markers: [] };
+    const { duration, elapsed, pace } = current;
     const today = Math.floor(elapsed / DAY_MS) + 1;
     const markers: UsageDayMarker[] = [];
     for (let day = 1; day * DAY_MS < duration; day++) {
