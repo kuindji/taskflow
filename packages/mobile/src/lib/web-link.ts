@@ -1,3 +1,5 @@
+import { INLINE_CODE_WEB_URL } from "@taskflow/shared";
+
 /**
  * The URL to open for a link tapped in an agent's Markdown, or null. Only web links open (in
  * the browser); other schemes (an app's own `taskflow://` links included) stay inert.
@@ -26,8 +28,7 @@ const bareWithLine = new RegExp(`${segment.source}\\.${allExt.source}${lineRef.s
 const bareSafe = new RegExp(`${segment.source}\\.${bareExt.source}`);
 const proseFile = new RegExp(`(?:${pathed.source}|${bareWithLine.source}|${bareSafe.source})`);
 const codeFile = new RegExp(`(?:[a-z]:)?[\\w@.+%/\\\\-]+\\.${allExt.source}${lineRef.source}?`);
-const web = /https?:\/\/[^\s<>*/?#]+(?:[/?#][^\s<>]*)?/i;
 export const MARKDOWN_LINK_RECOGNITION = {
     text: new RegExp("(?<![\\w:/\\\\@.])" + proseFile.source + "(?![\\w/]|\\.\\w)", "i"),
-    inlineCode: new RegExp(web.source + "|" + codeFile.source, "i"),
+    inlineCode: new RegExp(INLINE_CODE_WEB_URL.source + "|" + codeFile.source, "i"),
 };

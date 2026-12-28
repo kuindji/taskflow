@@ -13,6 +13,7 @@ import type { ComponentPropsWithoutRef, CSSProperties, MouseEvent, ReactNode } f
 import Markdown from "react-markdown";
 import type { Components, Options, UrlTransform } from "react-markdown";
 import {
+    INLINE_CODE_WEB_URL,
     classifyMarkdownMediaSource,
     isMediaLinkTarget,
     mediaKindFromPath,
@@ -48,6 +49,7 @@ const WINDOWS_DRIVE_PATH = /^[a-z]:(?:[\\/]|%5c)/i;
 const FILE_LINE_COL_LINK = /^(.*?):(\d+)(?::\d+)?$/;
 const UNSAFE_SCHEME = /^(?:javascript|vbscript|data|blob|file):/i;
 const FILE_URL = /^file:/i;
+const WHOLE_WEB_URL = new RegExp(`^(?:${INLINE_CODE_WEB_URL.source})$`, "i");
 
 function sdkMarkdownLinkUrlTransform(rawUrl: string): string {
     const url = rawUrl.trim();
@@ -443,12 +445,13 @@ function MarkdownImage({ src, alt = "" }: ComponentPropsWithoutRef<"img">) {
     }
 }
 
-/** Inline code; one that names a file or folder of the chat's machine opens it. */
+/** Inline code; one that is a web URL, or names a file or folder of the chat's machine, opens it. */
 function InlineCode({ className, children, ...props }: ComponentPropsWithoutRef<"code">) {
     const media = useSessionMedia();
     const { mediaItems, folders, onOpenFile, muted } = useContext(MarkdownMessageContext);
     const insideLink = useContext(InsideLinkContext);
-    const named = insideLink ? null : namedFile(extractPlainText(children));
+    const text = extractPlainText(children).trim();
+    const named = insideLink ? null : namedFile(text);
     const [seen, seenRef] = useSeen();
     const found = useFoundFile(named?.path ?? null, folders, seen);
     const code = (
@@ -464,6 +467,9 @@ function InlineCode({ className, children, ...props }: ComponentPropsWithoutRef<
             {children}
         </code>
     );
+    if (!insideLink && WHOLE_WEB_URL.test(text)) {
+        return <MarkdownLink href={text}>{code}</MarkdownLink>;
+    }
     if (!found) return code;
     const { path, isDirectory } = found;
     const item = isDirectory ? null : mediaItemFromFilePath(path);

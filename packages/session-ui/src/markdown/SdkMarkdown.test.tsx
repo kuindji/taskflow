@@ -329,6 +329,40 @@ describe("SdkMarkdown media", () => {
         expect(external).toEqual(["https://example.test/docs"]);
     });
 
+    test("a web URL written as inline code is a link", async () => {
+        const { host, inApp, external } = linkHost();
+        const url = "https://example.test/docs?a=1#b";
+        const { container, viewer } = await mount(
+            `See \`${url}\` and \`https://example.test/a.png\``,
+            { host },
+        );
+        expect(link(container, url).querySelector("code")).toBeTruthy();
+        expect(click(link(container, url)).defaultPrevented).toBe(true);
+        expect(inApp).toEqual([url]);
+        click(link(container, url), { metaKey: true });
+        expect(external).toEqual([url]);
+        click(link(container, "https://example.test/a.png"));
+        expect(viewer).toHaveLength(1);
+    });
+
+    test("a command, placeholder or other scheme in inline code stays code", async () => {
+        const { container } = await mount(
+            "`curl https://example.test`, `https://<host>/api`, `https://*.example.test`, `taskflow://pair`",
+        );
+        expect(container.querySelectorAll("code")).toHaveLength(4);
+        expect(container.querySelectorAll("a")).toHaveLength(0);
+    });
+
+    test("a web URL as code inside a link leaves the click to that link", async () => {
+        const { host, inApp } = linkHost();
+        const { container } = await mount("[`https://example.test/a`](https://example.test/b)", {
+            host,
+        });
+        expect(container.querySelectorAll("a")).toHaveLength(1);
+        click(link(container, "https://example.test/a"));
+        expect(inApp).toEqual(["https://example.test/b"]);
+    });
+
     test("a modifier click on a web media link opens it in the system browser", async () => {
         const { host, inApp, external } = linkHost();
         const { container, viewer } = await mount("[shot](https://example.test/a.png)", { host });
@@ -438,12 +472,25 @@ describe("files named in inline code", () => {
             },
         };
         const { container } = await mount(
-            "`missing.ts`, `bun test src/a.ts`, `foo()`, `src`, `*.png`, `https://x.test/a.ts`, `\\\\host\\share\\a.ts`, `//host/a.ts`",
+            "`missing.ts`, `bun test src/a.ts`, `foo()`, `src`, `*.png`, `\\\\host\\share\\a.ts`, `//host/a.ts`",
             { host },
         );
-        expect(container.querySelectorAll("code")).toHaveLength(8);
+        expect(container.querySelectorAll("code")).toHaveLength(7);
         expect(Array.from(container.querySelectorAll("a code"))).toHaveLength(0);
         expect(asked).toEqual(["missing.ts"]);
+    });
+
+    test("a web URL is not looked up as a file", async () => {
+        fakeScreen(true);
+        const asked: string[] = [];
+        const host: MediaHostCallbacks = {
+            findFile(path) {
+                asked.push(path);
+                return Promise.resolve(null);
+            },
+        };
+        await mount("`https://x.test/a.ts`", { host });
+        expect(asked).toEqual([]);
     });
 
     test("code in a link opens the link", async () => {

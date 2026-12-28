@@ -105,6 +105,13 @@ export function classifyMarkdownMediaSource(src: string): MarkdownMediaSource {
     return fileSource(path, hash);
 }
 
+/**
+ * A web URL that inline code may consist of; agents often write one that way. `<`, and `*` in the
+ * host, are left out because they mark placeholders. The phone's native side compiles the pattern
+ * as well, so it stays within the syntax all engines share.
+ */
+export const INLINE_CODE_WEB_URL = /https?:\/\/[^\s<>*/?#]+(?:[/?#][^\s<>]*)?/i;
+
 /** True when a link points at an image, video or audio file a client can show in its viewer. */
 export function isMediaLinkTarget(href: string): boolean {
     const source = classifyMarkdownMediaSource(href);
