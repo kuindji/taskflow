@@ -69,3 +69,31 @@ describe("what a page sits on", () => {
         expect(container.querySelectorAll("svg").length).toBe(1);
     });
 });
+
+await mock.module("../native/tab-bar", () => ({
+    NativeTabBar: () => createElement("nav"),
+}));
+const { HomeTabs } = await import("../navigation/HomeTabs");
+
+test("only the iPad sidebar has a fade behind the main tabs", () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+        for (const isPad of [false, true]) {
+            platform.isPad = isPad;
+            act(() =>
+                root.render(
+                    <HomeTabs
+                        selected="projects"
+                        onSelect={() => {}}
+                        screens={{ projects: "Projects" }}
+                    />,
+                ),
+            );
+            expect(container.querySelector("nav")).not.toBeNull();
+            expect(container.querySelectorAll("svg").length).toBe(isPad ? 1 : 0);
+        }
+    } finally {
+        act(() => root.unmount());
+    }
+});

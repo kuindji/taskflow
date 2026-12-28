@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 
 import type { HomeTab } from "../lib/home-tabs";
 import { pendingForeground } from "../lib/theme-build";
@@ -47,7 +47,9 @@ export function HomeTabs(props: {
                     </View>
                 );
             })}
-            <BottomEdgeFade barHeight={tabBarClearance} />
+            {Platform.OS !== "ios" || Platform.isPad ? (
+                <BottomEdgeFade barHeight={tabBarClearance} />
+            ) : null}
             <View pointerEvents="box-none" style={styles.bar}>
                 <NativeTabBar
                     tabs={tabs}
