@@ -1341,6 +1341,9 @@ describe("SdkComposer slash menu", () => {
         expect(await press("Escape")).toBe(true);
         expect(textarea.value).toBe("");
         await press("Escape", { repeat: true });
+        await press("ArrowUp");
+        await press("Escape", { shiftKey: true });
+        expect(textarea.value).toBe("");
         expect(interrupts).toEqual([]);
         await press("Escape");
         expect(interrupts).toEqual([false]);

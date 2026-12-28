@@ -84,6 +84,7 @@ const MAX_INPUT_HEIGHT = MAX_LINES * LINE_HEIGHT;
 /** Most of the chat the request panel takes. */
 const PANEL_SHARE = 0.6;
 const MIN_PANEL_ROOM = 160;
+const MIN_CAPSULE_HEIGHT = LINE_HEIGHT + 30;
 const ROLL_MS = 260;
 const ATTACH_WIDTH = 34;
 const NO_DRAFTS: AttachmentDraft[] = [];
@@ -444,23 +445,17 @@ export function Composer(props: {
 
     const slashOpen = slashWord !== null && (slashLoading || slashRows.length > 0);
     const requests = usePanelRequests(sessionKey);
-    const [capsuleHeight, setCapsuleHeight] = useState(LINE_HEIGHT + 30);
+    const [capsuleHeight, setCapsuleHeight] = useState(MIN_CAPSULE_HEIGHT);
     const windowHeight = useWindowDimensions().height;
     const available = useContext(AvailableHeightContext) ?? {
         full: windowHeight,
         free: windowHeight,
     };
     const bottomPad = keyboardVisible ? 8 : Math.max(insets.bottom, 8);
+    const dockRoom = available.free - props.topInset - 2 * styles.wrap.paddingTop - bottomPad;
     const panelRoom = Math.max(
         MIN_PANEL_ROOM,
-        Math.min(
-            available.full * PANEL_SHARE,
-            available.free -
-                props.topInset -
-                2 * styles.wrap.paddingTop -
-                capsuleHeight -
-                bottomPad,
-        ),
+        Math.min(available.full * PANEL_SHARE, dockRoom - capsuleHeight),
     );
 
     const isStopping = mode === "interrupting" || mode === "stopping";
@@ -573,6 +568,8 @@ export function Composer(props: {
                 <RecallList
                     key={sessionKey}
                     messages={recall}
+                    // Only opens over an empty input.
+                    room={dockRoom - MIN_CAPSULE_HEIGHT}
                     textStart={
                         attachEnabled
                             ? styles.attach.marginLeft +

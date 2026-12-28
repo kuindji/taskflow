@@ -778,6 +778,11 @@ export const SdkComposer = memo(function SdkComposer({
     };
     /** The keys for earlier messages; false leaves the key to the composer. */
     const handleRecallKey = (event: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+        // With any modifier, as Escape interrupts with any.
+        if (recall && event.key === "Escape") {
+            showRecalled(null);
+            return true;
+        }
         if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
         if (!recall) {
             if (event.key !== "ArrowUp" || text || editingQueued || hasAttachmentContent) {
@@ -796,9 +801,6 @@ export const SdkComposer = memo(function SdkComposer({
                 return true;
             case "ArrowDown":
                 showRecalled({ ...recall, index: recall.index - 1 });
-                return true;
-            case "Escape":
-                showRecalled(null);
                 return true;
             default:
                 return false;
