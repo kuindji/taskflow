@@ -290,7 +290,7 @@ export function MediaLightbox({
                             close();
                         emptyAreaPressRef.current = false;
                     }}
-                    className="fixed inset-0 z-50 flex items-center justify-center outline-none">
+                    className="fixed inset-0 z-50 flex items-center justify-center outline-none [-webkit-app-region:no-drag]">
                     <Dialog.Title className="sr-only">
                         {item.kind === "image"
                             ? "Image preview"

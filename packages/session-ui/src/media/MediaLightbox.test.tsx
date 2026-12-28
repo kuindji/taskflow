@@ -131,6 +131,16 @@ describe("MediaLightbox", () => {
         expect(title()).toBe("three.png (3/3)");
     });
 
+    test("the preview opts out of Electron toolbar dragging across the entire close button", async () => {
+        const { opener } = await openLightbox(THREE, 0);
+        const close = dialog()?.querySelector<HTMLButtonElement>('[aria-label="Close preview"]');
+        if (!close) throw new Error("no close button");
+        expect(dialog()?.classList).toContain("[-webkit-app-region:no-drag]");
+        await act(async () => close.click());
+        expect(dialog()).toBeNull();
+        expect(document.activeElement).toBe(opener);
+    });
+
     test("Escape closes and focus returns to the opener", async () => {
         const { opener } = await openLightbox(THREE, 0);
         expect(document.activeElement).not.toBe(opener);
