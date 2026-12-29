@@ -271,7 +271,10 @@ case "$cmd" in
             # A forgotten value must not take the next option: without its
             # --branch the task would start on a new branch.
             if [ $# -lt 2 ]; then echo "$create_usage" >&2; exit 1; fi
-            case "$2" in --*) echo "$create_usage" >&2; exit 1 ;; esac
+            case "$2" in
+              *' '*) ;;
+              --*) echo "$create_usage" >&2; exit 1 ;;
+            esac
             case "$1 $2" in
               '--branch '|'--branch -'*|'--parent ') echo "$create_usage" >&2; exit 1 ;;
             esac
@@ -285,7 +288,6 @@ case "$cmd" in
             ;;
           --worktree) worktree="true"; shift ;;
           --subtask) subtask="true"; shift ;;
-          --) shift ;;
           --*) echo "Error: unknown flag \"$1\"" >&2; exit 1 ;;
           *) shift ;;
         esac
@@ -415,7 +417,6 @@ case "$cmd" in
         case "$1" in
           --delete-worktree) delete_worktree=true; shift ;;
           --keep-branch) keep_branch=true; shift ;;
-          --) shift ;;
           # A mistyped --keep-branch must not delete the branch.
           --*) echo "Error: unknown flag \"$1\"" >&2; exit 1 ;;
           *) shift ;;

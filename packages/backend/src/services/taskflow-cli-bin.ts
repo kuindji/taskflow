@@ -223,9 +223,11 @@ function savedModeFlag(value: string | boolean | undefined): SavedSessionMode | 
 
 // --- Command handlers ---
 
-/** A bare `--` means nothing to `task create` and `task delete`: an option after it still counts. */
-function withoutTerminator(args: string[]): string[] {
-    return args.filter((arg) => arg !== "--");
+/** For commands where a word that isn't read could cost a branch: what follows `--` isn't. */
+function refuseTerminator(args: string[]): void {
+    if (!args.includes("--")) return;
+    process.stderr.write('Error: unknown flag "--"\n');
+    process.exit(1);
 }
 
 /**
@@ -237,7 +239,7 @@ function lacksOptionValue(args: string[]): boolean {
         const option = args[i];
         if (!["--title", "--init", "--branch", "--parent"].includes(option)) continue;
         const value = args[++i];
-        if (value === undefined || value.startsWith("--")) return true;
+        if (value === undefined || /^--[^ ]*$/.test(value)) return true;
         if (option === "--parent" && value === "") return true;
         if (option === "--branch" && (value === "" || value.startsWith("-"))) return true;
     }
@@ -267,7 +269,8 @@ async function handleTask(args: string[]): Promise<void> {
         const first = args[1] ?? "";
         const description = first.startsWith("--") ? "" : first;
         const options = args.slice(first.startsWith("--") ? 1 : 2);
-        const { flags } = parseFlags(withoutTerminator(options), {
+        refuseTerminator(options);
+        const { flags } = parseFlags(options, {
             title: "string",
             worktree: "boolean",
             branch: "string",
@@ -377,7 +380,8 @@ async function handleTask(args: string[]): Promise<void> {
         process.stdout.write(await api("POST", `/api/tasks/${taskId}/unarchive`));
     } else if (subcmd === "delete") {
         requireTaskId();
-        const { flags } = parseFlags(withoutTerminator(args.slice(1)), {
+        refuseTerminator(args);
+        const { flags } = parseFlags(args.slice(1), {
             "delete-worktree": "boolean",
             "keep-branch": "boolean",
         });

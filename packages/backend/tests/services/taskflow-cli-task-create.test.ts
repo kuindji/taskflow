@@ -318,16 +318,31 @@ for (const impl of IMPLEMENTATIONS) {
             }
         });
 
-        it("reads the options after a bare --, too", async () => {
+        it("refuses a bare --, which could hide a description or an option", async () => {
+            for (const args of [
+                ["--", "Do it", "--branch", "native-app"],
+                ["Do it", "--worktree", "--", "--branch", "native-app"],
+            ]) {
+                const requests = startBackend();
+                const result = await run(impl.argv, ["task", "create", ...args], TASK_CONTEXT);
+
+                expect(result.status).toBe(1);
+                expect(result.stderr).toContain('Error: unknown flag "--"');
+                expect(requests).toEqual([]);
+            }
+        });
+
+        it("takes a title of several words that starts with --", async () => {
             const requests = startBackend();
+            const title = "--branch should reject unknown refs";
             const result = await run(
                 impl.argv,
-                ["task", "create", "Do it", "--", "--branch", "native-app"],
+                ["task", "create", "Do it", "--title", title],
                 TASK_CONTEXT,
             );
 
             expect(result.status).toBe(0);
-            expect(creates(requests)[0]?.body.branch).toBe("native-app");
+            expect(creates(requests)[0]?.body).toEqual({ description: "Do it", title });
         });
 
         it("refuses an option it doesn't know, which may be a mistyped --branch", async () => {
@@ -395,8 +410,6 @@ for (const impl of IMPLEMENTATIONS) {
                 [["--delete-worktree"], '{"deleteWorktree":true}'],
                 [["--delete-worktree", "--keep-branch"], '{"deleteWorktreeOnly":true}'],
                 [["--keep-branch", "--delete-worktree"], '{"deleteWorktreeOnly":true}'],
-                [["--delete-worktree", "--keep-branch", "--"], '{"deleteWorktreeOnly":true}'],
-                [["--delete-worktree", "--", "--keep-branch"], '{"deleteWorktreeOnly":true}'],
             ] as const) {
                 const requests = startBackend();
                 const result = await run(impl.argv, ["task", "delete", ...flags], TASK_CONTEXT);
@@ -406,17 +419,19 @@ for (const impl of IMPLEMENTATIONS) {
             }
         });
 
-        it("deletes nothing when an option is mistyped", async () => {
-            const requests = startBackend();
-            const result = await run(
-                impl.argv,
-                ["task", "delete", "--delete-worktree", "--keep-branc"],
-                TASK_CONTEXT,
-            );
+        it("deletes nothing when an option is mistyped, or stands after a bare --", async () => {
+            for (const [args, unknown] of [
+                [["--delete-worktree", "--keep-branc"], "--keep-branc"],
+                [["--delete-worktree", "--", "--keep-branch"], "--"],
+                [["--", "--delete-worktree"], "--"],
+            ] as const) {
+                const requests = startBackend();
+                const result = await run(impl.argv, ["task", "delete", ...args], TASK_CONTEXT);
 
-            expect(result.status).toBe(1);
-            expect(result.stderr).toContain('Error: unknown flag "--keep-branc"');
-            expect(requests).toEqual([]);
+                expect(result.status).toBe(1);
+                expect(result.stderr).toContain(`Error: unknown flag "${unknown}"`);
+                expect(requests).toEqual([]);
+            }
         });
 
         it("refuses --keep-branch alone and keeps the task", async () => {
