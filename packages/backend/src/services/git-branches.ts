@@ -3,7 +3,7 @@ import { join, resolve } from "path";
 import type { GitBranch, GitBranchState, GitWorktreeEntry } from "@taskflow/shared";
 import { realFolder } from "../utils/real-folder";
 import { git, GitQueryLimitError } from "./git-helpers";
-import { parsePorcelainWorktrees } from "./git-worktree";
+import { listWorktrees } from "./git-worktree";
 
 const LOCAL = "refs/heads/";
 const ORIGIN = "refs/remotes/origin/";
@@ -93,8 +93,7 @@ async function readWorktrees(
     repoPath: string,
     branches: { has(name: string): boolean },
 ): Promise<GitWorktreeEntry[]> {
-    const output = await query(["worktree", "list", "--porcelain", "-z"], repoPath);
-    const present = parsePorcelainWorktrees(output).filter((entry) => !entry.prunable);
+    const present = (await listWorktrees(repoPath)).filter((entry) => !entry.prunable);
     return Promise.all(
         present.map(async (entry) => {
             const branch = entry.detached ? await branchInProgress(entry.path) : null;

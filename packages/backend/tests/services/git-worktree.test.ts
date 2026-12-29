@@ -1,10 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "fs/promises";
 import { join, parse } from "path";
 import { tmpdir } from "os";
+import { fetchOrigin } from "../../src/services/git-branches";
 import { git } from "../../src/services/git-helpers";
-import { listRepoRefs, removeWorktree } from "../../src/services/git-worktree";
+import { GitService } from "../../src/services/git-service";
+import {
+    addWorktreeForBranch,
+    fastForwardToOrigin,
+    findBranchWorktree,
+    listRepoRefs,
+    removeWorktree,
+} from "../../src/services/git-worktree";
 import { expectRejects } from "../expect-rejects";
+import { configure, createRepoWithOrigin, type RepoWithOrigin } from "../git-repo";
 
 describe("safe linked worktree removal", () => {
     let root: string;
@@ -342,5 +351,153 @@ describe("listRepoRefs", () => {
             isMain: false,
         });
         expect(result.branches.find((b) => b.name === "feat/bare")?.worktreePath).toBe(linkedWt);
+    });
+});
+
+describe("a worktree on an existing branch", () => {
+    let r: RepoWithOrigin;
+    let path: string;
+    beforeEach(async () => {
+        r = await createRepoWithOrigin();
+        path = join(r.repo, ".worktrees", "topic");
+    });
+    afterEach(async () => {
+        await r.remove();
+    });
+
+    /** `topic` with one commit of its own, only on origin. Returns that commit. */
+    async function pushTopic(): Promise<string> {
+        await r.runOther("checkout", "-q", "-b", "topic");
+        const pushed = await r.commit(r.other, "topic.txt", "one");
+        await r.runOther("push", "-q", "origin", "topic");
+        return pushed;
+    }
+    async function output(cwd: string, ...args: string[]): Promise<string> {
+        return (await git(args, cwd)).trim();
+    }
+    async function exists(folder: string): Promise<boolean> {
+        return lstat(folder).then(
+            () => true,
+            () => false,
+        );
+    }
+
+    it("creates the local branch of one that is only on origin, and tracks it", async () => {
+        const pushed = await pushTopic();
+        await fetchOrigin(r.repo);
+
+        await addWorktreeForBranch(r.repo, "topic", path);
+
+        expect(await r.head(path)).toBe(pushed);
+        expect(await output(path, "branch", "--show-current")).toBe("topic");
+        expect(await output(path, "rev-parse", "--abbrev-ref", "topic@{upstream}")).toBe(
+            "origin/topic",
+        );
+    });
+
+    it("tracks origin in a clone that was made for a single branch", async () => {
+        await pushTopic();
+        const single = join(r.root, "single");
+        await git(["clone", "-q", "--single-branch", r.origin, single], r.root);
+        await configure(single);
+        await fetchOrigin(single);
+        const folder = join(single, ".worktrees", "topic");
+
+        await addWorktreeForBranch(single, "topic", folder);
+
+        expect(await output(folder, "rev-parse", "--abbrev-ref", "topic@{upstream}")).toBe(
+            "origin/topic",
+        );
+        await r.commit(folder, "topic.txt", "two");
+        expect(await new GitService().status(folder)).toMatchObject({ branch: "topic", ahead: 1 });
+    });
+
+    it("leaves the configured refspecs alone when they cover the branch", async () => {
+        await pushTopic();
+        await fetchOrigin(r.repo);
+        const before = await r.run("config", "--get-all", "remote.origin.fetch");
+        await addWorktreeForBranch(r.repo, "topic", path);
+        expect(await r.run("config", "--get-all", "remote.origin.fetch")).toBe(before);
+    });
+
+    it("fast-forwards a branch that is behind origin", async () => {
+        await pushTopic();
+        await fetchOrigin(r.repo);
+        await r.run("branch", "topic", "origin/topic");
+        await r.commit(r.other, "topic.txt", "two");
+        const pushed = await r.commit(r.other, "topic.txt", "three");
+        await r.runOther("push", "-q", "origin", "topic");
+        await fetchOrigin(r.repo);
+
+        await addWorktreeForBranch(r.repo, "topic", path);
+        await fastForwardToOrigin(path, "topic");
+
+        expect(await r.head(path)).toBe(pushed);
+        expect(await output(path, "branch", "--show-current")).toBe("topic");
+        expect(await output(path, "status", "--porcelain")).toBe("");
+    });
+
+    it("leaves a branch alone that is ahead, has diverged, or is not on origin", async () => {
+        await pushTopic();
+        await fetchOrigin(r.repo);
+        await addWorktreeForBranch(r.repo, "topic", path);
+        const ahead = await r.commit(path, "local.txt", "one");
+        await fastForwardToOrigin(path, "topic");
+        expect(await r.head(path)).toBe(ahead);
+
+        await r.commit(r.other, "topic.txt", "two");
+        await r.runOther("push", "-q", "origin", "topic");
+        await fetchOrigin(r.repo);
+        await fastForwardToOrigin(path, "topic");
+        expect(await r.head(path)).toBe(ahead);
+
+        await r.run("branch", "local-only");
+        const localPath = join(r.repo, ".worktrees", "local-only");
+        await addWorktreeForBranch(r.repo, "local-only", localPath);
+        await fastForwardToOrigin(localPath, "local-only");
+        expect(await r.head(localPath)).toBe(await r.head(r.repo));
+    });
+
+    it("checks out the branch, not a tag of the same name", async () => {
+        await r.run("tag", "topic");
+        await r.run("checkout", "-q", "-b", "topic");
+        const own = await r.commit(r.repo, "topic.txt", "one");
+        await r.run("checkout", "-q", "main");
+
+        await addWorktreeForBranch(r.repo, "topic", path);
+        await fastForwardToOrigin(path, "topic");
+
+        expect(await r.head(path)).toBe(own);
+        expect(await output(path, "branch", "--show-current")).toBe("topic");
+    });
+
+    it("works when the old folder of the branch, or of the new path, was deleted by hand", async () => {
+        const old = join(r.repo, ".worktrees", "old");
+        await r.run("worktree", "add", "-q", "-b", "topic", old);
+        await r.run("worktree", "add", "-q", "-b", "other", path);
+        await rm(old, { recursive: true });
+        await rm(path, { recursive: true });
+
+        await addWorktreeForBranch(r.repo, "topic", path);
+
+        expect(await output(path, "branch", "--show-current")).toBe("topic");
+    });
+
+    it("refuses a branch that is checked out elsewhere, and leaves no folder", async () => {
+        const mine = join(r.repo, ".worktrees", "mine");
+        await r.run("worktree", "add", "-q", "-b", "topic", mine);
+        await expectRejects(addWorktreeForBranch(r.repo, "topic", path), /topic/);
+        expect(await exists(path)).toBe(false);
+        expect(await exists(mine)).toBe(true);
+    });
+
+    it("finds the worktree of a branch", async () => {
+        await r.run("worktree", "add", "-q", "-b", "topic", path);
+        await r.run("branch", "free");
+        expect(await findBranchWorktree(r.repo, "topic")).toBe(path);
+        expect(await findBranchWorktree(r.repo, "main")).toBe(r.repo);
+        expect(await findBranchWorktree(r.repo, "free")).toBeNull();
+        await rm(path, { recursive: true });
+        expect(await findBranchWorktree(r.repo, "topic")).toBeNull();
     });
 });

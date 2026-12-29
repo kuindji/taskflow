@@ -21,6 +21,9 @@ import { getNullDevice } from "./platform";
 import type { NumstatEntry } from "./git-helpers";
 import {
     createWorktree as createWorktreeImpl,
+    addWorktreeForBranch as addWorktreeForBranchImpl,
+    fastForwardToOrigin as fastForwardToOriginImpl,
+    findBranchWorktree as findBranchWorktreeImpl,
     isBranchMerged as isBranchMergedImpl,
     removeWorktree as removeWorktreeImpl,
     deleteBranch as deleteBranchImpl,
@@ -475,6 +478,22 @@ export class GitService {
 
     async createWorktree(repoPath: string, branch: string, worktreePath: string): Promise<void> {
         return createWorktreeImpl(repoPath, branch, worktreePath);
+    }
+
+    async addWorktreeForBranch(
+        repoPath: string,
+        branch: string,
+        worktreePath: string,
+    ): Promise<void> {
+        return addWorktreeForBranchImpl(repoPath, branch, worktreePath);
+    }
+
+    async fastForwardToOrigin(worktreePath: string, branch: string): Promise<void> {
+        return fastForwardToOriginImpl(worktreePath, branch);
+    }
+
+    async findBranchWorktree(repoPath: string, branch: string): Promise<string | null> {
+        return findBranchWorktreeImpl(repoPath, branch);
     }
 
     async branchExists(repoPath: string, branch: string): Promise<boolean> {

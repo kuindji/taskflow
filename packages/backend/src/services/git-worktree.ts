@@ -1,6 +1,7 @@
 import { lstat, mkdir, readFile, realpath, writeFile } from "fs/promises";
 import { dirname, join, parse, resolve } from "path";
 import type { GitBranchEntry, GitRepoRefsResult, GitWorktreeEntry } from "@taskflow/shared";
+import { realFolder } from "../utils/real-folder";
 import { git } from "./git-helpers";
 import { removeWorktreeDirectorySafely } from "./worktree-removal";
 
@@ -11,6 +12,79 @@ async function createWorktree(
 ): Promise<void> {
     await mkdir(dirname(worktreePath), { recursive: true });
     await git(["worktree", "add", "-b", branch, worktreePath], repoPath);
+}
+
+/** Whether fetching with this refspec updates origin's copy of the branch. */
+function refspecCovers(refspec: string, branch: string): boolean {
+    const [source, target] = refspec.replace(/^\+/, "").split(":");
+    if (!target) return false;
+    const ref = `refs/heads/${branch}`;
+    const tracking = `refs/remotes/origin/${branch}`;
+    const star = source.indexOf("*");
+    if (star < 0) return source === ref && target === tracking;
+    const [before, after] = [source.slice(0, star), source.slice(star + 1)];
+    if (!ref.startsWith(before) || !ref.endsWith(after)) return false;
+    const matched = ref.slice(before.length, ref.length - after.length);
+    return target.replace("*", () => matched) === tracking;
+}
+
+/** Checks out a branch that already exists, on this machine or only on origin. */
+async function addWorktreeForBranch(
+    repoPath: string,
+    branch: string,
+    worktreePath: string,
+): Promise<void> {
+    const worktrees = await listWorktrees(repoPath);
+    const target = realFolder(worktreePath);
+    // Git still counts a branch or a folder as used when the folder was deleted by hand.
+    const isStale = (entry: GitWorktreeEntry) =>
+        entry.prunable && (entry.branch === branch || realFolder(entry.path) === target);
+    if (worktrees.some(isStale)) await git(["worktree", "prune"], repoPath);
+
+    const local = await git(
+        ["for-each-ref", "--format=%(refname)", `refs/heads/${branch}`],
+        repoPath,
+        { readOnly: true },
+    );
+    if (local.split("\n").includes(`refs/heads/${branch}`)) {
+        await git(["worktree", "add", "--", worktreePath, branch], repoPath);
+        return;
+    }
+    const refspecs = await git(["config", "--get-all", "remote.origin.fetch"], repoPath, {
+        readOnly: true,
+        // There is none.
+        allowExitCodes: [1],
+    });
+    // Git can only track what a configured refspec covers, which one of a clone made
+    // for a single branch doesn't.
+    if (!refspecs.split("\n").some((refspec) => refspecCovers(refspec, branch))) {
+        await git(["remote", "set-branches", "--add", "origin", branch], repoPath);
+    }
+    const origin = `refs/remotes/origin/${branch}`;
+    await git(["worktree", "add", "--track", "-b", branch, "--", worktreePath, origin], repoPath);
+}
+
+/** Fast-forwards the branch checked out there if origin's copy is strictly ahead. */
+async function fastForwardToOrigin(worktreePath: string, branch: string): Promise<void> {
+    const origin = `refs/remotes/origin/${branch}`;
+    const ahead = await git(
+        ["for-each-ref", "--format=%(refname)", `--contains=refs/heads/${branch}`, origin],
+        worktreePath,
+        { readOnly: true },
+    );
+    if (ahead.trim()) await git(["merge", "--ff-only", origin], worktreePath);
+}
+
+async function listWorktrees(repoPath: string): Promise<GitWorktreeEntry[]> {
+    return parsePorcelainWorktrees(
+        await git(["worktree", "list", "--porcelain", "-z"], repoPath, { readOnly: true }),
+    );
+}
+
+/** The folder a branch is checked out in, if that folder exists. */
+async function findBranchWorktree(repoPath: string, branch: string): Promise<string | null> {
+    const worktrees = await listWorktrees(repoPath);
+    return worktrees.find((entry) => entry.branch === branch && !entry.prunable)?.path ?? null;
 }
 
 async function branchExists(repoPath: string, branch: string): Promise<boolean> {
@@ -278,10 +352,13 @@ async function listRepoRefs(repoPath: string, run: typeof git = git): Promise<Gi
 
 export {
     createWorktree,
+    addWorktreeForBranch,
+    fastForwardToOrigin,
+    findBranchWorktree,
     branchExists,
     isBranchMerged,
     removeWorktree,
     deleteBranch,
     listRepoRefs,
-    parsePorcelainWorktrees,
+    listWorktrees,
 };
