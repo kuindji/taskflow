@@ -83,12 +83,6 @@ async function listWorktrees(repoPath: string): Promise<GitWorktreeEntry[]> {
     );
 }
 
-/** The folder a branch is checked out in, if that folder exists. */
-async function findBranchWorktree(repoPath: string, branch: string): Promise<string | null> {
-    const worktrees = await listWorktrees(repoPath);
-    return worktrees.find((entry) => entry.branch === branch && !entry.prunable)?.path ?? null;
-}
-
 async function branchExists(repoPath: string, branch: string): Promise<boolean> {
     const branches = await git(["branch", "--list", branch], repoPath, { readOnly: true });
     return branches.trim() !== "";
@@ -356,7 +350,6 @@ export {
     createWorktree,
     addWorktreeForBranch,
     fastForwardToOrigin,
-    findBranchWorktree,
     branchExists,
     isBranchMerged,
     removeWorktree,

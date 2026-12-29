@@ -14,9 +14,11 @@ import { ApiRouter } from "../../src/api/router";
 import { registerTaskRoutes } from "../../src/api/routes/task-routes";
 import { registerTaskHandlers } from "../../src/handlers/task";
 import { createBranchService } from "../../src/services/branch-service";
+import { git } from "../../src/services/git-helpers";
 import { GitService } from "../../src/services/git-service";
 import { TaskStore } from "../../src/services/task-store";
 import { createWorktreeSetup } from "../../src/services/worktree-setup";
+import { expectRejects } from "../expect-rejects";
 import { createRepoWithOrigin, type RepoWithOrigin } from "../git-repo";
 import { TestRouter } from "../test-router";
 
@@ -341,6 +343,28 @@ for (const via of ["WebSocket", "HTTP"] as const) {
                     });
                     expect(existsSync(join(path, "draft.txt"))).toBe(true);
                 }
+            });
+
+            it("leaves the old path of a moved worktree alone during a rebase, too", async () => {
+                const task = await createTask({ title: "Topic", description: "x" });
+                const path = folder("topic");
+                const moved = join(r.root, "moved");
+                await r.commit(path, "base.txt", "branch");
+                await r.commit(r.repo, "base.txt", "main");
+                await r.run("worktree", "move", path, moved);
+                await r.run("worktree", "add", "-q", "-b", "manual", path);
+                await writeFile(join(path, "draft.txt"), "unsaved");
+                await expectRejects(git(["rebase", "main"], moved));
+
+                const how = { deleteWorktreeOnly: true };
+                const { body } = await (via === "HTTP"
+                    ? overHttp("DELETE", `/tasks/${task.id}`, how)
+                    : overWebSocket(MSG.TASK_DELETE, { id: task.id, ...how }));
+
+                expect(body.cleanupError).toBe(
+                    `Task deleted, but worktree cleanup failed: remove worktree: Branch "task/topic" is checked out in ${moved}`,
+                );
+                expect(existsSync(join(path, "draft.txt"))).toBe(true);
             });
 
             it("refuses the branch to a task that is created while it is being deleted", async () => {

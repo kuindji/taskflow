@@ -19,11 +19,11 @@ import { git, gitCapture } from "./git-helpers";
 import { readFilePreview, readGitPreview, readGitPatch, previewPair } from "./file-preview";
 import { getNullDevice } from "./platform";
 import type { NumstatEntry } from "./git-helpers";
+import { findBranchWorktree as findBranchWorktreeImpl } from "./git-branches";
 import {
     createWorktree as createWorktreeImpl,
     addWorktreeForBranch as addWorktreeForBranchImpl,
     fastForwardToOrigin as fastForwardToOriginImpl,
-    findBranchWorktree as findBranchWorktreeImpl,
     isBranchMerged as isBranchMergedImpl,
     removeWorktree as removeWorktreeImpl,
     deleteBranch as deleteBranchImpl,

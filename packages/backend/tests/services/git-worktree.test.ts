@@ -2,13 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "fs/promises";
 import { join, parse } from "path";
 import { tmpdir } from "os";
-import { fetchOrigin } from "../../src/services/git-branches";
+import { fetchOrigin, findBranchWorktree } from "../../src/services/git-branches";
 import { git } from "../../src/services/git-helpers";
 import { GitService } from "../../src/services/git-service";
 import {
     addWorktreeForBranch,
     fastForwardToOrigin,
-    findBranchWorktree,
     listRepoRefs,
     removeWorktree,
 } from "../../src/services/git-worktree";

@@ -102,6 +102,12 @@ async function readWorktrees(
     );
 }
 
+/** The folder that has a branch, also while a rebase or bisect does, if that folder exists. */
+async function findBranchWorktree(repoPath: string, branch: string): Promise<string | null> {
+    const worktrees = await readWorktrees(repoPath, new Set([branch]));
+    return worktrees.find((entry) => entry.branch === branch)?.path ?? null;
+}
+
 async function readRefs(repoPath: string) {
     const output = await query(
         [
@@ -231,4 +237,4 @@ async function fetchOrigin(repoPath: string): Promise<boolean | null> {
     return true;
 }
 
-export { fetchOrigin, readBranches, readBranchStates, repoIdentity };
+export { fetchOrigin, findBranchWorktree, readBranches, readBranchStates, repoIdentity };
