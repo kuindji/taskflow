@@ -1,6 +1,8 @@
-# Handoff: tasks from existing branches
+# Handoff: tasks from existing branches (TSK-113)
 
-**Next step:** section 1, once the owner has approved the plan.
+**Next step:** section 1. The owner approved the plan on 2026-12-29, without a fourth review, to be built in chained sessions (`chain.md`).
+
+**Base of section 1:** the last commit that touches `chain.md`.
 
 | Section | Status | Commits | Review |
 |---|---|---|---|
