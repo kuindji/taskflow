@@ -10,6 +10,7 @@ import {
 interface SentRequest {
     type: string;
     payload: Record<string, unknown>;
+    timeoutMs: number | undefined;
     resolve: (value: unknown) => void;
     reject: (err: Error) => void;
 }
@@ -21,12 +22,13 @@ class FakeTransport implements SdkTransport {
     /** Event subscriptions active at the moment each request was sent. */
     readonly subscribersAtSend: number[] = [];
 
-    sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+    sendRequest<TRes>(type: string, payload: unknown, timeoutMs?: number): Promise<TRes> {
         return new Promise<TRes>((resolve, reject) => {
             this.subscribersAtSend.push(this.eventHandlers.size);
             this.requests.push({
                 type,
                 payload: payload as Record<string, unknown>,
+                timeoutMs,
                 resolve: (value) => resolve(value as TRes),
                 reject,
             });
@@ -118,8 +120,11 @@ const INPUT: TaskLaunchInput = {
     title: " Fix it ",
     description: "",
     worktree: true,
+    branch: null,
     agentType: "claude",
 };
+
+const ON_BRANCH: TaskLaunchInput = { ...INPUT, title: "", branch: "native-app" };
 
 describe("createTaskLaunchFlow", () => {
     test("subscribes before TASK_CREATE and applies an update that beats the reply", async () => {
@@ -426,6 +431,111 @@ describe("createTaskLaunchFlow", () => {
         expect(opened).toEqual([{ taskId: "t1", sessionId: undefined }]);
         expect(transport.ofType(MSG.SESSION_CREATE)).toHaveLength(0);
         expect(flow.getState()).toEqual({ phase: "idle" });
+    });
+
+    test("without a branch the request has none, and nothing is asked first", () => {
+        const { transport, flow } = setup();
+        void flow.start(INPUT);
+        expect(transport.requests.map((r) => r.type)).toEqual([MSG.TASK_CREATE]);
+        expect(transport.last(MSG.TASK_CREATE).payload).not.toHaveProperty("branch");
+        expect(transport.last(MSG.TASK_CREATE).timeoutMs).toBeUndefined();
+    });
+
+    test("a branch is sent once the machine has shown that it knows branches", async () => {
+        const { transport, flow, opened } = setup();
+        void flow.start(ON_BRANCH);
+        expect(flow.getState().phase).toBe("creating");
+        expect(transport.ofType(MSG.TASK_CREATE)).toEqual([]);
+        const list = transport.last(MSG.GIT_BRANCHES);
+        expect(list.payload).toEqual({ projectId: "p1", fetch: false });
+        expect(list.timeoutMs).toBe(120_000);
+        list.resolve({ isGitRepo: true, branches: [] });
+        await flush();
+
+        const create = transport.last(MSG.TASK_CREATE);
+        expect(create.payload).toEqual({
+            projectId: "p1",
+            description: "",
+            worktree: true,
+            branch: "native-app",
+            createId: create.payload.createId,
+        });
+        expect(create.timeoutMs).toBe(120_000);
+        create.resolve(makeTask({ worktree: READY }));
+        await flush();
+        transport.last(MSG.SESSION_CREATE).resolve({ sessionId: "s1" });
+        await flush();
+        expect(opened).toEqual([{ taskId: "t1", sessionId: "s1" }]);
+    });
+
+    test("with a branch, a title doesn't become the description", async () => {
+        const { transport, flow } = setup();
+        void flow.start({ ...ON_BRANCH, title: " Native " });
+        transport.last(MSG.GIT_BRANCHES).resolve({});
+        await flush();
+        expect(transport.last(MSG.TASK_CREATE).payload).toMatchObject({
+            title: "Native",
+            description: "",
+        });
+    });
+
+    test("a retry asks again and sends the same branch and createId", async () => {
+        const { transport, flow } = setup();
+        void flow.start(ON_BRANCH);
+        transport.last(MSG.GIT_BRANCHES).resolve({});
+        await flush();
+        const first = transport.last(MSG.TASK_CREATE);
+        first.reject(new Error("connection lost"));
+        await flush();
+
+        void flow.retryCreate();
+        expect(transport.ofType(MSG.GIT_BRANCHES)).toHaveLength(2);
+        expect(transport.ofType(MSG.TASK_CREATE)).toHaveLength(1);
+        transport.last(MSG.GIT_BRANCHES).resolve({});
+        await flush();
+        expect(transport.ofType(MSG.TASK_CREATE)).toHaveLength(2);
+        expect(transport.last(MSG.TASK_CREATE).payload).toEqual(first.payload);
+    });
+
+    test("a machine that doesn't know branches gets no create, also not on a retry", async () => {
+        for (const answer of [
+            "No handler for message type: git:branches",
+            'Message type "git:branches" is not permitted for mobile',
+        ]) {
+            const { transport, flow } = setup();
+            void flow.start(ON_BRANCH);
+            for (let attempt = 0; attempt < 2; attempt++) {
+                transport.last(MSG.GIT_BRANCHES).reject(new Error(answer));
+                await flush();
+                expect(flow.getState()).toMatchObject({
+                    phase: "create-failed",
+                    error: "Update Taskflow on this machine to use an existing branch.",
+                });
+                expect(transport.subscriberCount).toBe(0);
+                void flow.retryCreate();
+            }
+            expect(transport.ofType(MSG.GIT_BRANCHES)).toHaveLength(3);
+            expect(transport.ofType(MSG.TASK_CREATE)).toEqual([]);
+        }
+    });
+
+    test("another failure of that question stops the create, too", async () => {
+        const { transport, flow } = setup();
+        void flow.start(ON_BRANCH);
+        transport.last(MSG.GIT_BRANCHES).reject(new Error("connection lost"));
+        await flush();
+        expect(flow.getState()).toMatchObject({ phase: "create-failed", error: "connection lost" });
+        expect(transport.ofType(MSG.TASK_CREATE)).toEqual([]);
+    });
+
+    test("a run cancelled during that question creates nothing", async () => {
+        const { transport, flow } = setup();
+        void flow.start(ON_BRANCH);
+        flow.cancel();
+        transport.last(MSG.GIT_BRANCHES).resolve({});
+        await flush();
+        expect(flow.getState()).toEqual({ phase: "idle" });
+        expect(transport.ofType(MSG.TASK_CREATE)).toEqual([]);
     });
 
     test("actions outside their phase are ignored", async () => {

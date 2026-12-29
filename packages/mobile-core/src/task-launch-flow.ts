@@ -1,6 +1,8 @@
 import {
     MSG,
     getWorktreeState,
+    requireExistingBranches,
+    type GitBranchesPayload,
     type SdkAgentType,
     type Task,
     type TaskCreatePayload,
@@ -10,11 +12,16 @@ import {
 import type { SdkTransport } from "@taskflow/session-ui/core";
 import { launchSession, newLaunchId } from "./session-launch";
 
+/** For reading a repository's branches, and for a create that may wait behind a deletion there. */
+export const BRANCH_REQUEST_TIMEOUT_MS = 120_000;
+
 export interface TaskLaunchInput {
     projectId: string;
     title: string;
     description: string;
     worktree: boolean;
+    /** An existing branch for the worktree; null makes a new one. */
+    branch: string | null;
     /** null opens the task without starting a session. */
     agentType: SdkAgentType | null;
 }
@@ -55,7 +62,7 @@ export interface TaskLaunchFlow {
     startInMainCheckout(): Promise<void>;
     /** session-launch-failed only: reuses the failed state's launchId. */
     retryLaunch(): Promise<void>;
-    /** create-failed only: resends TASK_CREATE with the same createId. */
+    /** create-failed only: the same request again, with the same createId. */
     retryCreate(): Promise<void>;
     /** Drops the run: late results are ignored and the state returns to idle. */
     cancel(): void;
@@ -255,16 +262,29 @@ export function createTaskLaunchFlow(deps: TaskLaunchFlowDeps): TaskLaunchFlow {
 
         const title = input.title.trim();
         const description = input.description.trim();
+        const { branch, projectId } = input;
         // initCommand is omitted: the backend derives it from the project's default.
         const payload: TaskCreatePayload = {
-            projectId: input.projectId,
+            projectId,
             ...(title ? { title } : {}),
-            description: description || title,
+            description: branch === null ? description || title : description,
             worktree: input.worktree,
+            ...(branch === null ? {} : { branch }),
             createId,
         };
         try {
-            const created = await transport.sendRequest<Task>(MSG.TASK_CREATE, payload);
+            if (branch !== null) {
+                const list: GitBranchesPayload = { projectId, fetch: false };
+                await requireExistingBranches(() =>
+                    transport.sendRequest(MSG.GIT_BRANCHES, list, BRANCH_REQUEST_TIMEOUT_MS),
+                );
+                if (run !== runId) return;
+            }
+            const created = await transport.sendRequest<Task>(
+                MSG.TASK_CREATE,
+                payload,
+                branch === null ? undefined : BRANCH_REQUEST_TIMEOUT_MS,
+            );
             if (run !== runId) return;
             targetTaskId = created.id;
             if (bufferedProjectRemoved) {

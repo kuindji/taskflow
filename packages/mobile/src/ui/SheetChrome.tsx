@@ -11,6 +11,8 @@ import { TYPE } from "./type";
 interface SheetHeaderProps {
     title: string;
     onClose?: () => void;
+    /** For a view inside the sheet; takes the place of Close. */
+    onBack?: () => void;
     closeDisabled?: boolean;
     right?: ReactNode;
 }
@@ -19,6 +21,7 @@ interface SheetHeaderProps {
 export function SheetHeader({
     title,
     onClose,
+    onBack,
     closeDisabled = false,
     right,
 }: SheetHeaderProps): ReactElement {
@@ -28,7 +31,17 @@ export function SheetHeader({
             <View style={[styles.grabber, { backgroundColor: theme.hairline }]} />
             <View style={styles.head}>
                 <View style={styles.headSide}>
-                    {onClose ? (
+                    {onBack ? (
+                        <GlassIconButton
+                            icon="arrow"
+                            turn="mirror"
+                            size={36}
+                            iconSize={16}
+                            color={theme.foreground}
+                            accessibilityLabel="Back"
+                            onPress={onBack}
+                        />
+                    ) : onClose ? (
                         <GlassIconButton
                             icon="close"
                             size={36}

@@ -7,6 +7,7 @@ import {
 } from "@taskflow/mobile-core";
 import {
     AGENT_DISPLAY_NAMES,
+    branchTaskTitle,
     mixColors,
     supportsSdkMode,
     type SdkAgentType,
@@ -17,6 +18,7 @@ import {
     KeyboardAvoidingView,
     Modal,
     Platform,
+    Pressable,
     ScrollView,
     StyleSheet,
     Switch,
@@ -41,6 +43,8 @@ import { agentPenIconName } from "../ui/pen-icon-names";
 import { SheetFooter, SheetHeader } from "../ui/SheetChrome";
 import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
+import { BranchPicker, NEW_BRANCH_LABEL } from "./BranchPicker";
+import { useProjectBranches } from "./useProjectBranches";
 
 const NO_AGENT_VALUE = "__none__";
 
@@ -114,6 +118,8 @@ export function NewTaskSheet(props: {
     const [title, setTitle] = useState("");
     const [description, setDescription] = useState("");
     const [worktree, setWorktree] = useState(true);
+    const [pickedBranch, setPickedBranch] = useState<string | null>(null);
+    const [pickingBranch, setPickingBranch] = useState(false);
     const [selectedAgent, setSelectedAgent] = useState<SdkAgentType | null>(defaultAgent);
     const [flowState, setFlowState] = useState<TaskLaunchFlowState>({ phase: "idle" });
 
@@ -140,6 +146,8 @@ export function NewTaskSheet(props: {
             setTitle("");
             setDescription("");
             setWorktree(true);
+            setPickedBranch(null);
+            setPickingBranch(false);
             setSelectedAgent(defaultAgent);
             return;
         }
@@ -147,6 +155,8 @@ export function NewTaskSheet(props: {
         if (projectId && !selectableProjects.some((p) => p.id === projectId)) {
             setProjectId("");
             setProjectUnavailable(true);
+            setPickedBranch(null);
+            setPickingBranch(false);
         }
         if (selectedAgent !== null && !installedSdkAgents.includes(selectedAgent)) {
             setSelectedAgent(defaultAgent);
@@ -199,13 +209,20 @@ export function NewTaskSheet(props: {
         props.onClose();
     };
 
+    const branches = useProjectBranches(transport, props.open && projectId ? projectId : null);
+    // Always sent when picked: without it the machine would make a new branch.
+    const branch = worktree ? pickedBranch : null;
+    const hasBranchRow = worktree && (branch !== null || branches.result?.isGitRepo === true);
+    const hasContent = title.trim() !== "" || description.trim() !== "" || branch !== null;
+
     const handleCreate = () => {
-        if (!flowRef.current || !projectId || (!title.trim() && !description.trim())) return;
+        if (!flowRef.current || !projectId || !hasContent) return;
         void flowRef.current.start({
             projectId,
             title,
             description,
             worktree,
+            branch,
             agentType: selectedAgent,
         });
     };
@@ -254,11 +271,7 @@ export function NewTaskSheet(props: {
         flowState.phase === "idle" ||
         flowState.phase === "creating" ||
         flowState.phase === "create-failed";
-    const canSubmit =
-        !inputsLocked &&
-        transport !== null &&
-        projectId.length > 0 &&
-        (title.trim().length > 0 || description.trim().length > 0);
+    const canSubmit = !inputsLocked && transport !== null && projectId.length > 0 && hasContent;
     const dangerWell = mixColors(theme.background, theme.destructiveTint, 0.45);
     const successTint = mixColors(theme.success, theme.background, 0.14);
 
@@ -269,387 +282,499 @@ export function NewTaskSheet(props: {
             presentationStyle="pageSheet"
             onRequestClose={handleClose}>
             <SafeAreaView style={[styles.sheet, { backgroundColor: theme.background }]}>
-                <DropdownHost style={styles.flex}>
-                    <SheetHeader title="New task" onClose={handleClose} />
+                {pickingBranch ? (
+                    <>
+                        <SheetHeader title="Branch" onBack={() => setPickingBranch(false)} />
+                        <BranchPicker
+                            branches={branches}
+                            value={pickedBranch}
+                            onPick={(name) => {
+                                setPickedBranch(name);
+                                setPickingBranch(false);
+                            }}
+                        />
+                    </>
+                ) : (
+                    <DropdownHost style={styles.flex}>
+                        <SheetHeader title="New task" onClose={handleClose} />
 
-                    <KeyboardAvoidingView
-                        style={styles.flex}
-                        behavior={Platform.OS === "ios" ? "padding" : undefined}>
-                        <ScrollView
-                            contentContainerStyle={styles.body}
-                            keyboardShouldPersistTaps="handled"
-                            showsVerticalScrollIndicator={false}>
-                            {showForm ? (
-                                <>
-                                    <View style={styles.section}>
-                                        {selectableProjects.length === 0 ? (
-                                            <View>
+                        <KeyboardAvoidingView
+                            style={styles.flex}
+                            behavior={Platform.OS === "ios" ? "padding" : undefined}>
+                            <ScrollView
+                                contentContainerStyle={styles.body}
+                                keyboardShouldPersistTaps="handled"
+                                showsVerticalScrollIndicator={false}>
+                                {showForm ? (
+                                    <>
+                                        <View style={styles.section}>
+                                            {selectableProjects.length === 0 ? (
+                                                <View>
+                                                    <AppText
+                                                        weight="semibold"
+                                                        style={[
+                                                            styles.label,
+                                                            { color: theme.mutedForeground },
+                                                        ]}>
+                                                        Project
+                                                    </AppText>
+                                                    <AppText
+                                                        style={[
+                                                            styles.hint,
+                                                            { color: theme.mutedForeground },
+                                                        ]}>
+                                                        No projects available.
+                                                    </AppText>
+                                                </View>
+                                            ) : (
+                                                <Dropdown
+                                                    label="Project"
+                                                    placeholder="Select a project"
+                                                    value={projectId || null}
+                                                    options={projectOptions}
+                                                    disabled={inputsLocked}
+                                                    onSelect={(nextId) => {
+                                                        if (nextId !== projectId)
+                                                            setPickedBranch(null);
+                                                        setProjectId(nextId);
+                                                        setProjectUnavailable(false);
+                                                    }}
+                                                    style={styles.dropdownReset}
+                                                />
+                                            )}
+                                            {projectUnavailable ? (
                                                 <AppText
-                                                    weight="semibold"
                                                     style={[
-                                                        styles.label,
-                                                        { color: theme.mutedForeground },
+                                                        styles.projectWarning,
+                                                        { color: theme.destructive },
                                                     ]}>
-                                                    Project
+                                                    Selected project is no longer available. Choose
+                                                    a project.
                                                 </AppText>
-                                                <AppText
+                                            ) : null}
+                                        </View>
+
+                                        <Field
+                                            label="Title (optional)"
+                                            value={title}
+                                            onChangeText={setTitle}
+                                            editable={!inputsLocked}
+                                            placeholder={
+                                                branch
+                                                    ? branchTaskTitle(branch)
+                                                    : "Short task title"
+                                            }
+                                            returnKeyType="next"
+                                        />
+
+                                        <Field
+                                            label={
+                                                branch ? "Description (optional)" : "Description"
+                                            }
+                                            value={description}
+                                            onChangeText={setDescription}
+                                            editable={!inputsLocked}
+                                            autoCorrect
+                                            spellCheck
+                                            multiline
+                                            numberOfLines={3}
+                                            textAlignVertical="top"
+                                            placeholder="What should the agent work on?"
+                                            inputStyle={[
+                                                styles.textarea,
+                                                inputsLocked && styles.dimmed,
+                                            ]}
+                                        />
+
+                                        <ListSection style={styles.worktreeSection}>
+                                            <View style={styles.toggleRow}>
+                                                <View
                                                     style={[
-                                                        styles.hint,
-                                                        { color: theme.mutedForeground },
+                                                        styles.toggleIconWell,
+                                                        { backgroundColor: theme.secondary },
                                                     ]}>
-                                                    No projects available.
-                                                </AppText>
-                                            </View>
-                                        ) : (
-                                            <Dropdown
-                                                label="Project"
-                                                placeholder="Select a project"
-                                                value={projectId || null}
-                                                options={projectOptions}
-                                                disabled={inputsLocked}
-                                                onSelect={(nextId) => {
-                                                    setProjectId(nextId);
-                                                    setProjectUnavailable(false);
-                                                }}
-                                                style={styles.dropdownReset}
-                                            />
-                                        )}
-                                        {projectUnavailable ? (
-                                            <AppText
-                                                style={[
-                                                    styles.projectWarning,
-                                                    { color: theme.destructive },
-                                                ]}>
-                                                Selected project is no longer available. Choose a
-                                                project.
-                                            </AppText>
-                                        ) : null}
-                                    </View>
-
-                                    <Field
-                                        label="Title (optional)"
-                                        value={title}
-                                        onChangeText={setTitle}
-                                        editable={!inputsLocked}
-                                        placeholder="Short task title"
-                                        returnKeyType="next"
-                                    />
-
-                                    <Field
-                                        label="Description"
-                                        value={description}
-                                        onChangeText={setDescription}
-                                        editable={!inputsLocked}
-                                        autoCorrect
-                                        spellCheck
-                                        multiline
-                                        numberOfLines={3}
-                                        textAlignVertical="top"
-                                        placeholder="What should the agent work on?"
-                                        inputStyle={[
-                                            styles.textarea,
-                                            inputsLocked && styles.dimmed,
-                                        ]}
-                                    />
-
-                                    <ListSection style={styles.worktreeSection}>
-                                        <View style={styles.toggleRow}>
-                                            <View
-                                                style={[
-                                                    styles.toggleIconWell,
-                                                    { backgroundColor: theme.secondary },
-                                                ]}>
-                                                <PenIcon
-                                                    name="git-branch"
-                                                    color={theme.accent}
-                                                    size={16}
+                                                    <PenIcon
+                                                        name="git-branch"
+                                                        color={theme.accent}
+                                                        size={16}
+                                                    />
+                                                </View>
+                                                <View style={styles.toggleCopy}>
+                                                    <AppText
+                                                        weight="medium"
+                                                        style={[
+                                                            styles.toggleTitle,
+                                                            { color: theme.cardForeground },
+                                                        ]}>
+                                                        Worktree
+                                                    </AppText>
+                                                    <AppText
+                                                        style={[
+                                                            styles.toggleSub,
+                                                            { color: theme.mutedForeground },
+                                                        ]}>
+                                                        Dedicated branch and folder
+                                                    </AppText>
+                                                </View>
+                                                <Switch
+                                                    accessibilityLabel="Worktree"
+                                                    value={worktree}
+                                                    disabled={inputsLocked}
+                                                    onValueChange={setWorktree}
+                                                    trackColor={{
+                                                        false: theme.muted,
+                                                        true: theme.success,
+                                                    }}
                                                 />
                                             </View>
-                                            <View style={styles.toggleCopy}>
-                                                <AppText
-                                                    weight="medium"
-                                                    style={[
-                                                        styles.toggleTitle,
-                                                        { color: theme.cardForeground },
+                                            {hasBranchRow ? (
+                                                <Pressable
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Branch: ${branch ?? NEW_BRANCH_LABEL}`}
+                                                    disabled={inputsLocked}
+                                                    onPress={() => setPickingBranch(true)}
+                                                    style={({ pressed }) => [
+                                                        styles.branchRow,
+                                                        pressed && {
+                                                            backgroundColor: theme.selectedOnCard,
+                                                        },
+                                                        inputsLocked && styles.dimmed,
                                                     ]}>
-                                                    Worktree
-                                                </AppText>
-                                                <AppText
-                                                    style={[
-                                                        styles.toggleSub,
-                                                        { color: theme.mutedForeground },
-                                                    ]}>
-                                                    Dedicated branch and folder
-                                                </AppText>
-                                            </View>
-                                            <Switch
-                                                accessibilityLabel="Worktree"
-                                                value={worktree}
-                                                disabled={inputsLocked}
-                                                onValueChange={setWorktree}
-                                                trackColor={{
-                                                    false: theme.muted,
-                                                    true: theme.success,
-                                                }}
-                                            />
-                                        </View>
-                                    </ListSection>
+                                                    <AppText
+                                                        weight="medium"
+                                                        style={[
+                                                            styles.toggleTitle,
+                                                            { color: theme.cardForeground },
+                                                        ]}>
+                                                        Branch
+                                                    </AppText>
+                                                    <AppText
+                                                        numberOfLines={1}
+                                                        ellipsizeMode="middle"
+                                                        style={[
+                                                            styles.branchName,
+                                                            { color: theme.mutedForeground },
+                                                        ]}>
+                                                        {branch ?? NEW_BRANCH_LABEL}
+                                                    </AppText>
+                                                    <PenIcon
+                                                        name="chevron"
+                                                        color={theme.mutedForeground}
+                                                        size={14}
+                                                    />
+                                                </Pressable>
+                                            ) : null}
+                                        </ListSection>
 
-                                    <Dropdown<AgentDropdownValue>
-                                        label="Agent"
-                                        placeholder="Choose an agent"
-                                        value={selectedAgent ?? NO_AGENT_VALUE}
-                                        options={agentOptions}
-                                        disabled={inputsLocked}
-                                        onSelect={(next) =>
-                                            setSelectedAgent(next === NO_AGENT_VALUE ? null : next)
-                                        }
-                                    />
-                                </>
-                            ) : flowState.phase === "waiting-worktree" ? (
-                                <View style={[styles.statusCard, { backgroundColor: theme.card }]}>
-                                    <View style={styles.spinnerRow}>
-                                        <ActivityIndicator color={theme.accent} />
-                                        <AppText
-                                            weight="semibold"
-                                            style={[
-                                                styles.statusTitle,
-                                                { color: theme.cardForeground },
-                                            ]}>
-                                            Preparing worktree before starting{" "}
-                                            {AGENT_DISPLAY_NAMES[flowState.agentType]}…
-                                        </AppText>
-                                    </View>
-                                    <AppText
-                                        style={[
-                                            styles.statusBody,
-                                            { color: theme.mutedForeground },
-                                        ]}>
-                                        Waiting for git worktree setup and project init to finish.
-                                    </AppText>
-                                    <Button
-                                        variant="subtle"
-                                        label="Open task without waiting"
-                                        onPress={() => handleOpenNow(flowState.task.id)}
-                                    />
-                                </View>
-                            ) : flowState.phase === "launching-session" ? (
-                                <View style={[styles.statusCard, { backgroundColor: theme.card }]}>
-                                    <View style={styles.spinnerRow}>
-                                        <ActivityIndicator color={theme.accent} />
-                                        <AppText
-                                            weight="semibold"
-                                            style={[
-                                                styles.statusTitle,
-                                                { color: theme.cardForeground },
-                                            ]}>
-                                            Starting {AGENT_DISPLAY_NAMES[flowState.agentType]}…
-                                        </AppText>
-                                    </View>
-                                </View>
-                            ) : flowState.phase === "worktree-failed" ||
-                              flowState.phase === "disabling-worktree" ? (
-                                <View
-                                    accessibilityRole="alert"
-                                    style={[
-                                        styles.statusCard,
-                                        { backgroundColor: theme.destructiveTint },
-                                    ]}>
-                                    <View style={styles.kickerRow}>
-                                        <PenIcon name="warning" color={theme.ansiRed} size={16} />
-                                        <AppText
-                                            weight="semibold"
-                                            style={[
-                                                styles.statusTitle,
-                                                { color: theme.destructiveTintForeground },
-                                            ]}>
-                                            Worktree setup failed
-                                        </AppText>
-                                    </View>
-                                    <View
-                                        style={[styles.errorWell, { backgroundColor: dangerWell }]}>
-                                        <AppText
-                                            mono
-                                            style={[
-                                                styles.codeError,
-                                                { color: theme.destructiveTintForeground },
-                                            ]}>
-                                            {flowState.phase === "worktree-failed"
-                                                ? flowState.error
-                                                : (flowState.task.worktree.setupError ??
-                                                  "Worktree setup failed.")}
-                                        </AppText>
-                                    </View>
-                                    {flowState.phase === "worktree-failed" &&
-                                    flowState.actionError ? (
-                                        <AppText
-                                            style={[
-                                                styles.inlineError,
-                                                { color: theme.destructiveTintForeground },
-                                            ]}>
-                                            {flowState.actionError}
-                                        </AppText>
-                                    ) : null}
-                                    <AppText
-                                        style={[
-                                            styles.statusBody,
-                                            { color: theme.destructiveTintForeground },
-                                        ]}>
-                                        Auto-start was cancelled so the agent does not run in an
-                                        unintended directory.
-                                    </AppText>
-                                    <Button
-                                        variant="primary"
-                                        disabled={flowState.phase === "disabling-worktree"}
-                                        label={
-                                            flowState.phase === "disabling-worktree"
-                                                ? "Switching to main checkout…"
-                                                : "Use the main checkout"
-                                        }
-                                        onPress={() => void flowRef.current?.useMainCheckout()}
-                                    />
-                                    <Button
-                                        variant="subtle"
-                                        label="Open task"
-                                        onPress={() => handleOpenNow(flowState.task.id)}
-                                    />
-                                </View>
-                            ) : flowState.phase === "main-checkout-ready" ? (
-                                <View style={[styles.statusCard, { backgroundColor: successTint }]}>
-                                    <View style={styles.kickerRow}>
-                                        <PenIcon name="check" color={theme.ansiGreen} size={16} />
-                                        <AppText
-                                            weight="semibold"
-                                            style={[
-                                                styles.statusTitle,
-                                                { color: theme.ansiGreen },
-                                            ]}>
-                                            Worktree disabled for this task
-                                        </AppText>
-                                    </View>
-                                    <AppText
-                                        style={[styles.statusBody, { color: theme.foreground }]}>
-                                        Sessions will now run in the project's main checkout. Tap
-                                        below to start {AGENT_DISPLAY_NAMES[flowState.agentType]}.
-                                    </AppText>
-                                    <Button
-                                        variant="primary"
-                                        label={`Start ${AGENT_DISPLAY_NAMES[flowState.agentType]} in main checkout`}
-                                        onPress={() => void flowRef.current?.startInMainCheckout()}
-                                    />
-                                    <Button
-                                        variant="subtle"
-                                        label="Open task without starting"
-                                        onPress={() => handleOpenNow(flowState.task.id)}
-                                    />
-                                </View>
-                            ) : flowState.phase === "task-unavailable" ? (
-                                <View
-                                    accessibilityRole="alert"
-                                    style={[styles.statusCard, { backgroundColor: theme.card }]}>
-                                    <View style={styles.kickerRow}>
-                                        <PenIcon
-                                            name="warning"
-                                            color={theme.mutedForeground}
-                                            size={16}
+                                        <Dropdown<AgentDropdownValue>
+                                            label="Agent"
+                                            placeholder="Choose an agent"
+                                            value={selectedAgent ?? NO_AGENT_VALUE}
+                                            options={agentOptions}
+                                            disabled={inputsLocked}
+                                            onSelect={(next) =>
+                                                setSelectedAgent(
+                                                    next === NO_AGENT_VALUE ? null : next,
+                                                )
+                                            }
                                         />
-                                        <AppText
-                                            weight="semibold"
-                                            style={[
-                                                styles.statusTitle,
-                                                { color: theme.cardForeground },
-                                            ]}>
-                                            Task is no longer active
-                                        </AppText>
-                                    </View>
-                                    <AppText
-                                        style={[
-                                            styles.statusBody,
-                                            { color: theme.mutedForeground },
-                                        ]}>
-                                        {flowState.error}
-                                    </AppText>
-                                    <Button variant="primary" label="Close" onPress={handleClose} />
-                                </View>
-                            ) : (
-                                <View
-                                    accessibilityRole="alert"
-                                    style={[
-                                        styles.statusCard,
-                                        { backgroundColor: theme.destructiveTint },
-                                    ]}>
-                                    <View style={styles.kickerRow}>
-                                        <PenIcon name="warning" color={theme.ansiRed} size={16} />
-                                        <AppText
-                                            weight="semibold"
-                                            style={[
-                                                styles.statusTitle,
-                                                { color: theme.destructiveTintForeground },
-                                            ]}>
-                                            Task created, but SDK session failed to start
-                                        </AppText>
-                                    </View>
+                                    </>
+                                ) : flowState.phase === "waiting-worktree" ? (
                                     <View
-                                        style={[styles.errorWell, { backgroundColor: dangerWell }]}>
+                                        style={[
+                                            styles.statusCard,
+                                            { backgroundColor: theme.card },
+                                        ]}>
+                                        <View style={styles.spinnerRow}>
+                                            <ActivityIndicator color={theme.accent} />
+                                            <AppText
+                                                weight="semibold"
+                                                style={[
+                                                    styles.statusTitle,
+                                                    { color: theme.cardForeground },
+                                                ]}>
+                                                Preparing worktree before starting{" "}
+                                                {AGENT_DISPLAY_NAMES[flowState.agentType]}…
+                                            </AppText>
+                                        </View>
                                         <AppText
-                                            mono
                                             style={[
-                                                styles.codeError,
+                                                styles.statusBody,
+                                                { color: theme.mutedForeground },
+                                            ]}>
+                                            Waiting for git worktree setup and project init to
+                                            finish.
+                                        </AppText>
+                                        <Button
+                                            variant="subtle"
+                                            label="Open task without waiting"
+                                            onPress={() => handleOpenNow(flowState.task.id)}
+                                        />
+                                    </View>
+                                ) : flowState.phase === "launching-session" ? (
+                                    <View
+                                        style={[
+                                            styles.statusCard,
+                                            { backgroundColor: theme.card },
+                                        ]}>
+                                        <View style={styles.spinnerRow}>
+                                            <ActivityIndicator color={theme.accent} />
+                                            <AppText
+                                                weight="semibold"
+                                                style={[
+                                                    styles.statusTitle,
+                                                    { color: theme.cardForeground },
+                                                ]}>
+                                                Starting {AGENT_DISPLAY_NAMES[flowState.agentType]}…
+                                            </AppText>
+                                        </View>
+                                    </View>
+                                ) : flowState.phase === "worktree-failed" ||
+                                  flowState.phase === "disabling-worktree" ? (
+                                    <View
+                                        accessibilityRole="alert"
+                                        style={[
+                                            styles.statusCard,
+                                            { backgroundColor: theme.destructiveTint },
+                                        ]}>
+                                        <View style={styles.kickerRow}>
+                                            <PenIcon
+                                                name="warning"
+                                                color={theme.ansiRed}
+                                                size={16}
+                                            />
+                                            <AppText
+                                                weight="semibold"
+                                                style={[
+                                                    styles.statusTitle,
+                                                    { color: theme.destructiveTintForeground },
+                                                ]}>
+                                                Worktree setup failed
+                                            </AppText>
+                                        </View>
+                                        <View
+                                            style={[
+                                                styles.errorWell,
+                                                { backgroundColor: dangerWell },
+                                            ]}>
+                                            <AppText
+                                                mono
+                                                style={[
+                                                    styles.codeError,
+                                                    { color: theme.destructiveTintForeground },
+                                                ]}>
+                                                {flowState.phase === "worktree-failed"
+                                                    ? flowState.error
+                                                    : (flowState.task.worktree.setupError ??
+                                                      "Worktree setup failed.")}
+                                            </AppText>
+                                        </View>
+                                        {flowState.phase === "worktree-failed" &&
+                                        flowState.actionError ? (
+                                            <AppText
+                                                style={[
+                                                    styles.inlineError,
+                                                    { color: theme.destructiveTintForeground },
+                                                ]}>
+                                                {flowState.actionError}
+                                            </AppText>
+                                        ) : null}
+                                        <AppText
+                                            style={[
+                                                styles.statusBody,
                                                 { color: theme.destructiveTintForeground },
                                             ]}>
-                                            {flowState.error}
-                                        </AppText>
-                                    </View>
-                                    <Button
-                                        variant="primary"
-                                        label={`Retry ${AGENT_DISPLAY_NAMES[flowState.agentType]} session`}
-                                        onPress={() => void flowRef.current?.retryLaunch()}
-                                    />
-                                    <Button
-                                        variant="subtle"
-                                        label="Open task"
-                                        onPress={() => handleOpenNow(flowState.task.id)}
-                                    />
-                                </View>
-                            )}
-                        </ScrollView>
-
-                        {showForm ? (
-                            <SheetFooter>
-                                {flowState.phase === "create-failed" ? (
-                                    <View style={styles.failedFooter}>
-                                        <AppText
-                                            weight="medium"
-                                            style={[
-                                                styles.failedText,
-                                                { color: theme.destructive },
-                                            ]}>
-                                            Couldn't confirm the task was created.
+                                            Auto-start was cancelled so the agent does not run in an
+                                            unintended directory.
                                         </AppText>
                                         <Button
                                             variant="primary"
-                                            label="Try again"
-                                            onPress={() => void flowRef.current?.retryCreate()}
+                                            disabled={flowState.phase === "disabling-worktree"}
+                                            label={
+                                                flowState.phase === "disabling-worktree"
+                                                    ? "Switching to main checkout…"
+                                                    : "Use the main checkout"
+                                            }
+                                            onPress={() => void flowRef.current?.useMainCheckout()}
+                                        />
+                                        <Button
+                                            variant="subtle"
+                                            label="Open task"
+                                            onPress={() => handleOpenNow(flowState.task.id)}
+                                        />
+                                    </View>
+                                ) : flowState.phase === "main-checkout-ready" ? (
+                                    <View
+                                        style={[
+                                            styles.statusCard,
+                                            { backgroundColor: successTint },
+                                        ]}>
+                                        <View style={styles.kickerRow}>
+                                            <PenIcon
+                                                name="check"
+                                                color={theme.ansiGreen}
+                                                size={16}
+                                            />
+                                            <AppText
+                                                weight="semibold"
+                                                style={[
+                                                    styles.statusTitle,
+                                                    { color: theme.ansiGreen },
+                                                ]}>
+                                                Worktree disabled for this task
+                                            </AppText>
+                                        </View>
+                                        <AppText
+                                            style={[
+                                                styles.statusBody,
+                                                { color: theme.foreground },
+                                            ]}>
+                                            Sessions will now run in the project's main checkout.
+                                            Tap below to start{" "}
+                                            {AGENT_DISPLAY_NAMES[flowState.agentType]}.
+                                        </AppText>
+                                        <Button
+                                            variant="primary"
+                                            label={`Start ${AGENT_DISPLAY_NAMES[flowState.agentType]} in main checkout`}
+                                            onPress={() =>
+                                                void flowRef.current?.startInMainCheckout()
+                                            }
+                                        />
+                                        <Button
+                                            variant="subtle"
+                                            label="Open task without starting"
+                                            onPress={() => handleOpenNow(flowState.task.id)}
+                                        />
+                                    </View>
+                                ) : flowState.phase === "task-unavailable" ? (
+                                    <View
+                                        accessibilityRole="alert"
+                                        style={[
+                                            styles.statusCard,
+                                            { backgroundColor: theme.card },
+                                        ]}>
+                                        <View style={styles.kickerRow}>
+                                            <PenIcon
+                                                name="warning"
+                                                color={theme.mutedForeground}
+                                                size={16}
+                                            />
+                                            <AppText
+                                                weight="semibold"
+                                                style={[
+                                                    styles.statusTitle,
+                                                    { color: theme.cardForeground },
+                                                ]}>
+                                                Task is no longer active
+                                            </AppText>
+                                        </View>
+                                        <AppText
+                                            style={[
+                                                styles.statusBody,
+                                                { color: theme.mutedForeground },
+                                            ]}>
+                                            {flowState.error}
+                                        </AppText>
+                                        <Button
+                                            variant="primary"
+                                            label="Close"
+                                            onPress={handleClose}
                                         />
                                     </View>
                                 ) : (
-                                    <Button
-                                        variant="primary"
-                                        disabled={!canSubmit}
-                                        label={
-                                            flowState.phase === "creating"
-                                                ? "Creating task…"
-                                                : selectedAgent
-                                                  ? "Create task & start"
-                                                  : "Create task"
-                                        }
-                                        onPress={handleCreate}
-                                    />
+                                    <View
+                                        accessibilityRole="alert"
+                                        style={[
+                                            styles.statusCard,
+                                            { backgroundColor: theme.destructiveTint },
+                                        ]}>
+                                        <View style={styles.kickerRow}>
+                                            <PenIcon
+                                                name="warning"
+                                                color={theme.ansiRed}
+                                                size={16}
+                                            />
+                                            <AppText
+                                                weight="semibold"
+                                                style={[
+                                                    styles.statusTitle,
+                                                    { color: theme.destructiveTintForeground },
+                                                ]}>
+                                                Task created, but SDK session failed to start
+                                            </AppText>
+                                        </View>
+                                        <View
+                                            style={[
+                                                styles.errorWell,
+                                                { backgroundColor: dangerWell },
+                                            ]}>
+                                            <AppText
+                                                mono
+                                                style={[
+                                                    styles.codeError,
+                                                    { color: theme.destructiveTintForeground },
+                                                ]}>
+                                                {flowState.error}
+                                            </AppText>
+                                        </View>
+                                        <Button
+                                            variant="primary"
+                                            label={`Retry ${AGENT_DISPLAY_NAMES[flowState.agentType]} session`}
+                                            onPress={() => void flowRef.current?.retryLaunch()}
+                                        />
+                                        <Button
+                                            variant="subtle"
+                                            label="Open task"
+                                            onPress={() => handleOpenNow(flowState.task.id)}
+                                        />
+                                    </View>
                                 )}
-                            </SheetFooter>
-                        ) : null}
-                    </KeyboardAvoidingView>
-                </DropdownHost>
+                            </ScrollView>
+
+                            {showForm ? (
+                                <SheetFooter>
+                                    {flowState.phase === "create-failed" ? (
+                                        <View style={styles.failedFooter}>
+                                            <AppText
+                                                weight="medium"
+                                                style={[
+                                                    styles.failedText,
+                                                    { color: theme.destructive },
+                                                ]}>
+                                                Couldn't confirm the task was created.
+                                            </AppText>
+                                            <AppText
+                                                style={[
+                                                    styles.failedReason,
+                                                    { color: theme.mutedForeground },
+                                                ]}>
+                                                {flowState.error}
+                                            </AppText>
+                                            <Button
+                                                variant="primary"
+                                                label="Try again"
+                                                onPress={() => void flowRef.current?.retryCreate()}
+                                            />
+                                        </View>
+                                    ) : (
+                                        <Button
+                                            variant="primary"
+                                            disabled={!canSubmit}
+                                            label={
+                                                flowState.phase === "creating"
+                                                    ? "Creating task…"
+                                                    : selectedAgent
+                                                      ? "Create task & start"
+                                                      : "Create task"
+                                            }
+                                            onPress={handleCreate}
+                                        />
+                                    )}
+                                </SheetFooter>
+                            ) : null}
+                        </KeyboardAvoidingView>
+                    </DropdownHost>
+                )}
             </SafeAreaView>
         </Modal>
     );
@@ -694,6 +819,15 @@ const styles = StyleSheet.create({
     toggleCopy: { flex: 1, minWidth: 0 },
     toggleTitle: { fontSize: TYPE.second, lineHeight: 20 },
     toggleSub: { fontSize: TYPE.xs, lineHeight: 16, marginTop: 2 },
+    branchRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 48,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+    },
+    branchName: { flex: 1, minWidth: 0, textAlign: "right", fontSize: TYPE.second, lineHeight: 20 },
     dimmed: { opacity: 0.5 },
     statusCard: {
         padding: 16,
@@ -717,4 +851,5 @@ const styles = StyleSheet.create({
     inlineError: { fontSize: TYPE.caption, lineHeight: 18 },
     failedFooter: { gap: 10 },
     failedText: { fontSize: TYPE.second, textAlign: "center" },
+    failedReason: { fontSize: TYPE.caption, lineHeight: 18, textAlign: "center" },
 });
