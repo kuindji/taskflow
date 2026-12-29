@@ -611,10 +611,6 @@ export interface GitWorktreeCreatePayload {
     path: string;
 }
 
-export interface GitRepoRefsPayload {
-    path: string;
-}
-
 export interface GitBranchesPayload {
     projectId: string;
     /** Ask origin first. */

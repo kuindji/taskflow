@@ -9,7 +9,6 @@ import type {
     GitCommitDiffFilePayload,
     GitRevertFilePayload,
     GitWorktreeCreatePayload,
-    GitRepoRefsPayload,
     GitBranchesPayload,
     GitBranchStatesPayload,
     GitBranchDeletePreviewPayload,
@@ -182,12 +181,6 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
         await git.createWorktree(repoPath, branch, worktreePath);
         tellRefsChanged();
         return { success: true };
-    });
-
-    router.register(MSG.GIT_REPO_REFS, async (payload) => {
-        const { path } = payload as GitRepoRefsPayload;
-        const repoPath = await assertWorkspaceRepo(taskStore, path);
-        return git.listRepoRefs(repoPath);
     });
 
     router.register(MSG.GIT_BRANCHES, async (payload) => {

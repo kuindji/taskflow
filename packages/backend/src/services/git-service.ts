@@ -11,7 +11,6 @@ import type {
     GitDiffFileContentResult,
     GitLogResult,
     GitCommitFilesResult,
-    GitRepoRefsResult,
 } from "@taskflow/shared";
 import { lstat, readlink, rm } from "fs/promises";
 import { dirname, join } from "path";
@@ -28,7 +27,6 @@ import {
     removeWorktree as removeWorktreeImpl,
     deleteBranch as deleteBranchImpl,
     branchExists as branchExistsImpl,
-    listRepoRefs as listRepoRefsImpl,
 } from "./git-worktree";
 import {
     type GitPrDeps,
@@ -510,10 +508,6 @@ export class GitService {
 
     async deleteBranch(repoPath: string, branch: string): Promise<void> {
         return deleteBranchImpl(repoPath, branch);
-    }
-
-    async listRepoRefs(repoPath: string): Promise<GitRepoRefsResult> {
-        return listRepoRefsImpl(repoPath);
     }
 
     /** Fetch from the default remote. Returns true when any refs were updated. */

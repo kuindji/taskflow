@@ -121,25 +121,6 @@ export interface GitWorktreeEntry {
     prunable: boolean;
 }
 
-export interface GitBranchEntry {
-    name: string;
-    isCurrent: boolean;
-    commit: string;
-    upstream: string | null;
-    ahead: number;
-    behind: number;
-    upstreamGone: boolean;
-    /** Path of the worktree where this branch is checked out, if any. */
-    worktreePath: string | null;
-}
-
-export interface GitRepoRefsResult {
-    isGitRepo: boolean;
-    repoRoot: string | null;
-    worktrees: GitWorktreeEntry[];
-    branches: GitBranchEntry[];
-}
-
 /** Why a branch can't get a task. */
 export type GitBranchHold =
     | { kind: "task"; taskId: string; title: string; archived: boolean }

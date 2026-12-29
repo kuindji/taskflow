@@ -248,7 +248,6 @@ export const MSG = {
     GIT_STAGE: "git:stage",
     GIT_UNSTAGE: "git:unstage",
     GIT_WORKTREE_CREATE: "git:worktree-create",
-    GIT_REPO_REFS: "git:repo-refs",
     GIT_REPO_REFS_CHANGED: "git:repo-refs-changed",
     GIT_BRANCHES: "git:branches",
     GIT_BRANCH_STATES: "git:branch-states",

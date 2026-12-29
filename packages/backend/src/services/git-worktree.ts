@@ -1,6 +1,6 @@
 import { lstat, mkdir, readFile, realpath, writeFile } from "fs/promises";
 import { dirname, join, parse, resolve } from "path";
-import type { GitBranchEntry, GitRepoRefsResult, GitWorktreeEntry } from "@taskflow/shared";
+import type { GitWorktreeEntry } from "@taskflow/shared";
 import { realFolder } from "../utils/real-folder";
 import { git } from "./git-helpers";
 import { removeWorktreeDirectorySafely } from "./worktree-removal";
@@ -256,96 +256,6 @@ function parsePorcelainWorktrees(output: string): GitWorktreeEntry[] {
     return entries;
 }
 
-function parseForEachRefBranches(
-    output: string,
-    worktreeByBranch: ReadonlyMap<string, string>,
-): GitBranchEntry[] {
-    if (!output.trim()) return [];
-    const branches: GitBranchEntry[] = [];
-    for (const rawLine of output.split("\n")) {
-        const line = rawLine.replace(/\r$/, "");
-        if (!line) continue;
-        const [rawRef, headMarker, commit, upstream, track] = line.split("\0");
-        if (!rawRef) continue;
-        const name = rawRef.startsWith("refs/heads/") ? rawRef.slice("refs/heads/".length) : rawRef;
-        if (!name) continue;
-        const trackStr = track ?? "";
-        const aheadMatch = /\bahead (\d+)\b/.exec(trackStr);
-        const behindMatch = /\bbehind (\d+)\b/.exec(trackStr);
-        branches.push({
-            name,
-            isCurrent: headMarker === "*",
-            commit: commit ?? "",
-            upstream: upstream ? upstream : null,
-            ahead: aheadMatch ? parseInt(aheadMatch[1], 10) || 0 : 0,
-            behind: behindMatch ? parseInt(behindMatch[1], 10) || 0 : 0,
-            upstreamGone: /\bgone\b/.test(trackStr),
-            worktreePath: worktreeByBranch.get(name) ?? null,
-        });
-    }
-    return branches;
-}
-
-async function listRepoRefs(repoPath: string, run: typeof git = git): Promise<GitRepoRefsResult> {
-    let repoRoot: string | null = null;
-    try {
-        const topLevel = stripTerminator(
-            await run(["rev-parse", "--show-toplevel"], repoPath, { readOnly: true }),
-        );
-        if (topLevel) repoRoot = topLevel;
-    } catch {
-        // Bare repositories fail --show-toplevel; check for a bare git context below.
-    }
-    if (!repoRoot) {
-        try {
-            const isBare = stripTerminator(
-                await run(["rev-parse", "--is-bare-repository"], repoPath, { readOnly: true }),
-            );
-            if (isBare !== "true") {
-                return { isGitRepo: false, repoRoot: null, worktrees: [], branches: [] };
-            }
-            repoRoot = stripTerminator(
-                await run(["rev-parse", "--absolute-git-dir"], repoPath, { readOnly: true }),
-            );
-        } catch {
-            return { isGitRepo: false, repoRoot: null, worktrees: [], branches: [] };
-        }
-    }
-    if (!repoRoot) {
-        return { isGitRepo: false, repoRoot: null, worktrees: [], branches: [] };
-    }
-
-    const [worktreeOutput, branchOutput] = await Promise.all([
-        run(["worktree", "list", "--porcelain", "-z"], repoRoot, { readOnly: true }),
-        run(
-            [
-                "for-each-ref",
-                "--sort=-committerdate",
-                "--format=%(refname)%00%(HEAD)%00%(objectname:short)%00%(upstream:short)%00%(upstream:track)",
-                "refs/heads",
-            ],
-            repoRoot,
-            { readOnly: true },
-        ),
-    ]);
-
-    const worktrees = parsePorcelainWorktrees(worktreeOutput);
-    const worktreeByBranch = new Map<string, string>();
-    for (const wt of worktrees) {
-        if (wt.branch && !worktreeByBranch.has(wt.branch)) {
-            worktreeByBranch.set(wt.branch, wt.path);
-        }
-    }
-    const branches = parseForEachRefBranches(branchOutput, worktreeByBranch);
-
-    return {
-        isGitRepo: true,
-        repoRoot,
-        worktrees,
-        branches,
-    };
-}
-
 export {
     createWorktree,
     addWorktreeForBranch,
@@ -354,6 +264,5 @@ export {
     isBranchMerged,
     removeWorktree,
     deleteBranch,
-    listRepoRefs,
     listWorktrees,
 };
