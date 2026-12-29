@@ -604,6 +604,16 @@ export interface GitRepoRefsPayload {
     path: string;
 }
 
+export interface GitBranchesPayload {
+    projectId: string;
+    /** Ask origin first. */
+    fetch?: boolean;
+}
+
+export interface GitBranchStatesPayload {
+    projectId: string;
+}
+
 export interface GitStagePayload {
     repoPath: string;
     filePath?: string;

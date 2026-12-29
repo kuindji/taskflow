@@ -139,3 +139,45 @@ export interface GitRepoRefsResult {
     worktrees: GitWorktreeEntry[];
     branches: GitBranchEntry[];
 }
+
+/** Why a branch can't get a task. */
+export type GitBranchHold =
+    | { kind: "task"; taskId: string; title: string; archived: boolean }
+    /** A worktree in the project's `.worktrees` that no task has. */
+    | { kind: "worktree"; path: string }
+    /** The main checkout, or a worktree outside `.worktrees`. */
+    | { kind: "elsewhere"; path: string; isMain: boolean }
+    | { kind: "base" };
+
+/** A local branch and the branch of the same name on origin, as one. */
+export interface GitBranch {
+    name: string;
+    /** Full commit hash of each copy; null when it doesn't exist. */
+    local: string | null;
+    origin: string | null;
+    /** ISO date of the newer copy's last commit. */
+    committedAt: string;
+    /** Local against its copy on origin; 0 unless both exist. */
+    toPush: number;
+    toPull: number;
+    /** null when it can get a task. */
+    hold: GitBranchHold | null;
+}
+
+export interface GitBranchesResult {
+    isGitRepo: boolean;
+    /** The branch that the others are compared with. */
+    base: string | null;
+    /** null: not asked for, or there is no origin. */
+    originReached: boolean | null;
+    branches: GitBranch[];
+    detachedWorktrees: { path: string; head: string | null }[];
+}
+
+export type GitBranchState = { merged: true } | { merged: false; ahead: number; behind: number };
+
+/** The list again, read together with the states, so that both speak of the same commits. */
+export interface GitBranchStatesResult extends GitBranchesResult {
+    /** By branch name. The base has none, nor has a branch whose check failed. */
+    states: Record<string, GitBranchState>;
+}

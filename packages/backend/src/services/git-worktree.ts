@@ -276,4 +276,12 @@ async function listRepoRefs(repoPath: string, run: typeof git = git): Promise<Gi
     };
 }
 
-export { createWorktree, branchExists, isBranchMerged, removeWorktree, deleteBranch, listRepoRefs };
+export {
+    createWorktree,
+    branchExists,
+    isBranchMerged,
+    removeWorktree,
+    deleteBranch,
+    listRepoRefs,
+    parsePorcelainWorktrees,
+};
