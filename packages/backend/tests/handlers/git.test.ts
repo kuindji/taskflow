@@ -7,6 +7,7 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { MSG } from "@taskflow/shared";
 import type {
+    GitBranchesResult,
     GitCheckPrResult,
     GitCreatePrResult,
     GitDiffFileResult,
@@ -14,6 +15,8 @@ import type {
     GitFileContentPair,
 } from "@taskflow/shared";
 import type { GitService } from "../../src/services/git-service";
+import { git as runGit } from "../../src/services/git-helpers";
+import { createBranchService } from "../../src/services/branch-service";
 
 class FakeGitService {
     lookup: GitCheckPrResult = { status: "none", provider: "gitlab", pr: null };
@@ -151,6 +154,7 @@ describe("git handlers", () => {
         registerGitHandlers({
             router,
             git: git as unknown as GitService,
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             broadcast: (event) => {
                 broadcasts.push(event);
@@ -166,6 +170,29 @@ describe("git handlers", () => {
 
     afterEach(async () => {
         await rm(tempDir, { recursive: true, force: true });
+    });
+
+    it("lists a project's branches and their states by project ID", async () => {
+        await runGit(["init", "-q", "-b", "main"], projectPath);
+        const list = await router.handle(MSG.GIT_BRANCHES, { projectId });
+        expect(list).toEqual({
+            isGitRepo: true,
+            base: "main",
+            originReached: null,
+            branches: [],
+            detachedWorktrees: [],
+        });
+        expect(await router.handle(MSG.GIT_BRANCHES, { projectId, fetch: true })).toEqual(list);
+        expect(await router.handle(MSG.GIT_BRANCH_STATES, { projectId })).toEqual({
+            ...(list as GitBranchesResult),
+            states: {},
+        });
+        for (const type of [MSG.GIT_BRANCHES, MSG.GIT_BRANCH_STATES]) {
+            await expectRejects(
+                () => router.handle(type, { projectId: "nope" }),
+                "Project not found",
+            );
+        }
     });
 
     it("GIT_CHECK_PR preserves found none and unavailable states", async () => {

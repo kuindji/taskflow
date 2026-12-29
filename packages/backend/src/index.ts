@@ -88,6 +88,7 @@ import { registerApiRoutes } from "./api/routes";
 import { createChatNamer } from "./services/chat-namer";
 import { createTitleGenerator } from "./services/title-generator";
 import { createWorktreeSetup } from "./services/worktree-setup";
+import { createBranchService } from "./services/branch-service";
 import { ChangeTracker } from "./services/change-tracker";
 import { ensureCliScript } from "./services/internal-agent-skill";
 import { FlowStore } from "./services/flow-store";
@@ -906,6 +907,7 @@ async function main() {
         registerGitHandlers({
             router,
             git: gitService,
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             broadcast: server.broadcast,
             builtinActionRunner,

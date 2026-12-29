@@ -10,6 +10,8 @@ import type {
     GitRevertFilePayload,
     GitWorktreeCreatePayload,
     GitRepoRefsPayload,
+    GitBranchesPayload,
+    GitBranchStatesPayload,
     GitCommitPayload,
     GitPullPayload,
     GitFetchPayload,
@@ -22,6 +24,7 @@ import type {
 } from "@taskflow/shared";
 import type { Router } from "../ws/router";
 import type { GitService } from "../services/git-service";
+import type { BranchService } from "../services/branch-service";
 import type { TaskStore } from "../services/task-store";
 import type { ChangeTracker } from "../services/change-tracker";
 import type { BuiltinActionRunner } from "../services/builtin-action-runner";
@@ -37,6 +40,7 @@ import {
 interface GitHandlerDeps {
     router: Router;
     git: GitService;
+    branches: BranchService;
     taskStore: TaskStore;
     broadcast: (message: { type: string; payload: unknown }) => void;
     builtinActionRunner: BuiltinActionRunner;
@@ -53,7 +57,8 @@ function assertCommitHash(hash: string): string {
 }
 
 export function registerGitHandlers(deps: GitHandlerDeps): void {
-    const { router, git, taskStore, broadcast, builtinActionRunner, changeTracker } = deps;
+    const { router, git, branches, taskStore, broadcast, builtinActionRunner, changeTracker } =
+        deps;
 
     /**
      * File paths in status, diffs and history are relative to the working
@@ -168,6 +173,16 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
         const { path } = payload as GitRepoRefsPayload;
         const repoPath = await assertWorkspaceRepo(taskStore, path);
         return git.listRepoRefs(repoPath);
+    });
+
+    router.register(MSG.GIT_BRANCHES, async (payload) => {
+        const { projectId, fetch } = payload as GitBranchesPayload;
+        return branches.list(projectId, fetch === true);
+    });
+
+    router.register(MSG.GIT_BRANCH_STATES, async (payload) => {
+        const { projectId } = payload as GitBranchStatesPayload;
+        return branches.states(projectId);
     });
 
     router.register(MSG.GIT_PULL, async (payload) => {

@@ -43,6 +43,7 @@ describe("mobile WS allowlist", () => {
             MSG.GIT_PUSH,
             MSG.GIT_DIFF_FILE,
             MSG.GIT_DIFF_FILE_CONTENT,
+            MSG.GIT_BRANCH_STATES,
         ]) {
             await expectRejects(guard(type, {}, ctx), /not permitted for mobile/);
         }
@@ -93,9 +94,10 @@ describe("mobile WS allowlist", () => {
         }
     });
 
-    test("themes and git status are allowed", async () => {
+    test("themes, git status and the branch list are allowed", async () => {
         await guard(MSG.THEMES_LIST, {}, ctx);
         await guard(MSG.GIT_STATUS, {}, ctx);
+        await guard(MSG.GIT_BRANCHES, { projectId: "p1" }, ctx);
     });
 
     test("usage limits are allowed", async () => {

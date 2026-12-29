@@ -20,6 +20,8 @@ const REQUEST_TIMEOUTS: Partial<Record<string, number>> = {
     [MSG.GIT_PUSH]: GIT_HOOKS_TIMEOUT,
     [MSG.GIT_PULL]: GIT_HOOKS_TIMEOUT,
     [MSG.GIT_CREATE_PR]: GIT_HOOKS_TIMEOUT,
+    // The backend gives origin up to a minute, and then answers that it was not reached.
+    [MSG.GIT_BRANCHES]: 120_000,
     // A little over what the backend gives the agent.
     [MSG.GIT_GENERATE_COMMIT_MSG]: 150_000,
 };

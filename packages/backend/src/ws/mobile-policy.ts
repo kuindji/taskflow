@@ -40,6 +40,8 @@ const MOBILE_ALLOWED_READ_WS_TYPES = new Set<string>([
     MSG.SDK_PENDING_REQUESTS_LIST,
     MSG.THEMES_LIST,
     MSG.GIT_STATUS,
+    // An older machine refuses it: then the phone offers no branch for a new task.
+    MSG.GIT_BRANCHES,
     MSG.USAGE_LIMITS_GET,
     // Added without a new MOBILE_PROTOCOL_VERSION: that would make the phone refuse every older
     // machine, and a phone that is refused this list simply shows no actions.
