@@ -1,6 +1,6 @@
 # Tasks from existing branches, and a Branches panel
 
-Date: 2026-12-29. Status: draft, waiting for the owner's approval.
+Date: 2026-12-29. Status: approved by the owner on 2026-12-29.
 
 Items marked **(call)** were decided by the author, not by the owner.
 
@@ -18,6 +18,7 @@ delete them locally and on `origin`.
 1. Create a worktree task on a branch that already exists, local or on `origin`.
 2. A Branches panel on desktop: state of each branch, Create task, Delete.
 3. The same branch choice for new tasks on the phone and in `taskflow-cli`.
+4. When deleting a task, a choice to delete only its worktree and keep the branch.
 
 ## Not included
 
@@ -179,15 +180,26 @@ unknown or cannot get one. If it does not know the branch, it fetches once and l
 
 - The task remembers that its branch existed before it.
 - Setup failure shows today's recovery screen. Deleting such a task may remove the worktree setup
-  made, but never the branch, and the switch then reads "Also delete worktree". Turning the worktree
-  off after a failure keeps the branch too.
-- After a successful setup, deleting the task works as it does now for every worktree task: the switch
-  also deletes the local branch, and does not warn about commits that were never pushed. Making that
-  switch warn is a separate improvement, not part of this **(call)**.
+  made, but never the branch, so "Delete worktree and branch" is not offered for it. Turning the
+  worktree off after a failure keeps the branch too.
 - A backend restart during setup continues with the same branch. It never falls back to a new
   `task/...` branch, and an interrupted setup still runs its init command. Today's resume code works
   out the folder from the `task/` prefix, so it needs changing, as does the cleanup code.
 - The phone's repeated create request must treat a different branch as a different request.
+
+## Deleting a task: worktree only
+
+Asked for by the owner. Where deleting a worktree task offers "Also delete worktree and branch" today,
+it offers three choices instead:
+
+- **Keep worktree and branch.** The default, as today.
+- **Delete worktree only.** The local branch stays, so a task can be created on it again.
+- **Delete worktree and branch.** As today.
+
+It applies to every worktree task, not only those on existing branches. There is no warning about
+unpushed commits here; the owner was offered one and asked for this choice instead. In the CLI,
+`task delete --delete-worktree` keeps its meaning, and `--keep-branch` added to it keeps the branch
+**(call)**.
 
 ## Phone and CLI
 
@@ -202,6 +214,9 @@ unknown or cannot get one. If it does not know the branch, it fetches once and l
 Desktop and phone can be connected to a machine running an older Taskflow, which would ignore the
 branch and create a new one. So the Branch field shows only when that machine has answered the branch
 list request. The panel then says that machine needs an update **(call)**.
+
+An older machine would also ignore "Delete worktree only" and delete the branch as well. That choice
+must not be offered, or must be refused, unless the machine is known to understand it.
 
 ## Constraints
 
@@ -222,6 +237,6 @@ only on the backend part.
 Backend tests against real temporary repositories: each row of the setup table,
 restart mid-setup, setup failure followed by delete, merged by merge, by squash and not
 merged, delete of each copy and of only the worktree, a copy that moved, `origin` out of reach,
-uncommitted files, and every refusal. UI tests for the
+uncommitted files, every refusal, and each choice when deleting a task. UI tests for the
 picker, the panel's rows and the delete dialog's counts. Then once by hand in the real app: push a
 branch, delete the task with its worktree, and return to it.
