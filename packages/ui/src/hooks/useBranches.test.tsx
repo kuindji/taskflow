@@ -235,6 +235,26 @@ test("a reload that overtakes a fetch is followed by another, for what the fetch
     expect(view().refreshing).toBe(false);
 });
 
+test("a reload that began before a fetch was done doesn't undo it", async () => {
+    await render("p1");
+    (await question(0)).answer(list("known"));
+    const fetched = await question(1);
+    server.broadcast(MSG.GIT_REPO_REFS_CHANGED, {});
+    const reload = await question(2);
+    fetched.answer(list("fetched", true));
+    await waitUntil(() => shown() === "fetched");
+
+    // Read before the fetch changed the refs.
+    reload.answer(list("known"));
+    const again = await question(3);
+    expect(again.payload.fetch).toBe(false);
+    expect(shown()).toBe("fetched");
+    again.answer(list("again"));
+    await waitUntil(() => shown() === "again");
+    await settle();
+    expect(questions).toHaveLength(4);
+});
+
 test("without a project nothing is asked", async () => {
     await render(null);
     await settle();

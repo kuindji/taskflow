@@ -187,6 +187,24 @@ test("the highlight stays on its branch when the list changes under it", async (
     expect(picked).toEqual(["fix-login"]);
 });
 
+test("Enter doesn't turn a picked branch that is gone from the list into a new one", async () => {
+    await render(ready(), "fix-login");
+    await open();
+    expect(highlighted()).toStartWith("fix-login");
+    await render(ready({ branches: branches.slice(1) }), "fix-login");
+    expect(highlighted()).toBeNull();
+    await press("Enter");
+    expect(picked).toEqual([]);
+    expect(trigger().textContent).toBe("fix-login");
+
+    await press("ArrowDown");
+    expect(highlighted()).toBe("New branch");
+    await press("Escape");
+    await open();
+    await press("ArrowUp");
+    expect(highlighted()).toStartWith("native-app");
+});
+
 test("a click picks a branch", async () => {
     await render(ready());
     await open();

@@ -26,6 +26,7 @@ export function BranchPicker({ id, view, value, onChange }: BranchPickerProps) {
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState("");
     // The highlighted row by its branch, not its place: the list can change while it is open.
+    // Undefined is the first row.
     const [highlighted, setHighlighted] = useState<string | null | undefined>(undefined);
     const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -47,8 +48,11 @@ export function BranchPicker({ id, view, value, onChange }: BranchPickerProps) {
         );
         return query ? free : [null, ...free];
     }, [branches, search]);
-    const found = rows.findIndex((row) => (row?.name ?? null) === highlighted);
-    const activeIndex = Math.max(0, found);
+    // -1 when that branch is gone: Enter must not take another row for it.
+    const activeIndex =
+        highlighted === undefined
+            ? 0
+            : rows.findIndex((row) => (row?.name ?? null) === highlighted);
 
     useEffect(() => {
         if (!open) return;
@@ -73,12 +77,12 @@ export function BranchPicker({ id, view, value, onChange }: BranchPickerProps) {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             if (rows.length === 0) return;
-            const step = e.key === "ArrowDown" ? 1 : -1;
-            const next = rows[(activeIndex + step + rows.length) % rows.length];
-            setHighlighted(next?.name ?? null);
+            const next = e.key === "ArrowDown" ? activeIndex + 1 : activeIndex - 1;
+            const index = next < 0 ? rows.length - 1 : next % rows.length;
+            setHighlighted(rows[index]?.name ?? null);
         } else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            if (rows.length > 0) pick(rows[activeIndex]);
+            if (activeIndex in rows) pick(rows[activeIndex]);
         }
     };
 
@@ -107,7 +111,7 @@ export function BranchPicker({ id, view, value, onChange }: BranchPickerProps) {
                             aria-expanded
                             aria-controls={listId}
                             aria-activedescendant={
-                                rows.length > 0 ? `${listId}-${activeIndex}` : undefined
+                                activeIndex in rows ? `${listId}-${activeIndex}` : undefined
                             }
                             placeholder="Search..."
                             value={search}

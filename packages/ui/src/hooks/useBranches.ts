@@ -43,6 +43,7 @@ export function useBranches(
         let asked = 0;
         let answered = 0;
         let lastFetch = 0;
+        let fetchesDone = 0;
         // From the last fetch: an answer without one doesn't say.
         let originReached: boolean | null = null;
 
@@ -56,6 +57,7 @@ export function useBranches(
         /** Whether the machine answered with a list. */
         const ask = async (fetch: boolean): Promise<boolean> => {
             const question = ++asked;
+            const fetchesBefore = fetchesDone;
             if (fetch) {
                 lastFetch = question;
                 update(() => ({ refreshing: true }));
@@ -68,16 +70,21 @@ export function useBranches(
                     payload,
                 );
                 if (closed) return false;
-                if (fetch) originReached = result.originReached;
-                if (question > answered) {
+                const overlapsFetch = fetchesDone !== fetchesBefore;
+                if (fetch) {
+                    originReached = result.originReached;
+                    fetchesDone++;
+                }
+                if (question > answered && (fetch || !overlapsFetch)) {
                     answered = question;
                     update(() => ({
                         status: "ready",
                         result: { ...result, originReached },
                         error: null,
                     }));
-                } else if (fetch) {
-                    // The newer list on screen was read before this fetch was done.
+                } else if (fetch || question > answered) {
+                    // A fetch and a reload overlapped, so the reload may have read the refs
+                    // from before the fetch.
                     void ask(false);
                 }
                 return true;
