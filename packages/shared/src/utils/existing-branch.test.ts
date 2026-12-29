@@ -32,17 +32,19 @@ test("a branch is local when there is a local copy", () => {
 });
 
 test("an older machine is told apart from another failure", async () => {
+    const errorAfter = (text: string) =>
+        requireExistingBranches(() => Promise.reject(new Error(text))).then(
+            () => null,
+            (error: unknown) => (error instanceof Error ? error.message : null),
+        );
     await requireExistingBranches(() => Promise.resolve({}));
     for (const text of [
         "No handler for message type: git:branches",
         'Message type "git:branches" is not permitted for mobile',
     ]) {
-        const asked = requireExistingBranches(() => Promise.reject(new Error(text)));
-        await expect(asked).rejects.toThrow(
+        expect(await errorAfter(text)).toBe(
             "Update Taskflow on this machine to use an existing branch.",
         );
     }
-    await expect(
-        requireExistingBranches(() => Promise.reject(new Error("Timed out"))),
-    ).rejects.toThrow("Timed out");
+    expect(await errorAfter("Timed out")).toBe("Timed out");
 });
