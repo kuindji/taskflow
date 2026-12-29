@@ -1,15 +1,15 @@
 # Handoff: tasks from existing branches (TSK-113)
 
-**Next step:** section 4. The owner approved the plan on 2026-12-29, without a fourth review, to be built in chained sessions (`chain.md`).
+**Next step:** section 5. The owner approved the plan on 2026-12-29, without a fourth review, to be built in chained sessions (`chain.md`).
 
-**Base of section 4:** `f5ac374b`.
+**Base of section 5:** `cfa74e83`.
 
 | Section | Status | Commits | Review |
 |---|---|---|---|
 | 1. Branch list and states | done | `0a43535d`, `2f3e5aac`, `f974c644` | Neon, round 1: `Clear with non-blocking follow-ups`; the one follow-up is fixed |
 | 2. Task on a branch, worktree-only delete | done | `36ec0c71`, `9f11d03b`, `76c00272`, `3bf4b8bb`, `4abe2ac7`, `372ae30d` | Codex, rounds 1 to 3: `Changes required`; the last blocking finding fixed in `372ae30d`, the other accepted. The owner agreed on 2026-12-29 to go on without a fourth round |
 | 3. Deleting branches | done | `a5f28d47`, `f5ac374b` | Neon, round 1: `Clear with non-blocking follow-ups`; the one follow-up is left for section 5, see below |
-| 4. Desktop: New Task and Delete task | open | | |
+| 4. Desktop: New Task and Delete task | done | `974f0dc5`, `058caae8`, `7f04a4f3`, `97d3e926`, `cfa74e83` | Codex, rounds 1 and 2: `Changes required`, two findings each, all fixed; round 3: `Clear` |
 | 5. Desktop: Branches panel | open | | |
 | 6. CLI, phone and the real check | open | | |
 
@@ -61,7 +61,22 @@ Accepted in section 2:
 - `GitRunOptions` has `timeoutMs`. `createBranchService` takes `git` and `pushTimeoutMs`, both optional.
 - `tests/services/branch-delete.test.ts` runs everything against real repositories; it takes 25 s on `ubuntu-desktop` and a minute on the loaded Mac. All backend tests, lint and typecheck passed on `ubuntu-desktop`, but for "shows a spinner once", which is known to fail there.
 
+## From section 4
+
+- `useBranches(project, reloadKey)` in `hooks/useBranches.ts`. `refresh()` asks origin; `refreshing` is true meanwhile. With `status: "ready"`, `error` can still be set: the last question failed and the list is from before it. `result.originReached` stays that of the last fetch when a reload didn't ask origin.
+- A fetch and a reload that overlap are followed by one more reload, as either answer may be out of date. Keep this when the states are added.
+- A list can change while someone is choosing from it. The picker keeps its highlight on the branch, not the place, and Enter does nothing when that branch is gone. Three of the four review findings were about late answers: expect the same questions for the panel and its delete dialog.
+- `requestNewTaskOnBranch(projectId, branch)` in `task-creation-store` opens New Task with the branch picked. Nothing calls it yet: it is for the panel's Create task.
+- `formatRelativeTimeInWords` now says months and years: "6 months ago". `selectTriggerVariants` is in `components/ui/select-trigger-variants.ts`, for a picker that should look like a select.
+- `BranchPicker` rows read "local" when there is a local copy, else "origin".
+- A new hook or store that calls `sendRequest` or `onEvent` must register a reset, or be listed in `store-reset.test.ts` with the reason.
+- In component tests, answer `AGENTS_LIST` with `{ agents: [] }`, and send a marker request before closing the connection, or unanswered requests fail the run.
+- Both dialogs were tried in the browser UI on a sandboxed backend and a temporary repository, with an origin-only branch, up to "Delete worktree only", which kept the branch. `bunx vite` fails there when `packages/ui/node_modules/.monaco` exists, on node 26; `bun --bun vite` works.
+- `SdkSessionPane.drafts.test.tsx` has three failures, "when the chat went on for more than a page since", on the Mac and on `ubuntu-desktop`, also at `380b445d`. They aren't from this work. All other UI and shared tests, lint and typecheck passed on `ubuntu-desktop` at `97d3e926`; `SdkSessionPane.test.tsx` failed once under load there and passed three times when run again. One file per process, eight at a time, takes about a minute. After `cfa74e83` only the touched test files, typecheck and lint were run.
+
 ## Deviations
+
+- Section 4: with a branch picked, the Branch field stays even if the machine stops answering, so the branch is always sent. The title's tooltip says that the branch's name is used when it is empty. The picker shows the reason when no branch is listed. The delete payloads are tested through `TaskCard`, not separately in the store.
 
 - Section 3: tasks 1 and 2 share one commit. The preview refuses a held branch, too. Without an `origin`, nothing counts as safe there, as when it is out of reach. After the push the remote-tracking ref is deleted when git left it, which it does in a clone made for a single branch. A push that fails for another reason than time says `Nothing was deleted here. The branch on origin could not be deleted: <reason>`. A locked worktree only stops a deletion that includes the worktree. The phone's refusal is tested in `mobile-policy.test.ts`.
 
