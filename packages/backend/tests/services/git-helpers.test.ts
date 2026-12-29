@@ -117,6 +117,15 @@ describe("Git query runner", () => {
         expect(error.reason).toBe("timeout");
     });
 
+    it("another limit applies when it is given, also to a write", async () => {
+        const proc = harness();
+        const result = proc.git(["push"], "/repo", { timeoutMs: 60_000 });
+        expect(proc.state.timers).toEqual([60_000]);
+        proc.fireTimer();
+        await expectRejects(result, "Git query timed out after 60 seconds");
+        expect(proc.state.kills).toBe(1);
+    });
+
     it("timeout settles after Git exits even when helpers keep both pipes open", async () => {
         const proc = harness(true, true);
         const result = proc.git(["status"], "/repo", { readOnly: true });

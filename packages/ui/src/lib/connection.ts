@@ -26,6 +26,9 @@ const REQUEST_TIMEOUTS: Partial<Record<string, number>> = {
     [MSG.TASK_CREATE]: 120_000,
     // Many branches, or one that git gives up on after half a minute.
     [MSG.GIT_BRANCH_STATES]: 120_000,
+    // They wait for origin, and for other work in the repository.
+    [MSG.GIT_BRANCH_DELETE_PREVIEW]: 300_000,
+    [MSG.GIT_BRANCH_DELETE]: 300_000,
     // A little over what the backend gives the agent.
     [MSG.GIT_GENERATE_COMMIT_MSG]: 150_000,
 };

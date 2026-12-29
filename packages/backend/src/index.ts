@@ -736,7 +736,7 @@ async function main() {
             }
         }
 
-        const branches = createBranchService({ taskStore: store });
+        const branches = createBranchService({ taskStore: store, git: gitService });
         const worktreeSetup = createWorktreeSetup({
             taskStore: store,
             gitService,

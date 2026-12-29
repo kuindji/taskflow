@@ -3,6 +3,8 @@ interface GitRunOptions {
     literalPathspecs?: boolean;
     readOnly?: boolean;
     maxOutputBytes?: number;
+    /** Gives up after this long. A read-only query always has a limit. */
+    timeoutMs?: number;
     /** Observe raw stdout bytes before UTF-8 decoding, for preview binary detection. */
     onStdout?(chunk: Uint8Array): void;
 }
@@ -67,11 +69,14 @@ function createGitRunner(deps: GitRunnerDependencies) {
             }
             cancelReadersAfterExit();
         };
-        const cancelTimer = options.readOnly
-            ? deps.timer(() => {
-                  fail(new GitQueryLimitError("timeout", "Git query timed out after 30 seconds"));
-              }, QUERY_TIMEOUT_MS)
-            : undefined;
+        const timeoutMs = options.timeoutMs ?? (options.readOnly ? QUERY_TIMEOUT_MS : undefined);
+        const cancelTimer =
+            timeoutMs === undefined
+                ? undefined
+                : deps.timer(() => {
+                      const message = `Git query timed out after ${timeoutMs / 1000} seconds`;
+                      fail(new GitQueryLimitError("timeout", message));
+                  }, timeoutMs);
 
         const read = async (
             reader: ReadableStreamDefaultReader<Uint8Array>,

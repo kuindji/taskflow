@@ -1,6 +1,8 @@
 import { join } from "path";
 import type {
     GitBranch,
+    GitBranchDeletePayload,
+    GitBranchDeletePreview,
     GitBranchesResult,
     GitBranchHold,
     GitBranchStatesResult,
@@ -10,13 +12,28 @@ import type {
 } from "@taskflow/shared";
 import { realFolder } from "../utils/real-folder";
 import { ConflictError } from "./errors";
-import { fetchOrigin, readBranches, readBranchStates, repoIdentity } from "./git-branches";
+import {
+    deleteLocalBranch,
+    deleteOriginBranch,
+    fetchOrigin,
+    readBases,
+    readBranches,
+    readBranchStates,
+    readLoss,
+    readOperation,
+    repoIdentity,
+} from "./git-branches";
+import { GitQueryLimitError } from "./git-helpers";
+import { GitService } from "./git-service";
 import { KeyedQueue } from "./keyed-queue";
 import type { TaskStore } from "./task-store";
 import { isPathInsideDirectory } from "./theme-service";
 
 interface BranchServiceDeps {
     taskStore: TaskStore;
+    git?: Pick<GitService, "status" | "removeWorktree">;
+    /** How long origin gets to delete a branch. */
+    pushTimeoutMs?: number;
 }
 
 type Repo = NonNullable<Awaited<ReturnType<typeof readBranches>>>;
@@ -51,8 +68,21 @@ function requestedBranch(
     return name;
 }
 
+/** The commits that deleting the chosen copies would lose. */
+function lossOf(
+    lost: GitBranchDeletePreview["lost"],
+    { local, origin }: GitBranchDeletePayload["remove"],
+): number {
+    if (local) return origin ? lost.both : lost.local;
+    return origin ? lost.origin : 0;
+}
+
 /** Knows which branches a project's repository has, and what each one is used for. */
-function createBranchService({ taskStore }: BranchServiceDeps) {
+function createBranchService({
+    taskStore,
+    git = new GitService(),
+    pushTimeoutMs = 60_000,
+}: BranchServiceDeps) {
     const repoQueue = new KeyedQueue();
 
     async function getProject(projectId: string): Promise<Project> {
@@ -187,6 +217,86 @@ function createBranchService({ taskStore }: BranchServiceDeps) {
         return branches.find((branch) => branch.name === name);
     }
 
+    async function countChangedFiles(worktreePath: string): Promise<number> {
+        const { stagedFiles, unstagedFiles } = await git.status(worktreePath);
+        return new Set([...stagedFiles, ...unstagedFiles].map((file) => file.path)).size;
+    }
+
+    /** What deleting a branch would do, as of now. Throws when it can't be deleted. */
+    async function inspect(projectId: string, name: string) {
+        const project = await getProject(projectId);
+        const originReached = await fetchOrigin(project.path);
+        const repo = await readBranches(project.path);
+        const { branches } = await describe(project, repo, originReached);
+        const branch = branches.find((candidate) => candidate.name === name);
+        if (!repo || !branch) throw new ConflictError(`Branch "${name}" was not found`);
+        const { local, origin, hold } = branch;
+        if (hold && hold.kind !== "worktree") {
+            throw new ConflictError(branchHoldMessage(name, hold));
+        }
+        const worktree = hold && repo.worktrees.find((entry) => entry.path === hold.path);
+        const bases = readBases(repo, repo.base, originReached === true);
+        const preview: GitBranchDeletePreview = {
+            local,
+            origin,
+            originReached,
+            ...(await readLoss(project.path, branch, bases, originReached)),
+            worktree: worktree
+                ? { path: worktree.path, changedFiles: await countChangedFiles(worktree.path) }
+                : null,
+        };
+        return {
+            repoPath: project.path,
+            base: repo.base,
+            preview,
+            locked: worktree?.locked === true,
+        };
+    }
+
+    /** Throws why the deletion can't start. */
+    async function assertDeletable(
+        { branch, remove, seen }: GitBranchDeletePayload,
+        { preview, locked }: Awaited<ReturnType<typeof inspect>>,
+    ): Promise<void> {
+        const { local, origin, originReached, worktree, lost } = preview;
+        const nothingChosen = !remove.worktree && !remove.local && !remove.origin;
+        if (
+            nothingChosen ||
+            (remove.worktree && !worktree) ||
+            (remove.local && !local) ||
+            (remove.origin && !origin)
+        ) {
+            throw new ConflictError("Nothing to delete");
+        }
+        if (worktree) {
+            if (remove.local && !remove.worktree) {
+                throw new ConflictError(`Branch "${branch}" is checked out in ${worktree.path}`);
+            }
+            if (remove.worktree && locked) {
+                throw new ConflictError(`The worktree ${worktree.path} is locked`);
+            }
+            // It can have commits that no branch has.
+            const operation = await readOperation(worktree.path);
+            if (operation) {
+                throw new ConflictError(
+                    `The worktree ${worktree.path} is in the middle of a ${operation.kind}`,
+                );
+            }
+        }
+        if (originReached === false && (remove.origin || seen.originReached !== false)) {
+            throw new ConflictError("Could not reach origin. Nothing was deleted.");
+        }
+        const asSeen =
+            local === seen.local &&
+            origin === seen.origin &&
+            // Written so that a number missing in the request is a refusal, too.
+            lossOf(lost, remove) <= seen.lost &&
+            (worktree?.changedFiles ?? 0) <= seen.changedFiles;
+        if (!asSeen) {
+            throw new ConflictError(`Branch "${branch}" has changed. Nothing was deleted.`);
+        }
+    }
+
     return {
         exclusive,
 
@@ -221,6 +331,86 @@ function createBranchService({ taskStore }: BranchServiceDeps) {
                 if (!found) throw new ConflictError(`Branch "${branch}" was not found`);
                 if (found.hold) throw new ConflictError(branchHoldMessage(branch, found.hold));
                 return create();
+            });
+        },
+
+        async deletePreview(projectId: string, branch: string): Promise<GitBranchDeletePreview> {
+            return (await inspect(projectId, branch)).preview;
+        },
+
+        /** Origin's copy goes first, then the worktree, then the local copy. */
+        async deleteBranch(payload: GitBranchDeletePayload): Promise<void> {
+            const { projectId, branch, remove, seen } = payload;
+            return exclusive(projectId, async () => {
+                const found = await inspect(projectId, branch);
+                await assertDeletable(payload, found);
+                const { repoPath, base, preview } = found;
+                const { local, origin, originReached, worktree } = preview;
+
+                /** Looks again, because the steps before took time. */
+                const assertUnchanged = async (worktreePath: string | null) => {
+                    const repo = await readBranches(repoPath);
+                    const now = repo?.branches.find(({ name }) => name === branch);
+                    if (!repo || now?.local !== local) throw new Error("the branch has changed");
+                    if (now.worktreePath !== worktreePath) {
+                        throw new Error(
+                            now.worktreePath
+                                ? `it is checked out in ${now.worktreePath}`
+                                : "it has another branch now",
+                        );
+                    }
+                    const bases = readBases(repo, base, originReached === true);
+                    const { lost } = await readLoss(repoPath, preview, bases, originReached);
+                    if (lossOf(lost, remove) > seen.lost) {
+                        throw new Error("more commits would be lost now");
+                    }
+                };
+
+                let done = "";
+                const step = async (failure: string, work: () => Promise<void>) => {
+                    try {
+                        await work();
+                    } catch (error) {
+                        const reason = error instanceof Error ? error.message : String(error);
+                        const message = `${failure}: ${reason}`;
+                        throw new Error(done ? `${done}. ${message}` : message, { cause: error });
+                    }
+                };
+
+                if (remove.origin && origin) {
+                    const failure =
+                        "Nothing was deleted here. The branch on origin could not be deleted";
+                    await step(failure, () =>
+                        deleteOriginBranch(repoPath, branch, origin, pushTimeoutMs),
+                    ).catch((error: Error) => {
+                        if (!(error.cause instanceof GitQueryLimitError)) throw error;
+                        throw new Error(
+                            "Could not confirm that origin deleted the branch. Nothing was deleted here.",
+                            { cause: error.cause },
+                        );
+                    });
+                    done = "Deleted on origin";
+                }
+                if (remove.worktree && worktree) {
+                    await step("The worktree could not be removed", async () => {
+                        await assertUnchanged(worktree.path);
+                        const operation = await readOperation(worktree.path);
+                        if (operation) {
+                            throw new Error(`it is in the middle of a ${operation.kind}`);
+                        }
+                        if ((await countChangedFiles(worktree.path)) > seen.changedFiles) {
+                            throw new Error("more files have changed");
+                        }
+                        await git.removeWorktree(repoPath, worktree.path);
+                    });
+                    done = done ? `${done} and removed the worktree` : "Removed the worktree";
+                }
+                if (remove.local && local) {
+                    await step("The local branch could not be deleted", async () => {
+                        await assertUnchanged(null);
+                        await deleteLocalBranch(repoPath, branch, local);
+                    });
+                }
             });
         },
 

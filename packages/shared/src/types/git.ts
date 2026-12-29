@@ -181,3 +181,17 @@ export interface GitBranchStatesResult extends GitBranchesResult {
     /** By branch name. The base has none, nor has a branch whose check failed. */
     states: Record<string, GitBranchState>;
 }
+
+/** What deleting a branch would remove, read after asking origin. */
+export interface GitBranchDeletePreview {
+    /** Full commit hash of each copy; null when it doesn't exist. */
+    local: string | null;
+    origin: string | null;
+    /** null when there is no origin. Unless true, nothing on origin counts as safe. */
+    originReached: boolean | null;
+    merged: boolean;
+    /** The worktree that has the branch, if no task has it. */
+    worktree: { path: string; changedFiles: number } | null;
+    /** Commits lost by deleting only the local copy, only origin's, or both. */
+    lost: { local: number; origin: number; both: number };
+}

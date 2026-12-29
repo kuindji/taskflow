@@ -44,6 +44,8 @@ describe("mobile WS allowlist", () => {
             MSG.GIT_DIFF_FILE,
             MSG.GIT_DIFF_FILE_CONTENT,
             MSG.GIT_BRANCH_STATES,
+            MSG.GIT_BRANCH_DELETE_PREVIEW,
+            MSG.GIT_BRANCH_DELETE,
         ]) {
             await expectRejects(guard(type, {}, ctx), /not permitted for mobile/);
         }

@@ -7,6 +7,8 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { MSG } from "@taskflow/shared";
 import type {
+    GitBranchDeletePayload,
+    GitBranchDeletePreview,
     GitBranchesResult,
     GitCheckPrResult,
     GitCreatePrResult,
@@ -193,6 +195,28 @@ describe("git handlers", () => {
                 "Project not found",
             );
         }
+    });
+
+    it("deletes a branch, and tells of a change even when it was refused", async () => {
+        await runGit(["init", "-q", "-b", "main"], projectPath);
+        await runGit(["config", "user.name", "Test"], projectPath);
+        await runGit(["config", "user.email", "test@test.com"], projectPath);
+        await runGit(["commit", "-q", "--allow-empty", "-m", "one"], projectPath);
+        await runGit(["branch", "topic"], projectPath);
+        const ref = { projectId, branch: "topic" };
+        const preview = await router.handle(MSG.GIT_BRANCH_DELETE_PREVIEW, ref);
+        const { local, origin, originReached, lost } = preview as GitBranchDeletePreview;
+        expect(lost).toEqual({ local: 0, origin: 0, both: 0 });
+        const request: GitBranchDeletePayload = {
+            ...ref,
+            remove: { worktree: false, local: true, origin: false },
+            seen: { local, origin, originReached, changedFiles: 0, lost: 0 },
+        };
+        expect(await router.handle(MSG.GIT_BRANCH_DELETE, request)).toEqual({ success: true });
+        expect(await runGit(["branch", "--list", "topic"], projectPath)).toBe("");
+        await expectRejects(() => router.handle(MSG.GIT_BRANCH_DELETE, request), "was not found");
+        const changed = { type: MSG.GIT_REPO_REFS_CHANGED, payload: { projectId } };
+        expect(broadcasts).toEqual([changed, changed]);
     });
 
     it("GIT_CHECK_PR preserves found none and unavailable states", async () => {

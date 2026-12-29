@@ -12,6 +12,8 @@ import type {
     GitRepoRefsPayload,
     GitBranchesPayload,
     GitBranchStatesPayload,
+    GitBranchDeletePreviewPayload,
+    GitBranchDeletePayload,
     GitCommitPayload,
     GitPullPayload,
     GitFetchPayload,
@@ -183,6 +185,25 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
     router.register(MSG.GIT_BRANCH_STATES, async (payload) => {
         const { projectId } = payload as GitBranchStatesPayload;
         return branches.states(projectId);
+    });
+
+    router.register(MSG.GIT_BRANCH_DELETE_PREVIEW, async (payload) => {
+        const { projectId, branch } = payload as GitBranchDeletePreviewPayload;
+        return branches.deletePreview(projectId, branch);
+    });
+
+    router.register(MSG.GIT_BRANCH_DELETE, async (payload) => {
+        const request = payload as GitBranchDeletePayload;
+        try {
+            await branches.deleteBranch(request);
+        } finally {
+            // Also after a failure: a part may be gone, or the list was out of date.
+            broadcast({
+                type: MSG.GIT_REPO_REFS_CHANGED,
+                payload: { projectId: request.projectId },
+            });
+        }
+        return { success: true };
     });
 
     router.register(MSG.GIT_PULL, async (payload) => {

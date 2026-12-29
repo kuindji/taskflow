@@ -1,6 +1,11 @@
 import { readFile } from "fs/promises";
 import { join, resolve } from "path";
-import type { GitBranch, GitBranchState, GitWorktreeEntry } from "@taskflow/shared";
+import type {
+    GitBranch,
+    GitBranchDeletePreview,
+    GitBranchState,
+    GitWorktreeEntry,
+} from "@taskflow/shared";
 import { realFolder } from "../utils/real-folder";
 import { git, GitQueryLimitError } from "./git-helpers";
 import { listWorktrees } from "./git-worktree";
@@ -74,17 +79,23 @@ async function repoIdentity(repoPath: string): Promise<string | null> {
     return output === null ? null : realFolder(resolve(repoPath, output.replace(/\r?\n$/, "")));
 }
 
-/** The branch that a rebase or a bisect took off a worktree and will put back. */
-async function branchInProgress(worktreePath: string): Promise<string | null> {
+/** The rebase or bisect that a worktree is in the middle of, and the branch it will put back. */
+async function readOperation(
+    worktreePath: string,
+): Promise<{ kind: "rebase" | "bisect"; branch: string } | null> {
     const gitDir = await queryOrNull(["rev-parse", "--absolute-git-dir"], worktreePath);
     if (gitDir === null) return null;
-    for (const file of ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"]) {
+    for (const [file, kind] of [
+        ["rebase-merge/head-name", "rebase"],
+        ["rebase-apply/head-name", "rebase"],
+        ["BISECT_START", "bisect"],
+    ] as const) {
         const content = await readFile(join(gitDir.trim(), file), "utf8").catch(() => null);
         if (content === null) continue;
         // A rebase writes the full name, a bisect the short one. Neither is a branch
         // when it began on a detached HEAD.
         const name = content.trim();
-        return name.startsWith(LOCAL) ? name.slice(LOCAL.length) : name;
+        return { kind, branch: name.startsWith(LOCAL) ? name.slice(LOCAL.length) : name };
     }
     return null;
 }
@@ -96,8 +107,8 @@ async function readWorktrees(
     const present = (await listWorktrees(repoPath)).filter((entry) => !entry.prunable);
     return Promise.all(
         present.map(async (entry) => {
-            const branch = entry.detached ? await branchInProgress(entry.path) : null;
-            return branch !== null && branches.has(branch) ? { ...entry, branch } : entry;
+            const branch = entry.detached ? (await readOperation(entry.path))?.branch : undefined;
+            return branch !== undefined && branches.has(branch) ? { ...entry, branch } : entry;
         }),
     );
 }
@@ -186,6 +197,40 @@ async function isMerged(repoPath: string, copy: string, bases: string[]): Promis
     return false;
 }
 
+/** The commits that branches are compared with: the versions of the base. */
+function readBases(repo: RepoBranches, name: string | null, withOrigin = true): string[] {
+    const base = repo.branches.find((branch) => branch.name === name);
+    const copies = [base?.local ?? null, (withOrigin && base?.origin) || null];
+    return [...new Set(copies)].filter((copy) => copy !== null);
+}
+
+/** Whether a branch is merged into the bases, and how many commits only its copies have. */
+async function readLoss(
+    repoPath: string,
+    { local, origin }: Pick<GitBranch, "local" | "origin">,
+    bases: string[],
+    originReached: boolean | null,
+): Promise<Pick<GitBranchDeletePreview, "merged" | "lost">> {
+    const unmerged = async (copy: string | null) =>
+        copy !== null && !(await isMerged(repoPath, copy, bases)) ? copy : null;
+    const [here, there] = [await unmerged(local), await unmerged(origin)];
+    const count = async (deleted: (string | null)[], kept: (string | null)[]) => {
+        const copies = deleted.filter((copy) => copy !== null);
+        if (copies.length === 0) return 0;
+        const safe = [...bases, ...kept.filter((copy) => copy !== null)];
+        const args = ["rev-list", "--count", ...copies, "--not", ...safe];
+        return Number(await query(args, repoPath));
+    };
+    return {
+        merged: here === null && there === null,
+        lost: {
+            local: await count([here], [originReached ? origin : null]),
+            origin: await count([there], [local]),
+            both: await count([here, there], []),
+        },
+    };
+}
+
 async function readState(
     repoPath: string,
     branch: RepoBranch,
@@ -210,10 +255,9 @@ async function readBranchStates(
     repoPath: string,
     repo: RepoBranches,
 ): Promise<Record<string, GitBranchState>> {
-    const base = repo.branches.find((branch) => branch.name === repo.base);
-    if (!base) return {};
-    const bases = [...new Set([base.local, base.origin])].filter((copy) => copy !== null);
-    const others = repo.branches.filter((branch) => branch !== base);
+    const bases = readBases(repo, repo.base);
+    if (bases.length === 0) return {};
+    const others = repo.branches.filter((branch) => branch.name !== repo.base);
     const states = await mapLimited(others, (branch) => readState(repoPath, branch, bases));
     return Object.fromEntries(
         others.flatMap(({ name }, index) => {
@@ -237,4 +281,36 @@ async function fetchOrigin(repoPath: string): Promise<boolean | null> {
     return true;
 }
 
-export { fetchOrigin, findBranchWorktree, readBranches, readBranchStates, repoIdentity };
+/** Deletes origin's copy if it still is at this commit. */
+async function deleteOriginBranch(
+    repoPath: string,
+    branch: string,
+    hash: string,
+    timeoutMs: number,
+): Promise<void> {
+    const ref = `${LOCAL}${branch}`;
+    const lease = `--force-with-lease=${ref}:${hash}`;
+    await git(["push", "--no-verify", lease, "origin", `:${ref}`], repoPath, { timeoutMs });
+    // Git has done this already, but only for a branch that a configured refspec covers.
+    await succeeds(["update-ref", "--no-deref", "-d", `${ORIGIN}${branch}`, hash], repoPath);
+}
+
+/** Deletes the local copy if it still is at this commit, which `branch -D` doesn't check. */
+async function deleteLocalBranch(repoPath: string, branch: string, hash: string): Promise<void> {
+    await git(["update-ref", "--no-deref", "-d", `${LOCAL}${branch}`, hash], repoPath);
+    // It fails when the branch has no settings.
+    await succeeds(["config", "--remove-section", `branch.${branch}`], repoPath);
+}
+
+export {
+    deleteLocalBranch,
+    deleteOriginBranch,
+    fetchOrigin,
+    findBranchWorktree,
+    readBases,
+    readBranches,
+    readBranchStates,
+    readLoss,
+    readOperation,
+    repoIdentity,
+};

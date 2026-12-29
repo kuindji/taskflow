@@ -10,7 +10,14 @@ import type {
     TaskWorktreePr,
 } from "./task";
 import type { FileNode } from "./file";
-import type { GitStatusResult, GitFileStatus, ChangeStats, GitPrProvider, GitPrState } from "./git";
+import type {
+    GitStatusResult,
+    GitFileStatus,
+    ChangeStats,
+    GitPrProvider,
+    GitPrState,
+    GitBranchDeletePreview,
+} from "./git";
 import type { SystemInfo } from "./system";
 import type {
     AgentLaunchOptions,
@@ -616,6 +623,23 @@ export interface GitBranchesPayload {
 
 export interface GitBranchStatesPayload {
     projectId: string;
+}
+
+export interface GitBranchDeletePreviewPayload {
+    projectId: string;
+    branch: string;
+}
+
+export interface GitBranchDeletePayload {
+    projectId: string;
+    branch: string;
+    remove: { worktree: boolean; local: boolean; origin: boolean };
+    /** What the preview said. */
+    seen: Pick<GitBranchDeletePreview, "local" | "origin" | "originReached"> & {
+        changedFiles: number;
+        /** The number shown for the chosen copies; 0 for only the worktree. */
+        lost: number;
+    };
 }
 
 export interface GitStagePayload {
