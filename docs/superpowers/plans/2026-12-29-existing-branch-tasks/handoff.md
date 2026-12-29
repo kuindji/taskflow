@@ -1,6 +1,6 @@
 # Handoff: tasks from existing branches (TSK-113)
 
-**Next step:** none of the plan is left to build. The chain stopped at its review limit: round 3 of section 6 ended in `Changes required`. Its findings are fixed in `849c6cfa`, which nobody has reviewed. The owner decides whether that needs another round. Then: push, a version, TestFlight, and the owner tries it.
+**Next step:** the owner tries it. Everything is built, and released on 2026-12-29 in desktop 0.21.9 (`7fe55dab`) and on TestFlight (20:31). Round 3 of section 6 ended in `Changes required`; its findings are fixed in `849c6cfa`, which the owner chose to release without another review.
 
 | Section | Status | Commits | Review |
 |---|---|---|---|
