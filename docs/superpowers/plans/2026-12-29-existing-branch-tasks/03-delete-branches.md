@@ -69,14 +69,14 @@ A copy that doesn't exist counts 0. `changedFiles` is staged plus unstaged plus 
 Inside `exclusive`. It makes the preview again, fetch included, and compares. All of this comes before the first change:
 
 1. Refused for a hold of kind `task`, `base` or `elsewhere`, with `branchHoldMessage`. Nothing chosen, or a copy chosen that doesn't exist: `Nothing to delete`.
-2. A worktree exists, `local` is chosen and `worktree` isn't: `Branch "<b>" is checked out in <path>`. A locked worktree: `The worktree <path> is locked`.
+2. A worktree exists, `local` is chosen and `worktree` isn't: `Branch "<b>" is checked out in <path>`. A locked worktree: `The worktree <path> is locked`. A worktree in the middle of a rebase or bisect, whatever is chosen: `The worktree <path> is in the middle of a rebase`, or `... of a bisect`: it can have commits that no branch has.
 3. `seen.originReached` is true and the new preview didn't reach it, or `origin` is chosen and it wasn't reached: `Could not reach origin. Nothing was deleted.`
 4. Compared with `seen`: `local` or `origin` differs, or the loss for the chosen copies or `changedFiles` is higher: `Branch "<b>" has changed. Nothing was deleted.` The loss covers a base that moved.
 
 Then, in this order, stopping at the first failure:
 - origin: `push --no-verify --force-with-lease=refs/heads/<b>:<hash> origin :refs/heads/<b>`, at most 60 s. Out of time: `Could not confirm that origin deleted the branch. Nothing was deleted here.`
 - worktree: look again, because the push took time: `findBranchWorktree` still answers that path, the local hash is the same, `changedFiles` isn't higher, and the loss for the chosen copies, counted by their hashes against the bases as they are now, isn't higher. Then `removeWorktree`
-- local: the hash and the loss once more, right before `deleteBranch`. Keep `git branch -D` there: `update-ref -d` also deletes a branch that is being rebased (tried)
+- local: the loss once more, and `findBranchWorktree` answers null (it knows a branch in a rebase, see section 1). Then `update-ref --no-deref -d refs/heads/<b> <hash>`, which refuses a branch that moved, and `config --remove-section branch.<b>`, whose failure is ignored. Not `branch -D`: it deletes whatever the branch points to by then
 
 A failure after the first step says what is done: `Deleted on origin. The worktree could not be removed: <reason>`, `Deleted on origin and removed the worktree. The local branch could not be deleted: <reason>`, and the same without the parts that weren't chosen. Broadcast `GIT_REPO_REFS_CHANGED` with the project's ID afterwards, also after a failure.
 
@@ -87,7 +87,7 @@ A failure after the first step says what is done: `Deleted on origin. The worktr
   - `origin` got a new commit after the preview: refused, both copies there; also when only `local` was chosen
   - a new local commit, and a new changed file, after the preview: refused
   - merged into an unpushed local `main` at the preview, then `main` was reset: refused; reset during the push: `origin`'s copy is gone, the local branch is there, and the error says so
-  - a worktree without a task stopped in a rebase: the preview has that worktree, and deleting only `local` is refused
+  - a worktree without a task stopped in a rebase: the preview has that worktree, and every choice is refused, also after `commit --amend` left it clean
   - a push that hangs (a `pre-receive` hook that sleeps, with a short limit passed in by the test): the message above, and the queue goes on
   - during the push (a `pre-receive` hook that does it) the worktree gets a commit, or a first untracked file: `origin`'s copy is gone, the worktree and the local branch are there, and the error says so
   - `origin` out of reach after a preview that reached it: refused. Preview that didn't reach it, local only: works

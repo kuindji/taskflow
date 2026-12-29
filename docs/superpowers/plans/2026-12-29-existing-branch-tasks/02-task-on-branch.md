@@ -45,13 +45,13 @@ findBranchWorktree(repoPath: string, branch: string): Promise<string | null>;
 
 `addWorktreeForBranch`:
 - the branch is registered at a folder that is gone: `worktree prune` first
-- local copy: `worktree add -- <path> <branch>`; only on `origin`: `worktree add --no-track -b <branch> -- <path> refs/remotes/origin/<branch>`, then `config branch.<branch>.remote origin` and `config branch.<branch>.merge refs/heads/<branch>`. Not `--track`: it fails in a single-branch clone (tried)
+- local copy: `worktree add -- <path> <branch>`; only on `origin`: `worktree add --track -b <branch> -- <path> refs/remotes/origin/<branch>`. In a single-branch clone that fails unless `remote.origin.fetch` covers the branch, so when no configured refspec does, run `remote set-branches --add origin <branch>` first (tried: `@{upstream}` and the ahead count work then)
 
 `fastForwardToOrigin` uses `merge --ff-only refs/remotes/origin/<branch>`. Setup calls it after the checkout, as its own step.
 
 - [ ] Write the failing tests in `git-worktree.test.ts`:
   - only on `origin`: HEAD equals `origin`'s hash and `branch@{upstream}` is `origin/<branch>`
-  - in a `--single-branch` clone after `fetchOrigin`: works, and a plain `git push` of a new commit reaches `origin`
+  - in a `--single-branch` clone after `fetchOrigin`: works, `branch@{upstream}` is `origin/<branch>`, and after a new commit `GitService.status` says `ahead: 1`, which the Push button needs
   - local 2 behind: HEAD is `origin`'s hash. Local ahead, and diverged: the local hash is unchanged
   - a tag of the same name on another commit: the branch is checked out, not detached
   - its old worktree folder was deleted by hand: works
