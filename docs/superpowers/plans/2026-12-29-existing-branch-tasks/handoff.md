@@ -1,8 +1,6 @@
 # Handoff: tasks from existing branches (TSK-113)
 
-**Next step:** section 6. The owner approved the plan on 2026-12-29, without a fourth review, to be built in chained sessions (`chain.md`).
-
-**Base of section 6:** `9f3bc8a5`.
+**Next step:** none of the plan is left to build. The chain stopped at its review limit: round 3 of section 6 ended in `Changes required`. Its findings are fixed in `849c6cfa`, which nobody has reviewed. The owner decides whether that needs another round. Then: push, a version, TestFlight, and the owner tries it.
 
 | Section | Status | Commits | Review |
 |---|---|---|---|
@@ -11,7 +9,7 @@
 | 3. Deleting branches | done | `a5f28d47`, `f5ac374b` | Neon, round 1: `Clear with non-blocking follow-ups`; the one follow-up is left for section 5, see below |
 | 4. Desktop: New Task and Delete task | done | `974f0dc5`, `058caae8`, `7f04a4f3`, `97d3e926`, `cfa74e83` | Codex, rounds 1 and 2: `Changes required`, two findings each, all fixed; round 3: `Clear` |
 | 5. Desktop: Branches panel | done | `e0c9f662`, `8e43b285`, `9d14b2ba`, `9f3bc8a5` | Neon, round 1: `Clear with non-blocking follow-ups`; the one follow-up is fixed in `9f3bc8a5` |
-| 6. CLI, phone and the real check | open | | |
+| 6. CLI, phone and the real check | done | `37c60e72`, `de2c8408`, `0a81ef6c`, `8471c5f6`, `a9c8e183`, `994d2f3b`, `849c6cfa` | Codex, rounds 1 to 3: `Changes required`, all about how the CLI reads its options and one about older backends; nothing in the phone. The last fixes, `849c6cfa`, are unreviewed |
 
 ## Facts
 
@@ -86,7 +84,29 @@ Accepted in section 2:
 - Tried in the browser UI on a sandboxed backend and a temporary repository: 150, 220 and 500 px, a dark and a light theme, a long name; deleting a worktree with its branch, a branch that moved while the dialog was open, a push, Create task (the dialog opened with the branch), Open task, Info and Branches in one slot. Not tried by hand: deleting on `origin`, `origin` out of reach, an archived task. Section 6 covers the first two.
 - All tests but the TUI's ran on `ubuntu-desktop` at `9d14b2ba`. "shows a spinner once" and three in `SdkSessionPane.drafts.test.tsx` fail there as before. `terminal-queries`, `no-lucide`, and the phone's `push`, `HtmlRender` and `ChatFeed` tests failed there and pass on the Mac. oxlint crashed there (a panic in tsgolint); lint and typecheck pass on the Mac. After `9f3bc8a5` only the touched tests, typecheck and lint of the touched folders were run.
 
+## From section 6
+
+- `packages/shared/src/utils/existing-branch.ts` has what desktop and phone share: `freeBranches`, `branchPlaceAndAge`, `requireExistingBranches`. `relative-time.ts` moved from `ui` to `shared`.
+- `GET /api/system/info` has `taskBranches: true`. The CLI asks for it before a create with `--branch`: a newer CLI can meet an older backend, as a dev backend replaces the script that both use. An unknown REST route answers 200 with a banner, not 404.
+- In `task create` and `task delete` both CLIs refuse an unknown option, a bare `--`, and in `create` an option without a value. The shell script ignored all of these before, so a typo in `--branch` or `--keep-branch` went unnoticed. A value of one word that starts with `--` counts as missing, one with a space doesn't.
+- The phone's `create-failed` footer now shows the reason, for every failed create.
+- All tests but the TUI's ran on `ubuntu-desktop` at `a9c8e183`, and those of `backend`, `shared` and `mobile-core` at `994d2f3b`; after `849c6cfa` the touched files. Failures there: the known ones of section 5, and `runtime-detector`, `acp-driver` and "a restored queued edit" once each under load, which passed when run again. Lint and typecheck pass.
+
+Checked by hand, in the browser UI and with the CLI, on a sandboxed backend and a scratch repository with a bare `origin`:
+- New worktree task, commit, push, delete with the branch: the branch is listed as "origin". Create task on it: the commit is there, the status is clean, and `git push` works without setting an upstream.
+- "Delete worktree only", "Keep worktree and branch" ("worktree, no task"), and deleting only that worktree from the panel.
+- A squash-merged branch says "Merged"; deleting both copies removes it here and in the bare repository.
+- With `origin` moved away the list stays, with the note, and the delete dialog doesn't offer `origin`.
+- `task create --branch` on a local branch and on one that is only on `origin`, the refusals, `--init`, and `--keep-branch`.
+- Phone, in a simulator: the Branch row, the picker with a long name, search with the keyboard open, a task on a branch with neither title nor description, a refusal with its reason, and "Try again" once the branch was free.
+
+Not checked by hand: an archived task in the panel, a real older machine (only a stand-in for the CLI, and tests for the phone), a real remote such as GitHub, the iPad, a physical iPhone, starting an agent from the phone on such a task, and the Windows CLI on Windows.
+
+The sandbox, the scratch repository, the simulator and the clone on `ubuntu-desktop` are gone. A simulator build with `CODE_SIGNING_ALLOWED=NO` can't pair: it has no keychain.
+
 ## Deviations
+
+- Section 6: the checks of options and of the older backend in the CLI weren't in the plan; they come from the review. `--keep-branch` alone is refused before anything is sent, as planned. The tests of the row in `NewTaskSheet` are in the new `NewTaskSheet.test.tsx`.
 
 - Section 5: tasks 2 and 3 share one commit. "Could not check origin, so commits may still be there." is shown only when the choice deletes the local copy and loses commits; that `origin` wasn't reached is always said beside its checkbox. The search hides worktrees without a branch. The dialog can't be closed while the machine is deleting. Titles of tasks are part of `reloadKey`, as they are often generated later.
 
