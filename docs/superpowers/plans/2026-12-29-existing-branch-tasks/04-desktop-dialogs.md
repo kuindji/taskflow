@@ -2,7 +2,7 @@
 
 **Files**
 - Create: `packages/ui/src/hooks/useBranches.ts`, `packages/ui/src/components/sidebar/BranchPicker.tsx`, both with tests
-- Modify: `components/sidebar/NewTaskDialog.tsx`, `TaskCreationDialogHost.tsx`, `TaskCard.tsx`, `stores/task-creation-store.ts`, `stores/task-store.ts`
+- Modify: `components/sidebar/NewTaskDialog.tsx`, `TaskCreationDialogHost.tsx`, `pending-task-starts.ts`, `TaskCard.tsx`, `stores/task-creation-store.ts`, `stores/task-store.ts`
 - Test: the files' own tests, plus a new `NewTaskDialog.branch.test.tsx` and `TaskCard.delete.test.tsx`
 
 **Consumes:** `MSG.GIT_BRANCHES`, `GitBranchesResult`, `branchTaskTitle`, `TaskCreatePayload.branch`, `TaskDeletePayload.deleteWorktreeOnly`, `isUnsupportedRequest`, `GIT_REPO_REFS_CHANGED`.
@@ -46,7 +46,8 @@ In `NewTaskDialog`:
 - Changing the project sets "New branch". The branch from the store is set on opening, like `prefill`, and cleared on closing.
 - With a branch, the description isn't needed, and the title's placeholder is `branchTaskTitle(branch)`.
 - With the switch turned off, no branch is sent, and the description is needed again.
-- `NewTaskSubmission.branch?: string` goes to `createTask`. An empty description starts the agent with no first message: `data.description || undefined` in both places in `TaskCreationDialogHost`.
+- `NewTaskSubmission.branch?: string` goes to `createTask`. An empty description starts the agent with no first message: `data.description || undefined` in both places in `TaskCreationDialogHost`; `PendingTaskStart.description` becomes optional.
+- `createTask` in `task-store` with a `branch` first asks `GIT_BRANCHES` without fetching, on the same connection. `isUnsupportedRequest`: it throws `Update Taskflow on this machine to use an existing branch.` and sends no create. An older machine would ignore the branch and make a new one.
 
 - [ ] Write the failing tests:
   - only free branches are offered; search `log` finds `fix-login`
@@ -54,6 +55,8 @@ In `NewTaskDialog`:
   - project change, switch off, subtask, unsupported machine: no `branch` in the request
   - `requestNewTaskOnBranch("p1", "task/fix-login")` opens with it picked, and the next plain New Task has "New branch"
   - a refusal from the machine is shown and the draft stays
+  - opened with a branch on a machine that answers `No handler for message type: git:branches`: the error above, and no create was sent
+  - an agent chosen, no description: once the worktree is ready it starts without a prompt
 - [ ] Run, implement, run; expect a pass. Commit `feat(ui): start a task on an existing branch`.
 
 ## Task 3: Delete task

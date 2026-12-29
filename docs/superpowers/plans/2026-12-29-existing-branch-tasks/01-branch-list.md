@@ -42,7 +42,10 @@ export interface GitBranchesResult {
 }
 
 export type GitBranchState = { merged: true } | { merged: false; ahead: number; behind: number };
-export interface GitBranchStatesResult { states: Record<string, GitBranchState> }
+/** The list again, read together with the states, so that both speak of the same commits. */
+export interface GitBranchStatesResult extends GitBranchesResult {
+    states: Record<string, GitBranchState>;
+}
 
 // shared/types/ws.ts
 export interface GitBranchesPayload { projectId: string; fetch?: boolean }
@@ -59,6 +62,8 @@ interface RepoBranches {
 function readBranches(repoPath: string): Promise<RepoBranches | null>; // null: not a git repository
 function readBranchStates(repoPath: string, repo: RepoBranches): Promise<Record<string, GitBranchState>>;
 function fetchOrigin(repoPath: string): Promise<boolean | null>; // null: no origin
+/** Real path of the common git directory: the same for every project in one repository. */
+function repoIdentity(repoPath: string): Promise<string | null>;
 
 // branch-service.ts
 function createBranchService(deps: { taskStore: TaskStore }): {
@@ -75,7 +80,9 @@ function createBranchService(deps: { taskStore: TaskStore }): {
 | base | `symbolic-ref refs/remotes/origin/HEAD`, else `main`, else `master` (either copy exists), else the branch of the main checkout |
 | toPush, toPull | `rev-list --left-right --count local...origin`, only when the hashes differ |
 | worktree of a branch | `worktree list --porcelain -z`; a prunable entry doesn't count |
-| `fetchOrigin` | `remote get-url origin` fails: null. Then `fetch --prune origin`, failure: false |
+| `fetchOrigin` | `remote get-url origin` fails: null. Then `fetch --prune --no-tags origin +refs/heads/*:refs/remotes/origin/*`, failure: false. Then `remote set-head origin --auto`, whose failure is ignored |
+
+The explicit refspec matters: a plain `fetch --prune origin` deletes local tags when `fetch.pruneTags` is set (tried), and misses branches in a single-branch clone.
 
 - [ ] Write the failing tests in `git-branches.test.ts` (`main` plus a bare `origin`, second clone to push from):
   - a branch only local, only on `origin`, and on both gives one row each with the right `local` and `origin` hashes
@@ -85,6 +92,8 @@ function createBranchService(deps: { taskStore: TaskStore }): {
   - a branch in a worktree has its `worktreePath`; after the folder is removed by hand it is null
   - a tag named like the branch changes nothing: `local` is the branch's hash
   - a plain folder gives null; a repository without commits gives no branches and doesn't throw
+  - `fetchOrigin` with `fetch.pruneTags` set: a local tag that `origin` doesn't have survives
+  - `fetchOrigin` in a `--single-branch` clone finds the other branches; after `origin`'s default branch changed, `base` is the new one
   - `fetchOrigin`: true and a branch deleted on `origin` is gone; false with the bare repository moved away; null without a remote
 - [ ] Run `bun test packages/backend/tests/services/git-branches.test.ts`; expect a missing module.
 - [ ] Implement, run again; expect a pass. Commit `feat(git): read local and origin branches together`.
@@ -109,7 +118,7 @@ A copy is merged when, for any of `bases`, `merge-base --is-ancestor copy base` 
 
 `hold`, first match wins:
 
-1. A task: `worktree.enabled`, no `parentId`, and either the same project with `worktree.branch === name`, or any project with `worktree.path` equal to the branch's worktree path. Active tasks go before archived ones. Compare real paths. An untitled task's `title` is the first line of its description.
+1. A task: `worktree.enabled`, no `parentId`, and either `worktree.branch === name` in any project of the same repository, or any task with `worktree.path` equal to the branch's worktree path. Two projects are in the same repository when `repoIdentity` is equal; ask it only for projects with a task whose branch is in the list. Active tasks go before archived ones. Compare real paths. An untitled task's `title` is the first line of its description.
 2. The base: `base`, unless the main checkout has it; then `elsewhere` with `isMain: true`.
 3. A worktree: `worktree` inside `<project.path>/.worktrees`, else `elsewhere`.
 
@@ -117,9 +126,10 @@ A copy is merged when, for any of `bases`, `merge-base --is-ancestor copy base` 
   - each kind of hold, and null for a free local and a free `origin` branch
   - an archived task holds with `archived: true`; a task whose worktree was turned off (`enabled: false`, branch still set) doesn't
   - a task's worktree was switched to `other` by hand: both its own branch and `other` are held by the task
+  - two projects, the repository's root and a subfolder: a task of the first that is still being set up (`path: null`) holds its branch in the second one's list, too; a project in another repository with an equal branch name doesn't
   - the base with the main checkout on another branch: `{ kind: "base" }`
   - a detached worktree is in `detachedWorktrees`
-  - `list(id, false)` doesn't fetch: `originReached` is null
+  - `list(id, false)` doesn't fetch: `originReached` is null, as in the answer of `states`
   - an unknown project is refused with `Project not found`
 - [ ] Implement `createBranchService`; register `GIT_BRANCHES` and `GIT_BRANCH_STATES` in `handlers/git.ts` (new dep `branches`), create the service once in `index.ts`.
 - [ ] Add `MSG.GIT_BRANCHES` to `MOBILE_ALLOWED_READ_WS_TYPES`. Test: a phone may send it, and is refused `GIT_BRANCH_STATES`.

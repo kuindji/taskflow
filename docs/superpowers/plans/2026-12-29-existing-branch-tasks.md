@@ -21,7 +21,7 @@ Each file is the handoff for its section. Read this index, the spec, `handoff.md
 5. [Desktop: Branches panel](2026-12-29-existing-branch-tasks/05-desktop-panel.md)
 6. [CLI, phone and the real check](2026-12-29-existing-branch-tasks/06-cli-phone-check.md)
 
-Order: 1, 2, 3, 4, 5, 6. Section 3 needs only 1. Section 5 needs 3 and 4.
+Order: 1, 2, 3, 4, 5, 6. Each needs the ones before it, except that 4 doesn't need 3.
 
 ## Global Constraints
 
@@ -29,7 +29,7 @@ Order: 1, 2, 3, 4, 5, 6. Section 3 needs only 1. Section 5 needs 3 and 4.
 - Commit on `main`, by task, staging your own files by path. Don't push.
 - Only the remote `origin`.
 - Git runs through `git` / `gitCapture` in `git-helpers.ts`. Always pass full ref names (`refs/heads/x`, `refs/remotes/origin/x`) where git accepts them: a tag can have the same name.
-- Network git calls (`fetch`, `ls-remote`) use `readOnly: true` for its 30 s limit. Pushes don't.
+- Network git calls that only read (`fetch`, `remote set-head`) use `readOnly: true` for its 30 s limit. Pushes don't.
 - A branch is never shown as merged because a check failed.
 - Every refusal is enforced on the backend, whatever the client sends.
 - Texts: "New branch", "Keep worktree and branch", "Delete worktree only", "Delete worktree and branch", "Merged", "N ahead, M behind", "N not pushed", "N to pull", "Create task", "Open task", "Delete".
@@ -50,6 +50,6 @@ Each line has its test in the section named.
 
 1. An agent switched to another branch inside a task's worktree: both the task's own branch and the one checked out there count as held (section 1).
 2. A tag has the same name as the branch: the branch is listed, checked out and deleted, not the tag (sections 1, 2, 3).
-3. Two devices create a task on the same branch at the same moment: one gets the task, the other a refusal (section 2).
+3. Two devices create a task on the same branch at the same moment, or through two projects in one repository: one gets the task, the other a refusal (section 2).
 4. `feature/a` and `feature-a`, capitals or non-ASCII names: each task gets its own folder, and a restart finds the right one (section 2).
 5. A worktree without a task is locked: Delete refuses before anything is removed on `origin` (section 3).

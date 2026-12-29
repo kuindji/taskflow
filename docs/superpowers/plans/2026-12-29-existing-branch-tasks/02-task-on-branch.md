@@ -13,6 +13,8 @@
 // TaskWorktree
 /** The branch was there before the task: a failed setup never deletes it. */
 existingBranch?: true;
+/** Where setup puts the worktree, saved before it is made. Gone once `path` is set. */
+setupPath?: string;
 
 // TaskCreatePayload
 /** Start on this existing branch instead of a new one. Needs `worktree`. */
@@ -25,13 +27,17 @@ deleteWorktreeOnly?: boolean;
 function branchTaskTitle(branch: string): string;
 
 // branch-service.ts
-/** Runs `create` if the branch can get a task, one at a time per project. Throws the reason otherwise. */
+/** Runs `create` if the branch can get a task, one at a time per repository. Throws the reason otherwise. */
 withFreeBranch<T>(projectId: string, branch: string, create: () => Promise<T>): Promise<T>;
-/** The same queue, for section 3. */
+/** The same queue, by `repoIdentity`, for setup and section 3. */
 exclusive<T>(projectId: string, work: () => Promise<T>): Promise<T>;
+/** Why a branch can't get a task; also what section 3 refuses with. */
+function branchHoldMessage(branch: string, hold: GitBranchHold): string;
 
 // git-worktree.ts, and as GitService methods
 addWorktreeForBranch(repoPath: string, branch: string, worktreePath: string): Promise<void>;
+/** Fast-forwards the branch checked out there if origin's copy is strictly ahead; otherwise does nothing. */
+fastForwardToOrigin(worktreePath: string, branch: string): Promise<void>;
 findBranchWorktree(repoPath: string, branch: string): Promise<string | null>;
 ```
 
@@ -40,7 +46,8 @@ findBranchWorktree(repoPath: string, branch: string): Promise<string | null>;
 `addWorktreeForBranch`:
 - the branch is registered at a folder that is gone: `worktree prune` first
 - local copy: `worktree add -- <path> <branch>`; only on `origin`: `worktree add --track -b <branch> -- <path> refs/remotes/origin/<branch>`
-- then, if `origin`'s copy is strictly ahead: `merge --ff-only refs/remotes/origin/<branch>` in the new worktree
+
+`fastForwardToOrigin` uses `merge --ff-only refs/remotes/origin/<branch>`. Setup calls it after the checkout, as its own step.
 
 - [ ] Write the failing tests in `git-worktree.test.ts`:
   - only on `origin`: HEAD equals `origin`'s hash and `branch@{upstream}` is `origin/<branch>`
@@ -55,19 +62,23 @@ findBranchWorktree(repoPath: string, branch: string): Promise<string | null>;
 
 In `worktree-setup.ts`, a task with `existingBranch` has `branch` set and `path` null from the start.
 
-- The folder is `slugify(branchTaskTitle(branch))`, or `task-<id8>` when that is empty, with `-2`, `-3` while the folder exists. No `task/` branch is ever made for it, and `branchExists` isn't asked.
-- If `findBranchWorktree` already has it inside `<project>/.worktrees`, this is a resumed setup: go straight to `finishWorktree` with that path.
+- Choosing the folder and checking out run inside `exclusive`, for every worktree task, so two tasks never choose the same one. The init command runs outside it.
+- The folder is `slugify(branchTaskTitle(branch))`, or `task-<id8>` when that is empty, with `-2`, `-3` while the folder exists. It is saved as `setupPath` before the checkout. No `task/` branch is ever made for such a task, and `branchExists` isn't asked.
+- A worktree is this task's own only if `findBranchWorktree` answers exactly its `setupPath`. Then this is a resumed setup: no checkout. `fastForwardToOrigin` and the init command follow, as after a new checkout.
+- The branch is checked out anywhere else: setup fails with `Branch "<b>" is checked out in <path>`, and that worktree is left alone.
 - `resumePendingWorktrees` sends these tasks through `createWorktreeForTask` and passes the saved init command. For other tasks nothing changes.
-- Every `TaskWorktree` this file writes for such a task keeps `existingBranch: true` and `branch`.
+- Every `TaskWorktree` this file writes for such a task keeps `existingBranch: true` and `branch`, and `setupPath` until `path` is set.
 - A task deleted during setup: remove the worktree, keep the branch (`removeUnusedWorktree` gets that choice).
 - `TASK_DISABLE_FAILED_WORKTREE` writes a fresh worktree object already, so the flag goes away there.
 
 - [ ] Write the failing tests in `worktree-setup.test.ts`, against real repositories:
   - `task/fix-login` gives `.worktrees/fix-login`, `branch: "task/fix-login"`, `existingBranch: true`, and the init command ran there
-  - `feature/a` and `feature-a` get two folders; `Fix/Ärger` works
+  - `feature/a` and `feature-a`, set up at the same time, get two folders; `Fix/Ärger` works
   - checkout fails: `setupError` set, `branch` and `existingBranch` kept, branch still there
   - stopped after the task was saved, before checkout: resume uses the same branch, and no `task/*` branch appears
   - stopped after checkout: resume keeps that folder and runs the init command, also for a folder named `feature-a-2`
+  - stopped between checkout and fast-forward: after the resume HEAD is `origin`'s commit
+  - stopped before checkout, then the owner made a worktree for the branch at `.worktrees/mine`: setup fails with the message, no init command ran in `mine`, and deleting the task with its worktree leaves `mine` and its files
   - deleted during setup: folder gone, branch there
 - [ ] Run, implement, run; expect a pass. Commit `feat(tasks): set up a worktree on an existing branch`.
 
@@ -86,7 +97,7 @@ In `worktree-setup.ts`, a task with `existingBranch` has `branch` set and `path`
 - [ ] Write the failing tests:
   - handler: free branch gives the task with that branch and title `fix-login`; a given title wins; the title generator isn't called
   - each refusal, by its exact message, and no task was stored
-  - two creates on one branch at once: one task, one refusal
+  - two creates on one branch at once: one task, one refusal; the same through two projects in one repository
   - only on `origin` and not fetched yet: works
   - the same `createId` with another branch is refused as a different request; with the same branch it returns the first task
   - REST: 201, 400 and 409 cases; no description and no branch is still 400
@@ -97,7 +108,7 @@ In `worktree-setup.ts`, a task with `existingBranch` has `branch` set and `path`
 `cleanupTaskWorktree(task, mode, deps)` with `mode: "keep" | "worktree" | "worktree-and-branch"`. Handler and REST map `deleteWorktree: true` to `worktree-and-branch`, else `deleteWorktreeOnly: true` to `worktree`.
 
 - The branch stays in mode `worktree`, and always for `existingBranch` with no `path`.
-- A failed setup's folder comes from `findBranchWorktree` when `existingBranch` is set; otherwise from the `task/` prefix, as today. It must be inside `<project>/.worktrees`.
+- A failed setup's folder is `setupPath` when `existingBranch` is set, and it is removed only if `findBranchWorktree` answers exactly that path; otherwise the folder comes from the `task/` prefix, as today.
 - `GIT_REPO_REFS_CHANGED` goes out for both modes.
 
 - [ ] Write the failing tests in `task-worktree-cleanup.test.ts`, over WS and REST:

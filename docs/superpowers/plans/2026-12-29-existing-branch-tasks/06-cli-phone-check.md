@@ -26,11 +26,12 @@ taskflow-cli task delete [--delete-worktree [--keep-branch]]
 ## Task 2: phone
 
 - `TaskLaunchInput.branch: string | null`. With one, the payload has `branch`, and `description` may be empty; it isn't filled with the title then. `retry` sends the same branch.
+- With a branch, every create and every retry first asks `GIT_BRANCHES` without fetching. If that is refused as unsupported (`isUnsupportedRequest` knows both answers), the flow goes to `create-failed` with `Update Taskflow on this machine to use an existing branch.` and sends no create. Any other failure is `create-failed`, too.
 - In `NewTaskSheet` a row "Branch" under the Worktree switch, with "New branch" or the name. It opens `BranchPicker` as a second view inside the same `Modal`, with a search `Field` and the list of branches with `hold === null`. A second `Modal` or the `Dropdown` won't do: the list is long and needs search.
 - The list is asked for like on desktop: first without `fetch`, then with. The row shows only when the machine answered and it is a git repository. A changed project sets "New branch".
 - With a branch, title and description may both be empty.
 
-- [ ] Write the failing tests: the payload with a branch and without; retry; only free branches; search; the row is missing on `No handler for message type: git:branches`; a project change resets.
+- [ ] Write the failing tests: the payload with a branch and without; retry; only free branches; search; the row is missing on `No handler for message type: git:branches` and on `Message type "git:branches" is not permitted for mobile`; a retry against such a machine sends no create; a project change resets.
 - [ ] Run each file on its own, implement, run; expect a pass. Typecheck both packages. Commit `feat(ios): start a task on an existing branch`.
 - [ ] Look at it once in a simulator opened with `taskflow-cli sim open`, and close it.
 
