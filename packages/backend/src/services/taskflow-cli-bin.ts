@@ -243,26 +243,34 @@ async function handleTask(args: string[]): Promise<void> {
     } else if (subcmd === "list-archived") {
         process.stdout.write(await api("GET", "/api/tasks/archived"));
     } else if (subcmd === "create") {
-        const description = args[1] ?? "";
-        if (!description) {
-            process.stderr.write(
-                "Usage: taskflow-cli task create <description> [--title <title>] [--worktree] [--init <command>] [--subtask | --parent <taskId>]\n",
-            );
-            process.exit(1);
-        }
-        const { flags } = parseFlags(args.slice(2), {
+        const first = args[1] ?? "";
+        const description = first.startsWith("--") ? "" : first;
+        const { flags } = parseFlags(args.slice(first.startsWith("--") ? 1 : 2), {
             title: "string",
             worktree: "boolean",
+            branch: "string",
             init: "string",
             subtask: "boolean",
             parent: "string",
         });
+        const branch = typeof flags.branch === "string" ? flags.branch : undefined;
+        // No branch name starts with a dash, so that is the next option.
+        if (branch === "" || branch?.startsWith("-") || (!description && !branch)) {
+            process.stderr.write(
+                "Usage: taskflow-cli task create [description] [--title <title>] [--worktree] [--branch <name>] [--init <command>] [--subtask | --parent <taskId>]\n",
+            );
+            process.exit(1);
+        }
 
         // Top-level by default. `--subtask` nests under the current task,
         // `--parent <id>` under any task; either way the parent's project.
         const parentFlag = typeof flags.parent === "string" ? flags.parent : "";
         if (flags.subtask && parentFlag) {
             process.stderr.write("Error: use either --subtask or --parent, not both\n");
+            process.exit(1);
+        }
+        if (branch && (flags.subtask || parentFlag)) {
+            process.stderr.write("Error: --branch is not allowed when creating a subtask\n");
             process.exit(1);
         }
         let parentId: string | undefined;
@@ -300,7 +308,8 @@ async function handleTask(args: string[]): Promise<void> {
 
         const body: Record<string, unknown> = { description };
         if (flags.title) body.title = flags.title;
-        if (flags.worktree) body.worktree = true;
+        if (flags.worktree || branch) body.worktree = true;
+        if (branch) body.branch = branch;
         if (flags.init) body.initCommand = flags.init;
         if (parentId) body.parentId = parentId;
         process.stdout.write(await api("POST", `/api/projects/${targetProjectId}/tasks`, body));
@@ -334,10 +343,21 @@ async function handleTask(args: string[]): Promise<void> {
         process.stdout.write(await api("POST", `/api/tasks/${taskId}/unarchive`));
     } else if (subcmd === "delete") {
         requireTaskId();
-        const { flags } = parseFlags(args.slice(1), { "delete-worktree": "boolean" });
+        const { flags } = parseFlags(args.slice(1), {
+            "delete-worktree": "boolean",
+            "keep-branch": "boolean",
+        });
+        if (flags["keep-branch"] && !flags["delete-worktree"]) {
+            process.stderr.write("Error: --keep-branch needs --delete-worktree\n");
+            process.exit(1);
+        }
         if (flags["delete-worktree"]) {
             process.stdout.write(
-                await api("DELETE", `/api/tasks/${taskId}`, { deleteWorktree: true }),
+                await api(
+                    "DELETE",
+                    `/api/tasks/${taskId}`,
+                    flags["keep-branch"] ? { deleteWorktreeOnly: true } : { deleteWorktree: true },
+                ),
             );
         } else {
             process.stdout.write(await api("DELETE", `/api/tasks/${taskId}`));

@@ -1,14 +1,17 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { join } from "path";
 
-// `task create` must behave the same in both CLIs: the POSIX script runs on
+// `task create` and `task delete` must behave the same in both CLIs: the POSIX script runs on
 // macOS/Linux, the TS binary on Windows. Each case runs against both, over
 // real HTTP to a stub backend.
+const SCRIPT = join(import.meta.dir, "../../src/services/taskflow-cli.sh");
 const IMPLEMENTATIONS = [
     {
         name: "shell script",
-        argv: ["sh", join(import.meta.dir, "../../src/services/taskflow-cli.sh")],
+        argv: ["sh", SCRIPT],
     },
+    // Debian's sh: it ends the script on a `shift` with nothing left.
+    ...(Bun.which("dash") ? [{ name: "shell script in dash", argv: ["dash", SCRIPT] }] : []),
     {
         name: "TS binary",
         argv: ["bun", join(import.meta.dir, "../../src/services/taskflow-cli-bin.ts")],
@@ -66,7 +69,13 @@ function startBackend(): Recorded[] {
                 });
             }
             if (req.method === "POST" && /^\/api\/projects\/[^/]+\/tasks$/.test(url.pathname)) {
-                const parsed = JSON.parse(body) as { parentId?: string };
+                const parsed = JSON.parse(body) as { parentId?: string; branch?: string };
+                if (parsed.branch === "taken") {
+                    return Response.json(
+                        { error: 'Branch "taken" is used by a task' },
+                        { status: 409 },
+                    );
+                }
                 if (parsed.parentId === "sub-1") {
                     return Response.json(
                         { error: "Cannot create a subtask of a subtask" },
@@ -75,6 +84,7 @@ function startBackend(): Recorded[] {
                 }
                 return Response.json({ task: { id: "new-task" } });
             }
+            if (req.method === "DELETE" && taskMatch) return Response.json({ success: true });
             return Response.json({ error: "unexpected request" }, { status: 500 });
         },
     });
@@ -236,6 +246,115 @@ for (const impl of IMPLEMENTATIONS) {
             expect(result.status).toBe(1);
             expect(result.stderr).toContain("Task not found: missing");
             expect(creates(requests)).toEqual([]);
+        });
+
+        it("--branch starts the task on that branch, in a worktree", async () => {
+            const requests = startBackend();
+            const branch = `feature/it's-"quoted"`;
+            const result = await run(
+                impl.argv,
+                ["task", "create", "Do it", "--branch", branch, "--init", "bun i"],
+                TASK_CONTEXT,
+            );
+
+            expect(result.status).toBe(0);
+            expect(creates(requests)).toEqual([
+                {
+                    path: "/api/projects/project-1/tasks",
+                    body: { description: "Do it", worktree: true, branch, initCommand: "bun i" },
+                },
+            ]);
+        });
+
+        it("--branch needs no description", async () => {
+            for (const args of [
+                ["--branch", "native-app", "--title", "T"],
+                ["--title", "T", "--worktree", "--branch", "native-app"],
+            ]) {
+                const requests = startBackend();
+                const result = await run(impl.argv, ["task", "create", ...args], TASK_CONTEXT);
+
+                expect(result.status).toBe(0);
+                expect(creates(requests).map((r) => r.body)).toEqual([
+                    { description: "", title: "T", worktree: true, branch: "native-app" },
+                ]);
+            }
+        });
+
+        it("shows the usage without a description and branch, or a branch without a name", async () => {
+            for (const args of [
+                [],
+                [""],
+                ["--worktree"],
+                ["--title", "T"],
+                ["Do it", "--branch"],
+                ["Do it", "--branch", ""],
+                ["--branch", "--title", "T"],
+            ]) {
+                const requests = startBackend();
+                const result = await run(impl.argv, ["task", "create", ...args], TASK_CONTEXT);
+
+                expect(result.status).toBe(1);
+                expect(result.stderr).toStartWith(
+                    "Usage: taskflow-cli task create [description] [--title <title>] [--worktree] [--branch <name>]",
+                );
+                expect(requests).toEqual([]);
+            }
+        });
+
+        it("refuses --branch with either subtask flag", async () => {
+            for (const flags of [["--subtask"], ["--parent", "other-9"]]) {
+                const requests = startBackend();
+                const result = await run(
+                    impl.argv,
+                    ["task", "create", "Do it", "--branch", "native-app", ...flags],
+                    TASK_CONTEXT,
+                );
+
+                expect(result.status).toBe(1);
+                expect(result.stderr).toContain(
+                    "Error: --branch is not allowed when creating a subtask",
+                );
+                expect(requests).toEqual([]);
+            }
+        });
+
+        it("passes on the backend's refusal of a branch", async () => {
+            startBackend();
+            const result = await run(
+                impl.argv,
+                ["task", "create", "--branch", "taken"],
+                TASK_CONTEXT,
+            );
+
+            expect(result.status).toBe(1);
+            expect(result.stdout + result.stderr).toMatch(/Branch \\?"taken\\?" is used by a task/);
+        });
+    });
+
+    describe(`taskflow-cli task delete (${impl.name})`, () => {
+        it("deletes the task, with its worktree and branch, or with only its worktree", async () => {
+            for (const [flags, body] of [
+                [[], ""],
+                [["--delete-worktree"], '{"deleteWorktree":true}'],
+                [["--delete-worktree", "--keep-branch"], '{"deleteWorktreeOnly":true}'],
+                [["--keep-branch", "--delete-worktree"], '{"deleteWorktreeOnly":true}'],
+            ] as const) {
+                const requests = startBackend();
+                const result = await run(impl.argv, ["task", "delete", ...flags], TASK_CONTEXT);
+
+                expect(result.status).toBe(0);
+                expect(requests).toEqual([{ method: "DELETE", path: "/api/tasks/task-1", body }]);
+            }
+        });
+
+        it("refuses --keep-branch alone and keeps the task", async () => {
+            const requests = startBackend();
+            const result = await run(impl.argv, ["task", "delete", "--keep-branch"], TASK_CONTEXT);
+
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain("Error: --keep-branch needs --delete-worktree");
+            expect(requests).toEqual([]);
         });
     });
 }

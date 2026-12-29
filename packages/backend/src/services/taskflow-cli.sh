@@ -249,15 +249,19 @@ case "$cmd" in
       tf_curl -sSf "$TASKFLOW_API_URL/api/tasks/archived"
     elif [ "$subcmd" = "create" ]; then
       shift
-      description="${1:-}"
-      if [ -z "$description" ]; then
-        echo "Usage: taskflow-cli task create <description> [--title <title>] [--worktree] [--init <command>] [--subtask | --parent <taskId>]" >&2
-        exit 1
-      fi
-      shift
+      create_usage="Usage: taskflow-cli task create [description] [--title <title>] [--worktree] [--branch <name>] [--init <command>] [--subtask | --parent <taskId>]"
+      description=""
+      case "${1:-}" in
+        --*) ;;
+        *)
+          description="${1:-}"
+          if [ $# -gt 0 ]; then shift; fi
+          ;;
+      esac
 
       title=""
       worktree=""
+      branch=""
       init_command=""
       subtask=""
       parent_id=""
@@ -265,6 +269,14 @@ case "$cmd" in
         case "$1" in
           --title) title="${2:-}"; shift 2 ;;
           --worktree) worktree="true"; shift ;;
+          --branch)
+            # No branch name starts with a dash, so that is the next option.
+            case "${2:-}" in
+              ''|-*) echo "$create_usage" >&2; exit 1 ;;
+            esac
+            branch="$2"
+            shift 2
+            ;;
           --init) init_command="${2:-}"; shift 2 ;;
           --subtask) subtask="true"; shift ;;
           --parent) parent_id="${2:-}"; shift 2 ;;
@@ -272,10 +284,19 @@ case "$cmd" in
         esac
       done
 
+      if [ -z "$description" ] && [ -z "$branch" ]; then
+        echo "$create_usage" >&2
+        exit 1
+      fi
+
       # Top-level by default. --subtask nests under the current task,
       # --parent <id> under any task; either way the parent's project.
       if [ -n "$subtask" ] && [ -n "$parent_id" ]; then
         echo "Error: use either --subtask or --parent, not both" >&2
+        exit 1
+      fi
+      if [ -n "$branch" ] && [ -n "$subtask$parent_id" ]; then
+        echo "Error: --branch is not allowed when creating a subtask" >&2
         exit 1
       fi
       if [ -n "$subtask" ]; then
@@ -311,8 +332,11 @@ case "$cmd" in
       if [ -n "$title" ]; then
         json_body="$(printf '%s,"title":%s' "$json_body" "$(json_string "$title")")"
       fi
-      if [ -n "$worktree" ]; then
+      if [ -n "$worktree$branch" ]; then
         json_body="$json_body,\"worktree\":true"
+      fi
+      if [ -n "$branch" ]; then
+        json_body="$(printf '%s,"branch":%s' "$json_body" "$(json_string "$branch")")"
       fi
       if [ -n "$init_command" ]; then
         json_body="$(printf '%s,"initCommand":%s' "$json_body" "$(json_string "$init_command")")"
@@ -369,16 +393,26 @@ case "$cmd" in
       fi
       shift
       delete_worktree=false
+      keep_branch=false
       while [ $# -gt 0 ]; do
         case "$1" in
           --delete-worktree) delete_worktree=true; shift ;;
+          --keep-branch) keep_branch=true; shift ;;
           *) shift ;;
         esac
       done
+      if [ "$keep_branch" = true ] && [ "$delete_worktree" = false ]; then
+        echo "Error: --keep-branch needs --delete-worktree" >&2
+        exit 1
+      fi
       if [ "$delete_worktree" = true ]; then
+        delete_body='{"deleteWorktree":true}'
+        if [ "$keep_branch" = true ]; then
+          delete_body='{"deleteWorktreeOnly":true}'
+        fi
         tf_curl -sSf -X DELETE "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID" \
           -H "Content-Type: application/json" \
-          -d '{"deleteWorktree":true}'
+          -d "$delete_body"
       else
         tf_curl -sSf -X DELETE "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID"
       fi
