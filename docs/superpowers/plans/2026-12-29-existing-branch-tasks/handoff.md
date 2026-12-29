@@ -1,8 +1,8 @@
 # Handoff: tasks from existing branches (TSK-113)
 
-**Next step:** section 5. The owner approved the plan on 2026-12-29, without a fourth review, to be built in chained sessions (`chain.md`).
+**Next step:** section 6. The owner approved the plan on 2026-12-29, without a fourth review, to be built in chained sessions (`chain.md`).
 
-**Base of section 5:** `cfa74e83`.
+**Base of section 6:** `9f3bc8a5`.
 
 | Section | Status | Commits | Review |
 |---|---|---|---|
@@ -10,7 +10,7 @@
 | 2. Task on a branch, worktree-only delete | done | `36ec0c71`, `9f11d03b`, `76c00272`, `3bf4b8bb`, `4abe2ac7`, `372ae30d` | Codex, rounds 1 to 3: `Changes required`; the last blocking finding fixed in `372ae30d`, the other accepted. The owner agreed on 2026-12-29 to go on without a fourth round |
 | 3. Deleting branches | done | `a5f28d47`, `f5ac374b` | Neon, round 1: `Clear with non-blocking follow-ups`; the one follow-up is left for section 5, see below |
 | 4. Desktop: New Task and Delete task | done | `974f0dc5`, `058caae8`, `7f04a4f3`, `97d3e926`, `cfa74e83` | Codex, rounds 1 and 2: `Changes required`, two findings each, all fixed; round 3: `Clear` |
-| 5. Desktop: Branches panel | open | | |
+| 5. Desktop: Branches panel | done | `e0c9f662`, `8e43b285`, `9d14b2ba`, `9f3bc8a5` | Neon, round 1: `Clear with non-blocking follow-ups`; the one follow-up is fixed in `9f3bc8a5` |
 | 6. CLI, phone and the real check | open | | |
 
 ## Facts
@@ -74,7 +74,21 @@ Accepted in section 2:
 - Both dialogs were tried in the browser UI on a sandboxed backend and a temporary repository, with an origin-only branch, up to "Delete worktree only", which kept the branch. `bunx vite` fails there when `packages/ui/node_modules/.monaco` exists, on node 26; `bun --bun vite` works.
 - `SdkSessionPane.drafts.test.tsx` has three failures, "when the chat went on for more than a page since", on the Mac and on `ubuntu-desktop`, also at `380b445d`. They aren't from this work. All other UI and shared tests, lint and typecheck passed on `ubuntu-desktop` at `97d3e926`; `SdkSessionPane.test.tsx` failed once under load there and passed three times when run again. One file per process, eight at a time, takes about a minute. After `cfa74e83` only the touched test files, typecheck and lint were run.
 
+## From section 5
+
+- `useBranchStates(project, view)` in `hooks/useBranches.ts` gives the list to show and its states. While a reload waits for its states, a row keeps the old one only if neither its commits nor the base's have changed.
+- `openTask(backendId, taskId)` in `lib/open-session.ts` opens an active or an archived task, and switches the sidebar's archive view to match.
+- `GIT_REPO_REFS_CHANGED` with `{}` also comes after a commit, push, pull and fetch through Taskflow, also a failed one.
+- A commit made in a terminal shows when the change tracker's next poll sees it. On an idle repository that can take up to a minute; a file change in the folder brings it sooner.
+- Section 3's follow-up is covered: the dialog shows a refused preview with Retry, and a refused delete with Check again. Ticks set by hand stay over a new check, the others follow the new preview.
+- In tests, load tasks with `fetchTasks` from the test server: the panel reads the archive, and that replaces tasks put in with `setState`.
+- A test that clicks something and imports `TaskHeader` fails with Monaco's `Canceled`, so the header button was only tried in the real UI.
+- Tried in the browser UI on a sandboxed backend and a temporary repository: 150, 220 and 500 px, a dark and a light theme, a long name; deleting a worktree with its branch, a branch that moved while the dialog was open, a push, Create task (the dialog opened with the branch), Open task, Info and Branches in one slot. Not tried by hand: deleting on `origin`, `origin` out of reach, an archived task. Section 6 covers the first two.
+- All tests but the TUI's ran on `ubuntu-desktop` at `9d14b2ba`. "shows a spinner once" and three in `SdkSessionPane.drafts.test.tsx` fail there as before. `terminal-queries`, `no-lucide`, and the phone's `push`, `HtmlRender` and `ChatFeed` tests failed there and pass on the Mac. oxlint crashed there (a panic in tsgolint); lint and typecheck pass on the Mac. After `9f3bc8a5` only the touched tests, typecheck and lint of the touched folders were run.
+
 ## Deviations
+
+- Section 5: tasks 2 and 3 share one commit. "Could not check origin, so commits may still be there." is shown only when the choice deletes the local copy and loses commits; that `origin` wasn't reached is always said beside its checkbox. The search hides worktrees without a branch. The dialog can't be closed while the machine is deleting. Titles of tasks are part of `reloadKey`, as they are often generated later.
 
 - Section 4: with a branch picked, the Branch field stays even if the machine stops answering, so the branch is always sent. The title's tooltip says that the branch's name is used when it is empty. The picker shows the reason when no branch is listed. The delete payloads are tested through `TaskCard`, not separately in the store.
 
