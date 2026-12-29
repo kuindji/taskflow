@@ -65,6 +65,8 @@ describe("store reset registry", () => {
             "src/hooks/useRemoteAgentStatus.ts",
             // Component state only; requests carry the row's machine.
             "src/hooks/useRunMenu.ts",
+            // Component state only, asked again on mount and when the project changes.
+            "src/hooks/useBranches.ts",
             // Binds requests to the workspace's machine; holds nothing.
             "src/hooks/useWorkspaceRequest.ts",
             // Routes events into session-store and session-activity, which register the resets.
