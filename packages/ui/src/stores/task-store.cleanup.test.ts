@@ -52,7 +52,7 @@ test("a cleanup warning removes the task family and opens Worktree cleanup faile
             statesAtWarning.push(useTaskStore.getState().tasks.map((task) => task.id));
     });
     try {
-        await useTaskStore.getState().deleteTask(parent, { deleteWorktree: true });
+        await useTaskStore.getState().deleteTask(parent, { worktree: "worktree-and-branch" });
         expect(useTaskStore.getState().tasks.map((task) => task.id)).toEqual(["other"]);
         expect(useTaskStore.getState().archivedTasks).toEqual([]);
         expect(useTaskStore.getState().activeTaskId).toBeNull();
@@ -74,7 +74,7 @@ test("a cleanup warning queues behind an existing dialog without blocking deleti
     await useTaskStore.getState().fetchTasks("task-cleanup");
     const parent = useTaskStore.getState().tasks.find((task) => task.id === "parent");
     if (!parent) throw new Error("Missing task fixture");
-    await useTaskStore.getState().deleteTask(parent, { deleteWorktree: true });
+    await useTaskStore.getState().deleteTask(parent, { worktree: "worktree-and-branch" });
     expect(useDialogStore.getState().title).toBe("Existing");
     expect(useDialogStore.getState().queue).toHaveLength(1);
     useDialogStore.getState().dismiss();

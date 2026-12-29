@@ -10,7 +10,13 @@ import { useTaskCreationStore } from "@/stores/task-creation-store";
 import { useUIStore } from "@/stores/ui-store";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import {
@@ -65,6 +71,18 @@ const taskCardVariants = cva(
 
 const emptySessions: SessionRef[] = [];
 
+/** What happens to a deleted task's worktree and branch. */
+const WORKTREE_CHOICES = {
+    keep: "Keep worktree and branch",
+    worktree: "Delete worktree only",
+    "worktree-and-branch": "Delete worktree and branch",
+};
+type WorktreeChoice = keyof typeof WORKTREE_CHOICES;
+
+function isWorktreeChoice(value: string): value is WorktreeChoice {
+    return value in WORKTREE_CHOICES;
+}
+
 interface TaskCardProps extends VariantProps<typeof taskCardVariants> {
     task: Scoped<Task>;
     projectId: string;
@@ -108,7 +126,7 @@ export function TaskCard({
         requestStatus?.provider ?? (currentPr ? (currentPr.provider ?? "github") : null),
     );
     const [deleteOpen, setDeleteOpen] = useState(false);
-    const [deleteWorktree, setDeleteWorktree] = useState(false);
+    const [worktreeChoice, setWorktreeChoice] = useState<WorktreeChoice>("keep");
     const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
     const [menuOpenEpoch, setMenuOpenEpoch] = useState(0);
@@ -134,6 +152,11 @@ export function TaskCard({
         task.worktree.enabled &&
         !isSubtask &&
         (Boolean(task.worktree.path) || Boolean(task.worktree.setupError && task.worktree.branch));
+    // A failed setup never deletes a branch that was there before the task.
+    const keepsBranch = Boolean(task.worktree.existingBranch) && !task.worktree.path;
+    const worktreeChoices: WorktreeChoice[] = keepsBranch
+        ? ["keep", "worktree"]
+        : ["keep", "worktree", "worktree-and-branch"];
     const handleContextMenuOpenChange = useCallback((next: boolean) => {
         setContextMenuOpen(next);
         if (next) setMenuOpenEpoch((n) => n + 1);
@@ -197,13 +220,14 @@ export function TaskCard({
     }, [task, updateTask]);
 
     const openDelete = useCallback(() => {
-        setDeleteWorktree(false);
+        setWorktreeChoice("keep");
         setDeleteOpen(true);
     }, []);
 
     const handleDeleteConfirm = useCallback(() => {
-        void deleteTask(task, canDeleteWorktree ? { deleteWorktree } : undefined);
-    }, [deleteTask, task, canDeleteWorktree, deleteWorktree]);
+        const deletes = canDeleteWorktree && worktreeChoice !== "keep";
+        void deleteTask(task, deletes ? { worktree: worktreeChoice } : undefined);
+    }, [deleteTask, task, canDeleteWorktree, worktreeChoice]);
 
     const isSessionDropTarget = useUIStore((s) => s.sessionDropTarget?.key === `task:${task.id}`);
 
@@ -375,17 +399,29 @@ export function TaskCard({
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     {canDeleteWorktree && (
-                        <div className="flex items-center gap-2">
-                            <Switch
-                                id={`delete-worktree-${task.id}`}
-                                checked={deleteWorktree}
-                                onCheckedChange={setDeleteWorktree}
-                            />
-                            <Label
-                                htmlFor={`delete-worktree-${task.id}`}
-                                className="cursor-pointer text-sm">
-                                Also delete worktree and branch ({task.worktree.branch})
-                            </Label>
+                        <div className="flex flex-col gap-1.5">
+                            <div className="flex min-w-0 items-baseline gap-2">
+                                <Label htmlFor={`delete-worktree-${task.id}`}>Worktree</Label>
+                                <span className="text-ansi-comment min-w-0 truncate font-mono text-[11px]">
+                                    {task.worktree.branch}
+                                </span>
+                            </div>
+                            <Select
+                                value={worktreeChoice}
+                                onValueChange={(value) => {
+                                    if (isWorktreeChoice(value)) setWorktreeChoice(value);
+                                }}>
+                                <SelectTrigger id={`delete-worktree-${task.id}`} className="w-full">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {worktreeChoices.map((choice) => (
+                                        <SelectItem key={choice} value={choice}>
+                                            {WORKTREE_CHOICES[choice]}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
                         </div>
                     )}
                     <AlertDialogFooter>

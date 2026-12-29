@@ -42,7 +42,11 @@ interface TaskStore {
     updateTask(task: Scoped<Task>, updates: Partial<Task>): Promise<void>;
     archiveTask(task: Scoped<Task>): Promise<void>;
     unarchiveTask(task: Scoped<Task>): Promise<void>;
-    deleteTask(task: Scoped<Task>, options?: { deleteWorktree?: boolean }): Promise<void>;
+    /** Without `worktree`, the task's worktree and branch stay. */
+    deleteTask(
+        task: Scoped<Task>,
+        options?: { worktree?: "worktree" | "worktree-and-branch" },
+    ): Promise<void>;
     setActiveTask(id: string | null): void;
     fetchTaskLog(task: Scoped<Task>): Promise<void>;
     appendLogEntry(taskId: string, entry: TaskLogEntry): void;
@@ -202,13 +206,13 @@ export const useTaskStore = create<TaskStore>((set) => ({
         restoreTaskFromArchive(task.backendId, task.id);
     },
     async deleteTask(task, options) {
+        const payload: TaskDeletePayload = { id: task.id };
+        if (options?.worktree === "worktree") payload.deleteWorktreeOnly = true;
+        if (options?.worktree === "worktree-and-branch") payload.deleteWorktree = true;
         const response = await sendRequest<TaskDeleteResponse>(
             task.backendId,
             MSG.TASK_DELETE,
-            {
-                id: task.id,
-                deleteWorktree: options?.deleteWorktree,
-            },
+            payload,
             TASK_DELETE_TIMEOUT_MS,
         );
         dropDeletedTask(task.backendId, task.id);
