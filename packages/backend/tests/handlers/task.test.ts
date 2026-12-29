@@ -32,6 +32,10 @@ class FakeGitService {
     removedWorktrees: Array<{ repoPath: string; worktreePath: string }> = [];
     deletedBranches: Array<{ repoPath: string; branch: string }> = [];
 
+    async findBranchWorktree() {
+        return null;
+    }
+
     async removeWorktree(repoPath: string, worktreePath: string): Promise<void> {
         this.removedWorktrees.push({ repoPath, worktreePath });
         await this.removeHold;

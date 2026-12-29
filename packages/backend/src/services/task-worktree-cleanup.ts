@@ -2,7 +2,7 @@ import { existsSync } from "fs";
 import { join } from "path";
 import type { Project, Task, TaskDeletePayload } from "@taskflow/shared";
 import { realFolder } from "../utils/real-folder";
-import type { BranchService } from "./branch-service";
+import { branchHoldMessage, type BranchService } from "./branch-service";
 import type { TaskStore } from "./task-store";
 import type { GitService } from "./git-service";
 
@@ -35,14 +35,18 @@ async function findCheckout(
     branch: string,
     git: WorktreeCleanupDeps["git"],
 ): Promise<string | null> {
-    if (worktree.path) return worktree.path;
-    if (worktree.existingBranch) {
-        if (!worktree.setupPath) return null;
-        // Someone else may have checked the branch out in a folder of their own.
+    if (worktree.path || worktree.existingBranch) {
+        const recorded = worktree.path ?? worktree.setupPath;
         const checkout = await git.findBranchWorktree(project.path, branch);
-        return checkout && realFolder(checkout) === realFolder(worktree.setupPath)
-            ? checkout
-            : null;
+        const isThere =
+            checkout && recorded ? realFolder(checkout) === realFolder(recorded) : false;
+        // Someone else may have checked the branch out in a folder of their own.
+        if (!worktree.path) return isThere ? checkout : null;
+        // Moved by hand: what is at the old path now isn't this task's.
+        if (checkout && !isThere) {
+            throw new Error(branchHoldMessage(branch, { kind: "worktree", path: checkout }));
+        }
+        return worktree.path;
     }
     if (!branch.startsWith("task/")) return null;
     const folder = join(project.path, ".worktrees", branch.slice("task/".length));

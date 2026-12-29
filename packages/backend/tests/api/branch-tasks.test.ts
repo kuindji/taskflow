@@ -307,28 +307,40 @@ for (const via of ["WebSocket", "HTTP"] as const) {
                 expect(await branchNames()).toEqual(["main", "topic"]);
             });
 
-            it("leaves a worktree alone that another task has at the path on its record", async () => {
-                const first = await createTask({ title: "First", description: "x" });
-                const path = first.worktree.path ?? "";
-                await r.run("worktree", "move", path, join(r.root, "moved"));
-                await r.run("worktree", "add", "-q", "-b", "task/second", path);
-                await writeFile(join(path, "draft.txt"), "unsaved");
-                // Still in its setup: the path is not on its record yet.
-                await store.createTask({
-                    projectId,
-                    title: "Second",
-                    description: "",
-                    worktree: { enabled: true, path: null, branch: "task/second", pr: null },
-                });
-                const how = { deleteWorktreeOnly: true };
-                const { body } = await (via === "HTTP"
-                    ? overHttp("DELETE", `/tasks/${first.id}`, how)
-                    : overWebSocket(MSG.TASK_DELETE, { id: first.id, ...how }));
-                expect(body).toEqual({
-                    success: true,
-                    cleanupError: `Task deleted, but worktree cleanup failed: remove worktree: another task uses ${path}`,
-                });
-                expect(existsSync(join(path, "draft.txt"))).toBe(true);
+            it("leaves a worktree alone that isn't the task's, at the path on its record", async () => {
+                const moved = join(r.root, "moved");
+                for (const [name, reason] of [
+                    ["moved", `Branch "task/moved" is checked out in ${moved}`],
+                    ["deleted", `another task uses ${folder("deleted")}`],
+                ]) {
+                    const first = await createTask({ title: name, description: "x" });
+                    const path = folder(name);
+                    if (name === "moved") await r.run("worktree", "move", path, moved);
+                    else {
+                        await r.run("worktree", "remove", path);
+                        // Still in its setup: the path is not on its record yet.
+                        await store.createTask({
+                            projectId,
+                            title: "Second",
+                            description: "",
+                            worktree: { enabled: true, path: null, branch: "second", pr: null },
+                        });
+                    }
+                    const branch = name === "moved" ? "manual" : "second";
+                    await r.run("worktree", "add", "-q", "-b", branch, path);
+                    await writeFile(join(path, "draft.txt"), "unsaved");
+
+                    const how = { deleteWorktreeOnly: true };
+                    const { body } = await (via === "HTTP"
+                        ? overHttp("DELETE", `/tasks/${first.id}`, how)
+                        : overWebSocket(MSG.TASK_DELETE, { id: first.id, ...how }));
+
+                    expect(body).toEqual({
+                        success: true,
+                        cleanupError: `Task deleted, but worktree cleanup failed: remove worktree: ${reason}`,
+                    });
+                    expect(existsSync(join(path, "draft.txt"))).toBe(true);
+                }
             });
 
             it("refuses the branch to a task that is created while it is being deleted", async () => {

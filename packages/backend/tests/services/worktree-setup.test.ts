@@ -773,6 +773,48 @@ describe("worktree setup on an existing branch", () => {
             expect(existsSync(folder("feature-a"))).toBe(false);
         });
 
+        it("leaves a setup alone that began while the backend started", async () => {
+            await r.run("branch", "topic");
+            const existing = await createTask("topic");
+            const ordinary = await store.createTask({
+                projectId,
+                title: "Plain",
+                description: "",
+                initCommand: "bun install",
+                worktree: { enabled: true, path: null, branch: null, pr: null },
+            });
+            const inits: CreateSessionOpts[] = [];
+            let begun!: () => void;
+            const bothBegun = new Promise<void>((resolve) => (begun = resolve));
+            const setup = createWorktreeSetup({
+                branches: createBranchService({ taskStore: store }),
+                taskStore: store,
+                gitService: new GitService(),
+                broadcast: () => {},
+                systemShellPath: "/bin/sh",
+                ptyManager: { write: () => {} } as unknown as PtyManager,
+                createSession: async (opts) => {
+                    inits.push(opts);
+                    if (inits.length === 2) begun();
+                    return `init-${inits.length}`;
+                },
+            });
+            const setups = [existing, ordinary].map((task) =>
+                setup.createWorktreeForTask(task.id, task.title),
+            );
+            await bothBegun;
+
+            const resumed = setup.resumePendingWorktrees();
+            // Long enough to start the init commands again.
+            await Bun.sleep(300);
+            expect(inits).toHaveLength(2);
+            for (const init of inits) init.onSessionExited?.("init", 0);
+            await Promise.all([...setups, resumed]);
+
+            expect(await worktreeOf(existing)).toEqual(ready("topic", folder("topic")));
+            expect((await worktreeOf(ordinary))?.path).toBe(folder("plain"));
+        });
+
         it("fails when someone else has checked the branch out meanwhile", async () => {
             const mine = folder("mine");
             await r.run("worktree", "add", "-q", "-b", "topic", mine);

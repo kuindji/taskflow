@@ -47,6 +47,9 @@ describe("HTTP task worktree cleanup", () => {
             async status() {
                 return { stagedFiles: [], unstagedFiles: changedFiles.map((path) => ({ path })) };
             },
+            async findBranchWorktree() {
+                return null;
+            },
             async removeWorktree(_repo: string, path: string) {
                 removed.push(path);
                 await hold;

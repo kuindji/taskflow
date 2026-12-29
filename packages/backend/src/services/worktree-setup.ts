@@ -2,7 +2,7 @@ import { existsSync } from "fs";
 import { join, win32 } from "path";
 import type { TaskStore } from "./task-store";
 import type { GitService } from "./git-service";
-import type { Project, TaskWorktree, WsEvent } from "@taskflow/shared";
+import type { Project, Task, TaskWorktree, WsEvent } from "@taskflow/shared";
 import type { ChangeTracker } from "./change-tracker";
 import type { PtyManager } from "./pty-manager";
 import type { CreateSessionOpts } from "./session-lifecycle";
@@ -192,22 +192,33 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
         return { ok: true };
     }
 
-    async function createWorktreeForTask(
+    const running = new Map<string, Promise<void>>();
+
+    /** A task created while the backend starts can also be found by `resumePendingWorktrees`. */
+    function once(taskId: string, work: () => Promise<void>): Promise<void> {
+        const current = running.get(taskId);
+        if (current) return current;
+        const started = work().finally(() => running.delete(taskId));
+        running.set(taskId, started);
+        return started;
+    }
+
+    function createWorktreeForTask(
+        taskId: string,
+        nameSource: string,
+        initCommand?: string,
+    ): Promise<void> {
+        return once(taskId, () => setUpWorktree(taskId, nameSource, initCommand));
+    }
+
+    async function setUpWorktree(
         taskId: string,
         nameSource: string,
         initCommand?: string,
     ): Promise<void> {
         const task = await taskStore.getTask(taskId);
         // A subtask works in its parent's worktree; setWorktree hands it over.
-        if (
-            !task ||
-            task.parentId ||
-            !task.worktree.enabled ||
-            task.worktree.path ||
-            task.worktree.setupError
-        ) {
-            return;
-        }
+        if (!task || !isPending(task)) return;
 
         const project = await taskStore.getProject(task.projectId);
         if (!project) return;
@@ -413,41 +424,45 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
             }
         }
 
-        const pending = allTasks.filter(
-            (task) =>
-                !task.parentId &&
-                task.worktree.enabled &&
-                !task.worktree.path &&
-                !task.worktree.setupError,
-        );
         await Promise.all(
-            pending.map(async (task) => {
-                const { branch, existingBranch } = task.worktree;
-                if (existingBranch) {
-                    await createWorktreeForTask(task.id, "", task.initCommand);
-                    return;
-                }
-                const project = branch ? await taskStore.getProject(task.projectId) : null;
-                const worktreePath =
-                    project && branch?.startsWith("task/")
-                        ? join(project.path, ".worktrees", branch.slice("task/".length))
-                        : null;
-                if (!branch || !project || !worktreePath || !existsSync(worktreePath)) {
-                    // Stopped before the worktree existed (e.g. during title generation).
-                    await createWorktreeForTask(task.id, task.title || task.description);
-                    return;
-                }
-                const pending = { enabled: true, path: null, branch, pr: null };
-                try {
-                    await finishWorktree(task.id, worktreePath, pending, task.initCommand);
-                } catch (error) {
-                    console.error(`Failed to resume worktree setup for task ${task.id}:`, error);
-                    const setupError = error instanceof Error ? error.message : String(error);
-                    changeTracker?.untrack(task.id);
-                    await setWorktree(task.id, { ...pending, setupError });
-                }
-            }),
+            allTasks
+                .filter(isPending)
+                .map((task) => once(task.id, () => resumePendingWorktree(task.id))),
         );
+    }
+
+    function isPending({ parentId, worktree }: Task): boolean {
+        return !parentId && worktree.enabled && !worktree.path && !worktree.setupError;
+    }
+
+    async function resumePendingWorktree(taskId: string): Promise<void> {
+        // It may have been finished since the tasks were listed.
+        const task = await taskStore.getTask(taskId);
+        if (!task || !isPending(task)) return;
+        const { branch, existingBranch } = task.worktree;
+        if (existingBranch) {
+            await setUpWorktree(task.id, "", task.initCommand);
+            return;
+        }
+        const project = branch ? await taskStore.getProject(task.projectId) : null;
+        const worktreePath =
+            project && branch?.startsWith("task/")
+                ? join(project.path, ".worktrees", branch.slice("task/".length))
+                : null;
+        if (!branch || !project || !worktreePath || !existsSync(worktreePath)) {
+            // Stopped before the worktree existed (e.g. during title generation).
+            await setUpWorktree(task.id, task.title || task.description);
+            return;
+        }
+        const pending = { enabled: true, path: null, branch, pr: null };
+        try {
+            await finishWorktree(task.id, worktreePath, pending, task.initCommand);
+        } catch (error) {
+            console.error(`Failed to resume worktree setup for task ${task.id}:`, error);
+            const setupError = error instanceof Error ? error.message : String(error);
+            changeTracker?.untrack(task.id);
+            await setWorktree(task.id, { ...pending, setupError });
+        }
     }
 
     /**
