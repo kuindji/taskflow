@@ -11,11 +11,12 @@ const BACKPRESSURE_THRESHOLD = 1_048_576;
 export function createTerminalBroadcaster<
     T extends {
         getBufferedAmount(): number;
-        send(data: string): number;
+        send(data: string, compress?: boolean): number;
     },
 >(
     clients: Iterable<T>,
     shouldDeliver?: (client: T, event: WsEvent, opts?: BroadcastOptions) => boolean,
+    shouldCompress?: (client: T) => boolean,
 ): {
     broadcast(event: WsEvent, opts?: BroadcastOptions): void;
     drain(client: T): void;
@@ -42,7 +43,7 @@ export function createTerminalBroadcaster<
                     continue;
                 }
                 data ??= JSON.stringify(event);
-                client.send(data);
+                client.send(data, shouldCompress?.(client));
             }
         },
         drain(client) {
@@ -57,6 +58,7 @@ export function createTerminalBroadcaster<
                 sessionIds.length === 0 ||
                 client.send(
                     JSON.stringify({ type: MSG.TERMINAL_RESYNC, payload: { sessionIds } }),
+                    shouldCompress?.(client),
                 ) !== 0
             ) {
                 dirty.delete(client);

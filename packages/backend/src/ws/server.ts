@@ -59,11 +59,12 @@ export interface SendToClientOptions {
 
 export interface UnicastSocket {
     getBufferedAmount(): number;
-    send(data: string): number;
+    send(data: string, compress?: boolean): number;
 }
 
 export function createSdkUnicast<T extends UnicastSocket>(
     lookupClient: (clientId: string) => T | undefined,
+    shouldCompress?: (client: T) => boolean,
 ): {
     sendToClient(clientId: string, event: WsEvent, opts?: SendToClientOptions): boolean;
     drain(client: T): void;
@@ -90,7 +91,7 @@ export function createSdkUnicast<T extends UnicastSocket>(
                 recordDirty(client, opts.sdkSessionId);
                 return false;
             }
-            const sent = client.send(JSON.stringify(event));
+            const sent = client.send(JSON.stringify(event), shouldCompress?.(client));
             if (sent === 0) {
                 if (opts?.sdkSessionId) {
                     recordDirty(client, opts.sdkSessionId);
@@ -107,6 +108,7 @@ export function createSdkUnicast<T extends UnicastSocket>(
                     type: MSG.SDK_SESSION_RESYNC,
                     payload: { sessionIds: [...dirty] },
                 }),
+                shouldCompress?.(client),
             );
             if (sent !== 0) {
                 dirtySdkSessions.delete(client);
@@ -157,7 +159,17 @@ export function createServer(
         () => false,
         () => false,
     );
-    const broadcaster = createTerminalBroadcaster(clients, (client, event, opts) => {
+    /**
+     * Phones are often on a slow network. Everyone else is on this machine or behind an SSH
+     * tunnel, where compressing would only cost time.
+     */
+    const shouldCompress = ({ data }: { data: SocketData }): boolean =>
+        data.kind === "app" && data.principal === "mobile";
+    const shouldDeliver = (
+        client: ServerWebSocket<SocketData>,
+        event: WsEvent,
+        opts?: BroadcastOptions,
+    ): boolean => {
         if (client.data.kind !== "app") return false;
         if (opts?.audience && opts.audience !== client.data.principal) return false;
         if (client.data.principal === "mobile") {
@@ -175,8 +187,12 @@ export function createServer(
                 : defaultMobileBroadcastFilter(event, client.data);
         }
         return true;
-    });
-    const sdkUnicast = createSdkUnicast((clientId) => clientsById.get(clientId));
+    };
+    const broadcaster = createTerminalBroadcaster(clients, shouldDeliver, shouldCompress);
+    const sdkUnicast = createSdkUnicast<ServerWebSocket<AppSocketData>>(
+        (clientId) => clientsById.get(clientId),
+        shouldCompress,
+    );
     let connectCallback: (() => void) | null = null;
     const disconnectCallbacks = new Set<(clientId: string) => void>();
 
@@ -392,6 +408,10 @@ export function createServer(
             websocket: {
                 backpressureLimit: MAX_BUFFERED_BYTES,
                 closeOnBackpressureLimit: true,
+                // Only what is sent with the compress flag is compressed. A compressor of its own
+                // lets a connection reuse what it sent before; without that, the small frames of
+                // a streamed reply hardly shrink.
+                perMessageDeflate: { compress: "dedicated", decompress: "shared" },
                 open(ws) {
                     if (ws.data.kind === "unauthorized") {
                         ws.close(WS_CLOSE_UNAUTHORIZED, "unauthorized");
@@ -487,7 +507,7 @@ export function createServer(
                             type: request.type,
                             payload: result,
                         };
-                        ws.send(JSON.stringify(response));
+                        ws.send(JSON.stringify(response), shouldCompress(ws));
                     } catch (err) {
                         if (ws.data.principal === "mobile") {
                             if (err instanceof MobileSessionRevokedError) {
@@ -506,7 +526,7 @@ export function createServer(
                             payload: null,
                             error: err instanceof Error ? err.message : "Unknown error",
                         };
-                        ws.send(JSON.stringify(response));
+                        ws.send(JSON.stringify(response), shouldCompress(ws));
                     } finally {
                         // The socket can close while a request is still running. What that
                         // request acquired for the client came after `close` fired and would

@@ -205,6 +205,85 @@ describe("createServer", () => {
         ws.close();
     });
 
+    test("compresses for a phone, reusing what the connection already sent, and for nobody else", async () => {
+        const mobileToken = "m".repeat(43);
+        const router = new Router();
+        const server = createServer(
+            router,
+            0,
+            undefined,
+            undefined,
+            {
+                ...testAuth(),
+                devMobileLoopbackEnabled: true,
+                verifyMobileToken: (token) =>
+                    token === mobileToken ? { mobileSessionId: "phone" } : null,
+            },
+            IDENTITY,
+            { shouldBroadcastToMobile: () => true },
+        );
+        const started = await server.start();
+        stop = started.stop;
+
+        /** Opens a socket that offers compression and counts the bytes it is sent. */
+        const open = (token: string) =>
+            new Promise<{ extensions: string; bytes: () => number; close: () => void }>(
+                (resolve, reject) => {
+                    let received = 0;
+                    let head = "";
+                    const socket = connectTcp(started.port, "127.0.0.1", () => {
+                        socket.write(
+                            [
+                                "GET / HTTP/1.1",
+                                `Host: 127.0.0.1:${started.port}`,
+                                "Upgrade: websocket",
+                                "Connection: Upgrade",
+                                "Sec-WebSocket-Version: 13",
+                                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+                                "Sec-WebSocket-Extensions: permessage-deflate",
+                                `Authorization: Bearer ${token}`,
+                                "",
+                                "",
+                            ].join("\r\n"),
+                        );
+                    });
+                    socket.on("error", reject);
+                    socket.on("data", (data) => {
+                        received += data.length;
+                        if (head.includes("\r\n\r\n")) return;
+                        head += data.toString("latin1");
+                        if (!head.includes("\r\n\r\n")) return;
+                        resolve({
+                            extensions: /sec-websocket-extensions: (.*)/i.exec(head)?.[1] ?? "",
+                            bytes: () => received,
+                            close: () => socket.destroy(),
+                        });
+                    });
+                },
+            );
+        const phone = await open(mobileToken);
+        const local = await open(T);
+        await Bun.sleep(50);
+        const before = { phone: phone.bytes(), local: local.bytes() };
+
+        let sent = 0;
+        for (let sequence = 0; sequence < 200; sequence += 1) {
+            const event = {
+                type: MSG.SDK_SESSION_EVENT,
+                payload: { sessionId: "2f1c6a0e-3d5b-4f6e-9a7d-1b2c3d4e5f60", sequence },
+            };
+            sent += JSON.stringify(event).length;
+            server.broadcast(event);
+        }
+        await Bun.sleep(100);
+
+        expect(phone.extensions).toContain("permessage-deflate");
+        expect(local.bytes() - before.local).toBeGreaterThanOrEqual(sent);
+        expect(phone.bytes() - before.phone).toBeLessThan(sent / 5);
+        phone.close();
+        local.close();
+    });
+
     test("refuses to start on a host that is not loopback", async () => {
         // TASKFLOW_HOST is an escape hatch for `localhost` resolving to `::1` only.
         // It must not double as a way to publish the unauthenticated backend, so a
