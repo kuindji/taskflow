@@ -267,19 +267,26 @@ case "$cmd" in
       parent_id=""
       while [ $# -gt 0 ]; do
         case "$1" in
-          --title) title="${2:-}"; shift 2 ;;
-          --worktree) worktree="true"; shift ;;
-          --branch)
-            # No branch name starts with a dash, so that is the next option.
-            case "${2:-}" in
-              ''|-*) echo "$create_usage" >&2; exit 1 ;;
+          --title|--init|--branch|--parent)
+            # A forgotten value must not take the next option: without its
+            # --branch the task would start on a new branch.
+            if [ $# -lt 2 ]; then echo "$create_usage" >&2; exit 1; fi
+            case "$2" in --*) echo "$create_usage" >&2; exit 1 ;; esac
+            case "$1 $2" in
+              '--branch '|'--branch -'*|'--parent ') echo "$create_usage" >&2; exit 1 ;;
             esac
-            branch="$2"
+            case "$1" in
+              --title) title="$2" ;;
+              --init) init_command="$2" ;;
+              --branch) branch="$2" ;;
+              --parent) parent_id="$2" ;;
+            esac
             shift 2
             ;;
-          --init) init_command="${2:-}"; shift 2 ;;
+          --worktree) worktree="true"; shift ;;
           --subtask) subtask="true"; shift ;;
-          --parent) parent_id="${2:-}"; shift 2 ;;
+          --) break ;;
+          --*) echo "Error: unknown flag \"$1\"" >&2; exit 1 ;;
           *) shift ;;
         esac
       done
@@ -326,6 +333,17 @@ case "$cmd" in
           exit 1
         fi
         target_project_id="$TASKFLOW_PROJECT_ID"
+      fi
+
+      # An older backend would ignore the branch and make a new one. It doesn't
+      # know this route either, and answers unknown ones with its name.
+      if [ -n "$branch" ]; then
+        branches_json=$(api_request GET "$TASKFLOW_API_URL/api/projects/$target_project_id/branches") \
+          || { printf '%s\n' "$branches_json" >&2; exit 1; }
+        case "$branches_json" in
+          *'"isGitRepo"'*) ;;
+          *) echo "Error: Update Taskflow on this machine to use an existing branch." >&2; exit 1 ;;
+        esac
       fi
 
       json_body="$(printf '"description":%s' "$(json_string "$description")")"
@@ -398,6 +416,8 @@ case "$cmd" in
         case "$1" in
           --delete-worktree) delete_worktree=true; shift ;;
           --keep-branch) keep_branch=true; shift ;;
+          # A mistyped --keep-branch must not delete the branch.
+          --*) echo "Error: unknown flag \"$1\"" >&2; exit 1 ;;
           *) shift ;;
         esac
       done

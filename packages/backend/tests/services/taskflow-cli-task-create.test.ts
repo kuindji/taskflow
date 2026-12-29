@@ -34,9 +34,9 @@ afterEach(() => {
 /**
  * Every task `<id>` lives in project `project-of-<id>`; `sub-1` is itself a
  * subtask and `missing` does not exist. The create route refuses a subtask
- * parent with the backend's own message.
+ * parent with the backend's own message. An older backend answers an unknown route with its name.
  */
-function startBackend(): Recorded[] {
+function startBackend(knowsBranches = true): Recorded[] {
     void server?.stop(true);
     const requests: Recorded[] = [];
     server = Bun.serve({
@@ -67,6 +67,11 @@ function startBackend(): Recorded[] {
                     resolvedAttributes: [],
                     log: [],
                 });
+            }
+            if (req.method === "GET" && /^\/api\/projects\/[^/]+\/branches$/.test(url.pathname)) {
+                return knowsBranches
+                    ? Response.json({ isGitRepo: true, branches: [] })
+                    : new Response("Taskflow backend main 30a98a19");
             }
             if (req.method === "POST" && /^\/api\/projects\/[^/]+\/tasks$/.test(url.pathname)) {
                 const parsed = JSON.parse(body) as { parentId?: string; branch?: string };
@@ -253,7 +258,7 @@ for (const impl of IMPLEMENTATIONS) {
             const branch = `feature/it's-"quoted"`;
             const result = await run(
                 impl.argv,
-                ["task", "create", "Do it", "--branch", branch, "--init", "bun i"],
+                ["task", "create", "Do it", "--branch", branch, "--init", "bun i --frozen"],
                 TASK_CONTEXT,
             );
 
@@ -261,7 +266,12 @@ for (const impl of IMPLEMENTATIONS) {
             expect(creates(requests)).toEqual([
                 {
                     path: "/api/projects/project-1/tasks",
-                    body: { description: "Do it", worktree: true, branch, initCommand: "bun i" },
+                    body: {
+                        description: "Do it",
+                        worktree: true,
+                        branch,
+                        initCommand: "bun i --frozen",
+                    },
                 },
             ]);
         });
@@ -290,6 +300,13 @@ for (const impl of IMPLEMENTATIONS) {
                 ["Do it", "--branch"],
                 ["Do it", "--branch", ""],
                 ["--branch", "--title", "T"],
+                // A forgotten value must not take the next option, least of all --branch.
+                ["Do it", "--worktree", "--title", "--branch", "native-app"],
+                ["Do it", "--worktree", "--init", "--branch", "native-app"],
+                ["Do it", "--parent", "--branch", "native-app"],
+                ["--branch", "native-app", "--parent"],
+                ["--branch", "native-app", "--parent", ""],
+                ["--branch", "native-app", "--title"],
             ]) {
                 const requests = startBackend();
                 const result = await run(impl.argv, ["task", "create", ...args], TASK_CONTEXT);
@@ -300,6 +317,34 @@ for (const impl of IMPLEMENTATIONS) {
                 );
                 expect(requests).toEqual([]);
             }
+        });
+
+        it("refuses an option it doesn't know, which may be a mistyped --branch", async () => {
+            const requests = startBackend();
+            const result = await run(
+                impl.argv,
+                ["task", "create", "Do it", "--worktree", "--brnch", "native-app"],
+                TASK_CONTEXT,
+            );
+
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain('Error: unknown flag "--brnch"');
+            expect(requests).toEqual([]);
+        });
+
+        it("creates nothing on a backend that would ignore the branch", async () => {
+            const requests = startBackend(false);
+            const result = await run(
+                impl.argv,
+                ["task", "create", "Do it", "--branch", "native-app"],
+                TASK_CONTEXT,
+            );
+
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain(
+                "Update Taskflow on this machine to use an existing branch.",
+            );
+            expect(creates(requests)).toEqual([]);
         });
 
         it("refuses --branch with either subtask flag", async () => {
@@ -346,6 +391,19 @@ for (const impl of IMPLEMENTATIONS) {
                 expect(result.status).toBe(0);
                 expect(requests).toEqual([{ method: "DELETE", path: "/api/tasks/task-1", body }]);
             }
+        });
+
+        it("deletes nothing when an option is mistyped", async () => {
+            const requests = startBackend();
+            const result = await run(
+                impl.argv,
+                ["task", "delete", "--delete-worktree", "--keep-branc"],
+                TASK_CONTEXT,
+            );
+
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain('Error: unknown flag "--keep-branc"');
+            expect(requests).toEqual([]);
         });
 
         it("refuses --keep-branch alone and keeps the task", async () => {

@@ -37,7 +37,7 @@ interface TaskRouteDeps {
     ptyManager: PtyManager;
     broadcast: (event: WsEvent) => void;
     gitService: GitService;
-    branches: WorktreeCleanupDeps["branches"] & Pick<BranchService, "withFreeBranch">;
+    branches: WorktreeCleanupDeps["branches"] & Pick<BranchService, "list" | "withFreeBranch">;
     changeTracker?: ChangeTracker;
     flowStore: FlowStore;
     flowRunner: FlowRunner;
@@ -558,6 +558,22 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
             const message = err instanceof Error ? err.message : "Unknown error";
             console.error("[api] GET /api/projects/:projectId/tasks failed:", err);
             return errorResponse(message, 500);
+        }
+    });
+
+    // As the machine knows them, without asking origin. The CLI asks this before it creates a task
+    // on a branch: a backend that doesn't know the route would ignore the branch.
+    apiRouter.register("GET", "/api/projects/:projectId/branches", async (_req, params) => {
+        try {
+            if (!(await taskStore.getProject(params.projectId))) {
+                return errorResponse("Project not found", 404);
+            }
+            return jsonResponse(await branches.list(params.projectId, false));
+        } catch (err) {
+            return errorResponse(
+                err instanceof Error ? err.message : "Failed to list branches",
+                500,
+            );
         }
     });
 

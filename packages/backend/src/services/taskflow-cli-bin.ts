@@ -254,8 +254,16 @@ async function handleTask(args: string[]): Promise<void> {
             parent: "string",
         });
         const branch = typeof flags.branch === "string" ? flags.branch : undefined;
-        // No branch name starts with a dash, so that is the next option.
-        if (branch === "" || branch?.startsWith("-") || (!description && !branch)) {
+        // A forgotten value must not take the next option: without its --branch the task would
+        // start on a new branch. The last option has no value at all when it is the last word.
+        const values = [flags.title, flags.init, flags.parent, branch];
+        const hasMissingValue =
+            values.some((value) => typeof value === "string" && value.startsWith("--")) ||
+            ["--title", "--init"].includes(args.at(-1) ?? "") ||
+            flags.parent === "" ||
+            branch === "" ||
+            branch?.startsWith("-");
+        if (hasMissingValue || (!description && !branch)) {
             process.stderr.write(
                 "Usage: taskflow-cli task create [description] [--title <title>] [--worktree] [--branch <name>] [--init <command>] [--subtask | --parent <taskId>]\n",
             );
@@ -304,6 +312,18 @@ async function handleTask(args: string[]): Promise<void> {
             targetProjectId = parent.projectId;
         } else {
             targetProjectId = requireProjectId();
+        }
+
+        // An older backend would ignore the branch and make a new one. It doesn't know this route
+        // either, and answers unknown ones with its name.
+        if (branch) {
+            const list = await api("GET", `/api/projects/${targetProjectId}/branches`);
+            if (!list.includes('"isGitRepo"')) {
+                process.stderr.write(
+                    "Error: Update Taskflow on this machine to use an existing branch.\n",
+                );
+                process.exit(1);
+            }
         }
 
         const body: Record<string, unknown> = { description };
