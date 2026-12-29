@@ -334,6 +334,57 @@ describe("MobileClient", () => {
         expect(scheduler.pendingDelays).toContain(1000);
     });
 
+    test("a heartbeat behind a large download keeps the socket until the download ends", async () => {
+        const { client, sockets, scheduler } = setup({
+            heartbeatIntervalMs: 15_000,
+            heartbeatTimeoutMs: 10_000,
+            requestTimeoutMs: 30_000,
+        });
+        client.connect();
+        sockets[0].emitOpen();
+        const chat = client.sendRequest("chat", {});
+        const { correlationId } = JSON.parse(sockets[0].sent[0]) as { correlationId: string };
+
+        expect(scheduler.runByDelay(15_000)).toBe(true);
+        expect(scheduler.runByDelay(10_000)).toBe(true);
+        await flushMicrotasks();
+        expect(client.getStatus()).toBe("connected");
+
+        sockets[0].emitMessage({ correlationId, type: "chat", payload: "loaded" });
+        expect(await chat).toBe("loaded");
+        // It arrived since the last check, so the heartbeat's reply may be right behind it.
+        expect(scheduler.runByDelay(10_000)).toBe(true);
+        await flushMicrotasks();
+        expect(client.getStatus()).toBe("connected");
+
+        sockets[0].answerLast();
+        await flushMicrotasks();
+        expect(client.getStatus()).toBe("connected");
+        expect(scheduler.pendingDelays).toContain(15_000);
+        expect(scheduler.pendingDelays).not.toContain(10_000);
+    });
+
+    test("a dead link is dropped at the heartbeat's own time limit, however slow the earlier request may be", async () => {
+        const { client, sockets, scheduler } = setup({
+            heartbeatIntervalMs: 15_000,
+            heartbeatTimeoutMs: 10_000,
+            requestTimeoutMs: 30_000,
+        });
+        client.connect();
+        sockets[0].emitOpen();
+        const slow = client.sendRequest("slow", {}, 120_000).catch(String);
+        expect(scheduler.runByDelay(15_000)).toBe(true);
+        expect(scheduler.runByDelay(10_000)).toBe(true);
+        expect(client.getStatus()).toBe("connected");
+
+        expect(scheduler.runByDelay(30_000)).toBe(true);
+        await flushMicrotasks();
+        expect(client.getStatus()).toBe("reconnecting");
+        expect(sockets[0].closedWith?.code).toBe(4000);
+        expect(await slow).toContain("connection lost");
+        expect(scheduler.pendingDelays).not.toContain(10_000);
+    });
+
     test("a refused request is told apart from one that lost its answer", async () => {
         const { client, sockets } = setup();
         client.connect();

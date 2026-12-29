@@ -111,6 +111,8 @@ export class MobileClient implements SdkTransport {
     private heartbeatInFlight = false;
     /** Bumped by stopHeartbeat, so an in-flight heartbeat's deadline and result are dropped. */
     private heartbeatGeneration = 0;
+    /** Messages received on any socket, so a heartbeat can tell a slow link from a dead one. */
+    private receivedCount = 0;
     private reconnectPolicy: ReturnType<typeof createReconnectPolicy> | null = null;
     private unsubscribeLifecycle: (() => void) | null = null;
 
@@ -554,6 +556,7 @@ export class MobileClient implements SdkTransport {
     }
 
     private handleIncomingMessage(rawData: unknown): void {
+        this.receivedCount += 1;
         if (typeof rawData !== "string") return;
         let parsed: unknown;
         try {
@@ -634,11 +637,29 @@ export class MobileClient implements SdkTransport {
         const generation = this.heartbeatGeneration;
         const isCurrent = () => this.heartbeatGeneration === generation;
         let timedOut = false;
-        const cancelTimeout = this.schedule(() => {
-            if (!isCurrent()) return;
-            timedOut = true;
-            this.retireTimedOutSocket(activeWs, epoch);
-        }, this.heartbeatTimeoutMs);
+        // Replies come in order, so on a slow link this one waits behind a large download that
+        // shows no progress until it is complete. Dropping the socket would only start that
+        // download over: keep it while messages arrive or an earlier request is unanswered, up
+        // to the time limit of the heartbeat's own request.
+        const earlierRequests = [...this.pendingRequests.keys()];
+        let receivedBefore = this.receivedCount;
+        let cancelTimeout = () => {};
+        const armTimeout = () => {
+            cancelTimeout = this.schedule(() => {
+                if (!isCurrent()) return;
+                const isBusy =
+                    this.receivedCount !== receivedBefore ||
+                    earlierRequests.some((id) => this.pendingRequests.has(id));
+                if (isBusy) {
+                    receivedBefore = this.receivedCount;
+                    armTimeout();
+                    return;
+                }
+                timedOut = true;
+                this.retireTimedOutSocket(activeWs, epoch);
+            }, this.heartbeatTimeoutMs);
+        };
+        armTimeout();
 
         try {
             await this.sendRequest(MSG.SYSTEM_INFO, {});
