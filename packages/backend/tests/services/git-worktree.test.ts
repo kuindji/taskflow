@@ -458,6 +458,15 @@ describe("a worktree on an existing branch", () => {
         expect(await r.head(localPath)).toBe(await r.head(r.repo));
     });
 
+    it("is not misled by a branch on origin below the same name", async () => {
+        await r.run("branch", "topic");
+        await r.runOther("push", "-q", "origin", "main:topic/sub");
+        await fetchOrigin(r.repo);
+        await addWorktreeForBranch(r.repo, "topic", path);
+        await fastForwardToOrigin(path, "topic");
+        expect(await r.head(path)).toBe(await r.head(r.repo));
+    });
+
     it("checks out the branch, not a tag of the same name", async () => {
         await r.run("tag", "topic");
         await r.run("checkout", "-q", "-b", "topic");

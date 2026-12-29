@@ -67,12 +67,14 @@ async function addWorktreeForBranch(
 /** Fast-forwards the branch checked out there if origin's copy is strictly ahead. */
 async function fastForwardToOrigin(worktreePath: string, branch: string): Promise<void> {
     const origin = `refs/remotes/origin/${branch}`;
-    const ahead = await git(
+    // Also lists branches below it, as in `topic/sub`.
+    const containing = await git(
         ["for-each-ref", "--format=%(refname)", `--contains=refs/heads/${branch}`, origin],
         worktreePath,
         { readOnly: true },
     );
-    if (ahead.trim()) await git(["merge", "--ff-only", origin], worktreePath);
+    if (containing.split("\n").includes(origin))
+        await git(["merge", "--ff-only", origin], worktreePath);
 }
 
 async function listWorktrees(repoPath: string): Promise<GitWorktreeEntry[]> {

@@ -2,7 +2,7 @@ import { existsSync } from "fs";
 import { join, win32 } from "path";
 import type { TaskStore } from "./task-store";
 import type { GitService } from "./git-service";
-import type { TaskWorktree, WsEvent } from "@taskflow/shared";
+import type { Project, TaskWorktree, WsEvent } from "@taskflow/shared";
 import type { ChangeTracker } from "./change-tracker";
 import type { PtyManager } from "./pty-manager";
 import type { CreateSessionOpts } from "./session-lifecycle";
@@ -19,7 +19,7 @@ const INIT_CLOSE_WAIT_MS = 2_000;
 interface WorktreeSetupDeps {
     taskStore: TaskStore;
     gitService: GitService;
-    branches: Pick<BranchService, "exclusive">;
+    branches: Pick<BranchService, "exclusive" | "isUsedByTask">;
     broadcast: (event: WsEvent) => void;
     changeTracker?: ChangeTracker;
     createSession?: (opts: CreateSessionOpts) => Promise<string>;
@@ -231,7 +231,7 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
             const worktreePath = await branches.exclusive(project.id, () =>
                 claimed.existingBranch && claimed.branch
                     ? checkOutExistingBranch(task.id, project.path, claimed, claimed.branch, claim)
-                    : checkOutNewBranch(task.id, project.path, nameSource, claim),
+                    : checkOutNewBranch(task.id, project, nameSource, claim),
             );
             if (!worktreePath) return;
             const cmd =
@@ -256,25 +256,37 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
     ): Promise<{ slug: string; path: string }> {
         // A name without ASCII letters or digits slugifies to nothing
         const baseSlug = slugify(name) || `task-${taskId.slice(0, 8)}`;
+        // A folder that was moved or deleted by hand is still on its task's record.
+        const recorded = new Set(
+            [...(await taskStore.listTasks()), ...(await taskStore.listArchived())].map(
+                (task) => task.worktree.enabled && task.worktree.path,
+            ),
+        );
         for (let n = 1; ; n += 1) {
             const slug = n === 1 ? baseSlug : `${baseSlug}-${n}`;
             const path = join(projectPath, ".worktrees", slug);
-            if (!existsSync(path) && !(await isTaken(slug))) return { slug, path };
+            if (!existsSync(path) && !recorded.has(path) && !(await isTaken(slug)))
+                return { slug, path };
         }
     }
 
     /** Returns the new worktree's folder, or null when the task was deleted meanwhile. */
     async function checkOutNewBranch(
         taskId: string,
-        projectPath: string,
+        { id: projectId, path: projectPath }: Project,
         nameSource: string,
         claim: (worktree: TaskWorktree) => Promise<boolean>,
     ): Promise<string | null> {
         // Another task with the same title (or a kept branch or folder) may
         // already hold the name; git would refuse it and the task would run
-        // in the main checkout.
-        const { slug, path } = await chooseFolder(taskId, projectPath, nameSource, (candidate) =>
-            gitService.branchExists(projectPath, `task/${candidate}`),
+        // in the main checkout. A task can also wait for a branch only origin has.
+        const { slug, path } = await chooseFolder(
+            taskId,
+            projectPath,
+            nameSource,
+            async (candidate) =>
+                (await gitService.branchExists(projectPath, `task/${candidate}`)) ||
+                (await branches.isUsedByTask(projectId, `task/${candidate}`)),
         );
         const branch = `task/${slug}`;
         await gitService.createWorktree(projectPath, branch, path);

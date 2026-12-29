@@ -21,7 +21,11 @@ import { filterTaskSessions } from "../../services/instance-filter";
 import { config } from "../../config";
 import type { OwnerRemovalOptions } from "../../services/session-lifecycle";
 import { requestedBranch, type BranchService } from "../../services/branch-service";
-import { cleanupTaskWorktree, worktreeCleanupOf } from "../../services/task-worktree-cleanup";
+import {
+    cleanupTaskWorktree,
+    worktreeCleanupOf,
+    type WorktreeCleanupDeps,
+} from "../../services/task-worktree-cleanup";
 import { ConflictError, ForbiddenError } from "../../services/errors";
 import { jsonResponse, errorResponse } from "./response-helpers";
 
@@ -33,7 +37,7 @@ interface TaskRouteDeps {
     ptyManager: PtyManager;
     broadcast: (event: WsEvent) => void;
     gitService: GitService;
-    branches: Pick<BranchService, "exclusive" | "isUsedByTask" | "withFreeBranch">;
+    branches: WorktreeCleanupDeps["branches"] & Pick<BranchService, "withFreeBranch">;
     changeTracker?: ChangeTracker;
     flowStore: FlowStore;
     flowRunner: FlowRunner;

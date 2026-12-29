@@ -12,7 +12,7 @@ interface WorktreeCleanupDeps {
     store: Pick<TaskStore, "getProject">;
     git: Pick<GitService, "removeWorktree" | "deleteBranch" | "findBranchWorktree"> &
         Partial<Pick<GitService, "getBranch">>;
-    branches: Pick<BranchService, "exclusive" | "isUsedByTask">;
+    branches: Pick<BranchService, "exclusive" | "isUsedByTask" | "isFolderUsedByTask">;
 }
 
 const PREFIX = "Task deleted, but worktree cleanup failed: ";
@@ -67,10 +67,13 @@ async function cleanupTaskWorktree(
         const isUsed = await deps.branches.isUsedByTask(project.id, name);
         const errors: string[] = [];
         try {
-            // A failed setup's folder may be the other task's by now, too.
-            const checkout =
-                isUsed && !path ? null : await findCheckout(task, project, name, deps.git);
-            if (checkout) await deps.git.removeWorktree(project.path, checkout);
+            const checkout = await findCheckout(task, project, name, deps.git);
+            // The folder too, when this task's worktree was moved, or never made.
+            if (checkout && (await deps.branches.isFolderUsedByTask(project.id, checkout))) {
+                if (path) throw new Error(`another task uses ${checkout}`);
+            } else if (checkout) {
+                await deps.git.removeWorktree(project.path, checkout);
+            }
         } catch (error) {
             errors.push(`remove worktree: ${errorMessage(error)}`);
         }
@@ -94,4 +97,4 @@ async function cleanupTaskWorktree(
     }
 }
 
-export { cleanupTaskWorktree, worktreeCleanupOf };
+export { cleanupTaskWorktree, worktreeCleanupOf, type WorktreeCleanupDeps };

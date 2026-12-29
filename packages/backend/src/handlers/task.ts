@@ -26,7 +26,11 @@ import { config } from "../config";
 import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/launch-dedupe";
 import type { OwnerRemovalOptions } from "../services/session-lifecycle";
 import { requestedBranch, type BranchService } from "../services/branch-service";
-import { cleanupTaskWorktree, worktreeCleanupOf } from "../services/task-worktree-cleanup";
+import {
+    cleanupTaskWorktree,
+    worktreeCleanupOf,
+    type WorktreeCleanupDeps,
+} from "../services/task-worktree-cleanup";
 import { canDisableFailedWorktree } from "../services/worktree-setup";
 
 interface TaskHandlerDeps {
@@ -35,7 +39,7 @@ interface TaskHandlerDeps {
     router: Router;
     store: TaskStore;
     gitService: GitService;
-    branches: Pick<BranchService, "exclusive" | "isUsedByTask" | "withFreeBranch">;
+    branches: WorktreeCleanupDeps["branches"] & Pick<BranchService, "withFreeBranch">;
     broadcast?: (event: WsEvent) => void;
     closeSession?: (sessionId: string) => void;
     withTaskCascadeRemoval?: <T>(
@@ -183,7 +187,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 projectId: resolvedProjectId,
                 parentId,
                 title: title ?? "",
-                description,
+                description: description ?? "",
                 worktree: resolvedWorktree,
                 initCommand: resolvedInitCommand,
             });

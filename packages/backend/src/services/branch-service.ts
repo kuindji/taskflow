@@ -194,6 +194,17 @@ function createBranchService({ taskStore }: BranchServiceDeps) {
             return (await findBranch(projectId, branch))?.hold?.kind === "task";
         },
 
+        /** Whether a task has the worktree in this folder, whatever other records say. */
+        async isFolderUsedByTask(projectId: string, path: string): Promise<boolean> {
+            const project = await getProject(projectId);
+            const repo = await readBranches(project.path);
+            const folder = realFolder(path);
+            const worktree = repo?.worktrees.find((entry) => realFolder(entry.path) === folder);
+            if (!repo || !worktree) return false;
+            const findTask = await createTaskFinder(project, repo);
+            return findTask(worktree.branch ?? "", worktree.path) !== null;
+        },
+
         /** Runs `create` if the branch can get a task. Throws the reason otherwise. */
         async withFreeBranch<T>(
             projectId: string,

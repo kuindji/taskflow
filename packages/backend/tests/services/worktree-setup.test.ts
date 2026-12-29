@@ -792,6 +792,34 @@ describe("worktree setup on an existing branch", () => {
         });
     });
 
+    it("leaves the branch of another task to it, and the folder on another task's record", async () => {
+        await r.runOther("push", "-q", "origin", "main:task/topic");
+        await fetchOrigin(r.repo);
+        const chosen = await createTask("task/topic");
+        const pending = { enabled: true, path: null, branch: null, pr: null };
+        const rest = { projectId, title: "Topic", description: "" };
+        const ordinary = await store.createTask({ ...rest, worktree: pending });
+        // Its folder was moved or deleted by hand.
+        const gone = { ...pending, path: folder("feature-a"), branch: "feature/a" };
+        await store.createTask({ ...rest, worktree: gone });
+        await r.run("branch", "feature-a");
+        const alike = await createTask("feature-a");
+        const setup = setupWith();
+
+        for (const task of [ordinary, chosen, alike]) {
+            await setup.createWorktreeForTask(task.id, task.title);
+        }
+
+        expect(await worktreeOf(ordinary)).toEqual({
+            enabled: true,
+            path: folder("topic-2"),
+            branch: "task/topic-2",
+            pr: null,
+        });
+        expect(await worktreeOf(chosen)).toEqual(ready("task/topic", folder("topic")));
+        expect(await worktreeOf(alike)).toEqual(ready("feature-a", folder("feature-a-2")));
+    });
+
     it("removes only the worktree when the task is deleted during the setup", async () => {
         await r.run("branch", "topic");
         const task = await createTask("topic");
