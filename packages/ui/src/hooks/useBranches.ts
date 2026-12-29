@@ -46,6 +46,7 @@ export function useBranches(
         let fetchesDone = 0;
         // From the last fetch: an answer without one doesn't say.
         let originReached: boolean | null = null;
+        let originAnswered = 0;
 
         const update = (change: (current: LoadedBranches) => Partial<LoadedBranches>) => {
             setLoaded((current) => {
@@ -72,8 +73,11 @@ export function useBranches(
                 if (closed) return false;
                 const overlapsFetch = fetchesDone !== fetchesBefore;
                 if (fetch) {
-                    originReached = result.originReached;
                     fetchesDone++;
+                    if (question > originAnswered) {
+                        originAnswered = question;
+                        originReached = result.originReached;
+                    }
                 }
                 if (question > answered && (fetch || !overlapsFetch)) {
                     answered = question;

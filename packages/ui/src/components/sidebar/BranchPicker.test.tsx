@@ -205,6 +205,29 @@ test("Enter doesn't turn a picked branch that is gone from the list into a new o
     expect(highlighted()).toStartWith("native-app");
 });
 
+test("the first match of a search stays the highlighted one when a newer branch matches too", async () => {
+    await render(ready());
+    await open();
+    await type("login");
+    expect(highlighted()).toStartWith("fix-login");
+    await render(ready({ branches: [branch("update-login"), ...branches] }));
+    expect(rows()).toHaveLength(2);
+    expect(highlighted()).toStartWith("fix-login");
+    await press("Enter");
+    expect(picked).toEqual(["fix-login"]);
+});
+
+test("a match that arrives after the search was typed is highlighted, and stays so", async () => {
+    await render(ready({ branches: [] }));
+    await open();
+    await type("login");
+    expect(highlighted()).toBeNull();
+    await render(ready());
+    expect(highlighted()).toStartWith("fix-login");
+    await render(ready({ branches: [branch("update-login"), ...branches] }));
+    expect(highlighted()).toStartWith("fix-login");
+});
+
 test("a click picks a branch", async () => {
     await render(ready());
     await open();

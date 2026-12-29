@@ -255,6 +255,21 @@ test("a reload that began before a fetch was done doesn't undo it", async () => 
     expect(questions).toHaveLength(4);
 });
 
+test("an older fetch doesn't overwrite what a newer one says about origin", async () => {
+    await render("p1");
+    (await question(0)).answer(list("known"));
+    const older = await question(1);
+    act(() => view().refresh());
+    const newer = await question(2);
+    newer.answer(list("newer", true));
+    await waitUntil(() => shown() === "newer");
+
+    older.answer(list("older", false));
+    (await question(3)).answer(list("again"));
+    await waitUntil(() => shown() === "again");
+    expect(view().result?.originReached).toBe(true);
+});
+
 test("without a project nothing is asked", async () => {
     await render(null);
     await settle();

@@ -26,7 +26,7 @@ export function BranchPicker({ id, view, value, onChange }: BranchPickerProps) {
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState("");
     // The highlighted row by its branch, not its place: the list can change while it is open.
-    // Undefined is the first row.
+    // Undefined until there is a first row to highlight.
     const [highlighted, setHighlighted] = useState<string | null | undefined>(undefined);
     const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -48,11 +48,9 @@ export function BranchPicker({ id, view, value, onChange }: BranchPickerProps) {
         );
         return query ? free : [null, ...free];
     }, [branches, search]);
+    if (highlighted === undefined && rows.length > 0) setHighlighted(rows[0]?.name ?? null);
     // -1 when that branch is gone: Enter must not take another row for it.
-    const activeIndex =
-        highlighted === undefined
-            ? 0
-            : rows.findIndex((row) => (row?.name ?? null) === highlighted);
+    const activeIndex = rows.findIndex((row) => (row?.name ?? null) === highlighted);
 
     useEffect(() => {
         if (!open) return;
