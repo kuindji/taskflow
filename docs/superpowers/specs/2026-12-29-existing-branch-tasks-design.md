@@ -215,8 +215,8 @@ Desktop and phone can be connected to a machine running an older Taskflow, which
 branch and create a new one. So the Branch field shows only when that machine has answered the branch
 list request. The panel then says that machine needs an update **(call)**.
 
-An older machine would also ignore "Delete worktree only" and delete the branch as well. That choice
-must not be offered, or must be refused, unless the machine is known to understand it.
+An older machine must not answer "Delete worktree only" by deleting the branch as well. The request
+is worded so that an older machine deletes just the task and leaves both.
 
 ## Constraints
 
