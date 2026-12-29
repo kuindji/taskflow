@@ -613,6 +613,61 @@ describe("useSdkSessionStore", () => {
         expect(fake.listenerCount()).toBe(0);
     });
 
+    test("a new snapshot's preview does not replace an output already loaded in full", async () => {
+        const command = {
+            turnId: "turn-1",
+            createdAt: "2026-12-29T00:00:02.000Z",
+            kind: "command_execution",
+            command: "bun test",
+        } as const;
+        const preview = { outputTruncated: true, outputDeferred: true } as const;
+        let snapshots = 0;
+        const fake = createFakeTransport((type) => {
+            if (type !== MSG.SDK_SESSION_SUBSCRIBE) return { success: true };
+            snapshots += 1;
+            const isFirst = snapshots === 1;
+            return {
+                kind: "snapshot",
+                snapshot: makeSnapshot({
+                    items: [
+                        isFirst
+                            ? { ...command, id: "seen", status: "completed", output: "one two" }
+                            : {
+                                  ...command,
+                                  id: "seen",
+                                  status: "completed",
+                                  output: "one",
+                                  ...preview,
+                              },
+                        isFirst
+                            ? { ...command, id: "cut-off", status: "running", output: "one two" }
+                            : {
+                                  ...command,
+                                  id: "cut-off",
+                                  status: "completed",
+                                  output: "one",
+                                  ...preview,
+                              },
+                    ],
+                }),
+            } satisfies SdkSessionSubscribeResponse;
+        });
+        const key = makeSdkSessionKey("backend-a", "sess-1");
+        await useSdkSessionStore.getState().subscribe("backend-a", "sess-1", fake.transport);
+        fake.emitEvent(MSG.SDK_SESSION_RESYNC, { sessionIds: ["sess-1"] });
+        await Bun.sleep(0);
+        expect(snapshots).toBe(2);
+
+        const items = useSdkSessionStore.getState().sessions[key]?.itemsById;
+        expect(items?.seen).toMatchObject({
+            output: "one two",
+            outputTruncated: false,
+            outputDeferred: false,
+        });
+        expect(items?.["cut-off"]).toMatchObject({ output: "one", ...preview });
+        useSdkSessionStore.getState().clearBackend("backend-a");
+    });
+
     test("mirrors backend status transitions on request.opened, request.resolved, turn.completed, merges usage, and prunes empty config values", async () => {
         const fake = createFakeTransport((type) => {
             if (type === MSG.SDK_SESSION_SUBSCRIBE) {

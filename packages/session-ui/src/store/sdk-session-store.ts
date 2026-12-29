@@ -551,6 +551,16 @@ function createInitialSessionState(
     };
 }
 
+/** A snapshot carries a preview of a finished output; one already loaded in full stays. */
+function keepFullOutput(item: SdkTurnItem, prev: SdkTurnItem | undefined): SdkTurnItem {
+    if (item.kind !== "command_execution" && item.kind !== "tool_call") return item;
+    if (!item.outputTruncated || item.output === undefined || prev?.kind !== item.kind) return item;
+    if (prev.outputTruncated || !prev.output?.startsWith(item.output)) return item;
+    // Still running when last seen: the rest of its output may have been missed.
+    if (prev.status === "running") return item;
+    return { ...item, output: prev.output, outputTruncated: false, outputDeferred: false };
+}
+
 function applySnapshotToState(
     prev: SdkSessionState | undefined,
     backendId: string,
@@ -563,7 +573,7 @@ function applySnapshotToState(
         if (!(item.id in itemsById)) {
             itemOrder.push(item.id);
         }
-        itemsById[item.id] = item;
+        itemsById[item.id] = keepFullOutput(item, prev?.itemsById[item.id]);
     }
 
     const queuedPrompts = snapshot.queuedPrompts
@@ -740,7 +750,12 @@ function patchFullFieldOnItem(
             return item;
         case "output":
             if (item.kind === "command_execution" || item.kind === "tool_call") {
-                return { ...item, output: fullValue, outputTruncated: false };
+                return {
+                    ...item,
+                    output: fullValue,
+                    outputTruncated: false,
+                    outputDeferred: false,
+                };
             }
             return item;
         case "diff":

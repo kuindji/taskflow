@@ -12,15 +12,18 @@ import {
     type SdkStreamEnvelope,
     type SessionOwnerRef,
     type WsEvent,
+    type SdkTurnItem,
 } from "@taskflow/shared";
 import { createBranchService } from "../../../services/branch-service";
 import { TaskStore } from "../../task-store";
 import { TrayStateTracker } from "../../tray-state-tracker";
 import { KeyedQueue } from "../../keyed-queue";
 import {
+    SDK_ITEM_WINDOW_BYTES,
     SDK_MAX_FIELD_BYTES,
     SDK_MAX_LIVE_EVENT_BYTES,
     SDK_MAX_SNAPSHOT_BYTES,
+    SDK_OUTPUT_PREVIEW_BYTES,
     SDK_STOP_HANDLE_TIMEOUT_MS,
     SDK_STOP_KILL_GRACE_MS,
     SDK_STOP_TERM_GRACE_MS,
@@ -3535,6 +3538,88 @@ describe("SdkSessionManager", () => {
         expect(allDescendantsSignaled).toBe(true);
     });
 
+    test("snapshots and history pages carry previews of finished outputs, and running ones whole", async () => {
+        owners.set("s-preview", { taskId: "t1" });
+        const reg = manager.registerLiveSession({
+            sessionId: "s-preview",
+            agentType: "claude",
+            handle: new FakeHandle(),
+        });
+        const base = { turnId: "t1", createdAt: "2026-12-29T10:00:00.000Z" };
+        const command = { ...base, kind: "command_execution", command: "bun test" } as const;
+        const medium = "m".repeat(20 * 1024);
+        const items: SdkTurnItem[] = [
+            { ...command, id: "short", status: "completed", output: "ok" },
+            { ...command, id: "medium", status: "completed", output: medium },
+            { ...command, id: "huge", status: "failed", output: "h".repeat(200 * 1024) },
+            {
+                ...base,
+                kind: "tool_call",
+                toolName: "search",
+                id: "tool",
+                status: "completed",
+                output: medium,
+            },
+            { ...command, id: "running", status: "running", output: medium },
+        ];
+        for (const item of items) reg.onEvent({ type: "item.upsert", item });
+
+        const sub = await manager.subscribe("c-preview", "s-preview");
+        if (sub.kind !== "snapshot") throw new Error("expected snapshot");
+        const page = await manager.getHistoryPage("s-preview", String(items.length));
+        for (const sent of [sub.snapshot.items, page.items]) {
+            const outputs = sent.map((item) =>
+                item.kind === "command_execution" || item.kind === "tool_call"
+                    ? [
+                          item.id,
+                          (item.output ?? "").length <= SDK_OUTPUT_PREVIEW_BYTES,
+                          item.outputTruncated,
+                          item.outputDeferred,
+                      ]
+                    : [],
+            );
+            expect(outputs).toEqual([
+                ["short", true, undefined, undefined],
+                ["medium", true, true, true],
+                ["huge", true, true, undefined],
+                ["tool", true, true, true],
+                ["running", false, undefined, undefined],
+            ]);
+        }
+        const detail = await manager.getItemDetail("s-preview", "medium", "output");
+        expect(detail.chunk).toBe(medium);
+    });
+
+    test("a snapshot's items stay within the item window however long the chat is", async () => {
+        owners.set("s-window", { taskId: "t1" });
+        const reg = manager.registerLiveSession({
+            sessionId: "s-window",
+            agentType: "claude",
+            handle: new FakeHandle(),
+        });
+        for (let i = 0; i < 2000; i += 1) {
+            reg.onEvent({
+                type: "item.upsert",
+                item: {
+                    id: `cmd-${i}`,
+                    turnId: "t1",
+                    createdAt: "2026-12-29T10:00:00.000Z",
+                    kind: "command_execution",
+                    command: "ls",
+                    status: "completed",
+                    output: "x".repeat(5000),
+                },
+            });
+        }
+        const sub = await manager.subscribe("c-window", "s-window");
+        if (sub.kind !== "snapshot") throw new Error("expected snapshot");
+        expect(sub.snapshot.hasMoreHistory).toBe(true);
+        expect(sub.snapshot.items.at(-1)?.id).toBe("cmd-1999");
+        expect(Buffer.byteLength(JSON.stringify(sub.snapshot.items))).toBeLessThanOrEqual(
+            SDK_ITEM_WINDOW_BYTES + 2,
+        );
+    });
+
     test("getItemDetail retrieves full file_search matches even when snapshot budget truncates them", async () => {
         owners.set("s-search-detail", { taskId: "t1" });
         const reg = manager.registerLiveSession({
@@ -3560,9 +3645,9 @@ describe("SdkSessionManager", () => {
                 status: "completed",
             },
         });
-        // Append large assistant messages (~1005 KiB combined) so the reconnect snapshot only has
-        // ~18 KiB of remaining byte budget for `search-180` (~45 KiB), truncating its match list.
-        for (let i = 0; i < 15; i += 1) {
+        // Append large assistant messages (~237 KiB combined) so the reconnect snapshot only has
+        // ~18 KiB of its item window left for `search-180` (~45 KiB), truncating its match list.
+        for (let i = 0; i < 3; i += 1) {
             reg.onEvent({
                 type: "item.upsert",
                 item: {

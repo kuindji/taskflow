@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import type { SdkItemDeltaField, SdkItemStatus, SdkTodoListItem } from "@taskflow/shared";
 import { CommandOutputPanel } from "./CommandOutputPanel";
 import { DiffStatLabel } from "./DiffStatLabel";
@@ -164,6 +164,13 @@ export const SdkToolCallCard = memo(function SdkToolCallCard({
     mediaGallery,
 }: SdkToolCallCardProps) {
     const [expanded, setExpanded] = useState(defaultExpanded);
+    const { id } = item;
+    const isOutputDeferred =
+        (item.kind === "command_execution" || item.kind === "tool_call") &&
+        item.outputDeferred === true;
+    useEffect(() => {
+        if (expanded && isOutputDeferred) onLoadDetail?.(id, "output");
+    }, [expanded, isOutputDeferred, id, onLoadDetail]);
 
     if (item.kind === "todo_list") {
         return <TodoListCard item={item} />;

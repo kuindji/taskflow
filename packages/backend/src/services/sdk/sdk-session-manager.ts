@@ -94,6 +94,10 @@ import {
 export const SDK_MAX_FIELD_BYTES = 64 * 1024;
 export const SDK_MAX_LIVE_EVENT_BYTES = 256 * 1024;
 export const SDK_MAX_SNAPSHOT_BYTES = 1024 * 1024;
+/** Items in one snapshot or default history page; a phone may load them over a slow network. */
+export const SDK_ITEM_WINDOW_BYTES = 256 * 1024;
+/** What a snapshot or history page keeps of a finished command's or tool's output. */
+export const SDK_OUTPUT_PREVIEW_BYTES = 1024;
 /** For queue saves that must not fail: unconfirmed messages can come on top of a full queue. */
 const SDK_MAX_RECOVERY_QUEUE_BYTES = SDK_MAX_SNAPSHOT_BYTES / 2;
 export const SDK_DEFAULT_ITEM_DETAIL_LIMIT = 128 * 1024;
@@ -102,7 +106,6 @@ export const SDK_MAX_RING_BYTES = 512 * 1024;
 const PERSIST_DELTA_CHECKPOINT_BYTES = 4096;
 /** Room left in a 1 MiB snapshot/page for the WS response envelope around it. */
 const SDK_FRAME_ENVELOPE_RESERVE_BYTES = 4096;
-const SDK_DEFAULT_HISTORY_PAGE_BYTES = 512 * 1024;
 /** How many messages another agent gets at a time, and how much of each. */
 const AGENT_CHAT_PAGE = 10;
 const AGENT_CHAT_PAGE_MAX = 50;
@@ -732,6 +735,25 @@ function fitItemToBudget(item: SdkTurnItem, maxBytes: number): SdkTurnItem {
     return budgeted;
 }
 
+/**
+ * Cuts the output of a finished command or tool to a preview, since outputs are most of a chat's
+ * bytes. Clients load the rest with `getItemDetail`: on request, or when the row is opened if
+ * `outputDeferred` is set. A running item keeps its output, because clients append deltas to it.
+ */
+function previewOutput(item: SdkTurnItem): SdkTurnItem {
+    if (item.kind !== "command_execution" && item.kind !== "tool_call") return item;
+    if (item.status === "running" || item.output === undefined) return item;
+    const { value, truncated } = truncateUtf8(item.output, SDK_OUTPUT_PREVIEW_BYTES);
+    if (!truncated) return item;
+    const isShort = Buffer.byteLength(item.output, "utf-8") <= SDK_MAX_FIELD_BYTES;
+    return {
+        ...item,
+        output: value,
+        outputTruncated: true,
+        ...(isShort && !item.outputTruncated ? { outputDeferred: true } : {}),
+    };
+}
+
 function budgetPendingRequest(
     request: SdkPendingRequest,
     fieldCap = SDK_MAX_FIELD_BYTES,
@@ -1254,7 +1276,10 @@ function buildHistoryPage(
             startIdx = i;
             continue;
         }
-        const budgeted = fitItemToBudget(item, Math.min(SDK_MAX_LIVE_EVENT_BYTES, budget));
+        const budgeted = fitItemToBudget(
+            previewOutput(item),
+            Math.min(SDK_MAX_LIVE_EVENT_BYTES, budget),
+        );
         const itemBytes = jsonByteLength(budgeted) + 1;
         if (usedBytes + itemBytes > budget && pageReversed.length > 0) {
             break;
@@ -3900,7 +3925,10 @@ export class SdkSessionManager {
         const baseBytes = jsonByteLength(baseSnapshot);
         const remainingBudget = Math.max(
             1024,
-            SDK_MAX_SNAPSHOT_BYTES - baseBytes - SDK_FRAME_ENVELOPE_RESERVE_BYTES,
+            Math.min(
+                SDK_ITEM_WINDOW_BYTES,
+                SDK_MAX_SNAPSHOT_BYTES - baseBytes - SDK_FRAME_ENVELOPE_RESERVE_BYTES,
+            ),
         );
 
         const includedReversed: SdkTurnItem[] = [];
@@ -3913,7 +3941,7 @@ export class SdkSessionManager {
                 break;
             }
             const budgeted = fitItemToBudget(
-                session.items[i],
+                previewOutput(session.items[i]),
                 Math.max(
                     256,
                     includedReversed.length === 0
@@ -3970,7 +3998,7 @@ export class SdkSessionManager {
         const requested =
             typeof limitBytes === "number" && Number.isFinite(limitBytes) && limitBytes > 0
                 ? limitBytes
-                : SDK_DEFAULT_HISTORY_PAGE_BYTES;
+                : SDK_ITEM_WINDOW_BYTES;
         const budget = Math.min(
             Math.max(1024, requested),
             SDK_MAX_SNAPSHOT_BYTES - SDK_FRAME_ENVELOPE_RESERVE_BYTES,

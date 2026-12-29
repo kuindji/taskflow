@@ -29,6 +29,44 @@ const MEDIA: SdkSessionMedia = {
     htmlRenderSupported: false,
 };
 
+test("opening a card loads a deferred output once, and leaves a long one to its button", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => act(() => root.unmount()));
+    const loads: string[] = [];
+    const onLoadDetail = (itemId: string, field: string) => loads.push(`${itemId}:${field}`);
+    const command = (id: string, outputDeferred?: boolean): SdkToolItem => ({
+        id,
+        turnId: "t1",
+        createdAt: "2026-12-29T10:00:00.000Z",
+        kind: "command_execution",
+        command: "bun test",
+        status: "completed",
+        output: "first lines",
+        outputTruncated: true,
+        outputDeferred,
+    });
+    const show = (item: SdkToolItem) =>
+        act(() =>
+            root.render(<SdkToolCallCard key={item.id} item={item} onLoadDetail={onLoadDetail} />),
+        );
+    const toggle = () =>
+        act(() => container.querySelector<HTMLElement>("[aria-expanded]")?.click());
+
+    show(command("deferred", true));
+    expect(loads).toEqual([]);
+    toggle();
+    expect(loads).toEqual(["deferred:output"]);
+    show(command("deferred", true));
+    expect(loads).toEqual(["deferred:output"]);
+
+    show(command("long"));
+    toggle();
+    expect(loads).toEqual(["deferred:output"]);
+    expect(container.textContent).toContain("Load full output");
+});
+
 async function mount(item: SdkToolItem) {
     const mints: MediaUrlCreatePayload[] = [];
     const viewer: { items: MediaItem[]; index: number }[] = [];

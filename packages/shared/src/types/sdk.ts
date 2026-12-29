@@ -69,6 +69,8 @@ export interface SdkCommandExecutionItem extends SdkTurnItemBase {
     status: SdkItemStatus;
     output: string;
     outputTruncated?: boolean;
+    /** Only a preview was sent, and the full output is short: load it when the row is opened. */
+    outputDeferred?: boolean;
     exitCode?: number | null;
 }
 
@@ -112,6 +114,8 @@ export interface SdkToolCallItem extends SdkTurnItemBase {
     inputJson?: string;
     output?: string;
     outputTruncated?: boolean;
+    /** As for a command. */
+    outputDeferred?: boolean;
     /** Images in the tool result, stored by the backend (≤ `MEDIA_LIMITS.maxOutputImages`). */
     outputImages?: SdkOutputImage[];
     status: SdkItemStatus;
