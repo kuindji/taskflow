@@ -1,20 +1,13 @@
 # Handoff: tasks from existing branches (TSK-113)
 
-**Next step:** STOPPED, the owner decides. Section 2 is built and its tests pass, but its third review round ended in `Changes required`, which is the limit. Two findings are left, both read in the code and confirmed, neither fixed:
+**Next step:** section 3. The owner approved the plan on 2026-12-29, without a fourth review, to be built in chained sessions (`chain.md`).
 
-1. A task's worktree was moved by hand, someone made another worktree without a task at the old path, and the moved one is in the middle of a rebase. Deleting the task with its worktree then removes the other worktree with its uncommitted files. Without the rebase it is refused. Fix: let `findBranchWorktree` also see a branch in a rebase, as `readWorktrees` in `git-branches.ts` does.
-2. A task made in a dev instance is still running its init command when the main app starts: the main app runs the init command again. Only with a dev instance on the same data, and ordinary worktree tasks had this before, too.
-
-Recommended: fix 1, accept 2, and go on with section 3 (owner's word needed: accept, or allow a fourth review round).
-
-The owner approved the plan on 2026-12-29, without a fourth review, to be built in chained sessions (`chain.md`).
-
-**Base of section 2:** `f974c644`. **Base of section 3:** `4abe2ac7`, or the last fix of section 2.
+**Base of section 3:** `372ae30d`.
 
 | Section | Status | Commits | Review |
 |---|---|---|---|
 | 1. Branch list and states | done | `0a43535d`, `2f3e5aac`, `f974c644` | Neon, round 1: `Clear with non-blocking follow-ups`; the one follow-up is fixed |
-| 2. Task on a branch, worktree-only delete | built, review not clear | `36ec0c71`, `9f11d03b`, `76c00272`, `3bf4b8bb`, `4abe2ac7` | Codex, rounds 1 to 3: `Changes required` (5, 3 and 2 findings); two left, above |
+| 2. Task on a branch, worktree-only delete | done | `36ec0c71`, `9f11d03b`, `76c00272`, `3bf4b8bb`, `4abe2ac7`, `372ae30d` | Codex, rounds 1 to 3: `Changes required`; the last blocking finding fixed in `372ae30d`, the other accepted. The owner agreed on 2026-12-29 to go on without a fourth round |
 | 3. Deleting branches | open | | |
 | 4. Desktop: New Task and Delete task | open | | |
 | 5. Desktop: Branches panel | open | | |
@@ -43,7 +36,7 @@ The owner approved the plan on 2026-12-29, without a fourth review, to be built 
 - `branch-service.ts` also has `exclusive`, `withFreeBranch`, `isUsedByTask` (a branch) and `isFolderUsedByTask` (a worktree's folder), and exports `branchHoldMessage` and `requestedBranch` (checks `branch` of a create request, for WS and REST). `index.ts` has one instance, `branches`; there must only be one, as the queue lives in it.
 - `exclusive` can't be nested: work in the queue that calls it again waits forever. A task's delete waits for the queue while it has the task's lock.
 - A refusal is a `ConflictError`, 409 over REST.
-- `git-worktree.ts` exports `listWorktrees`. `findBranchWorktree` doesn't see a branch that is in a rebase; `readBranches` does.
+- `git-worktree.ts` exports `listWorktrees`. `findBranchWorktree` is in `git-branches.ts`, because it also sees a branch that is in a rebase or bisect. **`372ae30d` was not reviewed**: ask section 3's reviewer to look at it, too.
 - `cleanupTaskWorktree` never removes a folder that another task has, or the old path of a worktree that was moved. Section 3's worktree removal needs the same care.
 - A create request with an empty or non-string `branch` is refused: `Field "branch" must be a non-empty string`.
 - `tests/api/branch-tasks.test.ts` runs create and delete over WS and REST against real repositories.
@@ -51,6 +44,7 @@ The owner approved the plan on 2026-12-29, without a fourth review, to be built 
 - On the Mac under load, git tests run into the 5 s limit. They pass on `ubuntu-desktop`.
 
 Accepted in section 2:
+- A task made in a dev instance is still running its init command when the main app starts on the same data: the main app runs it again. Ordinary tasks had this before, too. Accepted by the owner.
 - A negative refspec that excludes the branch: the setup fails with git's message, nothing is left behind.
 - An ordinary task "x", set up in the moment between the creation and the checkout of a task on `task/x/y` that is only on `origin`: the second one's setup fails.
 - A task's folder was deleted by hand, its branch is checked out nowhere, and a worktree without a task was made at that path: deleting the task with its worktree removes it. As before this section.
