@@ -382,11 +382,12 @@ function createBranchService({
                         "Nothing was deleted here. The branch on origin could not be deleted";
                     await step(failure, () =>
                         deleteOriginBranch(repoPath, branch, origin, pushTimeoutMs),
-                    ).catch((error: Error) => {
-                        if (!(error.cause instanceof GitQueryLimitError)) throw error;
+                    ).catch((error: unknown) => {
+                        const cause = error instanceof Error ? error.cause : null;
+                        if (!(cause instanceof GitQueryLimitError)) throw error;
                         throw new Error(
                             "Could not confirm that origin deleted the branch. Nothing was deleted here.",
-                            { cause: error.cause },
+                            { cause },
                         );
                     });
                     done = "Deleted on origin";

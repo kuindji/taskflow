@@ -323,7 +323,7 @@ describe("a branch is left alone", () => {
         const payload = request(await preview(), { local: true });
         for (const missing of ["lost", "changedFiles", "local", "origin"]) {
             const seen = { ...payload.seen, [missing]: undefined };
-            await expectRefused({ ...payload, seen } as GitBranchDeletePayload, CHANGED);
+            await expectRefused({ ...payload, seen }, CHANGED);
         }
     });
 
