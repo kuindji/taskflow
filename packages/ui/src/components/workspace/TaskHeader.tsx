@@ -62,6 +62,8 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
     const taskInfoOpen = useUIStore((s) => s.taskInfoOpen);
     const toggleFileExplorer = useUIStore((s) => s.toggleFileExplorer);
     const toggleTaskInfo = useUIStore((s) => s.toggleTaskInfo);
+    const branchesPanelOpen = useUIStore((s) => s.branchesPanelOpen);
+    const toggleBranchesPanel = useUIStore((s) => s.toggleBranchesPanel);
     const searchPanelOpen = useUIStore((s) => s.searchPanelOpen);
     const toggleSearchPanel = useUIStore((s) => s.toggleSearchPanel);
     const wikiPanelOpen = useUIStore((s) => s.wikiPanelOpen);
@@ -511,6 +513,17 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                         <PenIcon name="columns" className="h-4 w-4" />
                     </Button>
                     <ChatGallerySlot />
+                    <Button
+                        variant={branchesPanelOpen ? "secondary" : "ghost"}
+                        size="icon-xs"
+                        onClick={toggleBranchesPanel}
+                        aria-pressed={branchesPanelOpen}
+                        aria-label={branchesPanelOpen ? "Hide branches" : "Show branches"}
+                        tooltip={branchesPanelOpen ? "Hide branches" : "Show branches"}
+                        tooltipSide="bottom"
+                        className="[-webkit-app-region:no-drag]">
+                        <PenIcon name="git-branch" className="h-4 w-4" />
+                    </Button>
                     <Button
                         variant={taskInfoOpen ? "secondary" : "ghost"}
                         size="icon-xs"

@@ -36,13 +36,10 @@ import { useBackendStore } from "@/stores/backend-store";
 import { useClosedChatStore } from "@/stores/closed-chat-store";
 import { confirm } from "@/stores/dialog-store";
 import { useUIStore } from "@/stores/ui-store";
+import { PanelNote } from "./PanelNote";
 
 const ROW_SELECTOR = "[data-chat-row]";
 const NO_SESSIONS: SessionRef[] = [];
-
-function PanelNote({ children }: { children: React.ReactNode }) {
-    return <div className="text-muted-foreground p-3 text-[13px]">{children}</div>;
-}
 
 interface ChatRowButtonProps extends Omit<React.ComponentProps<"button">, "type"> {
     chat: HistoryChat;

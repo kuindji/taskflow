@@ -65,7 +65,9 @@ interface UIStore {
     searchPanelOpen: boolean;
     wikiPanelOpen: boolean;
     chatsPanelOpen: boolean;
+    /** Info and Branches share a slot too: opening one closes the other. */
     taskInfoOpen: boolean;
+    branchesPanelOpen: boolean;
     settingsOpen: boolean;
     flowPanelOpen: boolean;
     flowManagementOpen: boolean;
@@ -92,6 +94,7 @@ interface UIStore {
     toggleWikiPanel(): void;
     toggleChatsPanel(): void;
     toggleTaskInfo(): void;
+    toggleBranchesPanel(): void;
     openSettings(): void;
     toggleSettings(): void;
     toggleFlowManagement(): void;
@@ -167,6 +170,7 @@ export const useUIStore = create<UIStore>((set, get) => ({
     wikiRailOpen: true,
     wikiRailWidth: 220,
     taskInfoOpen: false,
+    branchesPanelOpen: false,
     settingsOpen: false,
     flowPanelOpen: false,
     flowManagementOpen: false,
@@ -201,7 +205,10 @@ export const useUIStore = create<UIStore>((set, get) => ({
         set((s) => toggledSidePanel(s, "chatsPanelOpen"));
     },
     toggleTaskInfo() {
-        set((s) => ({ taskInfoOpen: !s.taskInfoOpen }));
+        set((s) => ({ taskInfoOpen: !s.taskInfoOpen, branchesPanelOpen: false }));
+    },
+    toggleBranchesPanel() {
+        set((s) => ({ branchesPanelOpen: !s.branchesPanelOpen, taskInfoOpen: false }));
     },
     openSettings() {
         set({ settingsOpen: true });

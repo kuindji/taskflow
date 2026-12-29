@@ -69,6 +69,22 @@ class FakeGitService {
         return { branch: "task/test-worktree", files: [], ahead: 0 };
     }
 
+    /** Set to make the next action that moves branches fail. */
+    failure: Error | null = null;
+    private async moveBranches(): Promise<void> {
+        if (this.failure) throw this.failure;
+    }
+    pull = () => this.moveBranches();
+    push = () => this.moveBranches();
+    async fetch(): Promise<boolean> {
+        await this.moveBranches();
+        return true;
+    }
+    async commit() {
+        await this.moveBranches();
+        return { hash: "abc", message: "one" };
+    }
+
     async createWorktree(repoPath: string, branch: string, worktreePath: string): Promise<void> {
         this.createdWorktrees.push({ repoPath, branch, worktreePath });
     }
@@ -217,6 +233,21 @@ describe("git handlers", () => {
         await expectRejects(() => router.handle(MSG.GIT_BRANCH_DELETE, request), "was not found");
         const changed = { type: MSG.GIT_REPO_REFS_CHANGED, payload: { projectId } };
         expect(broadcasts).toEqual([changed, changed]);
+    });
+
+    it("tells of changed branches after a commit, push, pull and fetch, also a failed one", async () => {
+        const changed = { type: MSG.GIT_REPO_REFS_CHANGED, payload: {} };
+        const request = { path: worktreePath, message: "one", push: true };
+        for (const type of [MSG.GIT_COMMIT, MSG.GIT_PUSH, MSG.GIT_PULL, MSG.GIT_FETCH]) {
+            broadcasts.length = 0;
+            git.failure = null;
+            await router.handle(type, request);
+            expect(broadcasts).toEqual([changed]);
+            // A commit whose push failed is still a new commit.
+            git.failure = new Error("rejected by origin");
+            await expectRejects(() => router.handle(type, request), "rejected by origin");
+            expect(broadcasts).toEqual([changed, changed]);
+        }
     });
 
     it("GIT_CHECK_PR preserves found none and unavailable states", async () => {

@@ -69,6 +69,19 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
     const resolveRepoRoot = async (path: string) =>
         git.repoRoot(await assertWorkspaceRepo(taskStore, path));
 
+    const tellRefsChanged = (payload: { projectId?: string } = {}) =>
+        broadcast({ type: MSG.GIT_REPO_REFS_CHANGED, payload });
+
+    /** Runs what moves branches. A failure can have moved some: a commit whose push failed. */
+    const moveBranches = async <T>(repoPath: string, work: () => Promise<T>): Promise<T> => {
+        try {
+            return await work();
+        } finally {
+            changeTracker?.invalidate(repoPath);
+            tellRefsChanged();
+        }
+    };
+
     router.register(MSG.GIT_STATUS, async (payload) => {
         const { path } = payload as GitStatusPayload;
         const repoPath = await assertWorkspaceRepo(taskStore, path);
@@ -167,7 +180,7 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
         const repoPath = await assertWorkspaceRepo(taskStore, rawRepoPath);
         const worktreePath = assertWorktreePath(repoPath, path);
         await git.createWorktree(repoPath, branch, worktreePath);
-        broadcast({ type: MSG.GIT_REPO_REFS_CHANGED, payload: {} });
+        tellRefsChanged();
         return { success: true };
     });
 
@@ -198,10 +211,7 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
             await branches.deleteBranch(request);
         } finally {
             // Also after a failure: a part may be gone, or the list was out of date.
-            broadcast({
-                type: MSG.GIT_REPO_REFS_CHANGED,
-                payload: { projectId: request.projectId },
-            });
+            tellRefsChanged({ projectId: request.projectId });
         }
         return { success: true };
     });
@@ -209,33 +219,30 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
     router.register(MSG.GIT_PULL, async (payload) => {
         const { path } = payload as GitPullPayload;
         const repoPath = await assertWorkspaceRepo(taskStore, path);
-        await git.pull(repoPath);
-        changeTracker?.invalidate(repoPath);
+        await moveBranches(repoPath, () => git.pull(repoPath));
         return { success: true };
     });
 
     router.register(MSG.GIT_FETCH, async (payload) => {
         const { path } = payload as GitFetchPayload;
         const repoPath = await assertWorkspaceRepo(taskStore, path);
-        await git.fetch(repoPath);
-        changeTracker?.invalidate(repoPath);
+        await moveBranches(repoPath, () => git.fetch(repoPath));
         return { success: true };
     });
 
     router.register(MSG.GIT_PUSH, async (payload) => {
         const { path } = payload as GitPushPayload;
         const repoPath = await assertWorkspaceRepo(taskStore, path);
-        await git.push(repoPath);
-        changeTracker?.invalidate(repoPath);
+        await moveBranches(repoPath, () => git.push(repoPath));
         return { success: true };
     });
 
     router.register(MSG.GIT_COMMIT, async (payload) => {
         const { path, message, push, includeUnstaged } = payload as GitCommitPayload;
         const repoPath = await assertWorkspaceRepo(taskStore, path);
-        const result = await git.commit(repoPath, message, push, includeUnstaged ?? true);
-        changeTracker?.invalidate(repoPath);
-        return result;
+        return moveBranches(repoPath, () =>
+            git.commit(repoPath, message, push, includeUnstaged ?? true),
+        );
     });
 
     router.register(MSG.GIT_GENERATE_COMMIT_MSG, async (payload) => {

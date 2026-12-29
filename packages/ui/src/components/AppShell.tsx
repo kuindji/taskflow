@@ -16,6 +16,7 @@ interface AppShellProps {
     flowPanel?: ReactNode;
     workspace: ReactNode;
     taskInfo: ReactNode;
+    branchesPanel: ReactNode;
 }
 
 const SIDEBAR_MIN = 180;
@@ -40,6 +41,7 @@ export function AppShell({
     flowPanel,
     workspace,
     taskInfo,
+    branchesPanel,
 }: AppShellProps) {
     const fileExplorerOpen = useUIStore((s) => s.fileExplorerOpen);
     const searchPanelOpen = useUIStore((s) => s.searchPanelOpen);
@@ -56,6 +58,9 @@ export function AppShell({
               : null;
     const sidePanelOpen = sidePanel !== null;
     const taskInfoOpen = useUIStore((s) => s.taskInfoOpen);
+    const branchesPanelOpen = useUIStore((s) => s.branchesPanelOpen);
+    const rightPanel = taskInfoOpen ? taskInfo : branchesPanelOpen ? branchesPanel : null;
+    const rightPanelOpen = taskInfoOpen || branchesPanelOpen;
     const sidebarWidth = useUIStore((s) => s.sidebarWidth);
     const fileExplorerWidth = useUIStore((s) => s.fileExplorerWidth);
     const taskInfoWidth = useUIStore((s) => s.taskInfoWidth);
@@ -159,11 +164,11 @@ export function AppShell({
     }, [sidePanelOpen, registerPanel, unregisterPanel]);
 
     useEffect(() => {
-        if (taskInfoOpen) {
+        if (rightPanelOpen) {
             registerPanel("taskinfo");
             return () => unregisterPanel("taskinfo");
         }
-    }, [taskInfoOpen, registerPanel, unregisterPanel]);
+    }, [rightPanelOpen, registerPanel, unregisterPanel]);
 
     useEffect(() => {
         if (!isElectron) return;
@@ -277,7 +282,7 @@ export function AppShell({
                     {workspace}
                 </div>
 
-                {taskInfoOpen && (
+                {rightPanelOpen && (
                     <ResizeHandle
                         onResize={handleTaskInfoResize}
                         onResizeEnd={handleResizeEnd}
@@ -285,7 +290,7 @@ export function AppShell({
                     />
                 )}
 
-                {taskInfoOpen && (
+                {rightPanelOpen && (
                     <div
                         className={cn(
                             "bg-card border-border/50 panel-shadow flex shrink-0 flex-col overflow-hidden rounded-(--window-radius) border",
@@ -297,7 +302,7 @@ export function AppShell({
                         onPointerDown={handlePanelPointerDown}
                         onClick={() => handlePanelClick("taskinfo")}
                         style={{ width: taskInfoWidth }}>
-                        {taskInfo}
+                        {rightPanel}
                     </div>
                 )}
             </div>
