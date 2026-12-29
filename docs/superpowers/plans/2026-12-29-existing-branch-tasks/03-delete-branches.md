@@ -2,7 +2,7 @@
 
 **Files**
 - Modify: `packages/shared/src/types/git.ts`, `types/ws.ts`, `constants.ts`
-- Modify: `packages/backend/src/services/git-branches.ts`, `branch-service.ts`, `handlers/git.ts`
+- Modify: `packages/backend/src/services/git-branches.ts`, `git-helpers.ts`, `branch-service.ts`, `handlers/git.ts`; `packages/ui/src/lib/connection.ts`
 - Test: `packages/backend/tests/services/branch-delete.test.ts`, `tests/handlers/git.test.ts`
 
 **Consumes:** `readBranches`, `fetchOrigin`, the merged check (section 1); `exclusive`, `branchHoldMessage`, `findBranchWorktree` (section 2); `removeWorktree`, `status` of `GitService`.
@@ -35,7 +35,7 @@ export interface GitBranchDeletePayload {
 }
 // constants.ts
 GIT_BRANCH_DELETE_PREVIEW: "git:branch-delete-preview", GIT_BRANCH_DELETE: "git:branch-delete"
-Both get 300 s in `REQUEST_TIMEOUTS` of `packages/ui/src/lib/connection.ts`: they wait for origin.
+// Both get 300 s in REQUEST_TIMEOUTS of packages/ui/src/lib/connection.ts: they wait for origin.
 
 // branch-service.ts
 deletePreview(projectId: string, branch: string): Promise<GitBranchDeletePreview>;
