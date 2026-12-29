@@ -147,18 +147,6 @@ for (const via of ["WebSocket", "HTTP"] as const) {
             events.filter(({ type }) => type === MSG.GIT_REPO_REFS_CHANGED).length;
 
         describe("create", () => {
-            it.if(via === "HTTP")("lists the branches for the CLI", async () => {
-                const ask = async (id: string) => {
-                    const url = `http://localhost/api/projects/${id}/branches`;
-                    const response = await apiRouter.handle(new Request(url));
-                    return { status: response?.status, body: (await response?.json()) as unknown };
-                };
-                const listed = await ask(projectId);
-                expect(listed.status).toBe(200);
-                expect(listed.body).toMatchObject({ isGitRepo: true, base: "main" });
-                expect((await ask("nope")).status).toBe(404);
-            });
-
             it("takes its title from the branch when it has none, and no title is generated", async () => {
                 await r.run("branch", "task/fix-login");
                 await r.run("branch", "other");

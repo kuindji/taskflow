@@ -285,7 +285,7 @@ case "$cmd" in
             ;;
           --worktree) worktree="true"; shift ;;
           --subtask) subtask="true"; shift ;;
-          --) break ;;
+          --) shift ;;
           --*) echo "Error: unknown flag \"$1\"" >&2; exit 1 ;;
           *) shift ;;
         esac
@@ -335,13 +335,12 @@ case "$cmd" in
         target_project_id="$TASKFLOW_PROJECT_ID"
       fi
 
-      # An older backend would ignore the branch and make a new one. It doesn't
-      # know this route either, and answers unknown ones with its name.
+      # An older backend would ignore the branch and make a new one.
       if [ -n "$branch" ]; then
-        branches_json=$(api_request GET "$TASKFLOW_API_URL/api/projects/$target_project_id/branches") \
-          || { printf '%s\n' "$branches_json" >&2; exit 1; }
-        case "$branches_json" in
-          *'"isGitRepo"'*) ;;
+        system_info=$(api_request GET "$TASKFLOW_API_URL/api/system/info") \
+          || { printf '%s\n' "$system_info" >&2; exit 1; }
+        case "$system_info" in
+          *'"taskBranches":true'*) ;;
           *) echo "Error: Update Taskflow on this machine to use an existing branch." >&2; exit 1 ;;
         esac
       fi
@@ -416,6 +415,7 @@ case "$cmd" in
         case "$1" in
           --delete-worktree) delete_worktree=true; shift ;;
           --keep-branch) keep_branch=true; shift ;;
+          --) shift ;;
           # A mistyped --keep-branch must not delete the branch.
           --*) echo "Error: unknown flag \"$1\"" >&2; exit 1 ;;
           *) shift ;;

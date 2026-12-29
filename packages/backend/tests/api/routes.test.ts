@@ -389,6 +389,11 @@ describe("settings routes", () => {
         expect(body.layout.panels.sidebarWidth).toBe(220);
     });
 
+    it("GET /api/system/info tells the CLI that a task can start on a branch", async () => {
+        const response = await apiRouter.handle(new Request("http://localhost/api/system/info"));
+        expect(await response?.text()).toContain('"taskBranches":true');
+    });
+
     it("PATCH /api/settings updates and returns full settings", async () => {
         const response = await apiRouter.handle(
             new Request("http://localhost/api/settings", {

@@ -223,6 +223,27 @@ function savedModeFlag(value: string | boolean | undefined): SavedSessionMode | 
 
 // --- Command handlers ---
 
+/** A bare `--` means nothing to `task create` and `task delete`: an option after it still counts. */
+function withoutTerminator(args: string[]): string[] {
+    return args.filter((arg) => arg !== "--");
+}
+
+/**
+ * Whether an option of `task create` has no value. The next option must not be taken for it:
+ * without its `--branch` a task would start on a new branch.
+ */
+function lacksOptionValue(args: string[]): boolean {
+    for (let i = 0; i < args.length; i++) {
+        const option = args[i];
+        if (!["--title", "--init", "--branch", "--parent"].includes(option)) continue;
+        const value = args[++i];
+        if (value === undefined || value.startsWith("--")) return true;
+        if (option === "--parent" && value === "") return true;
+        if (option === "--branch" && (value === "" || value.startsWith("-"))) return true;
+    }
+    return false;
+}
+
 async function handleTask(args: string[]): Promise<void> {
     const subcmd = args[0] ?? "";
 
@@ -245,7 +266,8 @@ async function handleTask(args: string[]): Promise<void> {
     } else if (subcmd === "create") {
         const first = args[1] ?? "";
         const description = first.startsWith("--") ? "" : first;
-        const { flags } = parseFlags(args.slice(first.startsWith("--") ? 1 : 2), {
+        const options = args.slice(first.startsWith("--") ? 1 : 2);
+        const { flags } = parseFlags(withoutTerminator(options), {
             title: "string",
             worktree: "boolean",
             branch: "string",
@@ -254,16 +276,7 @@ async function handleTask(args: string[]): Promise<void> {
             parent: "string",
         });
         const branch = typeof flags.branch === "string" ? flags.branch : undefined;
-        // A forgotten value must not take the next option: without its --branch the task would
-        // start on a new branch. The last option has no value at all when it is the last word.
-        const values = [flags.title, flags.init, flags.parent, branch];
-        const hasMissingValue =
-            values.some((value) => typeof value === "string" && value.startsWith("--")) ||
-            ["--title", "--init"].includes(args.at(-1) ?? "") ||
-            flags.parent === "" ||
-            branch === "" ||
-            branch?.startsWith("-");
-        if (hasMissingValue || (!description && !branch)) {
+        if (lacksOptionValue(options) || (!description && !branch)) {
             process.stderr.write(
                 "Usage: taskflow-cli task create [description] [--title <title>] [--worktree] [--branch <name>] [--init <command>] [--subtask | --parent <taskId>]\n",
             );
@@ -314,11 +327,12 @@ async function handleTask(args: string[]): Promise<void> {
             targetProjectId = requireProjectId();
         }
 
-        // An older backend would ignore the branch and make a new one. It doesn't know this route
-        // either, and answers unknown ones with its name.
+        // An older backend would ignore the branch and make a new one.
         if (branch) {
-            const list = await api("GET", `/api/projects/${targetProjectId}/branches`);
-            if (!list.includes('"isGitRepo"')) {
+            const info = JSON.parse(await api("GET", "/api/system/info")) as {
+                taskBranches?: boolean;
+            };
+            if (info.taskBranches !== true) {
                 process.stderr.write(
                     "Error: Update Taskflow on this machine to use an existing branch.\n",
                 );
@@ -363,7 +377,7 @@ async function handleTask(args: string[]): Promise<void> {
         process.stdout.write(await api("POST", `/api/tasks/${taskId}/unarchive`));
     } else if (subcmd === "delete") {
         requireTaskId();
-        const { flags } = parseFlags(args.slice(1), {
+        const { flags } = parseFlags(withoutTerminator(args.slice(1)), {
             "delete-worktree": "boolean",
             "keep-branch": "boolean",
         });

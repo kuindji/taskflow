@@ -90,7 +90,8 @@ function registerSettingsRoutes(deps: SettingsRouteDeps): void {
     // ── System info ────────────────────────────────────────────────
 
     apiRouter.register("GET", "/api/system/info", async () => {
-        return jsonResponse({ editors });
+        // The CLI's `--branch` needs `taskBranches`: a backend without it would ignore the branch.
+        return jsonResponse({ editors, taskBranches: true });
     });
 
     apiRouter.register("POST", "/api/system/shutdown", async (_req, _params, ctx) => {

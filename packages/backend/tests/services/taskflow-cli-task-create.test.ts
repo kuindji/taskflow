@@ -34,7 +34,7 @@ afterEach(() => {
 /**
  * Every task `<id>` lives in project `project-of-<id>`; `sub-1` is itself a
  * subtask and `missing` does not exist. The create route refuses a subtask
- * parent with the backend's own message. An older backend answers an unknown route with its name.
+ * parent with the backend's own message. An older backend would ignore a branch.
  */
 function startBackend(knowsBranches = true): Recorded[] {
     void server?.stop(true);
@@ -68,10 +68,8 @@ function startBackend(knowsBranches = true): Recorded[] {
                     log: [],
                 });
             }
-            if (req.method === "GET" && /^\/api\/projects\/[^/]+\/branches$/.test(url.pathname)) {
-                return knowsBranches
-                    ? Response.json({ isGitRepo: true, branches: [] })
-                    : new Response("Taskflow backend main 30a98a19");
+            if (req.method === "GET" && url.pathname === "/api/system/info") {
+                return Response.json({ editors: [], ...(knowsBranches && { taskBranches: true }) });
             }
             if (req.method === "POST" && /^\/api\/projects\/[^/]+\/tasks$/.test(url.pathname)) {
                 const parsed = JSON.parse(body) as { parentId?: string; branch?: string };
@@ -304,6 +302,7 @@ for (const impl of IMPLEMENTATIONS) {
                 ["Do it", "--worktree", "--title", "--branch", "native-app"],
                 ["Do it", "--worktree", "--init", "--branch", "native-app"],
                 ["Do it", "--parent", "--branch", "native-app"],
+                ["Do it", "--worktree", "--title", "--branch", "native-app", "--title", "T"],
                 ["--branch", "native-app", "--parent"],
                 ["--branch", "native-app", "--parent", ""],
                 ["--branch", "native-app", "--title"],
@@ -317,6 +316,18 @@ for (const impl of IMPLEMENTATIONS) {
                 );
                 expect(requests).toEqual([]);
             }
+        });
+
+        it("reads the options after a bare --, too", async () => {
+            const requests = startBackend();
+            const result = await run(
+                impl.argv,
+                ["task", "create", "Do it", "--", "--branch", "native-app"],
+                TASK_CONTEXT,
+            );
+
+            expect(result.status).toBe(0);
+            expect(creates(requests)[0]?.body.branch).toBe("native-app");
         });
 
         it("refuses an option it doesn't know, which may be a mistyped --branch", async () => {
@@ -384,6 +395,8 @@ for (const impl of IMPLEMENTATIONS) {
                 [["--delete-worktree"], '{"deleteWorktree":true}'],
                 [["--delete-worktree", "--keep-branch"], '{"deleteWorktreeOnly":true}'],
                 [["--keep-branch", "--delete-worktree"], '{"deleteWorktreeOnly":true}'],
+                [["--delete-worktree", "--keep-branch", "--"], '{"deleteWorktreeOnly":true}'],
+                [["--delete-worktree", "--", "--keep-branch"], '{"deleteWorktreeOnly":true}'],
             ] as const) {
                 const requests = startBackend();
                 const result = await run(impl.argv, ["task", "delete", ...flags], TASK_CONTEXT);
