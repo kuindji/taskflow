@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { ReactNode } from "react";
 import type { Notification } from "@taskflow/shared";
+import { formatRelativeTime } from "@taskflow/shared";
 import { useNotificationStore } from "../../stores/notification-store";
 import { useProjectStore } from "../../stores/project-store";
 import type { Scoped } from "@/lib/backend-scope";
@@ -17,7 +18,6 @@ import { Button } from "../ui/button";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useLastValue } from "@/hooks/useLastValue";
 import { cn } from "@/lib/utils";
-import { formatRelativeTime } from "@/lib/relative-time";
 
 interface NotificationPopoverProps {
     open: boolean;

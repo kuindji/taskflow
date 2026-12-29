@@ -1,12 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { GitBranch } from "@taskflow/shared";
+import { branchPlaceAndAge, freeBranches } from "@taskflow/shared";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Input } from "@/components/ui/input";
 import { popoverRow, popoverRowSelected } from "@/components/ui/overlay-styles";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { selectTriggerVariants } from "@/components/ui/select-trigger-variants";
 import type { BranchesView } from "@/hooks/useBranches";
-import { formatRelativeTimeInWords } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 
 const NEW_BRANCH = "New branch";
@@ -42,11 +42,8 @@ export function BranchPicker({ id, view, value, onChange }: BranchPickerProps) {
 
     const branches = view.result?.branches ?? EMPTY_BRANCHES;
     const rows = useMemo(() => {
-        const query = search.trim().toLowerCase();
-        const free = branches.filter(
-            (branch) => branch.hold === null && branch.name.toLowerCase().includes(query),
-        );
-        return query ? free : [null, ...free];
+        const free = freeBranches(branches, search);
+        return search.trim() ? free : [null, ...free];
     }, [branches, search]);
     if (highlighted === undefined && rows.length > 0) setHighlighted(rows[0]?.name ?? null);
     // -1 when that branch is gone: Enter must not take another row for it.
@@ -149,7 +146,7 @@ export function BranchPicker({ id, view, value, onChange }: BranchPickerProps) {
                                     </span>
                                     {row && (
                                         <span className="text-ansi-comment shrink-0">
-                                            {`${row.local ? "local" : "origin"}, ${formatRelativeTimeInWords(row.committedAt)}`}
+                                            {branchPlaceAndAge(row)}
                                         </span>
                                     )}
                                     {name === value && (

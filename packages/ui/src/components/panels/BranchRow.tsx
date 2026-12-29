@@ -1,8 +1,8 @@
 import type { GitBranch, GitBranchHold, GitBranchState } from "@taskflow/shared";
+import { formatRelativeTimeInWords } from "@taskflow/shared";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { formatRelativeTimeInWords } from "@/lib/relative-time";
 
 const ROW = "border-border/60 border-b px-1.5 py-2 last:border-b-0";
 const DETAIL = "text-muted-foreground text-xs leading-5";

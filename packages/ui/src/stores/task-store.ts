@@ -11,8 +11,8 @@ import type {
     TaskLogListResponse,
 } from "@taskflow/shared";
 import {
-    isUnsupportedRequest,
     MSG,
+    requireExistingBranches,
     sortTasksByCreatedAtDesc,
     TASK_DELETE_TIMEOUT_MS,
 } from "@taskflow/shared";
@@ -74,22 +74,6 @@ function publish(): void {
 async function requestTasks(backendId: string, type: string): Promise<Task[]> {
     const { tasks } = await sendRequest<TaskListResponse>(backendId, type);
     return sortTasksByCreatedAtDesc(tasks);
-}
-
-/**
- * An older machine would ignore the branch of a create request and make a new one. It doesn't
- * know the list of branches either, so asking for that tells.
- */
-async function requireExistingBranches(backendId: string, projectId: string): Promise<void> {
-    const payload: GitBranchesPayload = { projectId, fetch: false };
-    try {
-        await sendRequest(backendId, MSG.GIT_BRANCHES, payload);
-    } catch (error) {
-        if (!isUnsupportedRequest(error, MSG.GIT_BRANCHES)) throw error;
-        throw new Error("Update Taskflow on this machine to use an existing branch.", {
-            cause: error,
-        });
-    }
 }
 
 /** A task and its subtasks: archiving or deleting one takes the others with it. */
@@ -174,7 +158,10 @@ export const useTaskStore = create<TaskStore>((set) => ({
         }
     },
     async createTask(backendId, payload) {
-        if (payload.branch) await requireExistingBranches(backendId, payload.projectId);
+        if (payload.branch) {
+            const list: GitBranchesPayload = { projectId: payload.projectId, fetch: false };
+            await requireExistingBranches(() => sendRequest(backendId, MSG.GIT_BRANCHES, list));
+        }
         const task = await sendRequest<Task>(backendId, MSG.TASK_CREATE, payload);
         // TASK_CREATE does not broadcast to its sender, so this response is the
         // only write. Going through `apply` is what makes a TASK_LIST already

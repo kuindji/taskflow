@@ -1,9 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { DevServer, Project, Task } from "@taskflow/shared";
+import { formatRelativeTimeInWords } from "@taskflow/shared";
 import { useLiveBackendIds } from "@/hooks/useLiveBackendIds";
 import type { Scoped } from "@/lib/backend-scope";
-import { formatRelativeTimeInWords } from "@/lib/relative-time";
 import { useBackendStore } from "@/stores/backend-store";
 import type { MachineState } from "@/stores/backend-store";
 import { devServerKey, useDevServerStore } from "@/stores/dev-server-store";

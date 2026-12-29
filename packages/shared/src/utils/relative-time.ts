@@ -1,4 +1,4 @@
-import { shortElapsed } from "@taskflow/shared";
+import { shortElapsed } from "./short-elapsed";
 
 export function formatRelativeTime(dateStr: string): string {
     const elapsed = shortElapsed(dateStr);
