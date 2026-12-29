@@ -43,6 +43,7 @@ export * from "./types/search";
 export * from "./utils/project-order";
 export * from "./utils/task-order";
 export * from "./utils/worktree-state";
+export * from "./utils/branch-task-title";
 export * from "./utils/version";
 export * from "./types/attribute";
 export * from "./utils/attributes";

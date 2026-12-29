@@ -108,6 +108,8 @@ export interface TaskCreatePayload {
     title?: string;
     description: string;
     worktree?: boolean;
+    /** Start on this existing branch instead of a new one. Needs `worktree`. */
+    branch?: string;
     initCommand?: string;
     /**
      * Set by the phone. A retry after a lost reply resends the same id, and the backend returns
@@ -136,6 +138,8 @@ export interface TaskUnarchivePayload {
 export interface TaskDeletePayload {
     id: string;
     deleteWorktree?: boolean;
+    /** Remove the worktree, keep the branch. Sent without `deleteWorktree`, so an older backend keeps both. */
+    deleteWorktreeOnly?: boolean;
 }
 
 export interface TaskDeleteResponse {

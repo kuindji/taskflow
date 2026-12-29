@@ -1,5 +1,6 @@
 import { join } from "path";
 import type {
+    GitBranch,
     GitBranchesResult,
     GitBranchHold,
     GitBranchStatesResult,
@@ -8,7 +9,9 @@ import type {
     Task,
 } from "@taskflow/shared";
 import { realFolder } from "../utils/real-folder";
+import { ConflictError } from "./errors";
 import { fetchOrigin, readBranches, readBranchStates, repoIdentity } from "./git-branches";
+import { KeyedQueue } from "./keyed-queue";
 import type { TaskStore } from "./task-store";
 import { isPathInsideDirectory } from "./theme-service";
 
@@ -22,8 +25,23 @@ function taskTitle(task: Task): string {
     return task.title.trim() || task.description.trim().split("\n")[0].trim();
 }
 
+/** Why a branch can't get a task. */
+function branchHoldMessage(branch: string, hold: GitBranchHold): string {
+    switch (hold.kind) {
+        case "task":
+            return `Branch "${branch}" is used by the ${hold.archived ? "archived " : ""}task "${hold.title}"`;
+        case "base":
+            return `Branch "${branch}" is the project's main branch`;
+        case "worktree":
+        case "elsewhere":
+            return `Branch "${branch}" is checked out in ${hold.path}`;
+    }
+}
+
 /** Knows which branches a project's repository has, and what each one is used for. */
 function createBranchService({ taskStore }: BranchServiceDeps) {
+    const repoQueue = new KeyedQueue();
+
     async function getProject(projectId: string): Promise<Project> {
         const project = await taskStore.getProject(projectId);
         if (!project) throw new Error("Project not found");
@@ -141,7 +159,47 @@ function createBranchService({ taskStore }: BranchServiceDeps) {
         };
     }
 
+    /**
+     * One at a time per repository. What waits here must not hold up the queue in turn:
+     * a task's removal waits for it while it has the task's lock.
+     */
+    async function exclusive<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+        const { path } = await getProject(projectId);
+        return repoQueue.run((await repoIdentity(path)) ?? realFolder(path), work);
+    }
+
+    async function findBranch(projectId: string, name: string): Promise<GitBranch | undefined> {
+        const project = await getProject(projectId);
+        const { branches } = await describe(project, await readBranches(project.path), null);
+        return branches.find((branch) => branch.name === name);
+    }
+
     return {
+        exclusive,
+
+        async isUsedByTask(projectId: string, branch: string): Promise<boolean> {
+            return (await findBranch(projectId, branch))?.hold?.kind === "task";
+        },
+
+        /** Runs `create` if the branch can get a task. Throws the reason otherwise. */
+        async withFreeBranch<T>(
+            projectId: string,
+            branch: string,
+            create: () => Promise<T>,
+        ): Promise<T> {
+            const { path } = await getProject(projectId);
+            const known = await readBranches(path);
+            if (known && !known.branches.some(({ name }) => name === branch)) {
+                await fetchOrigin(path);
+            }
+            return exclusive(projectId, async () => {
+                const found = await findBranch(projectId, branch);
+                if (!found) throw new ConflictError(`Branch "${branch}" was not found`);
+                if (found.hold) throw new ConflictError(branchHoldMessage(branch, found.hold));
+                return create();
+            });
+        },
+
         async list(projectId: string, fetch: boolean): Promise<GitBranchesResult> {
             const project = await getProject(projectId);
             const originReached = fetch ? await fetchOrigin(project.path) : null;
@@ -162,4 +220,4 @@ function createBranchService({ taskStore }: BranchServiceDeps) {
 
 type BranchService = ReturnType<typeof createBranchService>;
 
-export { createBranchService, type BranchService };
+export { branchHoldMessage, createBranchService, type BranchService };

@@ -6,6 +6,7 @@ import { MSG } from "@taskflow/shared";
 import { TaskStore } from "../../src/services/task-store";
 import { createTitleGenerator } from "../../src/services/title-generator";
 import { createWorktreeSetup } from "../../src/services/worktree-setup";
+import { createBranchService } from "../../src/services/branch-service";
 import type { BuiltinActionRunner } from "../../src/services/builtin-action-runner";
 import type { GitService } from "../../src/services/git-service";
 
@@ -74,6 +75,7 @@ describe("title generator", () => {
         };
 
         const worktreeSetup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast,
@@ -145,6 +147,7 @@ describe("title generator", () => {
         };
 
         const worktreeSetup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast,
@@ -241,6 +244,7 @@ describe("title generator", () => {
             worktree: { enabled: true, path: null, branch: null, pr: null },
         });
         const worktreeSetup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},

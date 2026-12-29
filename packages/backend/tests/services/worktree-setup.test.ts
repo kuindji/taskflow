@@ -1,12 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync } from "fs";
 import { mkdir, mkdtemp, realpath, rm } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
+import type { Task, TaskWorktree } from "@taskflow/shared";
 import { TaskStore } from "../../src/services/task-store";
+import { createBranchService } from "../../src/services/branch-service";
+import { fetchOrigin } from "../../src/services/git-branches";
+import { git } from "../../src/services/git-helpers";
 import { createWorktreeSetup } from "../../src/services/worktree-setup";
-import type { GitService } from "../../src/services/git-service";
+import { GitService } from "../../src/services/git-service";
 import type { PtyManager } from "../../src/services/pty-manager";
 import type { CreateSessionOpts } from "../../src/services/session-lifecycle";
+import { createRepoWithOrigin, type RepoWithOrigin } from "../git-repo";
 
 class FakeGitService {
     fail = false;
@@ -82,6 +88,7 @@ describe("worktree setup", () => {
             worktree: { ...parent.worktree },
         });
         const setup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},
@@ -132,6 +139,7 @@ describe("worktree setup", () => {
             worktree: { enabled: true, path: null, branch: null, pr: null },
         });
         const setup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},
@@ -150,6 +158,7 @@ describe("worktree setup", () => {
     it("gives a task whose title matches an existing worktree a name of its own", async () => {
         const project = await store.addProject({ name: "project", path: projectPath });
         const setup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},
@@ -205,6 +214,7 @@ describe("worktree setup", () => {
         let started!: () => void;
         const initStarted = new Promise<void>((resolve) => (started = resolve));
         const first = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},
@@ -224,6 +234,7 @@ describe("worktree setup", () => {
         const written: string[] = [];
         let exited: CreateSessionOpts["onSessionExited"];
         const second = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},
@@ -285,6 +296,7 @@ describe("worktree setup", () => {
                 },
             };
             const setup = createWorktreeSetup({
+                branches: createBranchService({ taskStore: store }),
                 taskStore: store,
                 gitService: gitService as unknown as GitService,
                 broadcast: () => {},
@@ -302,51 +314,33 @@ describe("worktree setup", () => {
         });
     }
 
-    it("does not record an unclaimed candidate branch when concurrent setup loses the race", async () => {
+    it("gives two tasks with one title, set up at the same time, a name each", async () => {
         const project = await store.addProject({ name: "project", path: projectPath });
-        const taskA = await store.createTask({
-            projectId: project.id,
-            title: "Same slug",
-            description: "",
-            worktree: { enabled: true, path: null, branch: null, pr: null },
-        });
-        const taskB = await store.createTask({
-            projectId: project.id,
-            title: "Same slug",
-            description: "",
-            worktree: { enabled: true, path: null, branch: null, pr: null },
-        });
         const setup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},
         });
+        const tasks = await Promise.all(
+            [1, 2].map(() =>
+                store.createTask({
+                    projectId: project.id,
+                    title: "Same slug",
+                    description: "",
+                    worktree: { enabled: true, path: null, branch: null, pr: null },
+                }),
+            ),
+        );
 
-        let arrived = 0;
-        let releaseRace!: () => void;
-        const raceGate = new Promise<void>((resolve) => (releaseRace = resolve));
-        gitService.onCreateWorktree = async () => {
-            arrived += 1;
-            if (arrived === 2) releaseRace();
-            await raceGate;
-        };
+        await Promise.all(tasks.map((task) => setup.createWorktreeForTask(task.id, task.title)));
 
-        await Promise.all([
-            setup.createWorktreeForTask(taskA.id, taskA.title),
-            setup.createWorktreeForTask(taskB.id, taskB.title),
+        const saved = await Promise.all(tasks.map((task) => store.getTask(task.id)));
+        expect(saved.map((task) => task?.worktree.branch).sort()).toEqual([
+            "task/same-slug",
+            "task/same-slug-2",
         ]);
-
-        const [afterA, afterB] = await Promise.all([
-            store.getTask(taskA.id),
-            store.getTask(taskB.id),
-        ]);
-        const winner = afterA?.worktree.path ? afterA : afterB;
-        const loser = winner?.id === afterA?.id ? afterB : afterA;
-        expect(winner?.worktree.branch).toBe("task/same-slug");
-        expect(winner?.worktree.setupError).toBeUndefined();
-        expect(loser?.worktree.path).toBeNull();
-        expect(loser?.worktree.branch).toBeNull();
-        expect(loser?.worktree.setupError).toContain("already exists");
+        expect(saved.map((task) => task?.worktree.setupError)).toEqual([undefined, undefined]);
     });
 
     it("preserves the checkout and claimed branch when init command fails", async () => {
@@ -359,6 +353,7 @@ describe("worktree setup", () => {
         });
         let exited: CreateSessionOpts["onSessionExited"];
         const setup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},
@@ -395,6 +390,7 @@ describe("worktree setup", () => {
             worktree: { enabled: true, path: null, branch: null, pr: null },
         });
         const setup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},
@@ -425,6 +421,7 @@ describe("worktree setup", () => {
         const written: string[] = [];
         let exited: CreateSessionOpts["onSessionExited"];
         const setup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},
@@ -457,6 +454,7 @@ describe("worktree setup", () => {
         const written: string[] = [];
         let exited: CreateSessionOpts["onSessionExited"];
         const setup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},
@@ -514,6 +512,7 @@ describe("worktree setup", () => {
         const written: string[] = [];
         let exited: CreateSessionOpts["onSessionExited"];
         const setup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: gitService as unknown as GitService,
             broadcast: () => {},
@@ -573,5 +572,240 @@ describe("worktree setup", () => {
         expect(restored.worktree).toMatchObject({ path: null, branch: "task/parent" });
         expect(restored.worktree.setupError).toContain("archived");
         expect(gitService.removed).toEqual([]);
+    });
+});
+
+describe("worktree setup on an existing branch", () => {
+    let r: RepoWithOrigin;
+    let store: TaskStore;
+    let projectId: string;
+    let initRuns: Array<{ cwd: string | undefined; line: string }>;
+
+    beforeEach(async () => {
+        r = await createRepoWithOrigin();
+        const data = join(r.root, "data");
+        store = new TaskStore({
+            projectsFile: join(data, "projects.json"),
+            tasksDir: join(data, "tasks"),
+            archiveDir: join(data, "archive"),
+            sessionLogsDir: join(data, "session-logs"),
+            taskLogsDir: join(data, "task-logs"),
+        });
+        await store.init();
+        projectId = (await store.addProject({ name: "repo", path: r.repo })).id;
+        initRuns = [];
+    });
+    afterEach(async () => {
+        await r.remove();
+    });
+
+    function setupWith(gitService = new GitService()) {
+        const started = new Map<string, CreateSessionOpts>();
+        return createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
+            taskStore: store,
+            gitService,
+            broadcast: () => {},
+            systemShellPath: "/bin/sh",
+            ptyManager: {
+                write: (id: string, line: string) => {
+                    const init = started.get(id);
+                    initRuns.push({ cwd: init?.cwd, line });
+                    init?.onSessionExited?.(id, 0);
+                },
+            } as unknown as PtyManager,
+            createSession: async (opts) => {
+                const id = `init-${started.size}`;
+                started.set(id, opts);
+                return id;
+            },
+        });
+    }
+    function createTask(branch: string, rest: Partial<TaskWorktree> = {}): Promise<Task> {
+        return store.createTask({
+            projectId,
+            title: "Title of its own",
+            description: "",
+            initCommand: "bun install",
+            worktree: {
+                enabled: true,
+                path: null,
+                branch,
+                pr: null,
+                existingBranch: true,
+                ...rest,
+            },
+        });
+    }
+    async function worktreeOf(task: Task): Promise<TaskWorktree | undefined> {
+        return (await store.getTask(task.id))?.worktree;
+    }
+    async function branchNames(): Promise<string[]> {
+        const names = await r.run("for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads");
+        return names.trim().split("\n");
+    }
+    const folder = (name: string) => join(r.repo, ".worktrees", name);
+    const ready = (branch: string, path: string): TaskWorktree => ({
+        enabled: true,
+        path,
+        branch,
+        pr: null,
+        existingBranch: true,
+    });
+
+    it("checks the branch out in a folder with its name, and runs the init command there", async () => {
+        await r.run("branch", "task/fix-login");
+        const task = await createTask("task/fix-login");
+
+        await setupWith().createWorktreeForTask(task.id, task.title);
+
+        const path = folder("fix-login");
+        expect(await worktreeOf(task)).toEqual(ready("task/fix-login", path));
+        expect((await git(["branch", "--show-current"], path)).trim()).toBe("task/fix-login");
+        expect(initRuns).toEqual([{ cwd: path, line: "bun install; exit $?\r" }]);
+        expect(await branchNames()).toEqual(["main", "task/fix-login"]);
+    });
+
+    it("gives branches with alike or unusual names a folder each", async () => {
+        const names = ["feature/a", "feature-a", "Fix/Ärger", "работа"];
+        const tasks = [];
+        for (const name of names) {
+            await r.run("branch", name);
+            tasks.push(await createTask(name));
+        }
+        const setup = setupWith();
+
+        await Promise.all(tasks.map((task) => setup.createWorktreeForTask(task.id, task.title)));
+
+        const paths = [];
+        for (const [index, task] of tasks.entries()) {
+            const worktree = await worktreeOf(task);
+            const path = worktree?.path ?? "";
+            paths.push(path);
+            expect(worktree).toEqual(ready(names[index], path));
+            expect((await git(["branch", "--show-current"], path)).trim()).toBe(names[index]);
+        }
+        expect(paths.slice(0, 2).sort()).toEqual([folder("feature-a"), folder("feature-a-2")]);
+        expect(paths.slice(2)).toEqual([
+            folder("fix-rger"),
+            folder(`task-${tasks[3].id.slice(0, 8)}`),
+        ]);
+    });
+
+    it("keeps the branch, and what the task knows of it, when the checkout fails", async () => {
+        await r.run("branch", "topic");
+        const task = await createTask("topic");
+        const gitService = new GitService();
+        gitService.addWorktreeForBranch = () => Promise.reject(new Error("disk full"));
+
+        await setupWith(gitService).createWorktreeForTask(task.id, task.title);
+
+        expect(await worktreeOf(task)).toEqual({
+            enabled: true,
+            path: null,
+            branch: "topic",
+            pr: null,
+            existingBranch: true,
+            setupPath: folder("topic"),
+            setupError: "disk full",
+        });
+        expect(await branchNames()).toEqual(["main", "topic"]);
+        expect(initRuns).toEqual([]);
+    });
+
+    it("keeps the folder on record when the init command fails", async () => {
+        await r.run("branch", "topic");
+        const task = await createTask("topic");
+        const setup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
+            taskStore: store,
+            gitService: new GitService(),
+            broadcast: () => {},
+            systemShellPath: "/bin/sh",
+            ptyManager: {} as unknown as PtyManager,
+            createSession: () => Promise.reject(new Error("no shell")),
+        });
+
+        await setup.createWorktreeForTask(task.id, task.title);
+
+        expect(await worktreeOf(task)).toMatchObject({
+            path: null,
+            branch: "topic",
+            existingBranch: true,
+            setupPath: folder("topic"),
+            setupError: "Init command failed to start: no shell",
+        });
+    });
+
+    describe("after a restart", () => {
+        it("starts over with the same branch when nothing was checked out yet", async () => {
+            await r.run("branch", "topic");
+            const fresh = await createTask("topic");
+            await setupWith().resumePendingWorktrees();
+            expect(await worktreeOf(fresh)).toEqual(ready("topic", folder("topic")));
+
+            await r.run("branch", "chosen");
+            const chosen = await createTask("chosen", { setupPath: folder("chosen") });
+            await setupWith().resumePendingWorktrees();
+            expect(await worktreeOf(chosen)).toEqual(ready("chosen", folder("chosen")));
+
+            expect(await branchNames()).toEqual(["chosen", "main", "topic"]);
+            expect(initRuns.map(({ cwd }) => cwd)).toEqual([folder("topic"), folder("chosen")]);
+        });
+
+        it("goes on in the folder that was checked out, and fast-forwards it", async () => {
+            await r.runOther("checkout", "-q", "-b", "feature-a");
+            await r.commit(r.other, "a.txt", "one");
+            await r.runOther("push", "-q", "origin", "feature-a");
+            await fetchOrigin(r.repo);
+            const path = folder("feature-a-2");
+            await r.run("worktree", "add", "-q", "-b", "feature-a", path, "origin/feature-a");
+            const pushed = await r.commit(r.other, "a.txt", "two");
+            await r.runOther("push", "-q", "origin", "feature-a");
+            await fetchOrigin(r.repo);
+            const task = await createTask("feature-a", { setupPath: path });
+
+            await setupWith().resumePendingWorktrees();
+
+            expect(await worktreeOf(task)).toEqual(ready("feature-a", path));
+            expect(await r.head(path)).toBe(pushed);
+            expect(initRuns).toEqual([{ cwd: path, line: "bun install; exit $?\r" }]);
+            expect(existsSync(folder("feature-a"))).toBe(false);
+        });
+
+        it("fails when someone else has checked the branch out meanwhile", async () => {
+            const mine = folder("mine");
+            await r.run("worktree", "add", "-q", "-b", "topic", mine);
+            const task = await createTask("topic", { setupPath: folder("topic") });
+
+            await setupWith().resumePendingWorktrees();
+
+            expect(await worktreeOf(task)).toMatchObject({
+                path: null,
+                branch: "topic",
+                existingBranch: true,
+                setupPath: folder("topic"),
+                setupError: `Branch "topic" is checked out in ${mine}`,
+            });
+            expect(initRuns).toEqual([]);
+            expect(existsSync(folder("topic"))).toBe(false);
+        });
+    });
+
+    it("removes only the worktree when the task is deleted during the setup", async () => {
+        await r.run("branch", "topic");
+        const task = await createTask("topic");
+        const gitService = new GitService();
+        const checkOut = gitService.addWorktreeForBranch.bind(gitService);
+        gitService.addWorktreeForBranch = async (...args) => {
+            await checkOut(...args);
+            await store.deleteTask(task.id);
+        };
+
+        await setupWith(gitService).createWorktreeForTask(task.id, task.title);
+
+        expect(existsSync(folder("topic"))).toBe(false);
+        expect(await branchNames()).toEqual(["main", "topic"]);
+        expect(initRuns).toEqual([]);
     });
 });

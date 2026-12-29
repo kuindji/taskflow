@@ -33,6 +33,7 @@ import { registerSessionHandlers } from "../session";
 import { registerTaskHandlers } from "../task";
 import { registerProjectHandlers } from "../project";
 import { createWorktreeSetup } from "../../services/worktree-setup";
+import { createBranchService } from "../../services/branch-service";
 import { cleanupTaskWorktree } from "../../services/task-worktree-cleanup";
 import { filterTaskSessions } from "../../services/instance-filter";
 import type { GitService } from "../../services/git-service";
@@ -388,6 +389,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         } as unknown as PtyManager;
 
         const setup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: fakeGit,
             broadcast: (ev) => broadcasts.push(ev),
@@ -457,6 +459,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             initCommand: "exit 2",
         });
         const nonzeroSetup = createWorktreeSetup({
+            branches: createBranchService({ taskStore: store }),
             taskStore: store,
             gitService: fakeGit,
             broadcast: () => {},

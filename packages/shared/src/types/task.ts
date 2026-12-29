@@ -70,6 +70,10 @@ export interface TaskWorktree {
     branch: string | null;
     pr: TaskWorktreePr | null;
     setupError?: string;
+    /** The branch was there before the task: a failed setup never deletes it. */
+    existingBranch?: true;
+    /** Where setup puts the worktree, saved before it is made. Gone once `path` is set. */
+    setupPath?: string;
 }
 
 export interface Task {

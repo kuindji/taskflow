@@ -6,8 +6,10 @@ import type { TaskWorktree, WsEvent } from "@taskflow/shared";
 import type { ChangeTracker } from "./change-tracker";
 import type { PtyManager } from "./pty-manager";
 import type { CreateSessionOpts } from "./session-lifecycle";
-import { MSG } from "@taskflow/shared";
+import { branchTaskTitle, MSG } from "@taskflow/shared";
+import { realFolder } from "../utils/real-folder";
 import { slugify } from "../utils/slugify";
+import { branchHoldMessage, type BranchService } from "./branch-service";
 import { filterTaskSessions } from "./instance-filter";
 import { config } from "../config";
 
@@ -17,6 +19,7 @@ const INIT_CLOSE_WAIT_MS = 2_000;
 interface WorktreeSetupDeps {
     taskStore: TaskStore;
     gitService: GitService;
+    branches: Pick<BranchService, "exclusive">;
     broadcast: (event: WsEvent) => void;
     changeTracker?: ChangeTracker;
     createSession?: (opts: CreateSessionOpts) => Promise<string>;
@@ -90,6 +93,7 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
     const {
         taskStore,
         gitService,
+        branches,
         broadcast,
         changeTracker,
         createSession,
@@ -208,70 +212,112 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
         const project = await taskStore.getProject(task.projectId);
         if (!project) return;
 
-        // A title without ASCII letters or digits slugifies to nothing
-        const baseSlug = slugify(nameSource) || `task-${task.id.slice(0, 8)}`;
-        // Another task with the same title (or a kept branch or folder) may
-        // already hold the name; git would refuse it and the task would run
-        // in the main checkout.
-        const taken = async (slug: string): Promise<boolean> =>
-            existsSync(join(project.path, ".worktrees", slug)) ||
-            (await gitService.branchExists(project.path, `task/${slug}`));
-
-        let claimedBranch: string | null = task.worktree.branch ?? null;
-        try {
-            let slug = baseSlug;
-            for (let n = 2; await taken(slug); n += 1) slug = `${baseSlug}-${n}`;
-            const candidateBranch = `task/${slug}`;
-            const worktreePath = join(project.path, ".worktrees", slug);
-
-            await gitService.createWorktree(project.path, candidateBranch, worktreePath);
-            claimedBranch = candidateBranch;
+        // What a failure is saved with: it grows as the setup claims a branch and a folder.
+        let claimed: TaskWorktree = { ...task.worktree, path: null };
+        const claim = async (worktree: TaskWorktree): Promise<boolean> => {
+            claimed = worktree;
             // IMPORTANT: Do NOT persist worktree.path yet. If we do,
             // createSession (for the init shell) will broadcast TASK_UPDATED
             // with the path set, causing the UI to start the agent prematurely.
-            // The branch alone lets a restart during the init command find
-            // this worktree again (resumePendingWorktrees).
-            const saved = await taskStore.setWorktree(taskId, {
-                enabled: true,
-                path: null,
-                branch: claimedBranch,
-                pr: null,
-            });
-            if (saved === "deleted") {
-                // Its record didn't name the branch yet, so deleting it couldn't clean this up.
-                await removeUnusedWorktree(project.path, worktreePath, candidateBranch);
-                return;
-            }
+            // The rest lets a restart find this worktree again (resumePendingWorktrees).
+            const saved = await taskStore.setWorktree(taskId, claimed);
             if (saved === "archived") {
                 throw new Error("The task was archived before its worktree was ready");
             }
+            return saved !== "deleted";
+        };
+        try {
+            // One at a time, so two tasks never choose the same folder.
+            const worktreePath = await branches.exclusive(project.id, () =>
+                claimed.existingBranch && claimed.branch
+                    ? checkOutExistingBranch(task.id, project.path, claimed, claimed.branch, claim)
+                    : checkOutNewBranch(task.id, project.path, nameSource, claim),
+            );
+            if (!worktreePath) return;
             const cmd =
                 typeof initCommand === "string" && initCommand.trim()
                     ? initCommand.trim()
                     : task.initCommand;
-            await finishWorktree(taskId, project.path, worktreePath, claimedBranch, cmd);
+            await finishWorktree(taskId, worktreePath, claimed, cmd);
         } catch (error) {
             console.error(`Failed to create worktree for task ${taskId}:`, error);
             const setupError = error instanceof Error ? error.message : String(error);
             changeTracker?.untrack(taskId);
-            await setWorktree(taskId, {
-                enabled: true,
-                path: null,
-                branch: claimedBranch,
-                pr: null,
-                setupError,
-            });
+            await setWorktree(taskId, { ...claimed, setupError });
         }
+    }
+
+    /** `.worktrees/<name>`, with a number added while it is taken. */
+    async function chooseFolder(
+        taskId: string,
+        projectPath: string,
+        name: string,
+        isTaken: (slug: string) => Promise<boolean> | boolean = () => false,
+    ): Promise<{ slug: string; path: string }> {
+        // A name without ASCII letters or digits slugifies to nothing
+        const baseSlug = slugify(name) || `task-${taskId.slice(0, 8)}`;
+        for (let n = 1; ; n += 1) {
+            const slug = n === 1 ? baseSlug : `${baseSlug}-${n}`;
+            const path = join(projectPath, ".worktrees", slug);
+            if (!existsSync(path) && !(await isTaken(slug))) return { slug, path };
+        }
+    }
+
+    /** Returns the new worktree's folder, or null when the task was deleted meanwhile. */
+    async function checkOutNewBranch(
+        taskId: string,
+        projectPath: string,
+        nameSource: string,
+        claim: (worktree: TaskWorktree) => Promise<boolean>,
+    ): Promise<string | null> {
+        // Another task with the same title (or a kept branch or folder) may
+        // already hold the name; git would refuse it and the task would run
+        // in the main checkout.
+        const { slug, path } = await chooseFolder(taskId, projectPath, nameSource, (candidate) =>
+            gitService.branchExists(projectPath, `task/${candidate}`),
+        );
+        const branch = `task/${slug}`;
+        await gitService.createWorktree(projectPath, branch, path);
+        if (await claim({ enabled: true, path: null, branch, pr: null })) return path;
+        // Its record didn't name the branch yet, so deleting it couldn't clean this up.
+        await removeUnusedWorktree(projectPath, path, branch, { keepBranch: false });
+        return null;
+    }
+
+    /** Like `checkOutNewBranch`. Goes on with the worktree an interrupted setup already made. */
+    async function checkOutExistingBranch(
+        taskId: string,
+        projectPath: string,
+        worktree: TaskWorktree,
+        branch: string,
+        claim: (worktree: TaskWorktree) => Promise<boolean>,
+    ): Promise<string | null> {
+        const { setupPath } = worktree;
+        const current = await gitService.findBranchWorktree(projectPath, branch);
+        if (current && (!setupPath || realFolder(current) !== realFolder(setupPath))) {
+            throw new Error(branchHoldMessage(branch, { kind: "worktree", path: current }));
+        }
+        let path = setupPath;
+        if (!current || !path) {
+            ({ path } = await chooseFolder(taskId, projectPath, branchTaskTitle(branch)));
+            if (!(await claim({ ...worktree, setupPath: path }))) return null;
+            await gitService.addWorktreeForBranch(projectPath, branch, path);
+        }
+        await gitService.fastForwardToOrigin(path, branch);
+        if (await claim({ ...worktree, setupPath: path })) return path;
+        await removeUnusedWorktree(projectPath, path, branch, { keepBranch: true });
+        return null;
     }
 
     async function removeUnusedWorktree(
         projectPath: string,
         worktreePath: string,
         branch: string,
+        { keepBranch }: { keepBranch: boolean },
     ): Promise<void> {
         try {
             await gitService.removeWorktree(projectPath, worktreePath);
-            await gitService.deleteBranch(projectPath, branch);
+            if (!keepBranch) await gitService.deleteBranch(projectPath, branch);
         } catch (error) {
             console.error(`Failed to remove the worktree of a deleted task (${branch}):`, error);
         }
@@ -281,14 +327,13 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
      * Run the init command in the new worktree (explicit `cwd`), then persist
      * the path and broadcast in one step; this unblocks the UI's pending
      * agent start. On failure or timeout, preserve the checkout on disk for
-     * recovery and persist `setupError` (keeping `branch` as the cleanup
-     * pointer without publishing `worktree.path`).
+     * recovery and persist `setupError` (keeping what `pending` says, `branch`
+     * above all, as the cleanup pointer without publishing `worktree.path`).
      */
     async function finishWorktree(
         taskId: string,
-        _projectPath: string,
         worktreePath: string,
-        branch: string,
+        pending: TaskWorktree,
         initCommand: string | undefined,
     ): Promise<void> {
         changeTracker?.track(taskId, worktreePath);
@@ -301,17 +346,11 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
                     // the worktree pending so resumePendingWorktrees() finishes on next boot.
                     return;
                 }
-                await setWorktree(taskId, {
-                    enabled: true,
-                    path: null,
-                    branch,
-                    pr: null,
-                    setupError: initResult.error,
-                });
+                await setWorktree(taskId, { ...pending, setupError: initResult.error });
                 return;
             }
         }
-        await setWorktree(taskId, { enabled: true, path: worktreePath, branch, pr: null });
+        await setWorktree(taskId, { ...pending, path: worktreePath, setupPath: undefined });
     }
 
     /**
@@ -371,7 +410,11 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
         );
         await Promise.all(
             pending.map(async (task) => {
-                const { branch } = task.worktree;
+                const { branch, existingBranch } = task.worktree;
+                if (existingBranch) {
+                    await createWorktreeForTask(task.id, "", task.initCommand);
+                    return;
+                }
                 const project = branch ? await taskStore.getProject(task.projectId) : null;
                 const worktreePath =
                     project && branch?.startsWith("task/")
@@ -382,25 +425,14 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
                     await createWorktreeForTask(task.id, task.title || task.description);
                     return;
                 }
+                const pending = { enabled: true, path: null, branch, pr: null };
                 try {
-                    await finishWorktree(
-                        task.id,
-                        project.path,
-                        worktreePath,
-                        branch,
-                        task.initCommand,
-                    );
+                    await finishWorktree(task.id, worktreePath, pending, task.initCommand);
                 } catch (error) {
                     console.error(`Failed to resume worktree setup for task ${task.id}:`, error);
                     const setupError = error instanceof Error ? error.message : String(error);
                     changeTracker?.untrack(task.id);
-                    await setWorktree(task.id, {
-                        enabled: true,
-                        path: null,
-                        branch,
-                        pr: null,
-                        setupError,
-                    });
+                    await setWorktree(task.id, { ...pending, setupError });
                 }
             }),
         );

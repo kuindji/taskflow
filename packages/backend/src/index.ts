@@ -736,9 +736,11 @@ async function main() {
             }
         }
 
+        const branches = createBranchService({ taskStore: store });
         const worktreeSetup = createWorktreeSetup({
             taskStore: store,
             gitService,
+            branches,
             broadcast: server.broadcast,
             changeTracker,
             createSession: (opts) => sessionLifecycle.createSession(opts),
@@ -907,7 +909,7 @@ async function main() {
         registerGitHandlers({
             router,
             git: gitService,
-            branches: createBranchService({ taskStore: store }),
+            branches,
             taskStore: store,
             broadcast: server.broadcast,
             builtinActionRunner,
