@@ -195,3 +195,69 @@ describe("the list", () => {
         await expectRejects(service.states("nope"), "Project not found");
     });
 });
+
+describe("creating something on a free branch", () => {
+    /** Creates the task that then has the branch. */
+    const take = (branch: string, projectId = project.id) =>
+        service.withFreeBranch(projectId, branch, () =>
+            createTask({ branch, existingBranch: true }, { projectId, title: "New" }),
+        );
+
+    test("says why a branch is refused, and creates nothing", async () => {
+        const leftPath = join(r.repo, ".worktrees", "left");
+        const outsidePath = join(r.root, "outside");
+        await r.run("worktree", "add", "-q", "-b", "left", leftPath);
+        await r.run("worktree", "add", "-q", "-b", "outside", outsidePath);
+        await r.run("branch", "used");
+        await r.run("branch", "old");
+        await r.run("checkout", "-q", "-b", "work");
+        await createTask({ branch: "used" }, { title: "Topic" });
+        const archived = await createTask({ branch: "old" }, { title: "Done" });
+        await store.archiveTask(archived.id);
+
+        for (const [branch, message] of [
+            ["nope", 'Branch "nope" was not found'],
+            ["used", 'Branch "used" is used by the task "Topic"'],
+            ["old", 'Branch "old" is used by the archived task "Done"'],
+            ["left", `Branch "left" is checked out in ${leftPath}`],
+            ["outside", `Branch "outside" is checked out in ${outsidePath}`],
+            ["work", `Branch "work" is checked out in ${r.repo}`],
+            ["main", 'Branch "main" is the project\'s main branch'],
+        ]) {
+            await expectRejects(take(branch), message);
+        }
+        expect((await store.listTasks()).map((task) => task.title)).toEqual(["Topic"]);
+    });
+
+    test("fetches a branch that is not known here yet", async () => {
+        await r.runOther("push", "-q", "origin", "main:new");
+        expect(await take("new")).toMatchObject({ worktree: { branch: "new" } });
+    });
+
+    test("only one of two gets the branch, also through another project in the repository", async () => {
+        const folder = join(r.repo, "app");
+        await mkdir(folder);
+        const sub = await store.addProject({ name: "app", path: folder });
+        for (const [branch, second] of [
+            ["one", project.id],
+            ["two", sub.id],
+        ]) {
+            await r.run("branch", branch);
+            const results = await Promise.allSettled([take(branch), take(branch, second)]);
+            const refused = results.filter((result) => result.status === "rejected");
+            expect(refused.map(({ reason }) => String(reason))).toEqual([
+                `Error: Branch "${branch}" is used by the task "New"`,
+            ]);
+        }
+        expect(await store.listTasks()).toHaveLength(2);
+    });
+
+    test("goes on after one that failed", async () => {
+        await r.run("branch", "topic");
+        await expectRejects(
+            service.withFreeBranch(project.id, "topic", () => Promise.reject(new Error("full"))),
+            "full",
+        );
+        await take("topic");
+    });
+});

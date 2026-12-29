@@ -835,6 +835,7 @@ async function main() {
             browserTabService,
             simTabService,
             gitService,
+            branches,
             broadcast: server.broadcast,
             closeSession: (sessionId) => {
                 ptyManager.close(sessionId);
@@ -1106,6 +1107,7 @@ async function main() {
             flowStore,
             flowRunner,
             gitService,
+            branches,
             generateTitle,
             createWorktree,
             changeTracker,

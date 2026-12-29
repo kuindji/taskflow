@@ -1,6 +1,6 @@
 import type { BrowserTabService } from "../services/browser-tab-service";
 import type { SimTabService } from "../services/sim/sim-tab-service";
-import { MSG } from "@taskflow/shared";
+import { branchTaskTitle, MSG } from "@taskflow/shared";
 import type {
     TaskListPayload,
     TaskCreatePayload,
@@ -25,7 +25,8 @@ import { filterTaskSessions } from "../services/instance-filter";
 import { config } from "../config";
 import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/launch-dedupe";
 import type { OwnerRemovalOptions } from "../services/session-lifecycle";
-import { cleanupTaskWorktree } from "../services/task-worktree-cleanup";
+import { requestedBranch, type BranchService } from "../services/branch-service";
+import { cleanupTaskWorktree, worktreeCleanupOf } from "../services/task-worktree-cleanup";
 import { canDisableFailedWorktree } from "../services/worktree-setup";
 
 interface TaskHandlerDeps {
@@ -34,6 +35,7 @@ interface TaskHandlerDeps {
     router: Router;
     store: TaskStore;
     gitService: GitService;
+    branches: Pick<BranchService, "exclusive" | "isUsedByTask" | "withFreeBranch">;
     broadcast?: (event: WsEvent) => void;
     closeSession?: (sessionId: string) => void;
     withTaskCascadeRemoval?: <T>(
@@ -53,6 +55,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
         router,
         store,
         gitService,
+        branches,
         broadcast,
         closeSession,
         withTaskCascadeRemoval,
@@ -107,7 +110,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
     });
 
     router.register(MSG.TASK_CREATE, async (payload, ctx) => {
-        const { projectId, parentId, title, description, worktree, initCommand, createId } =
+        const { projectId, parentId, title, description, worktree, branch, initCommand, createId } =
             payload as TaskCreatePayload;
         if (createId === undefined) {
             return createTask(payload as TaskCreatePayload);
@@ -119,7 +122,15 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
         let created = false;
         const task = await taskCreations.run(
             `${launchScope(ctx)}:${createId}`,
-            JSON.stringify([projectId, parentId, title, description, worktree, initCommand]),
+            JSON.stringify([
+                projectId,
+                parentId,
+                title,
+                description,
+                worktree,
+                initCommand,
+                branch,
+            ]),
             () => {
                 created = true;
                 return createTask(payload as TaskCreatePayload);
@@ -132,12 +143,17 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
     });
 
     async function createTask(payload: TaskCreatePayload): Promise<Task> {
-        const { projectId, parentId, title, description, worktree, initCommand } = payload;
+        const { projectId, parentId, description, worktree, initCommand } = payload;
+        const branch = requestedBranch(payload.branch, payload);
+        const title = branch ? payload.title?.trim() || branchTaskTitle(branch) : payload.title;
 
         let resolvedProjectId = projectId;
         let resolvedWorktree: TaskWorktree | undefined = worktree
             ? { enabled: true, path: null, branch: null, pr: null }
             : undefined;
+        if (branch && resolvedWorktree) {
+            resolvedWorktree = { ...resolvedWorktree, branch, existingBranch: true };
+        }
 
         if (parentId) {
             const parent = await store.getSubtaskParent(parentId);
@@ -162,14 +178,18 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
             }
         }
 
-        const task = await store.createTask({
-            projectId: resolvedProjectId,
-            parentId,
-            title: title ?? "",
-            description,
-            worktree: resolvedWorktree,
-            initCommand: resolvedInitCommand,
-        });
+        const create = () =>
+            store.createTask({
+                projectId: resolvedProjectId,
+                parentId,
+                title: title ?? "",
+                description,
+                worktree: resolvedWorktree,
+                initCommand: resolvedInitCommand,
+            });
+        const task = branch
+            ? await branches.withFreeBranch(resolvedProjectId, branch, create)
+            : await create();
         if (task.worktree.enabled && task.worktree.path && !task.parentId) {
             changeTracker?.track(task.id, task.worktree.path);
         }
@@ -260,7 +280,8 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
     });
 
     router.register(MSG.TASK_DELETE, async (payload) => {
-        const { id, deleteWorktree } = payload as TaskDeletePayload;
+        const { id } = payload as TaskDeletePayload;
+        const cleanup = worktreeCleanupOf(payload as TaskDeletePayload);
         return runWithTaskRemoval(
             id,
             async () => {
@@ -304,11 +325,12 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 }
                 broadcast?.({ type: MSG.TASK_DELETED, payload: { id } });
 
-                const cleanupError = await cleanupTaskWorktree(task, deleteWorktree === true, {
+                const cleanupError = await cleanupTaskWorktree(task, cleanup, {
                     store,
                     git: gitService,
+                    branches,
                 });
-                if (deleteWorktree === true && task.worktree.enabled) {
+                if (cleanup !== "keep" && task.worktree.enabled) {
                     broadcast?.({
                         type: MSG.GIT_REPO_REFS_CHANGED,
                         payload: { projectId: task.projectId },

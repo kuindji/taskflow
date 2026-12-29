@@ -10,6 +10,7 @@ import {
     type UsageLimitAccount,
     type SessionSnapshotResponse,
 } from "@taskflow/shared";
+import { createBranchService } from "../../src/services/branch-service";
 import type { BrowserTabService } from "../../src/services/browser-tab-service";
 import { ApiRouter } from "../../src/api/router";
 import { registerApiRoutes } from "../../src/api/routes";
@@ -115,6 +116,7 @@ describe("api routes", () => {
         trayStateTracker = new FakeTrayStateTracker();
         ptyManager = new FakePtyManager(new Set(["session-1"]));
         registerApiRoutes({
+            branches: createBranchService({ taskStore: {} as never }),
             apiRouter,
             taskStore: {} as never,
             ptyManager: ptyManager as never,
@@ -356,6 +358,7 @@ describe("settings routes", () => {
         settingsStore = new SettingsStore(join(tempDir, "settings.json"));
         apiRouter = new ApiRouter();
         registerApiRoutes({
+            branches: createBranchService({ taskStore: {} as never }),
             apiRouter,
             taskStore: {} as never,
             ptyManager: new FakePtyManager() as never,
@@ -426,6 +429,7 @@ describe("flow artifact routes", () => {
         apiRouter = new ApiRouter();
         flowRunner.saveArtifact.mockClear();
         registerApiRoutes({
+            branches: createBranchService({ taskStore: {} as never }),
             apiRouter,
             taskStore: {} as never,
             ptyManager: new FakePtyManager() as never,
@@ -503,6 +507,7 @@ describe("flow complete route", () => {
         flowRunner.completeFlow.mockClear();
         flowRunner.handleActionComplete.mockClear();
         registerApiRoutes({
+            branches: createBranchService({ taskStore: {} as never }),
             apiRouter,
             taskStore: {} as never,
             ptyManager: new FakePtyManager() as never,
@@ -655,6 +660,7 @@ describe("task creation and cleanup routes", () => {
         projectId = project.id;
 
         registerApiRoutes({
+            branches: createBranchService({ taskStore }),
             apiRouter,
             taskStore,
             ptyManager: new FakePtyManager() as never,
@@ -853,6 +859,7 @@ describe("session creation route", () => {
             { type: "codex", available: false, path: "", version: "" },
         ];
         registerApiRoutes({
+            branches: createBranchService({ taskStore }),
             apiRouter,
             taskStore,
             ptyManager: new FakePtyManager() as never,
@@ -1000,6 +1007,7 @@ describe("project reorder routes", () => {
         await taskStore.init();
 
         registerApiRoutes({
+            branches: createBranchService({ taskStore }),
             apiRouter,
             taskStore,
             ptyManager: new FakePtyManager() as never,
@@ -1144,6 +1152,7 @@ describe("project update routes", () => {
         projectId = project.id;
 
         registerApiRoutes({
+            branches: createBranchService({ taskStore }),
             apiRouter,
             taskStore,
             ptyManager: new FakePtyManager() as never,

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from "bun:te
 
 const isWindows = process.platform === "win32";
 const testShell = isWindows ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh";
+import { createBranchService } from "../../src/services/branch-service";
 import { createPtyViewers } from "../../src/services/terminal-viewers";
 import { registerSessionHandlers } from "../../src/handlers/session";
 import { registerTaskHandlers } from "../../src/handlers/task";
@@ -167,6 +168,7 @@ describe("session handlers", () => {
 
         registerProjectHandlers(router, store, new GitService(), { closeForOwner: async () => {} });
         registerTaskHandlers({
+            branches: createBranchService({ taskStore: store }),
             browserTabService: { closeForOwner: async () => {} },
             router,
             store,

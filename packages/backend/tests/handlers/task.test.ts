@@ -1,9 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { createBranchService } from "../../src/services/branch-service";
 import { registerTaskHandlers } from "../../src/handlers/task";
 import { registerProjectHandlers } from "../../src/handlers/project";
 import { TestRouter } from "../test-router";
 import { expectRejects } from "../expect-rejects";
+import { git } from "../../src/services/git-helpers";
 import { TaskStore } from "../../src/services/task-store";
+import { configure } from "../git-repo";
 import { mkdtemp, mkdir, rm, realpath } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -84,6 +87,7 @@ describe("task handlers", () => {
             browserTabService,
         );
         registerTaskHandlers({
+            branches: createBranchService({ taskStore: store }),
             browserTabService,
             router,
             store,
@@ -148,6 +152,23 @@ describe("task handlers", () => {
             await router.handle(MSG.TASK_CREATE, { ...request, projectId });
             await expectRejects(
                 router.handle(MSG.TASK_CREATE, { ...request, projectId, title: "Other" }),
+                "This launchId was already used for a different request",
+            );
+            expect(await store.listTasks()).toHaveLength(1);
+        });
+
+        it("the same createId with another branch is a different request", async () => {
+            await git(["init", "-q", "-b", "main"], projectPath);
+            await configure(projectPath);
+            await git(["commit", "-q", "--allow-empty", "-m", "initial"], projectPath);
+            await git(["branch", "one"], projectPath);
+            await git(["branch", "two"], projectPath);
+            const onBranch = { ...request, projectId, branch: "one" };
+            const first = (await router.handle(MSG.TASK_CREATE, onBranch)) as Task;
+            const again = (await router.handle(MSG.TASK_CREATE, onBranch)) as Task;
+            expect(again.id).toBe(first.id);
+            await expectRejects(
+                router.handle(MSG.TASK_CREATE, { ...onBranch, branch: "two" }),
                 "This launchId was already used for a different request",
             );
             expect(await store.listTasks()).toHaveLength(1);

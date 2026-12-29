@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createBranchService } from "../services/branch-service";
 import { expectRejects } from "../../tests/expect-rejects";
 import { NO_CONVERSATIONS } from "../../tests/fake-sdk";
 import { createFakeTerminals } from "../../tests/fake-terminals";
@@ -465,6 +466,7 @@ async function createHarness(opts?: {
         mediaAccess,
     });
     registerTaskHandlers({
+        branches: createBranchService({ taskStore: store }),
         router,
         store,
         browserTabService,
@@ -501,6 +503,7 @@ async function createHarness(opts?: {
     });
 
     registerApiRoutes({
+        branches: createBranchService({ taskStore: store }),
         apiRouter,
         taskStore: store,
         ptyManager: usedPtyManager,

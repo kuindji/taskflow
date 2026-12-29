@@ -22,6 +22,8 @@ const REQUEST_TIMEOUTS: Partial<Record<string, number>> = {
     [MSG.GIT_CREATE_PR]: GIT_HOOKS_TIMEOUT,
     // The backend gives origin up to a minute, and then answers that it was not reached.
     [MSG.GIT_BRANCHES]: 120_000,
+    // The same, when the task's branch is not known here yet.
+    [MSG.TASK_CREATE]: 120_000,
     // Many branches, or one that git gives up on after half a minute.
     [MSG.GIT_BRANCH_STATES]: 120_000,
     // A little over what the backend gives the agent.

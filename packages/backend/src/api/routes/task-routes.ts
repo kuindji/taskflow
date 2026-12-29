@@ -13,13 +13,15 @@ import type {
     TaskDeletePayload,
     TaskDeleteResponse,
     TaskLogEntryType,
+    TaskWorktree,
     WsEvent,
 } from "@taskflow/shared";
-import { MSG, resolveAttributes } from "@taskflow/shared";
+import { branchTaskTitle, MSG, resolveAttributes } from "@taskflow/shared";
 import { filterTaskSessions } from "../../services/instance-filter";
 import { config } from "../../config";
 import type { OwnerRemovalOptions } from "../../services/session-lifecycle";
-import { cleanupTaskWorktree } from "../../services/task-worktree-cleanup";
+import { requestedBranch, type BranchService } from "../../services/branch-service";
+import { cleanupTaskWorktree, worktreeCleanupOf } from "../../services/task-worktree-cleanup";
 import { ConflictError, ForbiddenError } from "../../services/errors";
 import { jsonResponse, errorResponse } from "./response-helpers";
 
@@ -31,6 +33,7 @@ interface TaskRouteDeps {
     ptyManager: PtyManager;
     broadcast: (event: WsEvent) => void;
     gitService: GitService;
+    branches: Pick<BranchService, "exclusive" | "isUsedByTask" | "withFreeBranch">;
     changeTracker?: ChangeTracker;
     flowStore: FlowStore;
     flowRunner: FlowRunner;
@@ -83,6 +86,7 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
         ptyManager,
         broadcast,
         gitService,
+        branches,
         changeTracker,
         browserTabService,
         simTabService,
@@ -470,7 +474,7 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
             // No body is fine for DELETE
         }
 
-        const deleteWorktree = body.deleteWorktree === true;
+        const cleanup = worktreeCleanupOf(body);
 
         try {
             return await runWithTaskRemoval(
@@ -513,11 +517,12 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                     const deleted: Pick<TaskDeletePayload, "id"> = { id: params.taskId };
                     broadcast({ type: MSG.TASK_DELETED, payload: deleted });
 
-                    const cleanupError = await cleanupTaskWorktree(task, deleteWorktree, {
+                    const cleanupError = await cleanupTaskWorktree(task, cleanup, {
                         store: taskStore,
                         git: gitService,
+                        branches,
                     });
-                    if (deleteWorktree && task.worktree.enabled) {
+                    if (cleanup !== "keep" && task.worktree.enabled) {
                         broadcast({
                             type: MSG.GIT_REPO_REFS_CHANGED,
                             payload: { projectId: task.projectId },
@@ -560,8 +565,15 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
             return errorResponse("Invalid JSON body", 400);
         }
 
-        const description = body.description;
-        if (typeof description !== "string" || !description.trim()) {
+        let branch: string | null;
+        try {
+            branch = requestedBranch(body.branch, body);
+        } catch (err) {
+            return errorResponse(err instanceof Error ? err.message : "Invalid branch", 400);
+        }
+
+        const description = body.description ?? (branch ? "" : undefined);
+        if (typeof description !== "string" || (!description.trim() && !branch)) {
             return errorResponse(
                 'Field "description" is required and must be a non-empty string',
                 400,
@@ -569,7 +581,11 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
         }
 
         const title =
-            typeof body.title === "string" && body.title.trim() ? body.title.trim() : undefined;
+            typeof body.title === "string" && body.title.trim()
+                ? body.title.trim()
+                : branch
+                  ? branchTaskTitle(branch)
+                  : undefined;
 
         let parent: Task | undefined;
         if (body.parentId !== undefined) {
@@ -584,9 +600,15 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
         }
 
         // A subtask shares its parent's project and worktree; it never gets its own.
-        const worktree =
+        const worktree: TaskWorktree | undefined =
             !parent && body.worktree === true
-                ? { enabled: true, path: null, branch: null, pr: null }
+                ? {
+                      enabled: true,
+                      path: null,
+                      branch,
+                      pr: null,
+                      ...(branch && { existingBranch: true }),
+                  }
                 : undefined;
 
         const requestedInitCommand =
@@ -602,14 +624,18 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
             const resolvedInitCommand = worktree
                 ? (requestedInitCommand ?? project?.defaultInitCommand)
                 : undefined;
-            let task = await taskStore.createTask({
-                projectId: parent?.projectId ?? params.projectId,
-                parentId: parent?.id,
-                title: title ?? "",
-                description: description.trim(),
-                worktree: parent ? { ...parent.worktree } : worktree,
-                initCommand: resolvedInitCommand,
-            });
+            const create = () =>
+                taskStore.createTask({
+                    projectId: parent?.projectId ?? params.projectId,
+                    parentId: parent?.id,
+                    title: title ?? "",
+                    description: description.trim(),
+                    worktree: parent ? { ...parent.worktree } : worktree,
+                    initCommand: resolvedInitCommand,
+                });
+            let task = branch
+                ? await branches.withFreeBranch(params.projectId, branch, create)
+                : await create();
 
             if (worktree && createWorktree) {
                 // Await worktree creation so the CLI blocks until the worktree is ready.
@@ -626,6 +652,7 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
             return jsonResponse(task, 201);
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";
+            if (err instanceof ConflictError) return errorResponse(message, 409);
             console.error("[api] POST /api/projects/:projectId/tasks failed:", err);
             return errorResponse(message, 500);
         }

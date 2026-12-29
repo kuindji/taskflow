@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { MSG } from "@taskflow/shared";
 import type { SessionRef } from "@taskflow/shared";
+import { createBranchService } from "../../services/branch-service";
 import { TaskStore } from "../task-store";
 import { createSessionLifecycle } from "../session-lifecycle";
 import type { PtyManager } from "../pty-manager";
@@ -101,6 +102,7 @@ test("archiving a task with a live shell session deletes the session's log", asy
 
     const router = new TestRouter();
     registerTaskHandlers({
+        branches: createBranchService({ taskStore: store }),
         browserTabService: { closeForOwner: async () => {} },
         router,
         store,

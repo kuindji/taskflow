@@ -5,6 +5,7 @@ import type { SettingsStore } from "../services/settings-store";
 import type { FlowStore } from "../services/flow-store";
 import type { FlowRunner } from "../services/flow-runner";
 import type { GitService } from "../services/git-service";
+import type { BranchService } from "../services/branch-service";
 import type { ChangeTracker } from "../services/change-tracker";
 import type { OwnerRemovalOptions } from "../services/session-lifecycle";
 import type { TrayStateTracker } from "../services/tray-state-tracker";
@@ -63,6 +64,7 @@ interface ApiRouteDeps {
     flowStore: FlowStore;
     flowRunner: FlowRunner;
     gitService: GitService;
+    branches: BranchService;
     generateTitle?: (taskId: string, description: string, initCommand?: string) => void;
     createWorktree?: (taskId: string, nameSource: string, initCommand?: string) => Promise<void>;
     changeTracker?: ChangeTracker;

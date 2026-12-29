@@ -1,59 +1,97 @@
 import { existsSync } from "fs";
 import { join } from "path";
-import type { Task } from "@taskflow/shared";
+import type { Project, Task, TaskDeletePayload } from "@taskflow/shared";
+import { realFolder } from "../utils/real-folder";
+import type { BranchService } from "./branch-service";
 import type { TaskStore } from "./task-store";
 import type { GitService } from "./git-service";
 
-async function cleanupTaskWorktree(
-    task: Task,
-    deleteWorktree: boolean,
-    deps: {
-        store: Pick<TaskStore, "getProject">;
-        git: Pick<GitService, "removeWorktree" | "deleteBranch"> &
-            Partial<Pick<GitService, "getBranch">>;
-    },
-): Promise<string | undefined> {
-    if (task.parentId || !deleteWorktree || !task.worktree.enabled || !task.worktree.branch) return;
-    const prefix = "Task deleted, but worktree cleanup failed: ";
-    const errors: string[] = [];
-    const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-    let project;
-    try {
-        project = await deps.store.getProject(task.projectId);
-    } catch (error) {
-        return `${prefix}${message(error)}`;
-    }
-    if (!project) return `${prefix}project not found`;
+type WorktreeCleanup = "keep" | "worktree" | "worktree-and-branch";
 
-    const derivedPath =
-        task.worktree.path ??
-        (task.worktree.branch.startsWith("task/")
-            ? join(project.path, ".worktrees", task.worktree.branch.slice("task/".length))
-            : null);
-
-    let shouldRemoveCheckout = Boolean(task.worktree.path);
-    if (!shouldRemoveCheckout && derivedPath && existsSync(derivedPath)) {
-        // Reconstructed failed-worktree path: verify the directory still checks out this task's
-        // branch before force-removing it so an unrelated worktree reusing the directory is safe.
-        const currentBranch = deps.git.getBranch
-            ? await deps.git.getBranch(derivedPath).catch(() => null)
-            : null;
-        shouldRemoveCheckout = currentBranch === task.worktree.branch;
-    }
-
-    if (derivedPath && shouldRemoveCheckout) {
-        try {
-            await deps.git.removeWorktree(project.path, derivedPath);
-        } catch (error) {
-            errors.push(`remove worktree: ${message(error)}`);
-        }
-    }
-    try {
-        await deps.git.deleteBranch(project.path, task.worktree.branch);
-    } catch (error) {
-        errors.push(`delete branch: ${message(error)}`);
-    }
-    return errors.length ? `${prefix}${errors.join("; ")}` : undefined;
+interface WorktreeCleanupDeps {
+    store: Pick<TaskStore, "getProject">;
+    git: Pick<GitService, "removeWorktree" | "deleteBranch" | "findBranchWorktree"> &
+        Partial<Pick<GitService, "getBranch">>;
+    branches: Pick<BranchService, "exclusive" | "isUsedByTask">;
 }
 
-export { cleanupTaskWorktree };
+const PREFIX = "Task deleted, but worktree cleanup failed: ";
+
+function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+function worktreeCleanupOf(
+    request: Partial<Record<keyof TaskDeletePayload, unknown>>,
+): WorktreeCleanup {
+    if (request.deleteWorktree === true) return "worktree-and-branch";
+    return request.deleteWorktreeOnly === true ? "worktree" : "keep";
+}
+
+/** The folder of a task's worktree, also of one whose setup failed; null when it has none. */
+async function findCheckout(
+    { worktree }: Task,
+    project: Project,
+    branch: string,
+    git: WorktreeCleanupDeps["git"],
+): Promise<string | null> {
+    if (worktree.path) return worktree.path;
+    if (worktree.existingBranch) {
+        if (!worktree.setupPath) return null;
+        // Someone else may have checked the branch out in a folder of their own.
+        const checkout = await git.findBranchWorktree(project.path, branch);
+        return checkout && realFolder(checkout) === realFolder(worktree.setupPath)
+            ? checkout
+            : null;
+    }
+    if (!branch.startsWith("task/")) return null;
+    const folder = join(project.path, ".worktrees", branch.slice("task/".length));
+    if (!existsSync(folder)) return null;
+    // Reconstructed failed-worktree path: verify the directory still checks out this task's
+    // branch before force-removing it so an unrelated worktree reusing the directory is safe.
+    const checkedOut = await git.getBranch?.(folder).catch(() => null);
+    return checkedOut === branch ? folder : null;
+}
+
+/** Removes what a deleted task leaves behind. Returns what went wrong, for the client. */
+async function cleanupTaskWorktree(
+    task: Task,
+    mode: WorktreeCleanup,
+    deps: WorktreeCleanupDeps,
+): Promise<string | undefined> {
+    const { enabled, path, branch, existingBranch } = task.worktree;
+    if (task.parentId || mode === "keep" || !enabled || !branch) return;
+
+    async function run(project: Project, name: string): Promise<string[]> {
+        // The task's record is gone, so another one may have got its branch by now.
+        const isUsed = await deps.branches.isUsedByTask(project.id, name);
+        const errors: string[] = [];
+        try {
+            // A failed setup's folder may be the other task's by now, too.
+            const checkout =
+                isUsed && !path ? null : await findCheckout(task, project, name, deps.git);
+            if (checkout) await deps.git.removeWorktree(project.path, checkout);
+        } catch (error) {
+            errors.push(`remove worktree: ${errorMessage(error)}`);
+        }
+        // A setup that failed never deletes a branch that was there before it.
+        if (mode === "worktree" || isUsed || (existingBranch && !path)) return errors;
+        try {
+            await deps.git.deleteBranch(project.path, name);
+        } catch (error) {
+            errors.push(`delete branch: ${errorMessage(error)}`);
+        }
+        return errors;
+    }
+
+    try {
+        const project = await deps.store.getProject(task.projectId);
+        if (!project) return `${PREFIX}project not found`;
+        const errors = await deps.branches.exclusive(project.id, () => run(project, branch));
+        return errors.length ? `${PREFIX}${errors.join("; ")}` : undefined;
+    } catch (error) {
+        return `${PREFIX}${errorMessage(error)}`;
+    }
+}
+
+export { cleanupTaskWorktree, worktreeCleanupOf };

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import type { Task } from "@taskflow/shared";
+import { createBranchService } from "../../src/services/branch-service";
 import type { GitService } from "../../src/services/git-service";
 import { ApiRouter } from "../../src/api/router";
 import { TaskStore } from "../../src/services/task-store";
@@ -58,6 +59,7 @@ describe("HTTP task worktree cleanup", () => {
         };
         router = new ApiRouter();
         registerTaskRoutes({
+            branches: createBranchService({ taskStore: store }),
             apiRouter: router,
             taskStore: store,
             browserTabService: {

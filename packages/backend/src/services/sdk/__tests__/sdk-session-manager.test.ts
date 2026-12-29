@@ -13,6 +13,7 @@ import {
     type SessionOwnerRef,
     type WsEvent,
 } from "@taskflow/shared";
+import { createBranchService } from "../../../services/branch-service";
 import { TaskStore } from "../../task-store";
 import { TrayStateTracker } from "../../tray-state-tracker";
 import { KeyedQueue } from "../../keyed-queue";
@@ -457,6 +458,7 @@ describe("SdkSessionManager", () => {
 
         const apiRouter = new ApiRouter();
         registerApiRoutes({
+            branches: createBranchService({ taskStore: store }),
             apiRouter,
             taskStore: store,
             ptyManager: {
@@ -2277,6 +2279,7 @@ describe("SdkSessionManager", () => {
 
         const apiRouter = new ApiRouter();
         registerTaskRoutes({
+            branches: createBranchService({ taskStore: store }),
             apiRouter,
             taskStore: store,
             ptyManager: { close: () => {} } as never,
@@ -2576,6 +2579,7 @@ describe("SdkSessionManager", () => {
 
         const apiRouter = new ApiRouter();
         registerTaskRoutes({
+            branches: createBranchService({ taskStore: store }),
             apiRouter,
             taskStore: store,
             ptyManager: { close: () => {} } as never,

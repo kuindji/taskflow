@@ -87,6 +87,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         } as unknown as GitService;
 
         registerTaskHandlers({
+            branches: createBranchService({ taskStore: store }),
             router,
             store,
             gitService: fakeGit,
@@ -877,6 +878,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
     async function startApi() {
         const apiRouter = new ApiRouter();
         registerApiRoutes({
+            branches: createBranchService({ taskStore: store }),
             apiRouter,
             taskStore: store,
             ptyManager: ptyManager as unknown as PtyManager,
@@ -1823,6 +1825,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
 
         const apiRouter = new ApiRouter();
         registerApiRoutes({
+            branches: createBranchService({ taskStore: store }),
             apiRouter,
             taskStore: store,
             ptyManager: ptyManager as unknown as PtyManager,
@@ -2760,9 +2763,11 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         });
         const removedDirs: string[] = [];
         const deletedBranches: string[] = [];
-        await cleanupTaskWorktree(failedWtTask, true, {
+        await cleanupTaskWorktree(failedWtTask, "worktree-and-branch", {
             store,
+            branches: createBranchService({ taskStore: store }),
             git: {
+                findBranchWorktree: async () => null,
                 getBranch: async () => "task/other-owner",
                 removeWorktree: async (_repo, p) => {
                     removedDirs.push(p);
@@ -2776,9 +2781,11 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         expect(deletedBranches).toEqual(["task/failed-slug"]);
 
         // Matching branch allows cleanup of the failed checkout
-        await cleanupTaskWorktree(failedWtTask, true, {
+        await cleanupTaskWorktree(failedWtTask, "worktree-and-branch", {
             store,
+            branches: createBranchService({ taskStore: store }),
             git: {
+                findBranchWorktree: async () => null,
                 getBranch: async () => "task/failed-slug",
                 removeWorktree: async (_repo, p) => {
                     removedDirs.push(p);

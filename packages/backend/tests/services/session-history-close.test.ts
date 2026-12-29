@@ -3,6 +3,7 @@ import { MSG } from "@taskflow/shared";
 import type { SessionRef, Task } from "@taskflow/shared";
 import { access, readFile, readdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
+import { createBranchService } from "../../src/services/branch-service";
 import { config } from "../../src/config";
 import { ApiRouter } from "../../src/api/router";
 import { registerProjectRoutes } from "../../src/api/routes/project-routes";
@@ -921,6 +922,7 @@ describe("closing a chat into history", () => {
             const services = {
                 browserTabService: { closeForOwner: async () => {} },
                 gitService: {} as GitService,
+                branches: createBranchService({ taskStore: store }),
             };
             const broadcast = (event: (typeof broadcasts)[number]) => broadcasts.push(event);
             if (via === "WebSocket") {

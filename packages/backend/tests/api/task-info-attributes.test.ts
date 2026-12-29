@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, realpath, rm } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import type { ResolvedAttribute, Task } from "@taskflow/shared";
+import { createBranchService } from "../../src/services/branch-service";
 import { ApiRouter } from "../../src/api/router";
 import { TaskStore } from "../../src/services/task-store";
 import { registerTaskRoutes } from "../../src/api/routes/task-routes";
@@ -40,6 +41,7 @@ describe("GET /api/tasks/:taskId attributes", () => {
         await store.init();
         apiRouter = new ApiRouter();
         registerTaskRoutes({
+            branches: createBranchService({ taskStore: store }),
             browserTabService: { closeForOwner: async () => {} },
             apiRouter,
             taskStore: store,

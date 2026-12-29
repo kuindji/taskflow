@@ -38,6 +38,19 @@ function branchHoldMessage(branch: string, hold: GitBranchHold): string {
     }
 }
 
+/** The existing branch a request to create a task names, if any. Throws when it can't have one. */
+function requestedBranch(
+    branch: unknown,
+    { parentId, worktree }: { parentId?: unknown; worktree?: unknown },
+): string | null {
+    if (branch === undefined) return null;
+    const name = typeof branch === "string" ? branch.trim() : "";
+    if (!name) throw new Error('Field "branch" must be a non-empty string');
+    if (parentId) throw new Error("A subtask shares its parent's worktree");
+    if (worktree !== true) throw new Error("A branch needs a worktree");
+    return name;
+}
+
 /** Knows which branches a project's repository has, and what each one is used for. */
 function createBranchService({ taskStore }: BranchServiceDeps) {
     const repoQueue = new KeyedQueue();
@@ -220,4 +233,4 @@ function createBranchService({ taskStore }: BranchServiceDeps) {
 
 type BranchService = ReturnType<typeof createBranchService>;
 
-export { branchHoldMessage, createBranchService, type BranchService };
+export { branchHoldMessage, createBranchService, requestedBranch, type BranchService };
