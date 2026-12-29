@@ -40,6 +40,26 @@ function openWorkspace(backendId: string, owner: SessionOwnerRef): string | null
     return task ? getTaskWorkspaceKey(task.id) : getProjectWorkspaceKey(project.id);
 }
 
+/**
+ * Shows a task: an active one's workspace, an archived one in the archive, as the sidebar does.
+ * Rejects when the machine has no such task.
+ */
+export async function openTask(backendId: string, taskId: string): Promise<void> {
+    if (openWorkspace(backendId, { taskId })) return;
+    const find = () =>
+        useTaskStore
+            .getState()
+            .archivedTasks.find((t) => t.backendId === backendId && t.id === taskId);
+    if (!find()) await useTaskStore.getState().fetchArchivedTasks(backendId);
+    const task = find();
+    if (!task) throw new Error("The task was not found.");
+    const ui = useUIStore.getState();
+    useTaskStore.getState().setShowArchive(true);
+    ui.setFocusedPanel("workspace");
+    ui.setActiveProject(task.projectId);
+    useTaskStore.getState().setActiveTask(task.id);
+}
+
 /** Activates the first tab that matches, in whichever split pane holds it. */
 export function activateTab(
     workspaceKey: string,

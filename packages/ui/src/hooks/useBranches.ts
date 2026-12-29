@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isUnsupportedRequest, MSG } from "@taskflow/shared";
-import type { GitBranchesPayload, GitBranchesResult } from "@taskflow/shared";
+import type {
+    GitBranchesPayload,
+    GitBranchesResult,
+    GitBranchState,
+    GitBranchStatesPayload,
+    GitBranchStatesResult,
+} from "@taskflow/shared";
 import { onEvent, sendRequest } from "@/lib/connection-registry";
 
 interface LoadedBranches {
@@ -136,6 +142,64 @@ export function useBranches(
     const refresh = useCallback(() => askRef.current?.(true), []);
     const branches = loaded.key === key ? loaded.branches : NOTHING_LOADED;
     return useMemo(() => ({ ...branches, refresh }), [branches, refresh]);
+}
+
+const NO_STATES: Record<string, GitBranchState> = {};
+
+/**
+ * The list of `view` with the branches' states, which are asked for after every list and come
+ * later. They bring the list they were read with, and that one is shown then: a state must never
+ * sit beside another commit.
+ */
+export function useBranchStates(
+    project: { backendId: string; id: string },
+    view: BranchesView,
+): { result: GitBranchesResult | null; states: Record<string, GitBranchState> } {
+    const { backendId, id: projectId } = project;
+    const list = view.result;
+    const [answered, setAnswered] = useState<{
+        list: GitBranchesResult;
+        answer: GitBranchStatesResult;
+    } | null>(null);
+
+    useEffect(() => {
+        if (!list?.isGitRepo) return;
+        let closed = false;
+        const payload: GitBranchStatesPayload = { projectId };
+        sendRequest<GitBranchStatesResult>(backendId, MSG.GIT_BRANCH_STATES, payload).then(
+            (answer) => {
+                if (!closed) setAnswered({ list, answer });
+            },
+            // The rows are useful without them.
+            () => {},
+        );
+        return () => {
+            closed = true;
+        };
+    }, [backendId, projectId, list]);
+
+    return useMemo(() => {
+        if (!list || !answered) return { result: list, states: NO_STATES };
+        const { answer } = answered;
+        if (answered.list !== list) return { result: list, states: statesStillTrue(answer, list) };
+        // Reading the states doesn't ask origin.
+        return { result: { ...answer, originReached: list.originReached }, states: answer.states };
+    }, [list, answered]);
+}
+
+/** The states from before that hold for a newer list: of branches where no commit has changed. */
+function statesStillTrue(
+    before: GitBranchStatesResult,
+    now: GitBranchesResult,
+): Record<string, GitBranchState> {
+    const commitsBefore = new Map(before.branches.map((b) => [b.name, `${b.local} ${b.origin}`]));
+    const same = new Set(
+        now.branches
+            .filter((b) => commitsBefore.get(b.name) === `${b.local} ${b.origin}`)
+            .map((b) => b.name),
+    );
+    if (!now.base || now.base !== before.base || !same.has(now.base)) return NO_STATES;
+    return Object.fromEntries(Object.entries(before.states).filter(([name]) => same.has(name)));
 }
 
 function messageOf(error: unknown): string {
