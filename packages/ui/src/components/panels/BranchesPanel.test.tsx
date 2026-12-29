@@ -539,8 +539,9 @@ test("Create task opens New Task on the branch", async () => {
     expect(seen).toEqual([["p1", "topic"]]);
 });
 
-test("Open task shows an active task's workspace", async () => {
+test("Open task shows an active task's workspace, also from the archive view", async () => {
     await setTasks(task("t1"));
+    useTaskStore.setState({ showArchive: true });
     branches = [
         branch("a", { hold: { kind: "task", taskId: "t1", title: "t1", archived: false } }),
     ];

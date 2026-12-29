@@ -45,7 +45,11 @@ function openWorkspace(backendId: string, owner: SessionOwnerRef): string | null
  * Rejects when the machine has no such task.
  */
 export async function openTask(backendId: string, taskId: string): Promise<void> {
-    if (openWorkspace(backendId, { taskId })) return;
+    if (openWorkspace(backendId, { taskId })) {
+        // The sidebar lists either the archive or the active tasks.
+        if (useTaskStore.getState().showArchive) useTaskStore.getState().setShowArchive(false);
+        return;
+    }
     const find = () =>
         useTaskStore
             .getState()
