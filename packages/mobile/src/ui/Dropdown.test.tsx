@@ -179,9 +179,7 @@ const { ThemeProvider } = await import("../theme/ThemeProvider");
 const { Dropdown, DropdownHost } = await import("./Dropdown");
 const { GlassMenuButton } = await import("./GlassMenuButton");
 
-const deusTheme = buildMobileTheme(
-    bundledThemes.find((t) => t.id === "deus")?.source ?? bundledThemes[0].source,
-);
+const testTheme = buildMobileTheme(bundledThemes[0].source);
 
 const cleanups: (() => void)[] = [];
 
@@ -224,7 +222,7 @@ async function mount(node: ReactNode) {
     document.body.appendChild(container);
     const root = createRoot(container);
     await act(async () => {
-        root.render(<ThemeProvider theme={deusTheme}>{node}</ThemeProvider>);
+        root.render(<ThemeProvider theme={testTheme}>{node}</ThemeProvider>);
         await Promise.resolve();
     });
     cleanups.push(() => act(() => root.unmount()));
@@ -349,7 +347,7 @@ describe("Dropdown and DropdownHost", () => {
         state.deferMeasures = true;
         function renderTree(disabled: boolean) {
             return (
-                <ThemeProvider theme={deusTheme}>
+                <ThemeProvider theme={testTheme}>
                     <DropdownHost>
                         <Dropdown
                             label="Project"
@@ -415,7 +413,7 @@ describe("Dropdown and DropdownHost", () => {
             options: readonly { value: string; label: string; codeWell?: string; meta?: string }[],
         ) {
             return (
-                <ThemeProvider theme={deusTheme}>
+                <ThemeProvider theme={testTheme}>
                     <DropdownHost>
                         <Dropdown
                             label="Project"
