@@ -5,7 +5,7 @@
 - Modify: `packages/backend/src/handlers/git.ts`; in `packages/ui/src`: `stores/ui-store.ts`, `components/AppShell.tsx`, `App.tsx`, `components/workspace/TaskHeader.tsx`, `components/panels/TaskInfoPanel.tsx`
 - Delete: `components/panels/ProjectGitRefsSection.tsx` and its test; `MSG.GIT_REPO_REFS`, its payload and handler, `listRepoRefs`, `GitRepoRefsResult`, `GitBranchEntry` and their tests. `GIT_REPO_REFS_CHANGED` and `GitWorktreeEntry` stay.
 
-**Consumes:** `useBranches`, `requestNewTaskOnBranch` (section 4); `GIT_BRANCH_STATES`, `GIT_BRANCH_DELETE_PREVIEW`, `GIT_BRANCH_DELETE`, `GIT_BRANCH_DELETE_TIMEOUT_MS`.
+**Consumes:** `useBranches`, `requestNewTaskOnBranch` (section 4); `GIT_BRANCH_STATES`, `GIT_BRANCH_DELETE_PREVIEW`, `GIT_BRANCH_DELETE`.
 
 **Produces:** `branchesPanelOpen: boolean` and `toggleBranchesPanel()` in `ui-store`.
 
@@ -21,9 +21,9 @@
 
 ## Task 2: the rows
 
-The header has the base ("compared with main") and refresh, which spins while `refreshing`. Below it the search and, when `originReached` is false, "Could not reach origin". `reloadKey` is made of the project's tasks' worktree states, as `worktreeTasksKey` is today. States are asked after every list and shown when they come; rows don't wait. The states' answer brings its own list, which replaces the shown one, so a state never sits beside another commit; `originReached` stays as it was. A late answer to an earlier question is dropped.
+The header has the base ("compared with main") and refresh, which spins while `refreshing`. Below it the search and, when `originReached` is false, "Could not reach origin". `reloadKey` is made of the worktree states of all tasks on that machine, active and archived, because a task of another project in the same repository can hold a branch here. States are asked after every list and shown when they come; rows don't wait. The states' answer brings its own list, which replaces the shown one, so a state never sits beside another commit; `originReached` stays as it was. A late answer to an earlier question is dropped.
 
-The panel also has to notice commits and pushes. The handlers of `GIT_PUSH`, `GIT_COMMIT`, `GIT_PULL` and `GIT_FETCH` broadcast `GIT_REPO_REFS_CHANGED`. For commits made in a terminal it reloads, at most once a second, when a `GIT_CHANGE_STATS` event of the project or one of its tasks has another `branch`, `ahead` or `behind` than the last one.
+The panel also has to notice commits and pushes. The handlers of `GIT_PUSH`, `GIT_COMMIT`, `GIT_PULL` and `GIT_FETCH` broadcast `GIT_REPO_REFS_CHANGED`. For commits made in a terminal it reloads, at most once a second, when a `GIT_CHANGE_STATS` event of the project, or of any task on that machine, has another `branch`, `ahead` or `behind` than the last one.
 
 | Hold | Row shows | Buttons |
 |---|---|---|
@@ -35,7 +35,7 @@ The panel also has to notice commits and pushes. The handlers of `GIT_PUSH`, `GI
 
 Every row: name (full name in a tooltip), "local", "origin" or "local + origin", age, "Merged" or "N ahead, M behind", "N not pushed", "N to pull". No state yet, or none given: nothing in its place. Detached worktrees go at the bottom with path and short hash. Search matches the name and the task's title. Open task for an archived one opens the archived view, as the sidebar does.
 
-- [ ] Write the failing tests: one per table row, with buttons; a push through Taskflow removes "1 not pushed" without a refresh; a stats event with only other line counts doesn't reload; the states' answer has a newer commit than the list: the row shows the newer one; states arriving later; a missing state shows neither "Merged" nor counts; zero counts aren't shown; search by task title; Create task calls `requestNewTaskOnBranch`; Open task for active and archived.
+- [ ] Write the failing tests: one per table row, with buttons; a push through Taskflow removes "1 not pushed" without a refresh; a stats event with only other line counts doesn't reload; a task of another project on the machine gets a branch: the list reloads; the states' answer has a newer commit than the list: the row shows the newer one; states arriving later; a missing state shows neither "Merged" nor counts; zero counts aren't shown; search by task title; Create task calls `requestNewTaskOnBranch`; Open task for active and archived.
 - [ ] Run, implement, run; expect a pass. Commit `feat(ui): branch states, tasks and worktrees in one list`.
 
 ## Task 3: the delete dialog

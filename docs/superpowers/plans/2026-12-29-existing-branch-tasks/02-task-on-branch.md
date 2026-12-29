@@ -45,12 +45,13 @@ findBranchWorktree(repoPath: string, branch: string): Promise<string | null>;
 
 `addWorktreeForBranch`:
 - the branch is registered at a folder that is gone: `worktree prune` first
-- local copy: `worktree add -- <path> <branch>`; only on `origin`: `worktree add --track -b <branch> -- <path> refs/remotes/origin/<branch>`
+- local copy: `worktree add -- <path> <branch>`; only on `origin`: `worktree add --no-track -b <branch> -- <path> refs/remotes/origin/<branch>`, then `config branch.<branch>.remote origin` and `config branch.<branch>.merge refs/heads/<branch>`. Not `--track`: it fails in a single-branch clone (tried)
 
 `fastForwardToOrigin` uses `merge --ff-only refs/remotes/origin/<branch>`. Setup calls it after the checkout, as its own step.
 
 - [ ] Write the failing tests in `git-worktree.test.ts`:
   - only on `origin`: HEAD equals `origin`'s hash and `branch@{upstream}` is `origin/<branch>`
+  - in a `--single-branch` clone after `fetchOrigin`: works, and a plain `git push` of a new commit reaches `origin`
   - local 2 behind: HEAD is `origin`'s hash. Local ahead, and diverged: the local hash is unchanged
   - a tag of the same name on another commit: the branch is checked out, not detached
   - its old worktree folder was deleted by hand: works
@@ -84,7 +85,7 @@ In `worktree-setup.ts`, a task with `existingBranch` has `branch` set and `path`
 
 ## Task 3: create
 
-- `withFreeBranch` looks the branch up; unknown: `fetchOrigin`, look again. Reasons:
+- `withFreeBranch` looks the branch up; unknown: `fetchOrigin`, look again. The fetch happens before joining the queue. `TASK_CREATE` gets 120 s in `REQUEST_TIMEOUTS`. Reasons:
   - `Branch "<b>" was not found`
   - `Branch "<b>" is used by the task "<title>"`, or `... by the archived task "<title>"`
   - `Branch "<b>" is checked out in <path>`
@@ -109,10 +110,12 @@ In `worktree-setup.ts`, a task with `existingBranch` has `branch` set and `path`
 
 - The branch stays in mode `worktree`, and always for `existingBranch` with no `path`.
 - A failed setup's folder is `setupPath` when `existingBranch` is set, and it is removed only if `findBranchWorktree` answers exactly that path; otherwise the folder comes from the `task/` prefix, as today.
+- The task's record is gone before the cleanup, so the cleanup runs inside `exclusive`, and it keeps the branch if another task has it by then. Nothing in the queue may wait for a task's removal lock.
 - `GIT_REPO_REFS_CHANGED` goes out for both modes.
 
 - [ ] Write the failing tests in `task-worktree-cleanup.test.ts`, over WS and REST:
   - `deleteWorktreeOnly`: folder gone, branch there; `deleteWorktree`: both gone; neither: both there
   - after a successful setup on an existing branch, `deleteWorktree` deletes the local branch, and `origin`'s stays
   - failed setup on an existing branch with `deleteWorktree`: folder gone, branch there
+  - a create on the same branch while the cleanup is between removing the worktree and deleting the branch: refused as not found, and no task was stored; a branch another task got before the cleanup began stays
 - [ ] Run, implement, run. Then the section's test files, `bun run typecheck` and lint; expect a pass. Commit `feat(tasks): delete only a task's worktree`.

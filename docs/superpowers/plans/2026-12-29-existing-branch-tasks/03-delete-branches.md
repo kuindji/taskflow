@@ -35,8 +35,7 @@ export interface GitBranchDeletePayload {
 }
 // constants.ts
 GIT_BRANCH_DELETE_PREVIEW: "git:branch-delete-preview", GIT_BRANCH_DELETE: "git:branch-delete"
-/** Waits for origin and removes a worktree. */
-export const GIT_BRANCH_DELETE_TIMEOUT_MS = 300_000;
+Both get 300 s in `REQUEST_TIMEOUTS` of `packages/ui/src/lib/connection.ts`: they wait for origin.
 
 // branch-service.ts
 deletePreview(projectId: string, branch: string): Promise<GitBranchDeletePreview>;
@@ -75,9 +74,9 @@ Inside `exclusive`. It makes the preview again, fetch included, and compares. Al
 4. Compared with `seen`: `local` or `origin` differs, or the loss for the chosen copies or `changedFiles` is higher: `Branch "<b>" has changed. Nothing was deleted.` The loss covers a base that moved.
 
 Then, in this order, stopping at the first failure:
-- origin: `push --no-verify --force-with-lease=refs/heads/<b>:<hash> origin :refs/heads/<b>`
-- worktree: look again, because the push took time: `findBranchWorktree` still answers that path, the local hash is the same and `changedFiles` isn't higher. Then `removeWorktree`
-- local: refuse if `findBranchWorktree` answers a path; then `update-ref -d refs/heads/<b> <hash>`, which refuses a branch that moved. Then `config --remove-section branch.<b>`, whose failure is ignored. Not `deleteBranch`: it deletes by name, whatever the commit
+- origin: `push --no-verify --force-with-lease=refs/heads/<b>:<hash> origin :refs/heads/<b>`, at most 60 s. Out of time: `Could not confirm that origin deleted the branch. Nothing was deleted here.`
+- worktree: look again, because the push took time: `findBranchWorktree` still answers that path, the local hash is the same, `changedFiles` isn't higher, and the loss for the chosen copies, counted by their hashes against the bases as they are now, isn't higher. Then `removeWorktree`
+- local: the hash and the loss once more, right before `deleteBranch`. Keep `git branch -D` there: `update-ref -d` also deletes a branch that is being rebased (tried)
 
 A failure after the first step says what is done: `Deleted on origin. The worktree could not be removed: <reason>`, `Deleted on origin and removed the worktree. The local branch could not be deleted: <reason>`, and the same without the parts that weren't chosen. Broadcast `GIT_REPO_REFS_CHANGED` with the project's ID afterwards, also after a failure.
 
@@ -87,7 +86,9 @@ A failure after the first step says what is done: `Deleted on origin. The worktr
   - a tag of the same name survives, locally and on `origin`
   - `origin` got a new commit after the preview: refused, both copies there; also when only `local` was chosen
   - a new local commit, and a new changed file, after the preview: refused
-  - merged into an unpushed local `main` at the preview, then `main` was reset: refused
+  - merged into an unpushed local `main` at the preview, then `main` was reset: refused; reset during the push: `origin`'s copy is gone, the local branch is there, and the error says so
+  - a worktree without a task stopped in a rebase: the preview has that worktree, and deleting only `local` is refused
+  - a push that hangs (a `pre-receive` hook that sleeps, with a short limit passed in by the test): the message above, and the queue goes on
   - during the push (a `pre-receive` hook that does it) the worktree gets a commit, or a first untracked file: `origin`'s copy is gone, the worktree and the local branch are there, and the error says so
   - `origin` out of reach after a preview that reached it: refused. Preview that didn't reach it, local only: works
   - `origin` refuses the push (a `pre-receive` hook that fails): local copy and worktree still there

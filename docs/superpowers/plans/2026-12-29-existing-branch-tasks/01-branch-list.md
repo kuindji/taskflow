@@ -79,10 +79,10 @@ function createBranchService(deps: { taskStore: TaskStore }): {
 | refs | one `for-each-ref refs/heads refs/remotes/origin`, skipping `refs/remotes/origin/HEAD`; rows joined by name, newest `committedAt` first |
 | base | `symbolic-ref refs/remotes/origin/HEAD`, else `main`, else `master` (either copy exists), else the branch of the main checkout |
 | toPush, toPull | `rev-list --left-right --count local...origin`, only when the hashes differ |
-| worktree of a branch | `worktree list --porcelain -z`; a prunable entry doesn't count |
-| `fetchOrigin` | `remote get-url origin` fails: null. Then `fetch --prune --no-tags origin +refs/heads/*:refs/remotes/origin/*`, failure: false. Then `remote set-head origin --auto`, whose failure is ignored |
+| worktree of a branch | `worktree list --porcelain -z`; a prunable entry doesn't count. A worktree in the middle of a rebase or bisect is listed as detached but still has its branch: read the name from `rebase-merge/head-name`, `rebase-apply/head-name` or `BISECT_START` in its git directory |
+| `fetchOrigin` | `remote get-url origin` fails: null. Then `fetch --prune --no-tags --refmap= origin +refs/heads/*:refs/remotes/origin/*`, failure: false. Then `remote set-head origin --auto`, whose failure is ignored |
 
-The explicit refspec matters: a plain `fetch --prune origin` deletes local tags when `fetch.pruneTags` is set (tried), and misses branches in a single-branch clone.
+Tried: a plain `fetch --prune origin` deletes local tags when `fetch.pruneTags` is set and misses branches in a single-branch clone; without `--refmap=`, a configured `+refs/heads/release:refs/heads/release` overwrites the local branch.
 
 - [ ] Write the failing tests in `git-branches.test.ts` (`main` plus a bare `origin`, second clone to push from):
   - a branch only local, only on `origin`, and on both gives one row each with the right `local` and `origin` hashes
@@ -90,9 +90,11 @@ The explicit refspec matters: a plain `fetch --prune origin` deletes local tags 
   - rows come newest first; no row is named `HEAD` or `origin`
   - base: `origin/HEAD` pointing to `develop` gives `develop`; without origin `main`; only `trunk` checked out gives `trunk`
   - a branch in a worktree has its `worktreePath`; after the folder is removed by hand it is null
+  - a worktree stopped in a rebase conflict: its branch has that `worktreePath`, and it isn't in the detached ones
   - a tag named like the branch changes nothing: `local` is the branch's hash
   - a plain folder gives null; a repository without commits gives no branches and doesn't throw
   - `fetchOrigin` with `fetch.pruneTags` set: a local tag that `origin` doesn't have survives
+  - `fetchOrigin` with an extra configured refspec into a local branch: that branch doesn't move
   - `fetchOrigin` in a `--single-branch` clone finds the other branches; after `origin`'s default branch changed, `base` is the new one
   - `fetchOrigin`: true and a branch deleted on `origin` is gone; false with the bare repository moved away; null without a remote
 - [ ] Run `bun test packages/backend/tests/services/git-branches.test.ts`; expect a missing module.
@@ -132,5 +134,6 @@ A copy is merged when, for any of `bases`, `merge-base --is-ancestor copy base` 
   - `list(id, false)` doesn't fetch: `originReached` is null, as in the answer of `states`
   - an unknown project is refused with `Project not found`
 - [ ] Implement `createBranchService`; register `GIT_BRANCHES` and `GIT_BRANCH_STATES` in `handlers/git.ts` (new dep `branches`), create the service once in `index.ts`.
+- [ ] In `packages/ui/src/lib/connection.ts`, give `GIT_BRANCHES` 120 s in `REQUEST_TIMEOUTS`: the backend's own limits must run out first, so that "not reached" arrives as an answer. The phone needs the same where its transport sets a limit.
 - [ ] Add `MSG.GIT_BRANCHES` to `MOBILE_ALLOWED_READ_WS_TYPES`. Test: a phone may send it, and is refused `GIT_BRANCH_STATES`.
 - [ ] Run the four test files and `bun run typecheck`; expect a pass. Commit `feat(git): list branches with what holds them`.

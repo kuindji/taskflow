@@ -29,7 +29,7 @@ Order: 1, 2, 3, 4, 5, 6. Each needs the ones before it, except that 4 doesn't ne
 - Commit on `main`, by task, staging your own files by path. Don't push.
 - Only the remote `origin`.
 - Git runs through `git` / `gitCapture` in `git-helpers.ts`. Always pass full ref names (`refs/heads/x`, `refs/remotes/origin/x`) where git accepts them: a tag can have the same name.
-- Network git calls that only read (`fetch`, `remote set-head`) use `readOnly: true` for its 30 s limit. Pushes don't.
+- Network git calls that only read (`fetch`, `remote set-head`) use `readOnly: true` for its 30 s limit. The push that deletes a branch gets 60 s, through a new `timeoutMs` in `GitRunOptions`. Other pushes stay without a limit.
 - A branch is never shown as merged because a check failed.
 - Every refusal is enforced on the backend, whatever the client sends.
 - Texts: "New branch", "Keep worktree and branch", "Delete worktree only", "Delete worktree and branch", "Merged", "N ahead, M behind", "N not pushed", "N to pull", "Create task", "Open task", "Delete".
@@ -41,6 +41,7 @@ Order: 1, 2, 3, 4, 5, 6. Each needs the ones before it, except that 4 doesn't ne
 
 - An older desktop connected to a newer machine shows an error in its old "Branches & Worktrees" section, because `GIT_REPO_REFS` is removed.
 - A squash merge is missed once `main` has changed the same lines again.
+- Someone makes a worktree for the same branch, by hand, at exactly the folder a task's setup had just chosen, while Taskflow is stopped at that moment: the task takes it for its own.
 - Commits that are also on some other branch still count as lost. The number can be too high, never too low.
 - Deleting a task with its branch still doesn't warn about unpushed commits. The owner was asked.
 
