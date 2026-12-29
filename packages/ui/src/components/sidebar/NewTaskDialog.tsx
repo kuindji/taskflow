@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import type { Scoped } from "@/lib/backend-scope";
-import { DEFAULT_AGENT_ACCOUNT_ID, isAgentType } from "@taskflow/shared";
+import { branchTaskTitle, DEFAULT_AGENT_ACCOUNT_ID, isAgentType } from "@taskflow/shared";
 import type { AgentLaunchOptions, FlowDefinition } from "@taskflow/shared";
 import type { Project } from "@taskflow/shared";
 import {
@@ -27,17 +27,21 @@ import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { AgentOptionsPanel } from "@/components/workspace/AgentOptionsPanel";
 import { useAgentAvailability, isAgentAvailable } from "@/hooks/useAgentAvailability";
+import { useBranches } from "@/hooks/useBranches";
 import { useLastValue } from "@/hooks/useLastValue";
 import type { DroppedTask } from "@/lib/dropped-task";
 import { activeProjects, selectableProjectId } from "@/lib/project-visibility";
 import { setUnsavedWork, unsavedId } from "@/lib/unsaved-work";
 import { settingsFor } from "@/stores/settings-store";
+import { BranchPicker } from "./BranchPicker";
 
 export interface NewTaskSubmission {
     projectId: string;
     title?: string;
     description: string;
     worktree: boolean;
+    /** Start on this existing branch instead of a new one. */
+    branch?: string;
     parentId?: string;
     startWith?: "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity";
     agentOptions?: AgentLaunchOptions;
@@ -55,6 +59,8 @@ interface NewTaskDialogProps {
     parentId?: string | null;
     /** Fields to open with, when the dialog was opened by a drop. */
     prefill?: DroppedTask | null;
+    /** An existing branch of the default project to open with. */
+    branch?: string | null;
     /** Settles once the task exists; a rejection keeps the dialog open with its form. */
     onSubmit: (data: NewTaskSubmission) => Promise<void>;
 }
@@ -86,6 +92,7 @@ export function NewTaskDialog({
     defaultProjectId,
     parentId,
     prefill,
+    branch: requestedBranch = null,
     onSubmit,
 }: NewTaskDialogProps) {
     // The owner forgets the parent along with closing, and the form fades out as it was.
@@ -98,6 +105,9 @@ export function NewTaskDialog({
     const [description, setDescription] = useState("");
     const [title, setTitle] = useState("");
     const [worktree, setWorktree] = useState(true);
+    const [pickedBranch, setPickedBranch] = useState<string | null>(null);
+    // The request named a branch: its field shows whatever the machine answers.
+    const [openedWithBranch, setOpenedWithBranch] = useState(false);
     const [initCommand, setInitCommand] = useState("");
     const [expandedDescription, setExpandedDescription] = useState<string | null>(null);
     const [startWith, setStartWith] = useState("none");
@@ -113,6 +123,8 @@ export function NewTaskDialog({
         setDescription("");
         setTitle("");
         setWorktree(true);
+        setPickedBranch(null);
+        setOpenedWithBranch(false);
         setInitCommand("");
         setExpandedDescription(null);
         setStartWith("none");
@@ -143,6 +155,10 @@ export function NewTaskDialog({
             setProjectId(defaultSelection ?? "");
             if (prefill?.title !== undefined) setTitle(prefill.title);
             if (prefill?.description !== undefined) setDescription(prefill.description);
+            if (requestedBranch && defaultSelection) {
+                setPickedBranch(requestedBranch);
+                setOpenedWithBranch(true);
+            }
         }
         if (!open && wasOpen.current) {
             // A create still in flight now belongs to a closed form: its
@@ -153,7 +169,7 @@ export function NewTaskDialog({
             resetForm();
         }
         wasOpen.current = open;
-    }, [open, prefill, defaultSelection, resetForm]);
+    }, [open, prefill, requestedBranch, defaultSelection, resetForm]);
 
     // The text is only here, so a restart would lose it. Runs on every edit.
     useEffect(() => {
@@ -164,9 +180,19 @@ export function NewTaskDialog({
     useEffect(() => () => setUnsavedWork(UNSAVED_ID, null), []);
 
     // The machine the task will run on: its installed agents are the ones on offer.
-    const agents = useAgentAvailability(
-        projects.find((project) => project.id === projectId)?.backendId ?? null,
-    );
+    const project = projects.find((candidate) => candidate.id === projectId) ?? null;
+    const agents = useAgentAvailability(project?.backendId ?? null);
+    const branches = useBranches(open && !isSubtask ? project : null);
+    // While the form fades out it keeps the field it had.
+    const branchesView = useLastValue(open ? branches : null) ?? branches;
+    const usesWorktree = !isSubtask && worktree;
+    // Always sent when picked: without it the machine would make a new branch.
+    const branch = usesWorktree ? pickedBranch : null;
+    const hasBranchField =
+        usesWorktree &&
+        (branch !== null ||
+            openedWithBranch ||
+            (branchesView.status === "ready" && branchesView.result?.isGitRepo === true));
     const claudeAvailable = isAgentAvailable(agents, "claude");
     const codexAvailable = isAgentAvailable(agents, "codex");
     const opencodeAvailable = isAgentAvailable(agents, "opencode");
@@ -189,6 +215,8 @@ export function NewTaskDialog({
             }
             setProjectId(nextProjectId);
             setInitCommand("");
+            setPickedBranch(null);
+            setOpenedWithBranch(false);
         },
         [projects, projectId],
     );
@@ -228,7 +256,7 @@ export function NewTaskDialog({
     const canSubmit =
         !submitting &&
         (isSubtask || projectId !== "") &&
-        description.trim() !== "" &&
+        (description.trim() !== "" || branch !== null) &&
         hasFlowSelection;
     const defaultInitCommandPlaceholder = getProjectDefaultInitCommand(projectId) || "bun install";
 
@@ -243,6 +271,7 @@ export function NewTaskDialog({
                 title: title.trim() || undefined,
                 description: description.trim(),
                 worktree: isSubtask ? false : worktree,
+                branch: branch ?? undefined,
                 parentId: parentId ?? undefined,
                 startWith: isAgentType(startWithChoice) ? startWithChoice : undefined,
                 agentOptions: isAgentType(startWithChoice) ? agentOptions : undefined,
@@ -266,6 +295,7 @@ export function NewTaskDialog({
         title,
         description,
         worktree,
+        branch,
         isSubtask,
         parentId,
         agentOptions,
@@ -342,13 +372,15 @@ export function NewTaskDialog({
                                     />
                                 </TooltipTrigger>
                                 <TooltipContent side="top">
-                                    Optional — auto-generated from description
+                                    {branch
+                                        ? "Optional — the branch's name when empty"
+                                        : "Optional — auto-generated from description"}
                                 </TooltipContent>
                             </Tooltip>
                         </div>
                         <Input
                             id="new-task-title"
-                            placeholder="Short task name..."
+                            placeholder={branch ? branchTaskTitle(branch) : "Short task name..."}
                             value={title}
                             onChange={(e) => setTitle(e.target.value)}
                         />
@@ -364,6 +396,18 @@ export function NewTaskDialog({
                             <Label htmlFor="new-task-worktree" className="cursor-pointer">
                                 Use git worktree
                             </Label>
+                        </div>
+                    )}
+
+                    {hasBranchField && (
+                        <div className="flex flex-col gap-1.5">
+                            <Label htmlFor="new-task-branch">Branch</Label>
+                            <BranchPicker
+                                id="new-task-branch"
+                                view={branchesView}
+                                value={pickedBranch}
+                                onChange={setPickedBranch}
+                            />
                         </div>
                     )}
 

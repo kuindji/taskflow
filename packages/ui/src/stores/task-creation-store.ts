@@ -53,8 +53,11 @@ interface TaskCreationStore {
     preferredProjectId: string | null;
     /** Fields the dialog opens with, when the request came from a drop. */
     prefill: DroppedTask | null;
+    /** The existing branch the dialog opens with. */
+    branch: string | null;
     requestNewTask(projectId?: string): void;
     requestNewTaskWithPrefill(prefill: DroppedTask, projectId?: string): void;
+    requestNewTaskOnBranch(projectId: string, branch: string): void;
     /** A subtask's project is its parent's: the dialog's agents and options come from there. */
     requestNewSubtask(parent: Pick<Task, "id" | "projectId">): void;
     openProjectDialog(thenOpenTask?: boolean): void;
@@ -79,6 +82,7 @@ function taskRequest(prefill: DroppedTask | null, projectId?: string) {
         parentTaskId: null,
         preferredProjectId: projectId ?? null,
         prefill,
+        branch: null,
     };
 }
 
@@ -90,11 +94,15 @@ export const useTaskCreationStore = create<TaskCreationStore>((set) => ({
     parentTaskId: null,
     preferredProjectId: null,
     prefill: null,
+    branch: null,
     requestNewTask(projectId) {
         set(taskRequest(null, projectId));
     },
     requestNewTaskWithPrefill(prefill, projectId) {
         set(taskRequest(prefill, projectId));
+    },
+    requestNewTaskOnBranch(projectId, branch) {
+        set({ ...taskRequest(null, projectId), branch });
     },
     requestNewSubtask(parent) {
         set({
@@ -105,6 +113,7 @@ export const useTaskCreationStore = create<TaskCreationStore>((set) => ({
             projectError: null,
             preferredProjectId: parent.projectId,
             prefill: null,
+            branch: null,
         });
     },
     openProjectDialog(thenOpenTask = false) {
@@ -115,6 +124,7 @@ export const useTaskCreationStore = create<TaskCreationStore>((set) => ({
             projectError: null,
             preferredProjectId: null,
             prefill: null,
+            branch: null,
         });
     },
     setNewTaskOpen(open) {
@@ -126,6 +136,7 @@ export const useTaskCreationStore = create<TaskCreationStore>((set) => ({
                       parentTaskId: null,
                       preferredProjectId: null,
                       prefill: null,
+                      branch: null,
                   },
         );
     },

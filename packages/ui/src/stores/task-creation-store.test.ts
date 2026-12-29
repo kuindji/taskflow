@@ -31,6 +31,7 @@ describe("task creation prefill", () => {
             parentTaskId: null,
             preferredProjectId: null,
             prefill: null,
+            branch: null,
         });
     });
 
@@ -79,6 +80,27 @@ describe("task creation prefill", () => {
         useTaskCreationStore.getState().requestNewTask("web");
 
         expect(useTaskCreationStore.getState().prefill).toBeNull();
+    });
+
+    it("carries a branch until the dialog closes or opens for something else", () => {
+        const { requestNewTaskOnBranch, requestNewTask, requestNewSubtask, setNewTaskOpen } =
+            useTaskCreationStore.getState();
+        const leave = [
+            () => setNewTaskOpen(false),
+            () => requestNewTask("web"),
+            () => requestNewSubtask({ id: "web-1", projectId: "web" }),
+        ];
+        for (const next of leave) {
+            requestNewTaskOnBranch("web", "task/fix-login");
+            expect(useTaskCreationStore.getState()).toMatchObject({
+                newTaskOpen: true,
+                preferredProjectId: "web",
+                prefill: null,
+                branch: "task/fix-login",
+            });
+            next();
+            expect(useTaskCreationStore.getState().branch).toBeNull();
+        }
     });
 
     it("does not leak the fields into a new subtask", () => {

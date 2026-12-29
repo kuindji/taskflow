@@ -31,6 +31,7 @@ export function TaskCreationDialogHost() {
         parentTaskId,
         preferredProjectId,
         prefill,
+        branch,
         setNewTaskOpen,
         setNewProjectOpen,
         setProjectError,
@@ -161,7 +162,7 @@ export function TaskCreationDialogHost() {
                         pendingStartsRef.current.set(task.id, {
                             kind: "session",
                             type: data.startWith,
-                            description: data.description,
+                            description: data.description || undefined,
                             agentOptions: data.agentOptions,
                         });
                     } else {
@@ -169,7 +170,7 @@ export function TaskCreationDialogHost() {
                             { taskId: task.id },
                             data.startWith,
                             undefined,
-                            data.description,
+                            data.description || undefined,
                             undefined,
                             data.agentOptions,
                         );
@@ -209,6 +210,7 @@ export function TaskCreationDialogHost() {
                 defaultProjectId={defaultProjectId}
                 parentId={parentTaskId}
                 prefill={prefill}
+                branch={branch}
                 onSubmit={handleCreateTask}
             />
             {flowInput && (

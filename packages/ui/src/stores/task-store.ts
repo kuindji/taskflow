@@ -1,28 +1,26 @@
 import { create } from "zustand";
 import type {
+    GitBranchesPayload,
     Task,
     TaskLogEntry,
     TaskLogAddedEvent,
     TaskListResponse,
+    TaskCreatePayload,
     TaskDeletePayload,
     TaskDeleteResponse,
     TaskLogListResponse,
 } from "@taskflow/shared";
-import { MSG, TASK_DELETE_TIMEOUT_MS, sortTasksByCreatedAtDesc } from "@taskflow/shared";
+import {
+    isUnsupportedRequest,
+    MSG,
+    sortTasksByCreatedAtDesc,
+    TASK_DELETE_TIMEOUT_MS,
+} from "@taskflow/shared";
 import { createSlices, type Scoped } from "@/lib/backend-scope";
 import { onEvent, sendRequest } from "@/lib/connection-registry";
 import { registerBackendReset } from "./store-reset";
 import { useUIStore } from "./ui-store";
 import { alert } from "./dialog-store";
-
-interface TaskCreatePayload {
-    projectId: string;
-    title?: string;
-    description: string;
-    worktree?: boolean;
-    parentId?: string;
-    initCommand?: string;
-}
 
 /**
  * Mutations take the whole record rather than its id: the record's own
@@ -72,6 +70,22 @@ function publish(): void {
 async function requestTasks(backendId: string, type: string): Promise<Task[]> {
     const { tasks } = await sendRequest<TaskListResponse>(backendId, type);
     return sortTasksByCreatedAtDesc(tasks);
+}
+
+/**
+ * An older machine would ignore the branch of a create request and make a new one. It doesn't
+ * know the list of branches either, so asking for that tells.
+ */
+async function requireExistingBranches(backendId: string, projectId: string): Promise<void> {
+    const payload: GitBranchesPayload = { projectId, fetch: false };
+    try {
+        await sendRequest(backendId, MSG.GIT_BRANCHES, payload);
+    } catch (error) {
+        if (!isUnsupportedRequest(error, MSG.GIT_BRANCHES)) throw error;
+        throw new Error("Update Taskflow on this machine to use an existing branch.", {
+            cause: error,
+        });
+    }
 }
 
 /** A task and its subtasks: archiving or deleting one takes the others with it. */
@@ -156,6 +170,7 @@ export const useTaskStore = create<TaskStore>((set) => ({
         }
     },
     async createTask(backendId, payload) {
+        if (payload.branch) await requireExistingBranches(backendId, payload.projectId);
         const task = await sendRequest<Task>(backendId, MSG.TASK_CREATE, payload);
         // TASK_CREATE does not broadcast to its sender, so this response is the
         // only write. Going through `apply` is what makes a TASK_LIST already

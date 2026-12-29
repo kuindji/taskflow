@@ -6,7 +6,8 @@ export type PendingTaskStart =
     | {
           kind: "session";
           type: "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity";
-          description: string;
+          /** The first message; none when the task has no description. */
+          description?: string;
           agentOptions?: AgentLaunchOptions;
       }
     | { kind: "flow"; flowId: string; inputValues?: Record<string, string> };
