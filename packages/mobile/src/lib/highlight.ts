@@ -47,6 +47,7 @@ const ALIASES: Record<string, string> = {
 const ROLE_BY_TYPE: Record<string, CodeTokenRole> = {
     keyword: "keyword",
     boolean: "keyword",
+    atrule: "keyword",
     builtin: "function",
     "class-name": "type",
     function: "function",
@@ -67,13 +68,25 @@ const ROLE_BY_TYPE: Record<string, CodeTokenRole> = {
     variable: "variable",
     constant: "variable",
     symbol: "variable",
+    important: "variable",
     tag: "keyword",
     inserted: "string",
     deleted: "keyword",
 };
 
 function roleOf(token: Prism.Token, inherited: CodeTokenRole): CodeTokenRole {
-    return ROLE_BY_TYPE[token.type] ?? inherited;
+    const direct = ROLE_BY_TYPE[token.type];
+    if (direct) return direct;
+    if (typeof token.alias === "string") {
+        return ROLE_BY_TYPE[token.alias] ?? inherited;
+    }
+    if (Array.isArray(token.alias)) {
+        for (const alias of token.alias) {
+            const mapped = ROLE_BY_TYPE[alias];
+            if (mapped) return mapped;
+        }
+    }
+    return inherited;
 }
 
 function flatten(

@@ -232,7 +232,7 @@ function FencedCodeBlock({ code, language }: { code: string; language?: string }
             </div>
             <div className="overflow-x-auto">
                 <SyntaxHighlighter
-                    language={language}
+                    language={language?.toLowerCase()}
                     style={SDK_PRISM_THEME}
                     PreTag="div"
                     customStyle={CODE_BLOCK_CUSTOM_STYLE}>

@@ -50,3 +50,10 @@ test("renders an unknown language as plain code", () => {
     render("hello world", "nosuchlang");
     expect(container.querySelector("code")?.textContent).toBe("hello world");
 });
+
+test("highlights Swift code regardless of fence case", () => {
+    render("@MainActor\nstruct App { func run() {} }", "Swift");
+    expect(container.querySelector(".token.attribute")?.textContent).toBe("@MainActor");
+    expect(container.querySelector(".token.keyword")?.textContent).toBe("struct");
+    expect(container.querySelector(".token.function")?.textContent).toBe("run");
+});

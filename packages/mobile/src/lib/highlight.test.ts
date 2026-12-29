@@ -41,4 +41,26 @@ describe("highlightCode", () => {
             expect(spans.some((s) => s.role === role)).toBe(true);
         }
     });
+    test("maps Prism token aliases used by Swift", () => {
+        const code = [
+            "@MainActor",
+            "struct Counter: View {",
+            "    func bump(_ delta: Int) -> Int? {",
+            '        let label = "n=\\(delta)"',
+            "        #if DEBUG",
+            "        return nil",
+            "        #endif",
+            "    }",
+            "}",
+        ].join("\n");
+        const spans = highlightCode(code, "swift").flat();
+        const roleFor = (text: string) => spans.find((s) => s.text === text)?.role;
+        expect(roleFor("@MainActor")).toBe("keyword");
+        expect(roleFor("Counter")).toBe("type");
+        expect(roleFor("bump")).toBe("function");
+        expect(roleFor("_")).toBe("keyword");
+        expect(roleFor("nil")).toBe("variable");
+        expect(roleFor("#if")).toBe("variable");
+        expect(roleFor('"n=')).toBe("string");
+    });
 });

@@ -10,6 +10,7 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
     py: "python",
     rs: "rust",
     go: "go",
+    swift: "swift",
     yml: "yaml",
     yaml: "yaml",
     toml: "ini",
@@ -18,7 +19,10 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
 };
 
 function getLanguage(path: string): string {
-    const ext = path.split(".").pop() ?? "";
+    const fileName = path.split(/[\\/]/).pop() ?? "";
+    const dotIndex = fileName.lastIndexOf(".");
+    if (dotIndex <= 0) return "plaintext";
+    const ext = fileName.slice(dotIndex + 1).toLowerCase();
     return EXT_TO_LANGUAGE[ext] ?? "plaintext";
 }
 

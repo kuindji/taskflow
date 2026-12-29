@@ -36,7 +36,7 @@ function CodeBlock({ code, language, fontSize }: CodeBlockProps) {
                 would rebuild a style object per token on every render. */}
             <SyntaxHighlighter
                 useInlineStyles={false}
-                language={language}
+                language={language.toLowerCase()}
                 PreTag="div"
                 customStyle={{ margin: 0, borderRadius: "0.375rem", fontSize }}>
                 {code}

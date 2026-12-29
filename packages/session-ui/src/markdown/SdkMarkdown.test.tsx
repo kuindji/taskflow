@@ -527,3 +527,20 @@ describe("files named in inline code", () => {
         expect(asked).toEqual(["src/a.ts"]);
     });
 });
+
+describe("fenced code blocks", () => {
+    test("highlights Swift fenced code blocks regardless of fence case", async () => {
+        const { container } = await mount("```Swift\n@MainActor\nfunc run() -> Int { 1 }\n```");
+        const code = container.querySelector("code.language-swift");
+        expect(code).not.toBeNull();
+        const tokens = Array.from(code?.querySelectorAll("span.token") ?? []);
+        expect(tokens.find((el) => el.textContent === "@MainActor")?.className).toContain(
+            "attribute",
+        );
+        expect(tokens.find((el) => el.textContent === "func")).toBeTruthy();
+        expect(tokens.find((el) => el.textContent === "run")?.className).toContain(
+            "function-definition",
+        );
+        expect(tokens.find((el) => el.textContent === "Int")).toBeTruthy();
+    });
+});
