@@ -47,7 +47,7 @@ export function AttentionApproval({
                     {error}
                 </p>
             )}
-            <div className="flex items-center justify-end gap-1.5">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
                 {clampable && (
                     <Button
                         variant="ghost"
@@ -58,18 +58,20 @@ export function AttentionApproval({
                         {expanded ? "Show less" : "Show all"}
                     </Button>
                 )}
-                {splitApprovalOptions(request.options).primary.map((decision) => (
-                    <Button
-                        key={decision}
-                        variant={decision === "deny" ? "secondary" : "default"}
-                        size="sm"
-                        disabled={sending}
-                        onClick={() => {
-                            if (isSettled()) answer(decision);
-                        }}>
-                        {DECISION_LABELS[decision]}
-                    </Button>
-                ))}
+                <div className="flex flex-wrap justify-end gap-1.5">
+                    {splitApprovalOptions(request.options).primary.map((decision) => (
+                        <Button
+                            key={decision}
+                            variant={decision === "deny" ? "secondary" : "default"}
+                            size="sm"
+                            disabled={sending}
+                            onClick={() => {
+                                if (isSettled()) answer(decision);
+                            }}>
+                            {DECISION_LABELS[decision]}
+                        </Button>
+                    ))}
+                </div>
             </div>
         </div>
     );

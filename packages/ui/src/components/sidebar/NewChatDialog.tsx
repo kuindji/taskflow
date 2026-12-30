@@ -51,6 +51,8 @@ import { useOpenChatSources } from "./hooks/useOpenChatSources";
 import { groupTasksByParent } from "./task-groups";
 
 const NO_TASK = "none";
+/** Long names and branches are cut in the menus instead of running out of the window. */
+const MENU_WIDTH = "w-[var(--radix-select-trigger-width)]";
 
 /** In a worktree that isn't there, an agent in a terminal would run in the project's checkout. */
 function canStartIn(task: Pick<Task, "worktree">): boolean {
@@ -256,7 +258,7 @@ function NewChatForm({
                         <SelectTrigger id={`${id}-project`} className="w-full">
                             <SelectValue placeholder="Select a project" />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent position="popper" className={MENU_WIDTH}>
                             {places.masterId !== null && (
                                 <SelectItem value={MASTER_WORKSPACE_KEY}>{MASTER_PLACE}</SelectItem>
                             )}
@@ -285,7 +287,7 @@ function NewChatForm({
                             <SelectTrigger id={`${id}-task`} className="w-full">
                                 <SelectValue placeholder="Select a task" />
                             </SelectTrigger>
-                            <SelectContent>
+                            <SelectContent position="popper" className={MENU_WIDTH}>
                                 <SelectItem value={NO_TASK}>
                                     <Place name="No task" branch={branchOf(null)} />
                                 </SelectItem>
@@ -294,7 +296,7 @@ function NewChatForm({
                                         key={row.id}
                                         value={row.id}
                                         disabled={!canStartIn(row)}
-                                        className={cn(isSubtask && "pl-5")}>
+                                        className={cn("*:min-w-0", isSubtask && "pl-5")}>
                                         <Place name={taskTitle(row)} branch={branchOf(row)} />
                                     </SelectItem>
                                 ))}
@@ -304,7 +306,9 @@ function NewChatForm({
                 )}
 
                 <fieldset disabled={starting} className="m-0 flex flex-col gap-1.5 border-0 p-0">
-                    <legend className="mb-1.5 p-0 text-sm font-medium">Agent</legend>
+                    <legend className="text-muted-foreground mb-1.5 p-0 text-sm font-medium">
+                        Agent
+                    </legend>
                     {agents.length === 0 ? (
                         <p className="text-muted-foreground m-0 text-sm">
                             {backendId === null
