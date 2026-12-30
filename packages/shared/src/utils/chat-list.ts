@@ -53,6 +53,10 @@ export function chatStateOf(
         return { group: "your-turn", text: attentionReasonText("finished"), status };
     }
     if (status === "working") return { group: "working", text: "working", status };
+    // A chat stays "initializing" until its first message, however long that takes.
+    if (session.mode === "sdk" && status === "initializing" && session.state !== "resuming") {
+        return { group: "idle", text: "not started", status: undefined };
+    }
     if (status === "initializing" || session.state === "resuming") {
         return { group: "working", text: "starting", status: "initializing" };
     }

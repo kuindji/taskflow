@@ -68,8 +68,18 @@ describe("chatStateOf", () => {
             text: "working",
             status: "working",
         });
-        expect(chatStateOf(SDK, "initializing", null)).toEqual(starting);
-        expect(chatStateOf({ mode: "sdk", state: "resuming" }, undefined, null)).toEqual(starting);
+        expect(chatStateOf(CLI, "initializing", null)).toEqual(starting);
+        const resuming = { mode: "sdk", state: "resuming" } as const;
+        expect(chatStateOf(resuming, undefined, null)).toEqual(starting);
+        expect(chatStateOf(resuming, "initializing", null)).toEqual(starting);
+    });
+
+    test("a chat without a message yet isn't working", () => {
+        expect(chatStateOf(SDK, "initializing", null)).toEqual({
+            group: "idle",
+            text: "not started",
+            status: undefined,
+        });
     });
 
     test("idle, also for a finished chat of a backend that sends no outcomes", () => {

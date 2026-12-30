@@ -46,6 +46,7 @@ Rules of `chatStateOf`, first match wins:
 | state `interrupted` | interrupted | interrupted | undefined |
 | not SDK, status `attention` | your-turn | your turn | attention |
 | `working` | working | working | working |
+| `initializing` of a chat (`mode: "sdk"`) that isn't `resuming`: no message yet | idle | not started | none |
 | `initializing`, or state `resuming` | working | starting | initializing |
 | else | idle | idle | undefined |
 
