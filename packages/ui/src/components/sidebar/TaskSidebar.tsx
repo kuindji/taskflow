@@ -405,11 +405,11 @@ export function TaskSidebar() {
                         </span>
                     ) : (
                         <>
-                            <SidebarViewSwitch view={view} onChange={handleViewChange} />
                             <NewItemMenu
                                 onNewChat={() => setNewChatOpen(true)}
                                 onNewProject={handleOpenProjectDialog}
                             />
+                            <SidebarViewSwitch view={view} onChange={handleViewChange} />
                         </>
                     )}
                 </div>
