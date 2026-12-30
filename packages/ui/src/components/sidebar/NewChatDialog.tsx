@@ -53,6 +53,7 @@ import { groupTasksByParent } from "./task-groups";
 const NO_TASK = "none";
 /** Long names and branches are cut in the menus instead of running out of the window. */
 const MENU_WIDTH = "w-[var(--radix-select-trigger-width)]";
+const MENU_ITEM = "*:min-w-0";
 
 /** In a worktree that isn't there, an agent in a terminal would run in the project's checkout. */
 function canStartIn(task: Pick<Task, "worktree">): boolean {
@@ -265,8 +266,13 @@ function NewChatForm({
                             {places.projects.map((p) => {
                                 const machine = machineOf(p.backendId);
                                 return (
-                                    <SelectItem key={p.id} value={p.id}>
-                                        {machine === null ? p.name : `${machine} · ${p.name}`}
+                                    <SelectItem key={p.id} value={p.id} className={MENU_ITEM}>
+                                        <Place
+                                            name={
+                                                machine === null ? p.name : `${machine} · ${p.name}`
+                                            }
+                                            branch={null}
+                                        />
                                     </SelectItem>
                                 );
                             })}
@@ -288,7 +294,7 @@ function NewChatForm({
                                 <SelectValue placeholder="Select a task" />
                             </SelectTrigger>
                             <SelectContent position="popper" className={MENU_WIDTH}>
-                                <SelectItem value={NO_TASK}>
+                                <SelectItem value={NO_TASK} className={MENU_ITEM}>
                                     <Place name="No task" branch={branchOf(null)} />
                                 </SelectItem>
                                 {taskRows.map(({ task: row, isSubtask }) => (
@@ -296,7 +302,7 @@ function NewChatForm({
                                         key={row.id}
                                         value={row.id}
                                         disabled={!canStartIn(row)}
-                                        className={cn("*:min-w-0", isSubtask && "pl-5")}>
+                                        className={cn(MENU_ITEM, isSubtask && "pl-5")}>
                                         <Place name={taskTitle(row)} branch={branchOf(row)} />
                                     </SelectItem>
                                 ))}
@@ -361,7 +367,7 @@ function NewChatForm({
     );
 }
 
-/** A task's name with the branch a chat in it works on. */
+/** A project's or a task's name, with the branch a chat in it works on. */
 function Place({ name, branch }: { name: string; branch: string | null }) {
     return (
         <span className="flex min-w-0 items-center gap-2">
