@@ -1,10 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { PhoneAlertSettings } from "@taskflow/shared";
 
+import type { HomeView } from "../lib/home-view";
 import { clampTerminalFontSize, DEFAULT_TERMINAL_FONT_SIZE } from "../terminal/terminal-font-size";
 
 const LAST_MACHINE_KEY = "taskflow.lastMachineId";
 const SIDEBAR_WIDTH_KEY = "taskflow.sidebarWidth";
+const HOME_VIEW_KEY = "taskflow.homeView";
 const TERMINAL_FONT_SIZE_KEY = "taskflow.terminalFontSize";
 
 const ALERT_SETTINGS = ["enabled", "requests", "finished"] as const;
@@ -56,6 +58,15 @@ export async function saveSidebarWidth(width: number): Promise<void> {
     } catch {
         // Ignore storage errors so resizing stays responsive.
     }
+}
+
+/** The projects unless this device stored the chats. */
+export async function loadHomeView(): Promise<HomeView> {
+    return (await AsyncStorage.getItem(HOME_VIEW_KEY)) === "chats" ? "chats" : "projects";
+}
+
+export async function saveHomeView(view: HomeView): Promise<void> {
+    await AsyncStorage.setItem(HOME_VIEW_KEY, view);
 }
 
 /** `DEFAULT_TERMINAL_FONT_SIZE` unless this device stored another one. */

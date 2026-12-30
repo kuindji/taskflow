@@ -9,6 +9,7 @@ import { alertSettings } from "./alerts/alert-settings-store";
 import { AlertProvider } from "./alerts/AlertProvider";
 import { ConnectionProvider } from "./connection/ConnectionProvider";
 import { useConnection } from "./connection/useConnection";
+import { homeView } from "./native/home-view-store";
 import { mediaFileCache } from "./native/media-file-store";
 import { navigationRef } from "./navigation/navigation-ref";
 import { RootNavigator } from "./navigation/RootNavigator";
@@ -118,6 +119,7 @@ function Navigation(): ReactElement {
 export default function App(): ReactElement {
     useEffect(() => {
         void alertSettings.load();
+        void homeView.load();
     }, []);
     return (
         <SafeAreaProvider>
