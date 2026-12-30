@@ -22,7 +22,17 @@ export interface ChatGroup<T> { id: ChatGroupId; title: string; rows: T[] }
 export function groupChats<T extends { sessionId: string; createdAt: string; state: ChatState }>(
     rows: readonly T[],
 ): ChatGroup<T>[];
+/** The branch a chat's files are on; null when none is checked out or known. */
+export function chatBranch(
+    worktree: Task["worktree"] | null,          // null: a chat of the project itself. A subtask: its parent's.
+    reported: string | null | undefined,        // from the worktree's own change stats; undefined: none yet
+    projectBranch: string | null | undefined,
+): string | null;
+/** `shortElapsed`, or null when `iso` isn't a date. */
+export function chatAge(iso: string, now: Date): string | null;
 ```
+
+`chatBranch`, by `getWorktreeState(worktree)`: no worktree gives `projectBranch`; ready gives `reported`, and `worktree.branch` only while `reported` is undefined (a reported null is a detached HEAD and stays null); pending and failed give null.
 
 `ChatGroupId` and `ChatGroup` are exported only if a client names them.
 
@@ -44,6 +54,8 @@ Rules of `chatStateOf`, first match wins:
   - `groupChats` returns groups in the order of `ChatGroupId` above and leaves empty ones out.
   - Newest `createdAt` first; an invalid date last; equal dates by session id, the same for a reversed input.
   - The input array isn't changed.
+  - `chatBranch`: each state above, a detached HEAD, and a branch switched inside the worktree (the reported one wins).
+  - `chatAge("", now)` is null.
 - [ ] **Step 2:** `bun test packages/shared/src/utils/chat-list.test.ts` fails: module not found.
 - [ ] **Step 3:** Implement. Titles are in the index.
 - [ ] **Step 4:** The test passes; `bun run --filter '@taskflow/shared' typecheck` is clean.
