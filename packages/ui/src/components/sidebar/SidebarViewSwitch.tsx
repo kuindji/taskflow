@@ -1,5 +1,6 @@
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import type { SidebarView } from "@/stores/ui-store";
 
 const VIEWS = [
@@ -16,7 +17,10 @@ export function SidebarViewSwitch({
     onChange: (view: SidebarView) => void;
 }) {
     return (
-        <div role="group" aria-label="Sidebar view" className="flex items-center gap-0.5">
+        <div
+            role="group"
+            aria-label="Sidebar view"
+            className="border-foreground/11 flex h-6 items-center rounded-md border p-px">
             {VIEWS.map(({ view: value, icon, label }) => (
                 <Button
                     key={value}
@@ -27,8 +31,11 @@ export function SidebarViewSwitch({
                     tooltip={label}
                     tooltipSide="bottom"
                     onClick={() => onChange(value)}
-                    className="[-webkit-app-region:no-drag]">
-                    <PenIcon name={icon} className="h-3.5 w-3.5" />
+                    className={cn(
+                        "h-5 w-7 rounded-[4px] [-webkit-app-region:no-drag]",
+                        value !== view && "text-muted-foreground",
+                    )}>
+                    <PenIcon name={icon} className="size-3.5" />
                 </Button>
             ))}
         </div>

@@ -13,6 +13,7 @@ import {
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
 import { useBackendStore } from "@/stores/backend-store";
 import { useProjectStore } from "@/stores/project-store";
+import { useTaskCreationStore } from "@/stores/task-creation-store";
 import { useUIStore } from "@/stores/ui-store";
 
 // See NewTaskDialog.prefill.test.tsx: monaco breaks later component tests.
@@ -62,6 +63,7 @@ afterEach(async () => {
         useBackendStore.setState({ machines: [], primaryId: null });
         useProjectStore.setState({ projects: [], showArchivedProjects: false });
         useUIStore.getState().setSidebarView("projects");
+        useTaskCreationStore.getState().setNewTaskOpen(false);
     });
     localStorage.removeItem("taskflow.sidebarView");
 });
@@ -101,13 +103,11 @@ const text = () => document.body.textContent;
 test("the switch shows the chats and the projects again", async () => {
     await render();
     expect(text()).toContain("Project one");
-    expect(button("New chat")).toBeNull();
 
     await click("Show chats");
     expect(text()).toContain("No open chats.");
     expect(text()).not.toContain("Project one");
     expect(button("Show chats")?.getAttribute("aria-pressed")).toBe("true");
-    expect(button("New chat")).not.toBeNull();
 
     await click("Show projects");
     expect(text()).toContain("Project one");
@@ -128,7 +128,49 @@ test("archived projects are listed as projects, and choosing the chats hides the
 test("the buttons of the top bar don't drag the window", async () => {
     await render();
     await click("Show chats");
-    for (const label of ["Show projects", "Show chats", "New chat"]) {
+    for (const label of ["Show projects", "Show chats", "New"]) {
         expect(button(label)?.className).toContain("[-webkit-app-region:no-drag]");
     }
 });
+
+const menuItem = (label: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+        item.textContent.startsWith(label),
+    );
+/** Picks one line of the "+" menu. */
+async function choose(label: string): Promise<void> {
+    await act(async () => {
+        button("New")?.dispatchEvent(
+            new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }),
+        );
+    });
+    await act(async () => {
+        const target = menuItem(label);
+        if (!target) throw new Error(`no menu item ${label}`);
+        target.click();
+    });
+}
+const dialog = () => document.querySelector('[role="dialog"]')?.textContent ?? null;
+
+for (const view of ["Show projects", "Show chats"]) {
+    test(`${view}: the + menu starts a chat`, async () => {
+        await render();
+        await click(view);
+        await choose("New chat");
+        expect(dialog()).toContain("New Chat");
+    });
+
+    test(`${view}: the + menu adds a project`, async () => {
+        await render();
+        await click(view);
+        await choose("New project");
+        expect(dialog()).toContain("Add Project");
+    });
+
+    test(`${view}: the + menu asks for a new task`, async () => {
+        await render();
+        await click(view);
+        await choose("New task");
+        expect(useTaskCreationStore.getState().newTaskOpen).toBe(true);
+    });
+}

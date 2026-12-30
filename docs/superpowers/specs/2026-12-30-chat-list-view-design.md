@@ -12,7 +12,7 @@ The main screen has two views: **projects** (as today) and **chats**. It is in t
 
 **The switch**
 - Phone: one round button right beside "…". Its icon shows the view it switches to. In the chat view a "+" button is to its left, so the switch doesn't move.
-- Desktop: two icon buttons, projects and chats, beside the + buttons. The projects view keeps "+ Task" and "+ Project"; the chat view has "+ Chat" and "+ Task".
+- Desktop: one segmented button, projects and chats, beside a "+" button. In both views the "+" opens a menu: New chat, New task, New project. Both fit beside the macOS traffic lights at the narrowest sidebar.
 - Each device remembers its own choice. It isn't a synced setting.
 - On the phone the first tab is called "Chats" in the chat view.
 

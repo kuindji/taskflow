@@ -11,12 +11,7 @@ import { useProjectStore } from "@/stores/project-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useNotificationStore } from "@/stores/notification-store";
 import { useSettingsStore } from "@/stores/settings-store";
-import {
-    SIDEBAR_MAX,
-    type SidebarView,
-    updateCollapsedProjectIds,
-    useUIStore,
-} from "@/stores/ui-store";
+import { type SidebarView, updateCollapsedProjectIds, useUIStore } from "@/stores/ui-store";
 import { useWsStatus } from "@/providers/ws-context";
 import { useSidebarNavigation } from "./hooks/useSidebarNavigation";
 import { ProjectGroup } from "./ProjectGroup";
@@ -27,7 +22,7 @@ import { NewChatDialog } from "./NewChatDialog";
 import { NoDragSpacer } from "./NoDragSpacer";
 import { TaskDropZone } from "./TaskDropZone";
 import { NewProjectDialog } from "./NewProjectDialog";
-import { NewTaskControl } from "./NewTaskControl";
+import { NewItemMenu } from "./NewItemMenu";
 import NotificationPopover from "./NotificationPopover";
 import { AttentionButton } from "./AttentionPopover";
 import { DevServerButton } from "./DevServerPopover";
@@ -48,10 +43,6 @@ export function TaskSidebar() {
     const { activeTaskId, setActiveTask } = useTaskStore();
     const setShowArchive = useTaskStore((s) => s.setShowArchive);
     const setShowArchivedProjects = useProjectStore((s) => s.setShowArchivedProjects);
-    const sidebarWidth = useUIStore((s) => s.sidebarWidth);
-    const narrowSidebar = sidebarWidth <= Math.round(SIDEBAR_MAX * 0.55);
-    const [isWindowFullscreen, setIsWindowFullscreen] = useState(false);
-    const useIconOnlyActionButtons = narrowSidebar && !isWindowFullscreen;
     const activeProjectId = useUIStore((s) => s.activeProjectId);
     const setActiveProject = useUIStore((s) => s.setActiveProject);
     const setFocusedPanel = useUIStore((s) => s.setFocusedPanel);
@@ -225,25 +216,6 @@ export function TaskSidebar() {
         return () => {
             cancelled = true;
             cleanup();
-        };
-    }, []);
-
-    useEffect(() => {
-        let cancelled = false;
-
-        void window.taskflow?.getWindowFullscreen?.().then((fullscreen) => {
-            if (!cancelled) {
-                setIsWindowFullscreen(fullscreen);
-            }
-        });
-
-        const cleanup = window.taskflow?.onWindowFullscreenChanged?.((fullscreen) => {
-            setIsWindowFullscreen(fullscreen);
-        });
-
-        return () => {
-            cancelled = true;
-            cleanup?.();
         };
     }, []);
 
@@ -426,7 +398,7 @@ export function TaskSidebar() {
     return (
         <>
             <Toolbar className="justify-between gap-2 border-none">
-                <div className="flex flex-1 items-center justify-end gap-1">
+                <div className="flex flex-1 items-center justify-end gap-1.5">
                     {showArchive ? (
                         <span className="text-muted-foreground px-1 text-xs font-medium">
                             Archived Tasks
@@ -434,41 +406,10 @@ export function TaskSidebar() {
                     ) : (
                         <>
                             <SidebarViewSwitch view={view} onChange={handleViewChange} />
-                            {view === "chats" && (
-                                <Button
-                                    variant="ghost"
-                                    size={useIconOnlyActionButtons ? "icon-xs" : "xs"}
-                                    onClick={() => setNewChatOpen(true)}
-                                    aria-label="New chat"
-                                    tooltip="New chat"
-                                    tooltipSide="bottom"
-                                    className="[-webkit-app-region:no-drag]">
-                                    <PenIcon name="plus" className="h-4 w-4" />
-                                    {!useIconOnlyActionButtons && "Chat"}
-                                </Button>
-                            )}
-                            <NewTaskControl
-                                tooltipSide="bottom"
-                                iconOnly={useIconOnlyActionButtons}
+                            <NewItemMenu
+                                onNewChat={() => setNewChatOpen(true)}
+                                onNewProject={handleOpenProjectDialog}
                             />
-                            {view === "projects" && (
-                                <Button
-                                    variant="ghost"
-                                    size={useIconOnlyActionButtons ? "icon-xs" : "xs"}
-                                    onClick={() => handleOpenProjectDialog()}
-                                    tooltip={useIconOnlyActionButtons ? "New project" : undefined}
-                                    tooltipSide="bottom"
-                                    className="[-webkit-app-region:no-drag]">
-                                    {useIconOnlyActionButtons ? (
-                                        <PenIcon name="folder-plus" className="h-4 w-4" />
-                                    ) : (
-                                        <>
-                                            <PenIcon name="plus" className="h-4 w-4" />
-                                            Project
-                                        </>
-                                    )}
-                                </Button>
-                            )}
                         </>
                     )}
                 </div>
