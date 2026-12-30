@@ -27,6 +27,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
+import { projectCodeWell } from "../lib/project-code-well";
 import { getSelectableProjects } from "../lib/sidebar-model";
 import type { MobileTheme } from "../lib/theme-build";
 import { workspaceTarget } from "../navigation/workspace-target";
@@ -49,24 +50,6 @@ import { useProjectBranches } from "./useProjectBranches";
 const NO_AGENT_VALUE = "__none__";
 
 type AgentDropdownValue = SdkAgentType | typeof NO_AGENT_VALUE;
-
-function projectCodeWell(name: string): string {
-    const tokens = name
-        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-        .split(/[\s._\-/]+/)
-        .map((part) => part.replace(/[^a-zA-Z0-9]/g, ""))
-        .filter((part) => part.length > 0);
-    if (tokens.length >= 2) {
-        return tokens
-            .slice(0, 4)
-            .map((part) => part[0] ?? "")
-            .join("")
-            .toUpperCase();
-    }
-    const single = tokens[0] ?? name.replace(/[^a-zA-Z0-9]/g, "");
-    if (!single) return "PRJ";
-    return single.slice(0, single.length <= 4 ? single.length : 3).toUpperCase();
-}
 
 function agentAccentColor(agent: SdkAgentType, theme: MobileTheme): string {
     return agent === "claude" ? theme.agentClaudeText : theme.agentCodexText;

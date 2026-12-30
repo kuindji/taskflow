@@ -48,6 +48,7 @@ await mock.module("react-native-safe-area-context", () => ({ SafeAreaView: Box }
 await mock.module("../ui/AppText", () => ({ AppText: Box }));
 await mock.module("../ui/Button", () => ({ Button: Press }));
 await mock.module("../ui/Chrome", () => ({ BOTTOM_SKIRT_HEIGHT: 0 }));
+await mock.module("../ui/Dropdown", () => ({ DropdownHost: Box, Dropdown: Nothing }));
 await mock.module("../ui/PenIcon", () => ({ PenIcon: Nothing }));
 await mock.module("../ui/SheetChrome", () => ({ SheetHeader: Nothing, SheetFooter: Footer }));
 await mock.module("../theme/useTheme", () => ({

@@ -14,7 +14,7 @@ import { useConnection } from "../connection/useConnection";
 import { errorMessage } from "../lib/composer-state";
 import { launchIdFor, type FailedLaunch } from "../lib/launch-retry";
 import { getStartableAgents, partitionNewSessionAgents } from "../lib/new-session-agents";
-import { workspaceOwner, type WorkspaceModel } from "../lib/sidebar-model";
+import { findWorkspace, workspaceOwner, type WorkspaceModel } from "../lib/sidebar-model";
 import type { MobileTheme } from "../lib/theme-build";
 import { actionLaunch, workspaceActions, type RunnableAction } from "../lib/workspace-actions";
 import { workspaceTarget } from "../navigation/workspace-target";
@@ -22,11 +22,13 @@ import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
 import { BOTTOM_SKIRT_HEIGHT } from "../ui/Chrome";
+import { DropdownHost } from "../ui/Dropdown";
 import { PenIcon } from "../ui/PenIcon";
 import { agentPenIconName } from "../ui/pen-icon-names";
 import { SheetFooter, SheetHeader } from "../ui/SheetChrome";
 import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
+import { WorkspacePicker, type WorkspaceChoices } from "./WorkspacePicker";
 
 type Choice = AgentType | "shell";
 type OpenAs = "chat" | "terminal";
@@ -64,6 +66,8 @@ function choiceColor(choice: Choice, theme: MobileTheme): string {
 export function NewSessionSheet(props: {
     /** The workspace to start in; the sheet is open while it is set. */
     workspace: WorkspaceModel | null;
+    /** Lets the owner choose another workspace, for an agent only. Without it, it is fixed. */
+    picker?: WorkspaceChoices;
     onClose: () => void;
     onCreated: (sessionId: string) => void;
 }): ReactElement {
@@ -82,6 +86,15 @@ export function NewSessionSheet(props: {
         [installed, settings],
     );
 
+    const { picker } = props;
+    const chosenId = props.workspace?.id ?? null;
+    /** Looked up again, so it follows a worktree that becomes ready. */
+    const workspace = picker
+        ? (findWorkspace(picker.sections, picker.master, chosenId)?.workspace ?? null)
+        : props.workspace;
+    const canStart = workspace !== null && (!picker || workspace.canStart);
+    const offersShell = terminalsSupported && !picker;
+
     const projectId = props.workspace?.projectId ?? null;
     const actions = useMemo(
         () => workspaceActions(savedActions, projectId, installed),
@@ -93,14 +106,15 @@ export function NewSessionSheet(props: {
     const [openAs, setOpenAs] = useState<OpenAs>("chat");
     const [isExpanded, setIsExpanded] = useState(false);
     const isPickedHidden = picked !== null && picked !== "shell" && more.includes(picked);
-    const showMore = isExpanded || isPickedHidden;
+    // Without a shell to fall back on, the only agents there are aren't folded away.
+    const onlyMore = picker !== undefined && primary.length === 0;
+    const showMore = onlyMore || isExpanded || isPickedHidden;
     const choices: Choice[] = [
         ...primary,
-        ...(terminalsSupported ? (["shell"] as const) : []),
+        ...(offersShell ? (["shell"] as const) : []),
         ...(showMore ? more : []),
     ];
-    const defaultChoice =
-        defaultAgent ?? (terminalsSupported ? "shell" : showMore ? fallbackAgent : null);
+    const defaultChoice = defaultAgent ?? (offersShell ? "shell" : showMore ? fallbackAgent : null);
     const choice = picked !== null && choices.includes(picked) ? picked : defaultChoice;
     const target = launchTarget(choice, openAs);
 
@@ -189,14 +203,21 @@ export function NewSessionSheet(props: {
             void launch(failedAction.request, failedAction.id);
             return;
         }
-        if (!props.workspace || target === null) return;
-        void launch({ owner: workspaceOwner(props.workspace), target }, null);
+        if (!workspace || target === null) return;
+        void launch({ owner: workspaceOwner(workspace), target }, null);
     };
 
     const startAction = (action: RunnableAction) => {
-        if (!props.workspace) return;
+        if (!workspace) return;
         setFailedAction(null);
-        void launch({ owner: workspaceOwner(props.workspace), ...actionLaunch(action) }, action.id);
+        void launch({ owner: workspaceOwner(workspace), ...actionLaunch(action) }, action.id);
+    };
+
+    const changeWorkspace = (next: WorkspaceModel) => {
+        // "Try again" would still mean the workspace before.
+        setFailedAction(null);
+        setError(null);
+        picker?.onChange(next);
     };
 
     /** "Try again" would still mean the action. */
@@ -238,139 +259,180 @@ export function NewSessionSheet(props: {
                 if (!creating) props.onClose();
             }}>
             <SafeAreaView style={[styles.sheet, { backgroundColor: theme.background }]}>
-                <SheetHeader title="New session" onClose={props.onClose} closeDisabled={creating} />
-                <ScrollView
-                    style={styles.flex}
-                    contentContainerStyle={styles.body}
-                    showsVerticalScrollIndicator={false}>
-                    <View style={[styles.workspaceBanner, { backgroundColor: theme.card }]}>
-                        <View style={[styles.bannerIconWell, { backgroundColor: theme.secondary }]}>
-                            <PenIcon
-                                name={props.workspace?.kind === "master" ? "monitor" : "git-branch"}
-                                color={theme.accent}
-                                size={16}
+                <DropdownHost style={styles.flex}>
+                    <SheetHeader
+                        title={picker ? "New chat" : "New session"}
+                        onClose={props.onClose}
+                        closeDisabled={creating}
+                    />
+                    <ScrollView
+                        style={styles.flex}
+                        contentContainerStyle={styles.body}
+                        showsVerticalScrollIndicator={false}>
+                        {picker && props.workspace ? (
+                            <WorkspacePicker
+                                workspace={props.workspace}
+                                sections={picker.sections}
+                                master={picker.master}
+                                onChange={changeWorkspace}
+                                disabled={creating}
                             />
-                        </View>
-                        <View style={styles.bannerCopy}>
-                            <AppText
-                                style={[styles.bannerKicker, { color: theme.mutedForeground }]}>
-                                Workspace
-                            </AppText>
-                            <AppText
-                                weight="medium"
-                                numberOfLines={1}
-                                style={[styles.bannerTitle, { color: theme.cardForeground }]}>
-                                {props.workspace?.title ?? ""}
-                            </AppText>
-                        </View>
-                    </View>
+                        ) : (
+                            <View style={[styles.workspaceBanner, { backgroundColor: theme.card }]}>
+                                <View
+                                    style={[
+                                        styles.bannerIconWell,
+                                        { backgroundColor: theme.secondary },
+                                    ]}>
+                                    <PenIcon
+                                        name={
+                                            props.workspace?.kind === "master"
+                                                ? "monitor"
+                                                : "git-branch"
+                                        }
+                                        color={theme.accent}
+                                        size={16}
+                                    />
+                                </View>
+                                <View style={styles.bannerCopy}>
+                                    <AppText
+                                        style={[
+                                            styles.bannerKicker,
+                                            { color: theme.mutedForeground },
+                                        ]}>
+                                        Workspace
+                                    </AppText>
+                                    <AppText
+                                        weight="medium"
+                                        numberOfLines={1}
+                                        style={[
+                                            styles.bannerTitle,
+                                            { color: theme.cardForeground },
+                                        ]}>
+                                        {props.workspace?.title ?? ""}
+                                    </AppText>
+                                </View>
+                            </View>
+                        )}
 
-                    <AppText
-                        weight="semibold"
-                        style={[styles.label, { color: theme.mutedForeground }]}>
-                        What to start
-                    </AppText>
-                    {installed.length === 0 ? (
-                        <EmptyNote text="No agent is installed on this machine." />
-                    ) : primary.length === 0 && !showMore ? (
-                        <EmptyNote text="No toolbar agents enabled on desktop." />
-                    ) : null}
-                    {choices.length > 0 ? (
-                        <View
-                            accessibilityRole="radiogroup"
-                            accessibilityLabel="What to start"
-                            style={styles.grid}>
-                            {choices.map((type) => (
-                                <ChoiceTile
-                                    key={type}
-                                    choice={type}
-                                    active={type === choice}
-                                    disabled={creating}
-                                    onPress={() => choose(type)}
-                                />
-                            ))}
-                        </View>
-                    ) : null}
-                    {more.length > 0 ? (
-                        <Pressable
-                            accessibilityRole="button"
-                            accessibilityState={{ expanded: showMore, disabled: creating }}
-                            disabled={creating}
-                            onPress={toggleMore}
-                            style={({ pressed }) => [
-                                styles.moreToggle,
-                                { backgroundColor: theme.secondary },
-                                (pressed || creating) && styles.dimmed,
-                            ]}>
-                            <AppText
-                                weight="medium"
-                                style={[styles.moreLabel, { color: theme.secondaryForeground }]}>
-                                {showMore ? "Show fewer agents" : `More agents (${more.length})`}
-                            </AppText>
-                            <PenIcon
-                                name="chevron"
-                                turn={showMore ? "up" : "down"}
-                                color={theme.secondaryMutedForeground}
-                                size={13}
-                            />
-                        </Pressable>
-                    ) : null}
-                    {terminalsSupported && choice !== null && choice !== "shell" ? (
-                        <OpenAsSwitch
-                            value={target?.kind === "chat" ? "chat" : "terminal"}
-                            canChat={supportsSdkMode(choice)}
-                            disabled={creating}
-                            onChange={changeOpenAs}
-                        />
-                    ) : null}
-
-                    {actions.length > 0 ? (
-                        <>
-                            <AppText
-                                weight="semibold"
-                                style={[styles.label, { color: theme.mutedForeground }]}>
-                                Actions
-                            </AppText>
-                            <View style={styles.actions}>
-                                {actions.map((action) => (
-                                    <ActionRow
-                                        key={action.id}
-                                        action={action}
-                                        starting={startingAction === action.id}
-                                        disabled={creating || !actionsCurrent}
-                                        onPress={() => startAction(action)}
+                        <AppText
+                            weight="semibold"
+                            style={[styles.label, { color: theme.mutedForeground }]}>
+                            What to start
+                        </AppText>
+                        {installed.length === 0 ? (
+                            <EmptyNote text="No agent is installed on this machine." />
+                        ) : primary.length === 0 && !showMore ? (
+                            <EmptyNote text="No toolbar agents enabled on desktop." />
+                        ) : null}
+                        {choices.length > 0 ? (
+                            <View
+                                accessibilityRole="radiogroup"
+                                accessibilityLabel="What to start"
+                                style={styles.grid}>
+                                {choices.map((type) => (
+                                    <ChoiceTile
+                                        key={type}
+                                        choice={type}
+                                        active={type === choice}
+                                        disabled={creating}
+                                        onPress={() => choose(type)}
                                     />
                                 ))}
                             </View>
-                        </>
-                    ) : null}
-                </ScrollView>
-                <SheetFooter>
-                    {error ? (
-                        <View
-                            accessibilityRole="alert"
-                            style={[styles.errorCard, { backgroundColor: theme.destructiveTint }]}>
-                            <PenIcon name="warning" color={theme.ansiRed} size={15} />
-                            <AppText
-                                style={[
-                                    styles.errorText,
-                                    { color: theme.destructiveTintForeground },
+                        ) : null}
+                        {more.length > 0 && !onlyMore ? (
+                            <Pressable
+                                accessibilityRole="button"
+                                accessibilityState={{ expanded: showMore, disabled: creating }}
+                                disabled={creating}
+                                onPress={toggleMore}
+                                style={({ pressed }) => [
+                                    styles.moreToggle,
+                                    { backgroundColor: theme.secondary },
+                                    (pressed || creating) && styles.dimmed,
                                 ]}>
-                                {failedAction?.request.label
-                                    ? `${failedAction.request.label}: ${error}`
-                                    : error}
-                            </AppText>
-                        </View>
-                    ) : null}
-                    <Button
-                        label={ctaLabel}
-                        variant="primary"
-                        disabled={
-                            creating || (target === null && failedAction === null) || !transport
-                        }
-                        onPress={start}
-                    />
-                </SheetFooter>
+                                <AppText
+                                    weight="medium"
+                                    style={[
+                                        styles.moreLabel,
+                                        { color: theme.secondaryForeground },
+                                    ]}>
+                                    {showMore
+                                        ? "Show fewer agents"
+                                        : `More agents (${more.length})`}
+                                </AppText>
+                                <PenIcon
+                                    name="chevron"
+                                    turn={showMore ? "up" : "down"}
+                                    color={theme.secondaryMutedForeground}
+                                    size={13}
+                                />
+                            </Pressable>
+                        ) : null}
+                        {terminalsSupported && choice !== null && choice !== "shell" ? (
+                            <OpenAsSwitch
+                                value={target?.kind === "chat" ? "chat" : "terminal"}
+                                canChat={supportsSdkMode(choice)}
+                                disabled={creating}
+                                onChange={changeOpenAs}
+                            />
+                        ) : null}
+
+                        {actions.length > 0 ? (
+                            <>
+                                <AppText
+                                    weight="semibold"
+                                    style={[styles.label, { color: theme.mutedForeground }]}>
+                                    Actions
+                                </AppText>
+                                <View style={styles.actions}>
+                                    {actions.map((action) => (
+                                        <ActionRow
+                                            key={action.id}
+                                            action={action}
+                                            starting={startingAction === action.id}
+                                            disabled={creating || !actionsCurrent || !canStart}
+                                            onPress={() => startAction(action)}
+                                        />
+                                    ))}
+                                </View>
+                            </>
+                        ) : null}
+                    </ScrollView>
+                    <SheetFooter>
+                        {error ? (
+                            <View
+                                accessibilityRole="alert"
+                                style={[
+                                    styles.errorCard,
+                                    { backgroundColor: theme.destructiveTint },
+                                ]}>
+                                <PenIcon name="warning" color={theme.ansiRed} size={15} />
+                                <AppText
+                                    style={[
+                                        styles.errorText,
+                                        { color: theme.destructiveTintForeground },
+                                    ]}>
+                                    {failedAction?.request.label
+                                        ? `${failedAction.request.label}: ${error}`
+                                        : error}
+                                </AppText>
+                            </View>
+                        ) : null}
+                        <Button
+                            label={ctaLabel}
+                            variant="primary"
+                            disabled={
+                                creating ||
+                                !canStart ||
+                                (target === null && failedAction === null) ||
+                                !transport
+                            }
+                            onPress={start}
+                        />
+                    </SheetFooter>
+                </DropdownHost>
             </SafeAreaView>
         </Modal>
     );
