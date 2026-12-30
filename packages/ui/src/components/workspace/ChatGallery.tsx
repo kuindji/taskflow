@@ -74,7 +74,7 @@ function FocusedGallery({ images }: { images: MediaItem[] }) {
                     tooltip={label}
                     tooltipSide="bottom"
                     className="ml-auto [-webkit-app-region:no-drag]">
-                    <PenIcon name="images" className="size-4" />
+                    <PenIcon name="images" />
                 </Button>,
                 target,
             )}
