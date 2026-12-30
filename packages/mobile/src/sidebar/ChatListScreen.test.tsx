@@ -54,7 +54,13 @@ await mock.module("../theme/useTheme", () => ({ useTheme: () => theme }));
 await mock.module("../ui/AppText", () => ({ AppText: Box }));
 await mock.module("../ui/Dropdown", () => ({ EnsureDropdownHost: Box }));
 await mock.module("../ui/PageBackdrop", () => ({ PageBackdrop: () => null }));
-await mock.module("./HomeHeader", () => ({ HomeHeader: () => null }));
+let measured: ((height: number) => void) | undefined;
+await mock.module("./HomeHeader", () => ({
+    HomeHeader: (props: { onMeasuredHeight?: (height: number) => void }) => {
+        measured = props.onMeasuredHeight;
+        return null;
+    },
+}));
 await mock.module("./useHomeRefresh", () => ({
     useHomeRefresh: () => ({ refreshing: false, refresh: () => Promise.resolve() }),
 }));
@@ -142,8 +148,16 @@ test("a row drawn before the window changed opens its chat the new way", () => {
     const before = mock((_row: ChatRowModel) => {});
     const after = mock((_row: ChatRowModel) => {});
     render(before);
+    act(() => measured?.(120));
     render(after);
     act(() => container.querySelector("button")?.click());
     expect(before).not.toHaveBeenCalled();
     expect(after.mock.calls.map(([row]) => row.sessionId)).toEqual(["s1"]);
+});
+
+test("the list is drawn once the header above it is measured, so it opens at its top", () => {
+    render(() => {});
+    expect(container.querySelector("button")).toBeNull();
+    act(() => measured?.(120));
+    expect(container.querySelector("button")).not.toBeNull();
 });

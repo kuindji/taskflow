@@ -121,28 +121,31 @@ export function ChatListScreen(props: {
     return (
         <EnsureDropdownHost style={[styles.screen, { backgroundColor: theme.background }]}>
             <PageBackdrop />
-            <LegendList
-                data={items}
-                extraData={extraData}
-                keyExtractor={(item) => item.key}
-                getItemType={(item) => item.kind}
-                renderItem={renderItem}
-                estimatedItemSize={92}
-                ListHeaderComponent={ConnectionNotices}
-                contentContainerStyle={{
-                    paddingTop: headerHeight,
-                    paddingBottom: tabBarClearance + SPACING.xl,
-                }}
-                showsVerticalScrollIndicator={false}
-                refreshControl={
-                    <RefreshControl
-                        refreshing={refreshing}
-                        onRefresh={() => void refresh()}
-                        progressViewOffset={headerHeight}
-                        tintColor={theme.mutedForeground}
-                    />
-                }
-            />
+            {/* The list would keep its place as this padding grows, and open scrolled down. */}
+            {headerHeight > 0 && (
+                <LegendList
+                    data={items}
+                    extraData={extraData}
+                    keyExtractor={(item) => item.key}
+                    getItemType={(item) => item.kind}
+                    renderItem={renderItem}
+                    estimatedItemSize={92}
+                    ListHeaderComponent={ConnectionNotices}
+                    contentContainerStyle={{
+                        paddingTop: headerHeight,
+                        paddingBottom: tabBarClearance + SPACING.xl,
+                    }}
+                    showsVerticalScrollIndicator={false}
+                    refreshControl={
+                        <RefreshControl
+                            refreshing={refreshing}
+                            onRefresh={() => void refresh()}
+                            progressViewOffset={headerHeight}
+                            tintColor={theme.mutedForeground}
+                        />
+                    }
+                />
+            )}
             <HomeHeader {...props.header} onMeasuredHeight={setHeaderHeight} />
         </EnsureDropdownHost>
     );

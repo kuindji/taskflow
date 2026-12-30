@@ -206,29 +206,32 @@ export function SidebarScreen(props: {
             <SwipeGroupContext.Provider value={swipeGroup}>
                 <View onTouchStart={swipeGroup.touched} style={styles.fill}>
                     <PageBackdrop />
-                    <LegendList
-                        ref={listRef}
-                        data={rows}
-                        extraData={isUnreachable}
-                        keyExtractor={(item) => item.key}
-                        renderItem={renderItem}
-                        estimatedItemSize={64}
-                        ListHeaderComponent={ConnectionNotices}
-                        contentContainerStyle={{
-                            paddingTop: headerHeight,
-                            paddingBottom: tabBarClearance + SPACING.xl,
-                        }}
-                        showsVerticalScrollIndicator={false}
-                        onScrollBeginDrag={swipeGroup.close}
-                        refreshControl={
-                            <RefreshControl
-                                refreshing={refreshing}
-                                onRefresh={() => void refresh()}
-                                progressViewOffset={headerHeight}
-                                tintColor={theme.mutedForeground}
-                            />
-                        }
-                    />
+                    {/* The list would keep its place as this padding grows, and open scrolled down. */}
+                    {headerHeight > 0 && (
+                        <LegendList
+                            ref={listRef}
+                            data={rows}
+                            extraData={isUnreachable}
+                            keyExtractor={(item) => item.key}
+                            renderItem={renderItem}
+                            estimatedItemSize={64}
+                            ListHeaderComponent={ConnectionNotices}
+                            contentContainerStyle={{
+                                paddingTop: headerHeight,
+                                paddingBottom: tabBarClearance + SPACING.xl,
+                            }}
+                            showsVerticalScrollIndicator={false}
+                            onScrollBeginDrag={swipeGroup.close}
+                            refreshControl={
+                                <RefreshControl
+                                    refreshing={refreshing}
+                                    onRefresh={() => void refresh()}
+                                    progressViewOffset={headerHeight}
+                                    tintColor={theme.mutedForeground}
+                                />
+                            }
+                        />
+                    )}
                     <HomeHeader {...props.header} onMeasuredHeight={setHeaderHeight} />
                 </View>
             </SwipeGroupContext.Provider>
