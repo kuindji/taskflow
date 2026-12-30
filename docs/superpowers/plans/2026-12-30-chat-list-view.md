@@ -28,13 +28,14 @@ Read this index, the spec and that one file.
 - State in words: `attentionReasonText` for the first three groups, then "working", "starting", "idle", "interrupted".
 - Zustand: select single fields with stable defaults.
 - Format only your own files (`bun fmt <paths>`). Run tests from the repo root, UI and phone component tests one file at a time.
-- Desktop: everything clickable in the sidebar's top bar needs `[-webkit-app-region:no-drag]`.
+- Desktop: the whole sidebar drags the window, so everything in it that takes the mouse needs `[-webkit-app-region:no-drag]`: the top bar's buttons, and each chat row with its approval buttons.
+- A row with an approval says what is asked: "needs approval · <title>", as the Attention rows do. A request can have a title and nothing else.
+- A chat can start in a task whose worktree is `disabled` or `ready` (`getWorktreeState`), never in a `pending` or `failed` one: there an agent in a terminal would run in the project's checkout.
 - Never bring an app to the front while testing.
 
 ## Accepted
 
 - Subtasks' chats are in the desktop list and not in the phone's: the phone shows subtasks nowhere, its Attention list included.
-- A chat in a task whose worktree isn't ready is refused by the backend; the phone shows that message in the sheet.
 - While archived projects or archived tasks are shown on desktop, the sidebar shows projects, whatever the stored view is.
 
 ## Review Focus
