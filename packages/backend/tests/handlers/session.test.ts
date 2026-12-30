@@ -178,6 +178,8 @@ describe("session handlers", () => {
             },
         });
         settingsStore = new SettingsStore(join(tempDir, "settings.json"));
+        // These tests watch the terminal processes that CLI sessions start.
+        await settingsStore.update({ general: { defaultSessionMode: "cli" } });
         sessionLifecycle = createSessionLifecycle({
             discoverPiModels: async (context) => {
                 piProbes.push(context ?? {});

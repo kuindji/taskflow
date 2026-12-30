@@ -54,7 +54,7 @@ const DEFAULTS: AppSettings = {
         fontFamily: DEFAULT_GENERAL_FONT_FAMILY,
         fontSize: DEFAULT_GENERAL_FONT_SIZE,
         defaultAgent: "claude",
-        defaultSessionMode: "cli",
+        defaultSessionMode: "sdk",
         defaultRuntime: "bun",
         favoriteAgents: [...ALL_AGENT_TYPES],
         confirmBeforeExit: false,

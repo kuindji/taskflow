@@ -36,16 +36,16 @@ describe("default session mode resolution", () => {
         })) as SessionCreateResponse;
     }
 
-    test("settings default to CLI and reject unknown values back to CLI", async () => {
-        expect((await h.settingsStore.get()).general.defaultSessionMode).toBe("cli");
+    test("settings default to SDK and reject unknown values back to SDK", async () => {
+        expect((await h.settingsStore.get()).general.defaultSessionMode).toBe("sdk");
         const updated = await h.settingsStore.update({
-            general: { defaultSessionMode: "sdk" },
+            general: { defaultSessionMode: "cli" },
         });
-        expect(updated.general.defaultSessionMode).toBe("sdk");
+        expect(updated.general.defaultSessionMode).toBe("cli");
         const invalid = await h.settingsStore.update({
             general: { defaultSessionMode: "bogus" as unknown as "sdk" },
         });
-        expect(invalid.general.defaultSessionMode).toBe("cli");
+        expect(invalid.general.defaultSessionMode).toBe("sdk");
     });
 
     test("SDK default launches SDK-capable agents in SDK mode when mode is omitted", async () => {
