@@ -1,18 +1,13 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import { RefreshControl, StyleSheet, View } from "react-native";
 
 import { ConnectionNotices } from "../connection/ConnectionNotices";
 import { useConnection } from "../connection/useConnection";
-import { useSocketUp } from "../connection/useSocketUp";
-import type { SavedMachine } from "../lib/machines";
 import { createSwipeGroup } from "../lib/swipe-row";
 import {
-    MASTER_WORKSPACE_ID,
-    PROJECT_WORKSPACE_PREFIX,
     type PillModel,
-    type PillStatus,
     type ProjectSection,
     workspaceOwner,
     type WorkspaceModel,
@@ -21,20 +16,15 @@ import type { WorkspaceSelection } from "../lib/workspace-selection";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
-import { GradientEdgeHeader } from "../ui/Chrome";
 import { EnsureDropdownHost } from "../ui/Dropdown";
-import type { DropdownOption } from "../ui/dropdown-context";
-import { GlassMenuButton } from "../ui/GlassMenuButton";
 import { PageBackdrop } from "../ui/PageBackdrop";
-import { PenIcon } from "../ui/PenIcon";
-import { SPACING, TAB_HEADER } from "../ui/tokens";
+import { SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
+import { HomeHeader, type HomeHeaderProps } from "./HomeHeader";
 import { ProjectRow } from "./ProjectRow";
-import { StatusDot } from "./StatusDot";
 import { SwipeGroupContext } from "./swipe-context";
 import { TaskCard } from "./TaskCard";
-
-type SidebarMenuAction = "new-task" | "broadcast" | "archived-tasks" | "toggle-archived-projects";
+import { useHomeRefresh } from "./useHomeRefresh";
 
 type SidebarItem =
     | {
@@ -56,11 +46,11 @@ type SidebarItem =
     | { kind: "empty"; key: "empty" };
 
 /**
- * The home sidebar: floating gradient header with machine switcher + glass actions,
- * pull-to-refresh, and flattened project/task LegendList.
+ * The main screen's project view: floating header, pull-to-refresh, and flattened project/task
+ * LegendList.
  */
 export function SidebarScreen(props: {
-    machine: SavedMachine;
+    header: HomeHeaderProps;
     sections: readonly ProjectSection[];
     /** Listed first; null when it isn't. */
     master: WorkspaceModel | null;
@@ -68,14 +58,6 @@ export function SidebarScreen(props: {
     mode: "compact" | "split";
     revealRequest?: { workspaceId: string; seq: number } | null;
     onRevealHandled?: (seq: number) => void;
-    showArchivedProjects?: boolean;
-    archivedProjectCount?: number;
-    canCreateTask?: boolean;
-    onToggleArchivedProjects?: () => void;
-    onSettings: () => void;
-    onNewTask: () => void;
-    onBroadcast: () => void;
-    onArchived: () => void;
     onToggleFold: (projectId: string) => void;
     onPressWorkspace: (workspace: WorkspaceModel) => void;
     onOpenSession: (workspace: WorkspaceModel, pill: PillModel) => void;
@@ -86,11 +68,10 @@ export function SidebarScreen(props: {
     shown: boolean;
 }): ReactElement {
     const theme = useTheme();
-    const { state, transport, refreshArchived, reloadData } = useConnection();
+    const { state } = useConnection();
     const loading = useMobileStore((s) => s.loading);
     const initialLoaded = useMobileStore((s) => s.initialLoaded);
     const loadError = useMobileStore((s) => s.loadError);
-    const refreshTasks = useMobileStore((s) => s.refreshTasks);
 
     const [swipeGroup] = useState(createSwipeGroup);
     const { shown } = props;
@@ -98,47 +79,14 @@ export function SidebarScreen(props: {
         if (!shown) swipeGroup.close();
     }, [shown, swipeGroup]);
 
-    const [refreshing, setRefreshing] = useState(false);
     const [headerHeight, setHeaderHeight] = useState(0);
     const tabBarClearance = useTabBarClearance();
-    const socketUp = useSocketUp();
     const listRef = useRef<LegendListRef | null>(null);
     const lastRevealSeqRef = useRef(0);
 
-    const handleRefresh = useCallback(async () => {
-        if (!transport) return;
-        setRefreshing(true);
-        try {
-            if (loadError) {
-                // The store records a failed load; a failed theme list keeps the last theme.
-                await reloadData().catch(() => {});
-            } else {
-                await refreshTasks(transport);
-                const openId =
-                    props.mode === "split"
-                        ? props.selection.selectedId
-                        : props.selection.expandedId;
-                const isTask =
-                    openId !== null &&
-                    openId !== MASTER_WORKSPACE_ID &&
-                    !openId.startsWith(PROJECT_WORKSPACE_PREFIX);
-                if (isTask) {
-                    await refreshArchived();
-                }
-            }
-        } finally {
-            setRefreshing(false);
-        }
-    }, [
-        transport,
-        loadError,
-        reloadData,
-        refreshTasks,
-        refreshArchived,
-        props.mode,
-        props.selection.selectedId,
-        props.selection.expandedId,
-    ]);
+    const { refreshing, refresh } = useHomeRefresh(
+        props.mode === "split" ? props.selection.selectedId : props.selection.expandedId,
+    );
 
     const rows = useMemo<SidebarItem[]>(() => {
         const foldedSet = new Set(props.selection.foldedProjects);
@@ -204,23 +152,6 @@ export function SidebarScreen(props: {
     }, [revealRequest, headerHeight, onRevealHandled, rows]);
 
     const isUnreachable = state.kind === "unreachable";
-    const isReconnecting = state.kind === "connecting" || (state.kind === "connected" && !socketUp);
-    const online = state.kind === "connected" && !isReconnecting;
-
-    const connectionLine = isUnreachable
-        ? "Can't reach this machine"
-        : isReconnecting
-          ? "Reconnecting…"
-          : state.kind === "connected" && state.updateSuggested
-            ? "Connected, update available"
-            : "Connected";
-
-    const connectionDotStatus: PillStatus = isUnreachable
-        ? "idle"
-        : online
-          ? "working"
-          : "initializing";
-
     const renderItem = useCallback(
         ({ item }: { item: SidebarItem }): ReactElement => {
             const { onChats } = props;
@@ -263,64 +194,11 @@ export function SidebarScreen(props: {
             }
             return (
                 <AppText style={[styles.empty, { color: theme.mutedForeground }]}>
-                    No projects on {props.machine.label} yet. Add one on the Mac.
+                    No projects on {props.header.machine.label} yet. Add one on the Mac.
                 </AppText>
             );
         },
         [isUnreachable, props, theme],
-    );
-
-    const archivedProjectCount = props.archivedProjectCount ?? 0;
-    const showArchivedProjects = props.showArchivedProjects ?? false;
-    const canCreateTask = props.canCreateTask ?? props.sections.length > 0;
-    const menuOptions = useMemo<DropdownOption<SidebarMenuAction>[]>(() => {
-        const list: DropdownOption<SidebarMenuAction>[] = [
-            {
-                value: "new-task",
-                label: "New task",
-                icon: "plus",
-                iconColor: theme.accent,
-                disabled: !transport || !canCreateTask,
-            },
-            {
-                value: "broadcast",
-                label: "Broadcast",
-                icon: "chats",
-                disabled: !transport,
-            },
-            {
-                value: "archived-tasks",
-                label: "Archived tasks",
-                icon: "archive",
-                dividerBefore: true,
-            },
-        ];
-        if (props.onToggleArchivedProjects && (archivedProjectCount > 0 || showArchivedProjects)) {
-            list.push({
-                value: "toggle-archived-projects",
-                label: showArchivedProjects ? "Hide archived projects" : "Show archived projects",
-                icon: "archive",
-                meta: archivedProjectCount > 0 ? String(archivedProjectCount) : undefined,
-            });
-        }
-        return list;
-    }, [
-        theme.accent,
-        transport,
-        canCreateTask,
-        props.onToggleArchivedProjects,
-        archivedProjectCount,
-        showArchivedProjects,
-    ]);
-
-    const handleMenuSelect = useCallback(
-        (action: SidebarMenuAction) => {
-            if (action === "new-task") props.onNewTask();
-            else if (action === "broadcast") props.onBroadcast();
-            else if (action === "archived-tasks") props.onArchived();
-            else if (action === "toggle-archived-projects") props.onToggleArchivedProjects?.();
-        },
-        [props],
     );
 
     return (
@@ -345,59 +223,13 @@ export function SidebarScreen(props: {
                         refreshControl={
                             <RefreshControl
                                 refreshing={refreshing}
-                                onRefresh={() => void handleRefresh()}
+                                onRefresh={() => void refresh()}
                                 progressViewOffset={headerHeight}
                                 tintColor={theme.mutedForeground}
                             />
                         }
                     />
-                    <GradientEdgeHeader onMeasuredHeight={setHeaderHeight}>
-                        <View style={TAB_HEADER.row}>
-                            <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel="Open settings"
-                                onPress={props.onSettings}
-                                style={({ pressed }) => [
-                                    styles.machineBtn,
-                                    pressed && styles.pressed,
-                                ]}>
-                                <View style={styles.titleRow}>
-                                    <AppText
-                                        weight="semibold"
-                                        numberOfLines={1}
-                                        style={[TAB_HEADER.title, { color: theme.foreground }]}>
-                                        {props.machine.label}
-                                    </AppText>
-                                    <PenIcon
-                                        name="chevron"
-                                        color={theme.mutedForeground}
-                                        size={14}
-                                        turn="down"
-                                    />
-                                </View>
-                                <View style={styles.lineRow}>
-                                    <StatusDot
-                                        status={connectionDotStatus}
-                                        interrupted={isUnreachable}
-                                        size={7}
-                                    />
-                                    <AppText
-                                        numberOfLines={1}
-                                        style={[
-                                            TAB_HEADER.subtitle,
-                                            { color: theme.mutedForeground },
-                                        ]}>
-                                        {connectionLine}
-                                    </AppText>
-                                </View>
-                            </Pressable>
-                            <GlassMenuButton
-                                accessibilityLabel="More actions"
-                                options={menuOptions}
-                                onSelect={handleMenuSelect}
-                            />
-                        </View>
-                    </GradientEdgeHeader>
+                    <HomeHeader {...props.header} onMeasuredHeight={setHeaderHeight} />
                 </View>
             </SwipeGroupContext.Provider>
         </EnsureDropdownHost>
@@ -407,14 +239,6 @@ export function SidebarScreen(props: {
 const styles = StyleSheet.create({
     screen: { flex: 1 },
     fill: { flex: 1 },
-    machineBtn: { flex: 1, minWidth: 0 },
-    titleRow: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-    },
-    lineRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 3 },
-    pressed: { opacity: 0.6 },
     offline: { opacity: 0.45 },
     empty: {
         paddingHorizontal: SPACING.lg,

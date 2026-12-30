@@ -5,7 +5,11 @@ import type { SdkTransport } from "@taskflow/session-ui/core";
 import { bundledThemes, type Project, type SessionRef, type Task } from "@taskflow/shared";
 
 import type { ConnectionContextValue } from "../connection/useConnection";
+import type { ChatRow, ChatRowGroup } from "../lib/chat-list";
+import type { HomeView } from "../lib/home-view";
 import type { PillModel, WorkspaceModel } from "../lib/sidebar-model";
+import type { WorkspaceChoices } from "../session/WorkspacePicker";
+import type { HomeHeaderProps } from "../sidebar/HomeHeader";
 import { act, createElement, createRoot, useState } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
 
@@ -22,15 +26,29 @@ const shown = {
     pressWorkspace: (_id: string): void => {},
     newSession: (): void => {},
     sheetWorkspace: null as WorkspaceModel | null,
+    sheetPicker: undefined as WorkspaceChoices | undefined,
+    header: null as HomeHeaderProps | null,
+    /** The project list's scroll target. */
+    reveal: null as string | null,
+    /** The chat list; null while it isn't there. */
+    chats: null as {
+        groups: readonly ChatRowGroup[];
+        selected: string | null;
+        open: (row: ChatRow) => void;
+    } | null,
+    taskOpened: (_taskId: string, _sessionId?: string): void => {},
+    /** The chats panel lies over the chat. */
+    obscured: false,
     onClosed: undefined as (() => void) | undefined,
 };
 let mounts = 0;
 let focused = true;
+let width = 1300;
 
 await mock.module("react-native", () => ({
     PanResponder: { create: () => ({ panHandlers: {} }) },
     StyleSheet: { create: <T,>(styles: T): T => styles, hairlineWidth: 1 },
-    useWindowDimensions: () => ({ width: 1300, height: 900 }),
+    useWindowDimensions: () => ({ width, height: 900 }),
     View: Box,
 }));
 await mock.module("@react-navigation/native", () => ({ useIsFocused: () => focused }));
@@ -47,18 +65,49 @@ await mock.module("../native/preferences", () => ({
 await mock.module("./tab-bar-clearance", () => ({ useTabBarClearance: () => 0 }));
 await mock.module("../ui/AppText", () => ({ AppText: Box }));
 await mock.module("../ui/Chrome", () => ({ GradientEdgeHeader: Box }));
-await mock.module("../ui/PageBackdrop", () => ({ PageTile: () => null }));
+await mock.module("../ui/PageBackdrop", () => ({
+    PageBackdrop: () => null,
+    PageTile: () => null,
+}));
 await mock.module("../ui/Dropdown", () => ({ DropdownHost: Box, EnsureDropdownHost: Box }));
 await mock.module("../ui/GlassSurface", () => ({ GlassIconButton: () => null }));
 await mock.module("../chats/ChatsPanel", () => ({ ChatsPanel: () => null }));
+await mock.module("../sidebar/HomeHeader", () => ({
+    HomeHeader: (props: HomeHeaderProps) => {
+        shown.header = props;
+        return null;
+    },
+}));
 await mock.module("../sidebar/FailedWorktreeRecoveryBox", () => ({
     FailedWorktreeRecoveryBox: () => null,
 }));
 await mock.module("../sidebar/BroadcastSheet", () => ({ BroadcastSheet: () => null }));
-await mock.module("../sidebar/NewTaskSheet", () => ({ NewTaskSheet: () => null }));
+await mock.module("../sidebar/NewTaskSheet", () => ({
+    NewTaskSheet: (props: { onOpened: (taskId: string, sessionId?: string) => void }) => {
+        shown.taskOpened = props.onOpened;
+        return null;
+    },
+}));
+await mock.module("../sidebar/ChatListScreen", () => ({
+    ChatListScreen: (props: {
+        header: HomeHeaderProps;
+        groups: readonly ChatRowGroup[];
+        selectedSessionId: string | null;
+        onOpen: (row: ChatRow) => void;
+    }) => {
+        shown.header = props.header;
+        shown.chats = {
+            groups: props.groups,
+            selected: props.selectedSessionId,
+            open: props.onOpen,
+        };
+        return null;
+    },
+}));
 await mock.module("../session/NewSessionSheet", () => ({
-    NewSessionSheet: (props: { workspace: WorkspaceModel | null }) => {
+    NewSessionSheet: (props: { workspace: WorkspaceModel | null; picker?: WorkspaceChoices }) => {
         shown.sheetWorkspace = props.workspace;
+        shown.sheetPicker = props.picker;
         return null;
     },
 }));
@@ -68,13 +117,21 @@ await mock.module("../session/close-session", () => ({
     },
 }));
 await mock.module("../sidebar/SidebarScreen", () => ({
-    SidebarScreen: (props: { onPressWorkspace: (workspace: WorkspaceModel) => void }) => {
+    SidebarScreen: (props: {
+        header: HomeHeaderProps;
+        revealRequest: { workspaceId: string } | null;
+        onPressWorkspace: (workspace: WorkspaceModel) => void;
+    }) => {
+        shown.header = props.header;
+        shown.chats = null;
+        shown.reveal = props.revealRequest?.workspaceId ?? null;
         shown.pressWorkspace = (id) => props.onPressWorkspace({ id } as WorkspaceModel);
         return null;
     },
 }));
 await mock.module("../session/SessionScreen", () => ({
-    SessionScreen: (props: { sessionId: string; onGone?: () => void }) => {
+    SessionScreen: (props: { sessionId: string; obscured?: boolean; onGone?: () => void }) => {
+        shown.obscured = props.obscured ?? false;
         const [mount] = useState(() => (mounts += 1));
         shown.session = { sessionId: props.sessionId, mount, onGone: props.onGone };
         return null;
@@ -111,6 +168,7 @@ await mock.module("../workspace/TabBar", () => ({
 const { ConnectionContext } = await import("../connection/useConnection");
 const { ThemeProvider } = await import("../theme/ThemeProvider");
 const { HomeSplit } = await import("./HomeSplit");
+const { workspaceTarget } = await import("./workspace-target");
 
 const theme = buildMobileTheme(bundledThemes[0].source);
 let sent: string[] = [];
@@ -169,8 +227,30 @@ const list = (...sessions: SessionRef[]) =>
         }),
     );
 
+let openedSessions: string[] = [];
+function Home() {
+    const [view, setView] = useState<HomeView | null>("projects");
+    return (
+        <HomeSplit
+            machine={{ id: "m1" } as never}
+            view={view}
+            onViewChange={setView}
+            problem={null}
+            renderSide={(side) => side}
+            onSettings={() => {}}
+            onArchived={() => {}}
+            onOpenSession={(sessionId) => openedSessions.push(sessionId)}
+            onChats={() => {}}
+            projectsShown
+        />
+    );
+}
+
 let root: ReturnType<typeof createRoot>;
 beforeEach(async () => {
+    width = 1300;
+    openedSessions = [];
+    shown.chats = null;
     focused = true;
     shown.dismissKey = undefined;
     sent = [];
@@ -183,16 +263,7 @@ beforeEach(async () => {
         root.render(
             <ConnectionContext.Provider value={connection}>
                 <ThemeProvider theme={theme}>
-                    <HomeSplit
-                        machine={{ id: "m1" } as never}
-                        problem={null}
-                        renderSide={(projects) => projects}
-                        onSettings={() => {}}
-                        onArchived={() => {}}
-                        onOpenSession={() => {}}
-                        onChats={() => {}}
-                        projectsShown
-                    />
+                    <Home />
                 </ThemeProvider>
             </ConnectionContext.Provider>,
         ),
@@ -274,5 +345,120 @@ describe("HomeSplit", () => {
         await act(async () => shown.newSession());
         expect(shown.sheetWorkspace?.id).toBe("project:p1");
         expect(sent).toEqual([]);
+    });
+});
+
+describe("HomeSplit with the chats listed", () => {
+    const agent = (id: string): SessionRef => ({ ...terminal(id), type: "claude", mode: "sdk" });
+    const showChats = () => act(async () => shown.header?.onViewChange("chats"));
+    const rows = () => shown.chats?.groups.flatMap((group) => group.rows) ?? [];
+    async function openChat(sessionId: string) {
+        const row = rows().find((candidate) => candidate.sessionId === sessionId);
+        if (!row) throw new Error(`No chat ${sessionId}`);
+        await act(async () => shown.chats?.open(row));
+    }
+    const fill = () =>
+        act(async () =>
+            useMobileStore.setState({
+                projects: [
+                    project("p1", [agent("a"), terminal("b")]),
+                    project("p2", [agent("c")]),
+                    { ...project("p3", []), hidden: true },
+                ],
+            }),
+        );
+
+    test("a row opens its chat in the pane", async () => {
+        await fill();
+        await showChats();
+        expect(rows().map((row) => row.sessionId)).toEqual(["a", "c"]);
+        await openChat("c");
+        expect(shown.session?.sessionId).toBe("c");
+        expect(shown.chats?.selected).toBe("c");
+        expect(openedSessions).toEqual([]);
+    });
+
+    test("a panel that covers the chat closes", async () => {
+        width = 800;
+        await fill();
+        await showChats();
+        await act(async () =>
+            workspaceTarget.post({
+                workspaceId: "project:p2",
+                sessionId: null,
+                requestId: null,
+                reveal: true,
+                chats: true,
+            }),
+        );
+        expect(shown.obscured).toBe(true);
+        await openChat("c");
+        expect(shown.session?.sessionId).toBe("c");
+        expect(shown.obscured).toBe(false);
+    });
+
+    test("on one pane it opens the chat's screen", async () => {
+        await fill();
+        await showChats();
+        width = 390;
+        await fill();
+        await openChat("c");
+        expect(openedSessions).toEqual(["c"]);
+    });
+
+    test("New chat starts at the selected workspace and lets the owner choose", async () => {
+        await fill();
+        await showChats();
+        await openChat("c");
+        await act(async () => shown.header?.onNewChat());
+        expect(shown.sheetWorkspace?.id).toBe("project:p2");
+        const other = shown.sheetPicker?.sections[0]?.workspace;
+        if (!other) throw new Error("no choice");
+        await act(async () => shown.sheetPicker?.onChange(other));
+        expect(shown.sheetWorkspace?.id).toBe("project:p1");
+    });
+
+    test("the tab bar's button starts a session where the pane is", async () => {
+        await fill();
+        await showChats();
+        await openChat("c");
+        await act(async () => shown.newSession());
+        expect(shown.sheetWorkspace?.id).toBe("project:p2");
+        expect(shown.sheetPicker).toBeUndefined();
+    });
+
+    test("a task without an agent brings the projects up on one pane", async () => {
+        await showChats();
+        width = 390;
+        await fill();
+        const task = { ...subtask(), id: "t1", title: "New", parentId: undefined };
+        await act(async () => useMobileStore.setState({ tasks: [task] }));
+        await act(async () => shown.taskOpened("t1", "s1"));
+        expect(shown.chats).not.toBeNull();
+        expect(openedSessions).toEqual(["s1"]);
+        await act(async () => shown.taskOpened("t1"));
+        expect(shown.chats).toBeNull();
+        expect(shown.reveal).toBe("t1");
+    });
+
+    test("a workspace shown in the pane doesn't move the projects later", async () => {
+        await fill();
+        await showChats();
+        const task = { ...subtask(), id: "t1", title: "New", parentId: undefined };
+        await act(async () => useMobileStore.setState({ tasks: [task] }));
+        await act(async () => shown.taskOpened("t1"));
+        expect(shown.chats).not.toBeNull();
+        await act(async () => shown.header?.onViewChange("projects"));
+        expect(shown.reveal).toBeNull();
+    });
+
+    test("archived projects are put away", async () => {
+        await fill();
+        await act(async () => shown.header?.onToggleArchivedProjects());
+        expect(shown.header?.showArchivedProjects).toBe(true);
+        await showChats();
+        expect(shown.header?.showArchivedProjects).toBe(false);
+        await act(async () => shown.header?.onNewChat());
+        expect(shown.sheetPicker?.sections.map(({ projectId }) => projectId)).toEqual(["p1", "p2"]);
     });
 });

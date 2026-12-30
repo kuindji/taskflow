@@ -16,6 +16,7 @@ import { chatsEntry, isRegularWidth } from "../lib/layout";
 import { useSessionContext, useSessionPlace } from "../lib/use-session-context";
 import { workspaceOwner } from "../lib/sidebar-model";
 import { LimitsScreen } from "../limits/LimitsScreen";
+import { homeView } from "../native/home-view-store";
 import { SessionMenuButton } from "../session/SessionMenuButton";
 import { SessionScreen } from "../session/SessionScreen";
 import { LicenseScreen, LicensesScreen } from "../settings/LicensesScreen";
@@ -48,6 +49,8 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
     const sections = useSidebarSections();
     const master = useMasterWorkspace();
     const waiting = useMemo(() => buildAttentionList(sections, master), [sections, master]);
+
+    const view = useSyncExternalStore(homeView.subscribe, homeView.get);
 
     // A new connection starts on Projects.
     const [shownState, setShownState] = useState(state);
@@ -100,11 +103,14 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
         <HomeSplit
             key={state.machine.id}
             machine={state.machine}
+            view={view}
+            onViewChange={homeView.set}
             problem={problem}
             renderSide={(projects) => (
                 <HomeTabs
                     selected={selected}
                     onSelect={setSelected}
+                    view={view}
                     badges={{ attention: waiting.length }}
                     screens={{
                         projects,

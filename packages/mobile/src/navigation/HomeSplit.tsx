@@ -15,6 +15,8 @@ import { PanResponder, StyleSheet, useWindowDimensions, View } from "react-nativ
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
+import { buildChatList, newChatWorkspace, type ChatRow } from "../lib/chat-list";
+import type { HomeView } from "../lib/home-view";
 import {
     chatsEntry,
     chatsPanelMode,
@@ -40,11 +42,14 @@ import {
 import { getCachedSidebarWidth, loadSidebarWidth, saveSidebarWidth } from "../native/preferences";
 import { NewSessionSheet } from "../session/NewSessionSheet";
 import { BroadcastSheet } from "../sidebar/BroadcastSheet";
+import { ChatListScreen } from "../sidebar/ChatListScreen";
+import { HomeHeader, type HomeHeaderProps } from "../sidebar/HomeHeader";
 import { NewTaskSheet } from "../sidebar/NewTaskSheet";
 import { SidebarScreen } from "../sidebar/SidebarScreen";
 import { useMasterWorkspace, useSidebarSections } from "../sidebar/useSidebarSections";
 import { useTheme } from "../theme/useTheme";
 import { DropdownHost } from "../ui/Dropdown";
+import { PageBackdrop } from "../ui/PageBackdrop";
 import { WorkspacePane } from "../workspace/WorkspacePane";
 import { useTabBarClearance } from "./tab-bar-clearance";
 import { workspaceTarget } from "./workspace-target";
@@ -114,20 +119,24 @@ function createSidebarResizeController(callbacks: {
  */
 export function HomeSplit(props: {
     machine: SavedMachine;
-    /** Shown instead of the projects when this machine can't be used; the pane is then empty. */
+    /** What the side lists; null until this device's choice is known. */
+    view: HomeView | null;
+    onViewChange: (view: HomeView) => void;
+    /** Shown instead of the list when this machine can't be used; the pane is then empty. */
     problem: ReactElement | null;
-    /** Puts the projects (or the problem) into the main tabs. */
-    renderSide: (projects: ReactElement) => ReactElement;
+    /** Puts the list (or the problem) into the main tabs. */
+    renderSide: (list: ReactElement) => ReactElement;
     onSettings: () => void;
     onArchived: () => void;
     onOpenSession: (sessionId: string) => void;
     /** Opens a workspace's chats as a screen, on one pane. */
     onChats: (workspace: WorkspaceModel) => void;
-    /** The projects are the main tab in front. */
+    /** The list is the main tab in front. */
     projectsShown: boolean;
 }): ReactElement {
     const theme = useTheme();
     const isFocused = useIsFocused();
+    const { view, onViewChange } = props;
     const { width } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const tabBarClearance = useTabBarClearance();
@@ -214,6 +223,8 @@ export function HomeSplit(props: {
     const [newTaskOpen, setNewTaskOpen] = useState(false);
     const [broadcastOpen, setBroadcastOpen] = useState(false);
     const [newSessionWorkspace, setNewSessionWorkspace] = useState<WorkspaceModel | null>(null);
+    /** The chat view's sheet lets the owner choose the workspace. */
+    const [newSessionPicks, setNewSessionPicks] = useState(false);
     const [revealRequest, setRevealRequest] = useState<{ workspaceId: string; seq: number } | null>(
         null,
     );
@@ -228,10 +239,33 @@ export function HomeSplit(props: {
     const archivedIdsRef = useRef(archivedIds);
     const selectedIdRef = useRef(selection.selectedId);
 
-    const requestReveal = useCallback((workspaceId: string) => {
-        revealSeqRef.current += 1;
-        setRevealRequest({ workspaceId, seq: revealSeqRef.current });
-    }, []);
+    const openNewSession = (workspace: WorkspaceModel, picks: boolean) => {
+        setNewSessionPicks(picks);
+        setNewSessionWorkspace(workspace);
+    };
+
+    /**
+     * Scrolls the projects to a workspace. The chats have nothing to scroll to, and on one pane they
+     * can't show a workspace without its chat: that brings the projects up.
+     */
+    const requestReveal = useCallback(
+        (workspaceId: string, hasChat: boolean) => {
+            if (view === "chats") {
+                if (hasChat || regular) return;
+                onViewChange("projects");
+            }
+            revealSeqRef.current += 1;
+            setRevealRequest({ workspaceId, seq: revealSeqRef.current });
+        },
+        [view, regular, onViewChange],
+    );
+
+    const changeView = (next: HomeView) => {
+        setRevealRequest(null);
+        // Archived projects have no chats, and none is started in them.
+        if (next === "chats") setShowArchivedProjects(false);
+        onViewChange(next);
+    };
 
     useEffect(() => {
         selectedIdRef.current = selection.selectedId;
@@ -263,7 +297,7 @@ export function HomeSplit(props: {
             sections: sectionsRef.current,
         });
         if (!regular && selectedIdRef.current) {
-            requestReveal(selectedIdRef.current);
+            requestReveal(selectedIdRef.current, true);
         }
     }, [regular, requestReveal]);
 
@@ -344,7 +378,7 @@ export function HomeSplit(props: {
         // Master is listed with the active projects.
         if (workspace.projectId === null) setShowArchivedProjects(false);
         else unfoldProject(workspace.projectId);
-        requestReveal(workspace.id);
+        requestReveal(workspace.id, target.sessionId !== null);
         if (!regular) {
             dispatch({ type: "expand", workspaceId: workspace.id });
             return;
@@ -397,7 +431,7 @@ export function HomeSplit(props: {
         (taskId: string, sessionId?: string) => {
             const task = useMobileStore.getState().tasks.find((t) => t.id === taskId);
             if (task?.projectId) unfoldProject(task.projectId);
-            requestReveal(taskId);
+            requestReveal(taskId, sessionId !== undefined);
             if (regular) {
                 dispatch({ type: "select", workspaceId: taskId });
                 if (sessionId) {
@@ -415,31 +449,83 @@ export function HomeSplit(props: {
         setRevealRequest((prev) => (prev?.seq === seq ? null : prev));
     }, []);
 
-    const sidebar = (
+    const chatGroups = useMemo(
+        () => (view === "chats" ? buildChatList(sections, master) : []),
+        [view, sections, master],
+    );
+    const newChatStart =
+        view === "chats"
+            ? newChatWorkspace(sections, master, chatGroups, regular ? selection.selectedId : null)
+            : null;
+    const handleOpenChat = ({ workspaceId, sessionId }: ChatRow) => {
+        if (!regular) {
+            props.onOpenSession(sessionId);
+            return;
+        }
+        setPaneFocus(null);
+        dispatch({ type: "select", workspaceId });
+        dispatch({ type: "select-tab", workspaceId, sessionId });
+        // A panel over the chat would hide it.
+        if (chatsMode === "over") setChatsOpen(false);
+    };
+
+    const header: HomeHeaderProps = {
+        machine: props.machine,
+        view,
+        onViewChange: changeView,
+        canCreateTask,
+        canStartChat: newChatStart !== null,
+        showArchivedProjects,
+        archivedProjectCount: archivedIds.size,
+        onToggleArchivedProjects: () => setShowArchivedProjects((prev) => !prev),
+        onSettings: props.onSettings,
+        onNewChat: () => {
+            if (newChatStart) openNewSession(newChatStart, true);
+        },
+        onNewTask: () => setNewTaskOpen(true),
+        onBroadcast: () => setBroadcastOpen(true),
+        onArchived: props.onArchived,
+    };
+    const shown = isFocused && props.projectsShown;
+
+    const projectList = (
         <SidebarScreen
-            machine={props.machine}
+            header={header}
             sections={listedSections}
             master={showArchivedProjects ? null : master}
             selection={selection}
             mode={regular ? "split" : "compact"}
             revealRequest={revealRequest}
             onRevealHandled={handleRevealHandled}
-            showArchivedProjects={showArchivedProjects}
-            archivedProjectCount={archivedIds.size}
-            canCreateTask={canCreateTask}
-            onToggleArchivedProjects={() => setShowArchivedProjects((prev) => !prev)}
-            onSettings={props.onSettings}
-            onNewTask={() => setNewTaskOpen(true)}
-            onBroadcast={() => setBroadcastOpen(true)}
-            onArchived={props.onArchived}
             onToggleFold={handleToggleFold}
             onPressWorkspace={handlePressWorkspace}
             onOpenSession={(_workspace, pill) => props.onOpenSession(pill.sessionId)}
-            onNewSession={setNewSessionWorkspace}
+            onNewSession={(workspace) => openNewSession(workspace, false)}
             onChats={chatsWayIn === "rows-and-menu" ? props.onChats : undefined}
-            shown={isFocused && props.projectsShown}
+            shown={shown}
         />
     );
+    const chatList = (
+        <ChatListScreen
+            header={header}
+            groups={chatGroups}
+            selectedSessionId={activeSessionId}
+            openWorkspaceId={regular ? selection.selectedId : selection.expandedId}
+            shown={shown}
+            onOpen={handleOpenChat}
+        />
+    );
+    const list =
+        view === null ? (
+            <View style={styles.root}>
+                <PageBackdrop />
+                <HomeHeader {...header} />
+            </View>
+        ) : view === "chats" ? (
+            chatList
+        ) : (
+            projectList
+        );
 
     return (
         <SafeAreaView
@@ -461,7 +547,7 @@ export function HomeSplit(props: {
                                   ]
                                 : styles.root
                         }>
-                        {props.renderSide(props.problem ?? sidebar)}
+                        {props.renderSide(props.problem ?? list)}
                     </View>
                     {regular ? (
                         <>
@@ -548,7 +634,7 @@ export function HomeSplit(props: {
                                         }
                                         onNewSession={() => {
                                             if (selectedEntry)
-                                                setNewSessionWorkspace(selectedEntry.workspace);
+                                                openNewSession(selectedEntry.workspace, false);
                                         }}
                                         chats={
                                             chatsWayIn === "panel"
@@ -570,6 +656,11 @@ export function HomeSplit(props: {
 
             <NewSessionSheet
                 workspace={newSessionWorkspace}
+                picker={
+                    newSessionPicks
+                        ? { sections, master, onChange: setNewSessionWorkspace }
+                        : undefined
+                }
                 onClose={() => setNewSessionWorkspace(null)}
                 onCreated={handleSessionCreated}
             />

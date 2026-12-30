@@ -86,6 +86,7 @@ test("only the iPad sidebar has a fade behind the main tabs", () => {
                     <HomeTabs
                         selected="projects"
                         onSelect={() => {}}
+                        view="projects"
                         screens={{ projects: "Projects" }}
                     />,
                 ),

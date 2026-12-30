@@ -2,6 +2,7 @@ import type { ReactElement, ReactNode } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 
 import type { HomeTab } from "../lib/home-tabs";
+import type { HomeView } from "../lib/home-view";
 import { pendingForeground } from "../lib/theme-build";
 import { NativeTabBar } from "../native/tab-bar";
 import { useTheme } from "../theme/useTheme";
@@ -28,10 +29,14 @@ export function HomeTabs(props: {
     /** A tab without a screen isn't in the bar. */
     screens: Partial<Record<HomeTab, ReactNode>>;
     badges?: Partial<Record<HomeTab, number>>;
+    /** What the first tab lists. */
+    view: HomeView | null;
 }): ReactElement {
     const theme = useTheme();
     const tabBarClearance = useTabBarClearance();
-    const tabs = TABS.filter(({ id }) => props.screens[id] !== undefined);
+    const tabs = TABS.filter(({ id }) => props.screens[id] !== undefined).map((tab) =>
+        tab.id === "projects" && props.view === "chats" ? { ...tab, label: "Chats" } : tab,
+    );
     return (
         <View style={styles.fill}>
             {tabs.map(({ id }) => {
