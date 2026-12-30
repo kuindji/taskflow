@@ -869,6 +869,8 @@ const styles = StyleSheet.create({
         fontSize: TYPE.sm,
     },
     optionMeta: {
+        // A long branch leaves half the row to the name.
+        maxWidth: "50%",
         fontSize: TYPE.xs,
     },
     checkColumn: {
@@ -916,6 +918,8 @@ const styles = StyleSheet.create({
         fontSize: TYPE.second,
     },
     triggerMeta: {
+        // A long branch leaves half the row to the name.
+        maxWidth: "50%",
         fontSize: TYPE.xs,
     },
     dimmed: {
