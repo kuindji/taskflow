@@ -80,6 +80,7 @@ export * from "./utils/secret-request";
 export * from "./utils/taskflow-tools";
 export * from "./utils/display-status";
 export * from "./utils/attention";
+export * from "./utils/chat-list";
 export * from "./utils/short-elapsed";
 export * from "./utils/relative-time";
 export * from "./types/html-render";

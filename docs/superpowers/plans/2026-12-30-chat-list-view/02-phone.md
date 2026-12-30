@@ -1,6 +1,6 @@
 # Section 2: Phone
 
-**Consumes:** `chatStateOf`, `groupChats` from section 1.
+**Consumes:** `chatStateOf`, `groupOpenChats` from section 1.
 
 ## Task 1: Rows
 

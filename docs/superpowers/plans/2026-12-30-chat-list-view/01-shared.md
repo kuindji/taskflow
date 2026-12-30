@@ -19,7 +19,7 @@ export function chatStateOf(
     attention: Attention | null,
 ): ChatState;
 export interface ChatGroup<T> { id: ChatGroupId; title: string; rows: T[] }
-export function groupChats<T extends { sessionId: string; createdAt: string; state: ChatState }>(
+export function groupOpenChats<T extends { sessionId: string; createdAt: string; state: ChatState }>(
     rows: readonly T[],
 ): ChatGroup<T>[];
 /** The branch a chat's files are on; null when none is checked out or known. */
@@ -51,7 +51,7 @@ Rules of `chatStateOf`, first match wins:
 
 - [ ] **Step 1: Tests.** One test per table row, plus:
   - SDK with status `attention` and no attention record is `idle` (a backend from before outcomes).
-  - `groupChats` returns groups in the order of `ChatGroupId` above and leaves empty ones out.
+  - `groupOpenChats` returns groups in the order of `ChatGroupId` above and leaves empty ones out.
   - Newest `createdAt` first; an invalid date last; equal dates by session id, the same for a reversed input.
   - The input array isn't changed.
   - `chatBranch`: each state above, a detached HEAD, and a branch switched inside the worktree (the reported one wins).

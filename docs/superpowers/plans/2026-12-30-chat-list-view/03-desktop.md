@@ -1,6 +1,6 @@
 # Section 3: Desktop
 
-**Consumes:** `chatStateOf`, `groupChats` from section 1.
+**Consumes:** `chatStateOf`, `groupOpenChats` from section 1.
 
 ## Task 1: Rows
 
