@@ -45,7 +45,15 @@ export function AttentionScreen(props: {
         rows.map((row) => `${row.sessionId}:${row.attention.approval?.requestId ?? ""}`).join(),
     );
     const placeholder =
-        rows.length === 0 ? attentionPlaceholder(state.kind, ready, loaded, failed) : null;
+        rows.length === 0
+            ? attentionPlaceholder(
+                  state.kind,
+                  ready,
+                  loaded,
+                  failed,
+                  "Nothing needs you right now.",
+              )
+            : null;
 
     return (
         <View style={[styles.screen, { backgroundColor: theme.background }]}>

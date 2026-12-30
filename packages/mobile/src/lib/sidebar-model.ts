@@ -3,6 +3,7 @@ import {
     aggregateDisplayStatus,
     attentionOf,
     attentionReasonText,
+    chatBranch,
     displaySessionStatus,
     getFailedWorktreeRecovery,
     getWorktreeState,
@@ -28,6 +29,7 @@ export interface PillModel {
     sessionId: string;
     type: SessionRef["type"];
     label: string;
+    createdAt: string;
     mode: "sdk" | "cli";
     state: "live" | "interrupted" | "resuming";
     status: PillStatus;
@@ -66,6 +68,10 @@ export interface WorkspaceModel {
     title: string;
     description: string;
     git: GitBadgeModel | null;
+    /** What its files are on now; `git` also has the branch of a worktree that isn't ready. */
+    branch: string | null;
+    /** False while an agent can't start in it: its worktree is being set up, or that failed. */
+    canStart: boolean;
     recovery: FailedWorktreeRecovery | null;
     pills: PillModel[];
     pinnedSeparatorBefore: boolean;
@@ -134,6 +140,7 @@ function buildPills(
             sessionId: session.id,
             type: session.type,
             label: session.label,
+            createdAt: session.createdAt,
             mode,
             state,
             status,
@@ -236,6 +243,8 @@ export function buildMasterWorkspace(
         title: MASTER_WORKSPACE_TITLE,
         description: "",
         git: null,
+        branch: null,
+        canStart: true,
         recovery: null,
         pills: buildPills(input.masterSessions, input),
         pinnedSeparatorBefore: false,
@@ -287,6 +296,8 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
             title: project.name,
             description: "",
             git: projectGit,
+            branch: chatBranch(null, undefined, projectStats?.branch),
+            canStart: true,
             recovery: null,
             pills: projectPills,
             pinnedSeparatorBefore: false,
@@ -300,6 +311,7 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
             const description = trimmedTitle ? trimmedDescription : "";
             const stats = changeStats[task.id] ?? null;
             const failedSubtasks = failedSubtasksByParent.get(task.id) ?? [];
+            const worktreeState = getWorktreeState(task.worktree);
             return {
                 id: task.id,
                 kind: "task",
@@ -308,6 +320,8 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
                 title,
                 description,
                 git: buildTaskGitBadge(task, stats),
+                branch: chatBranch(task.worktree, stats?.branch, projectStats?.branch),
+                canStart: worktreeState === "disabled" || worktreeState === "ready",
                 recovery: getFailedWorktreeRecovery(task, [task], failedSubtasks),
                 pills: buildPills(task.sessions, input),
                 pinnedSeparatorBefore: prev?.pinned === true && !task.pinned,

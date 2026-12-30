@@ -40,18 +40,19 @@ export function buildAttentionList(
 
 /**
  * What the empty list says; null when a failed load is already reported above it. `ready`:
- * requests can be sent. `loaded`: this machine's data has arrived once.
+ * requests can be sent. `loaded`: this machine's data has arrived once. `empty`: what a loaded one says.
  */
 export function attentionPlaceholder(
     kind: ConnectionState["kind"],
     ready: boolean,
     loaded: boolean,
     failed: boolean,
+    empty: string,
 ): string | null {
     if (kind !== "connecting" && kind !== "connected") return "Can't reach this machine.";
     if (kind === "connected" && !ready) return "Reconnecting…";
     if (failed) return null;
-    return loaded ? "Nothing needs you right now." : "Connecting…";
+    return loaded ? empty : "Connecting…";
 }
 
 /** A whole row for VoiceOver. */

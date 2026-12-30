@@ -82,6 +82,8 @@ const workspace: WorkspaceModel = {
     title: "Task",
     description: "",
     git: null,
+    branch: null,
+    canStart: true,
     recovery: null,
     pills: [],
     pinnedSeparatorBefore: false,

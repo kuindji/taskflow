@@ -229,19 +229,18 @@ describe("buildAttentionList", () => {
 });
 
 test("attentionPlaceholder", () => {
+    const EMPTY = "Nothing needs you right now.";
     const unreachable = "Can't reach this machine.";
     // kind, ready, loaded, failed
-    expect(attentionPlaceholder("unreachable", false, true, false)).toBe(unreachable);
-    expect(attentionPlaceholder("revoked", false, true, false)).toBe(unreachable);
-    expect(attentionPlaceholder("connected", false, true, false)).toBe("Reconnecting…");
-    expect(attentionPlaceholder("connected", false, true, true)).toBe("Reconnecting…");
-    expect(attentionPlaceholder("connected", true, true, true)).toBeNull();
-    expect(attentionPlaceholder("connected", true, false, true)).toBeNull();
-    expect(attentionPlaceholder("connecting", false, false, false)).toBe("Connecting…");
-    expect(attentionPlaceholder("connected", true, false, false)).toBe("Connecting…");
-    expect(attentionPlaceholder("connected", true, true, false)).toBe(
-        "Nothing needs you right now.",
-    );
+    expect(attentionPlaceholder("unreachable", false, true, false, EMPTY)).toBe(unreachable);
+    expect(attentionPlaceholder("revoked", false, true, false, EMPTY)).toBe(unreachable);
+    expect(attentionPlaceholder("connected", false, true, false, EMPTY)).toBe("Reconnecting…");
+    expect(attentionPlaceholder("connected", false, true, true, EMPTY)).toBe("Reconnecting…");
+    expect(attentionPlaceholder("connected", true, true, true, EMPTY)).toBeNull();
+    expect(attentionPlaceholder("connected", true, false, true, EMPTY)).toBeNull();
+    expect(attentionPlaceholder("connecting", false, false, false, EMPTY)).toBe("Connecting…");
+    expect(attentionPlaceholder("connected", true, false, false, EMPTY)).toBe("Connecting…");
+    expect(attentionPlaceholder("connected", true, true, false, EMPTY)).toBe(EMPTY);
 });
 
 test("attentionRowLabel", () => {
