@@ -29,6 +29,8 @@ interface Tab {
     label: string;
     sessionId?: string;
     sessionMode?: SessionMode;
+    /** ISO time the session was created. */
+    createdAt?: string;
     filePath?: string;
     url?: string;
     browserTabId?: string;
@@ -116,6 +118,7 @@ function createSessionTab(session: SessionRef): Tab {
         type: session.type,
         label: normalizeSessionLabel(session.type, session.label),
         sessionId: session.id,
+        createdAt: session.createdAt,
         ...(session.mode && { sessionMode: session.mode }),
         sessionState: session.state,
         resumeAvailable: session.state === "interrupted" && Boolean(session.nativeSessionId),

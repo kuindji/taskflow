@@ -335,6 +335,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             type,
             label: normalizeSessionLabel(type, label),
             sessionId,
+            // The machine's own time comes with the records fetched below.
+            createdAt: new Date().toISOString(),
             ...(effectiveMode && { sessionMode: effectiveMode }),
             ...(type === "shell" && { autoTitle: true }),
             ...(isAgentType(type) && { movable: true }),

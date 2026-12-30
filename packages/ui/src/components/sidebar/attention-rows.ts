@@ -27,7 +27,7 @@ export interface AttentionRow {
     attention: Attention;
 }
 
-interface AttentionSources {
+export interface AttentionSources {
     projects: readonly Scoped<Project>[];
     tasks: readonly Scoped<Task>[];
     /** The primary machine's Master chats: the "master" workspace's tabs, both panes. */
@@ -42,24 +42,55 @@ interface AttentionSources {
     unsentSince: Record<string, string>;
 }
 
-/** The SDK chats of live machines that wait on the owner, in the order they are shown. */
-export function buildAttentionRows({
+/** An agent session of a live machine, as a chat or in a terminal, with where it is. */
+export interface OpenChat extends Pick<
+    AttentionRow,
+    "backendId" | "owner" | "sessionId" | "type" | "label"
+> {
+    session: Pick<SessionRef, "mode" | "state">;
+    /** Null for a tab that doesn't know it yet. */
+    createdAt: string | null;
+    attention: Attention | null;
+    /** Null for a Master chat. */
+    project: Scoped<Project> | null;
+    task: Scoped<Task> | null;
+}
+
+export const MASTER_PLACE = "Master Workspace";
+
+export function taskTitle(task: Pick<Task, "title" | "description">): string {
+    return task.title || task.description || "Untitled";
+}
+
+/** The machine's name for a row, or null while all rows are of one machine. */
+export function machineNames(
+    rows: readonly { backendId: string }[],
+    machines: AttentionSources["machines"],
+): (backendId: string) => string | null {
+    const isOne = new Set(rows.map((row) => row.backendId)).size < 2;
+    return (id) => (isOne ? null : (machines.find((m) => m.id === id)?.displayName ?? id));
+}
+
+/** Every agent session of the live machines, in no order. */
+export function openChats({
     projects,
     tasks,
     masterTabs,
     primaryId,
     liveIds,
-    machines,
     sessionStatus,
     pending,
     outcomes,
     unsentSince,
-}: AttentionSources): AttentionRow[] {
-    const rows: AttentionRow[] = [];
+}: Omit<AttentionSources, "machines">): OpenChat[] {
+    const chats: OpenChat[] = [];
 
     function add(
-        session: Pick<SessionRef, "id" | "mode" | "state" | "label"> & { type: Tab["type"] },
-        workspace: Pick<AttentionRow, "backendId" | "owner" | "place">,
+        session: Pick<SessionRef, "id" | "mode" | "state" | "label"> & {
+            type: Tab["type"];
+            createdAt?: string;
+        },
+        workspace: Pick<OpenChat, "backendId" | "owner" | "project" | "task">,
     ) {
         const { id, type, label } = session;
         if (!isAgentType(type)) return;
@@ -73,20 +104,22 @@ export function buildAttentionRows({
             outcome: outcomes[id],
             unsentSince: unsentSince[makeSdkSessionKey(workspace.backendId, id)] ?? null,
         });
-        if (!attention) return;
-        rows.push({
+        chats.push({
             ...workspace,
+            session,
             sessionId: id,
             type,
             label: normalizeSessionLabel(type, label),
+            createdAt: session.createdAt ?? null,
             attention,
         });
     }
 
-    for (const { backendId, id, name, sessions } of projects) {
+    for (const project of projects) {
+        const { backendId, id } = project;
         if (!liveIds.includes(backendId)) continue;
-        for (const session of sessions) {
-            add(session, { backendId, owner: { projectId: id }, place: name });
+        for (const session of project.sessions) {
+            add(session, { backendId, owner: { projectId: id }, project, task: null });
         }
     }
     for (const task of tasks) {
@@ -95,25 +128,37 @@ export function buildAttentionRows({
         const project = projects.find((p) => p.backendId === backendId && p.id === task.projectId);
         // It can't be opened before its project is loaded.
         if (!project) continue;
-        const place = `${project.name} / ${task.title || task.description || "Untitled"}`;
         for (const session of task.sessions) {
-            add(session, { backendId, owner: { taskId: task.id }, place });
+            add(session, { backendId, owner: { taskId: task.id }, project, task });
         }
     }
     if (primaryId && liveIds.includes(primaryId)) {
-        for (const { sessionId, sessionMode, sessionState, type, label } of masterTabs) {
+        for (const tab of masterTabs) {
+            const { sessionId, sessionMode, sessionState, type, label, createdAt } = tab;
             if (!sessionId) continue;
             add(
-                { id: sessionId, mode: sessionMode, state: sessionState, type, label },
-                { backendId: primaryId, owner: { master: true }, place: "Master Workspace" },
+                { id: sessionId, mode: sessionMode, state: sessionState, type, label, createdAt },
+                { backendId: primaryId, owner: { master: true }, project: null, task: null },
             );
         }
     }
 
-    const sorted = sortByAttention(rows);
-    if (new Set(sorted.map((row) => row.backendId)).size < 2) return sorted;
-    return sorted.map((row) => {
-        const machine = machines.find((m) => m.id === row.backendId)?.displayName ?? row.backendId;
-        return { ...row, place: `${machine} · ${row.place}` };
+    return chats;
+}
+
+/** The SDK chats of live machines that wait on the owner, in the order they are shown. */
+export function buildAttentionRows(sources: AttentionSources): AttentionRow[] {
+    const rows: AttentionRow[] = [];
+    for (const chat of openChats(sources)) {
+        const { backendId, owner, sessionId, type, label, attention, project, task } = chat;
+        if (!attention) continue;
+        const name = project?.name ?? MASTER_PLACE;
+        const place = task ? `${name} / ${taskTitle(task)}` : name;
+        rows.push({ backendId, owner, sessionId, type, label, place, attention });
+    }
+    const machineOf = machineNames(rows, sources.machines);
+    return sortByAttention(rows).map((row) => {
+        const machine = machineOf(row.backendId);
+        return machine === null ? row : { ...row, place: `${machine} · ${row.place}` };
     });
 }
