@@ -266,6 +266,16 @@ Copyright 2015 The Rubik Project Authors (https://github.com/googlefonts/rubik)
 
 ---
 
+## Desktop app fonts
+
+The desktop app carries these in `packages/ui/public/fonts/`, next to the full license texts. The `.woff2` files are the original fonts, only compressed.
+
+- **CaskaydiaCove Nerd Font** and **CaskaydiaCove Nerd Font Mono:** Cascadia Code by Microsoft, patched by Nerd Fonts 3.4.0 (https://github.com/ryanoasis/nerd-fonts). SIL Open Font License 1.1, `CascadiaCode-OFL.txt`
+- **JetBrainsMono Nerd Font:** JetBrains Mono 2.304, patched by Nerd Fonts 3.4.0. SIL Open Font License 1.1, `JetBrainsMono-OFL.txt`
+- **Rubik:** version 2.300, variable. SIL Open Font License 1.1, `Rubik-OFL.txt`
+
+---
+
 ## react-native-enriched-markdown (t3code fork)
 
 - **Source:** https://github.com/pingdotgg/enriched-markdown (fork of https://github.com/software-mansion/enriched-markdown), commit `cc403e259d7b68e8135d408f177ddb2be1510387`, packed by t3code at `pingdotgg/t3code@8f52da1d59d9f786251ff0bb2812e632a41fcfde`

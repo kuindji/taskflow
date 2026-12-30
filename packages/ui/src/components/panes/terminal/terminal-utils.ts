@@ -50,4 +50,15 @@ function refreshTerminal(term: Terminal): void {
     term.refresh(0, term.rows - 1);
 }
 
-export { fitTerminal, resizeTerminal, onTerminalInput, refreshTerminal };
+/** Draws the terminal again after its font has loaded: until then it measured a fallback. */
+function redrawWithLoadedFont(term: Terminal): void {
+    const { fontFamily } = term.options;
+    // xterm measures only when the option changes.
+    term.options.fontFamily = "monospace";
+    term.options.fontFamily = fontFamily;
+    // Terminals with the same look share the drawn glyphs, new terminals too.
+    term.clearTextureAtlas();
+    refreshTerminal(term);
+}
+
+export { redrawWithLoadedFont, fitTerminal, resizeTerminal, onTerminalInput, refreshTerminal };

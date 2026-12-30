@@ -3,14 +3,39 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/ui/button";
 import { pickerTrigger } from "@/components/settings/picker-styles";
 import { Input } from "@/components/ui/input";
-import { SettingInput } from "@/components/settings/SettingInput";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
-import { popoverRow, popoverRowSelected } from "@/components/ui/overlay-styles";
+import { menuLabel, popoverRow, popoverRowSelected } from "@/components/ui/overlay-styles";
+import { BUNDLED_FONT_FAMILIES, primaryFontFamily } from "@/lib/fonts";
 import { cn } from "@/lib/utils";
 
 interface FontFamilySelectProps {
     value: string;
     onChange: (family: string) => void;
+}
+
+interface FontGroupProps {
+    label: string;
+    families: readonly string[];
+    selected: string;
+    onSelect: (family: string) => void;
+}
+
+function FontGroup({ label, families, selected, onSelect }: FontGroupProps) {
+    if (families.length === 0) return null;
+    return (
+        <div role="group" aria-label={label}>
+            <div className={menuLabel}>{label}</div>
+            {families.map((family) => (
+                <button
+                    key={family}
+                    type="button"
+                    className={cn(popoverRow, family === selected && popoverRowSelected)}
+                    onClick={() => onSelect(family)}>
+                    <span className="truncate">{family}</span>
+                </button>
+            ))}
+        </div>
+    );
 }
 
 function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
@@ -34,7 +59,9 @@ function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
                 const families = [...new Set(fontData.map((f) => f.family))].sort((a, b) =>
                     a.localeCompare(b),
                 );
-                setFonts(families);
+                // Also how a refused permission can answer.
+                if (families.length === 0) setApiAvailable(false);
+                else setFonts(families);
             })
             .catch(() => {
                 setApiAvailable(false);
@@ -55,12 +82,19 @@ function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
         setOpen(nextOpen);
     }, []);
 
-    const filtered = useMemo(() => {
-        if (!fonts) return [];
-        if (!search) return fonts;
-        const lower = search.toLowerCase();
-        return fonts.filter((f) => f.toLowerCase().includes(lower));
-    }, [fonts, search]);
+    const selected = primaryFontFamily(value);
+    const query = search.trim();
+
+    const { bundled, installed } = useMemo(() => {
+        const lower = query.toLowerCase();
+        const matches = (family: string) => family.toLowerCase().includes(lower);
+        return {
+            bundled: BUNDLED_FONT_FAMILIES.filter(matches),
+            installed: (fonts ?? []).filter(
+                (family) => !BUNDLED_FONT_FAMILIES.includes(family) && matches(family),
+            ),
+        };
+    }, [fonts, query]);
 
     const handleSelect = useCallback(
         (family: string) => {
@@ -70,10 +104,10 @@ function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
         [onChange],
     );
 
-    // Fallback: plain text input when queryLocalFonts is not available
-    if (!apiAvailable) {
-        return <SettingInput value={value} onChange={(e) => onChange(e.target.value)} />;
-    }
+    // Without the list of installed fonts, a typed name is the only way to pick one.
+    const typed = !apiAvailable && query && !bundled.includes(query) ? [query] : [];
+    const loading = apiAvailable && fonts === null;
+    const nothingFound = !loading && bundled.length + installed.length + typed.length === 0;
 
     return (
         <div ref={containerRef} className="min-w-0">
@@ -81,7 +115,7 @@ function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
                 <PopoverTrigger asChild>
                     <Button variant="outline" className={pickerTrigger}>
                         <span className="min-w-0 flex-1 truncate text-left">
-                            {value || "Select font..."}
+                            {selected || "Select font..."}
                         </span>
                         <PenIcon name="chevron" turn="down" className="text-ansi-comment" />
                     </Button>
@@ -93,33 +127,30 @@ function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
                     <div className="border-border border-b p-2">
                         <Input
                             ref={searchRef}
-                            placeholder="Search fonts..."
+                            placeholder={
+                                apiAvailable ? "Search fonts..." : "Search or type a font name..."
+                            }
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                         />
                     </div>
                     <div className="max-h-60 overflow-y-auto p-1">
-                        {fonts === null ? (
+                        <FontGroup
+                            label="Included with Taskflow"
+                            families={bundled}
+                            selected={selected}
+                            onSelect={handleSelect}
+                        />
+                        <FontGroup
+                            label="On this computer"
+                            families={apiAvailable ? installed : typed}
+                            selected={selected}
+                            onSelect={handleSelect}
+                        />
+                        {(loading || nothingFound) && (
                             <div className="text-ansi-comment px-2 py-4 text-center text-xs">
-                                Loading fonts...
+                                {loading ? "Loading fonts..." : "No fonts found"}
                             </div>
-                        ) : filtered.length === 0 ? (
-                            <div className="text-ansi-comment px-2 py-4 text-center text-xs">
-                                No fonts found
-                            </div>
-                        ) : (
-                            filtered.map((family) => (
-                                <button
-                                    key={family}
-                                    type="button"
-                                    className={cn(
-                                        popoverRow,
-                                        family === value && popoverRowSelected,
-                                    )}
-                                    onClick={() => handleSelect(family)}>
-                                    <span className="truncate">{family}</span>
-                                </button>
-                            ))
                         )}
                     </div>
                 </PopoverContent>

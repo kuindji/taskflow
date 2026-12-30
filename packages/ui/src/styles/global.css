@@ -1,4 +1,4 @@
-/* ── Bundled fonts ── */
+/* ── Bundled fonts ── The families are listed in `lib/fonts.ts` too. */
 @font-face {
     font-family: "CaskaydiaCove Nerd Font Mono";
     src: url("/fonts/CaskaydiaCoveNerdFontMono-Regular.ttf") format("truetype");
@@ -53,6 +53,57 @@
     font-family: "JetBrainsMono Nerd Font";
     src: url("/fonts/JetBrainsMonoNerdFont-BoldItalic.ttf") format("truetype");
     font-weight: 700;
+    font-style: italic;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "CaskaydiaCove Nerd Font";
+    src: url("/fonts/CaskaydiaCoveNerdFont-Regular.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: "CaskaydiaCove Nerd Font";
+    src: url("/fonts/CaskaydiaCoveNerdFont-Italic.woff2") format("woff2");
+    font-weight: 400;
+    font-style: italic;
+    font-display: swap;
+}
+@font-face {
+    font-family: "CaskaydiaCove Nerd Font";
+    src: url("/fonts/CaskaydiaCoveNerdFont-SemiBold.woff2") format("woff2");
+    font-weight: 600;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: "CaskaydiaCove Nerd Font";
+    src: url("/fonts/CaskaydiaCoveNerdFont-Bold.woff2") format("woff2");
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: "CaskaydiaCove Nerd Font";
+    src: url("/fonts/CaskaydiaCoveNerdFont-BoldItalic.woff2") format("woff2");
+    font-weight: 700;
+    font-style: italic;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Rubik";
+    src: url("/fonts/Rubik-Variable.woff2") format("woff2");
+    font-weight: 300 900;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: "Rubik";
+    src: url("/fonts/Rubik-ItalicVariable.woff2") format("woff2");
+    font-weight: 300 900;
     font-style: italic;
     font-display: swap;
 }

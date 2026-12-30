@@ -164,6 +164,33 @@ describe("SettingsStore", () => {
         await rm(tempDir, { recursive: true, force: true });
     });
 
+    it("moves saved fonts nobody chose to the current defaults", async () => {
+        const retired = '"CaskaydiaCove Nerd Font Mono", monospace';
+        await writeFile(
+            settingsFile,
+            JSON.stringify({
+                general: { fontFamily: retired, fontSize: 15 },
+                chat: { fontFamily: retired, fontSize: 14 },
+            }),
+        );
+        const { general, chat } = await store.get();
+        expect(general).toMatchObject({ fontFamily: DEFAULT_GENERAL_FONT_FAMILY, fontSize: 15 });
+        expect(chat).toMatchObject({
+            fontFamily: DEFAULT_CHAT_FONT_FAMILY,
+            fontSize: DEFAULT_CHAT_FONT_SIZE,
+        });
+        const saved = JSON.parse(await readFile(settingsFile, "utf-8")) as AppSettings;
+        expect(saved.chat.fontFamily).toBe(DEFAULT_CHAT_FONT_FAMILY);
+    });
+
+    it("keeps saved fonts that were chosen", async () => {
+        const chosen = { fontFamily: "CaskaydiaCove Nerd Font Mono", fontSize: 14 };
+        await writeFile(settingsFile, JSON.stringify({ general: chosen, chat: chosen }));
+        const { general, chat } = await store.get();
+        expect(general).toMatchObject(chosen);
+        expect(chat).toMatchObject(chosen);
+    });
+
     it("updates chat settings and resets them to the defaults with null", async () => {
         const updated = await store.update({
             chat: {

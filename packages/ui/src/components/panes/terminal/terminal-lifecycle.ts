@@ -28,6 +28,7 @@ import type {
     SessionSnapshotResponse,
     XtermTheme,
 } from "@taskflow/shared";
+import { onFontsLoaded } from "@/lib/fonts";
 import { middleTruncate } from "@/lib/middle-truncate";
 import { TimeBudgetedWriter } from "@/lib/time-budgeted-writer";
 import { isTerminalViewportAtBottom } from "@/lib/terminal-viewport";
@@ -36,7 +37,7 @@ import { subscribeTerminalRecovery } from "./terminal-attachment";
 import { createWebLinkHandler, sessionWorkspace } from "./terminal-links";
 import { createFilePathLinkProvider } from "./terminal-link-provider";
 import { createTerminalSizing, type TerminalSizing } from "./terminal-grid";
-import { refreshTerminal, resizeTerminal } from "./terminal-utils";
+import { redrawWithLoadedFont, refreshTerminal, resizeTerminal } from "./terminal-utils";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -80,6 +81,15 @@ useThemeStore.subscribe((state, prevState) => {
         cached.show();
     }
 });
+
+// Runs before the panes fit again, which they do in the next frame.
+const stopFontUpdates = onFontsLoaded((uses) => {
+    for (const { term } of terminalCache.values()) {
+        if (uses(term.options.fontFamily ?? "")) redrawWithLoadedFont(term);
+    }
+});
+
+if (import.meta.hot) import.meta.hot.dispose(stopFontUpdates);
 
 function getTerminalTheme(): XtermTheme {
     return { ...useThemeStore.getState().resolved.xterm };

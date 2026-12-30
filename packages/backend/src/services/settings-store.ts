@@ -476,6 +476,30 @@ function normalizeChatSettings(settings: ChatSettings, defaults: ChatSettings): 
     return changed;
 }
 
+/** What the workspace and the chat both started with before each had its own font. */
+const RETIRED_FONT_FAMILY = '"CaskaydiaCove Nerd Font Mono", monospace';
+const RETIRED_CHAT_FONT_SIZE = 14;
+
+/**
+ * Every save writes the defaults out, so a file can hold fonts nobody chose. A font picked in
+ * Appearance is saved as a bare name, which never equals the retired value.
+ */
+function replaceRetiredFonts(settings: AppSettings, defaults: AppSettings): boolean {
+    let changed = false;
+    if (settings.general.fontFamily === RETIRED_FONT_FAMILY) {
+        settings.general.fontFamily = defaults.general.fontFamily;
+        changed = true;
+    }
+    if (settings.chat.fontFamily === RETIRED_FONT_FAMILY) {
+        settings.chat.fontFamily = defaults.chat.fontFamily;
+        if (settings.chat.fontSize === RETIRED_CHAT_FONT_SIZE) {
+            settings.chat.fontSize = defaults.chat.fontSize;
+        }
+        changed = true;
+    }
+    return changed;
+}
+
 export class SettingsStore {
     private updateListeners = new Set<(settings: AppSettings) => void>();
     // update() is read-modify-write: overlapping calls (two clients, or the
@@ -571,6 +595,7 @@ export class SettingsStore {
                 delete opencodeSettings.defaultVariant;
                 needsMigration = true;
             }
+            needsMigration = replaceRetiredFonts(result, defaults) || needsMigration;
             needsMigration = normalizeChatSettings(result.chat, defaults.chat) || needsMigration;
             needsMigration =
                 normalizeClaudeSettings(result.claude, defaults.claude) || needsMigration;

@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "bun:test";
 import { Terminal } from "@xterm/xterm";
-import { onTerminalInput } from "./terminal-utils";
+import { onTerminalInput, redrawWithLoadedFont } from "./terminal-utils";
 
 const term = new Terminal({ allowProposedApi: true });
 
@@ -31,4 +31,19 @@ it("marks a key press that looks like a cursor report, but not the report", asyn
         ["\x1b[1;2R", false],
         ["\x1b[A", false],
     ]);
+});
+
+it("measures its font again once it has loaded, and keeps the font", () => {
+    const seen: (string | undefined)[] = [];
+    const term = new Terminal({ allowProposedApi: true, fontFamily: '"Rubik", serif' });
+    const core = term as unknown as {
+        _core: {
+            optionsService: { onSpecificOptionChange(key: string, cb: (v: string) => void): void };
+        };
+    };
+    core._core.optionsService.onSpecificOptionChange("fontFamily", (value) => seen.push(value));
+    redrawWithLoadedFont(term);
+    expect(seen.at(-1)).toBe('"Rubik", serif');
+    expect(seen).toHaveLength(2);
+    term.dispose();
 });

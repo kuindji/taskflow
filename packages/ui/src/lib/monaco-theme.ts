@@ -1,9 +1,14 @@
 import * as monaco from "monaco-editor";
 import { isLightColor, type ResolvedTheme } from "@taskflow/shared";
+import { onFontsLoaded } from "./fonts";
 
 const THEME_NAME = "taskflow";
 const RGB_RE = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)$/i;
 const HEX_RE = /^#([0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+// Monaco keeps the character widths it measured, so the caret drifts once the font is swapped in.
+const stopFontUpdates = onFontsLoaded(() => monaco.editor.remeasureFonts());
+if (import.meta.hot) import.meta.hot.dispose(stopFontUpdates);
 
 const FALLBACKS = {
     foreground: "#cdd6f4",

@@ -374,12 +374,11 @@ export const MSG = {
 
 export const DEFAULT_THEME_ID = "baby-sleep";
 
-export const DEFAULT_GENERAL_FONT_FAMILY = '"CaskaydiaCove Nerd Font Mono", monospace';
+export const DEFAULT_GENERAL_FONT_FAMILY = '"CaskaydiaCove Nerd Font", monospace';
 export const DEFAULT_GENERAL_FONT_SIZE = 13;
 
-/** The SDK chat starts in the workspace font, at the 14px its body text always had. */
-export const DEFAULT_CHAT_FONT_FAMILY = DEFAULT_GENERAL_FONT_FAMILY;
-export const DEFAULT_CHAT_FONT_SIZE = 14;
+export const DEFAULT_CHAT_FONT_FAMILY = '"Rubik", sans-serif';
+export const DEFAULT_CHAT_FONT_SIZE = 18;
 export const DEFAULT_CHAT_HIDE_WORK_DETAILS = false;
 export const DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR = "steer" as const;
 /** Maximum queued follow-up prompts per SDK session. */
