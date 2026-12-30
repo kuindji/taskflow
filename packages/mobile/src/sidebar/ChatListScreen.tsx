@@ -1,7 +1,7 @@
 import { LegendList } from "@legendapp/list/react-native";
 import { useMobileStore } from "@taskflow/mobile-core";
 import { useSettledList } from "@taskflow/session-ui/core";
-import { useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { RefreshControl, StyleSheet, View } from "react-native";
 
 import { ConnectionNotices } from "../connection/ConnectionNotices";
@@ -75,6 +75,11 @@ export function ChatListScreen(props: {
         () => [now, selectedSessionId, ready, transport, isUnreachable, theme],
         [now, selectedSessionId, ready, transport, isUnreachable, theme],
     );
+    // The list keeps a drawn row until its data or `extraData` changes, so a row can't hold `onOpen`.
+    const onOpenRef = useRef(onOpen);
+    useEffect(() => {
+        onOpenRef.current = onOpen;
+    }, [onOpen]);
     const renderItem = ({ item }: { item: ChatListItem }): ReactElement => {
         switch (item.kind) {
             case "heading":
@@ -100,7 +105,7 @@ export function ChatListScreen(props: {
                             selected={item.row.sessionId === selectedSessionId}
                             transport={ready ? transport : null}
                             isSettled={isSettled}
-                            onPress={() => onOpen(item.row)}
+                            onPress={() => onOpenRef.current(item.row)}
                         />
                     </View>
                 );
