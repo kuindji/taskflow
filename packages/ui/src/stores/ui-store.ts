@@ -32,6 +32,21 @@ export function updateCollapsedProjectIds(
 type PanelId = "sidebar" | "fileexplorer" | "workspace" | "taskinfo";
 export type { PanelId };
 
+/** What the sidebar lists. */
+type SidebarView = "projects" | "chats";
+export type { SidebarView };
+
+const SIDEBAR_VIEW_KEY = "taskflow.sidebarView";
+
+/** The view this device last chose. */
+function storedSidebarView(): SidebarView {
+    try {
+        return localStorage.getItem(SIDEBAR_VIEW_KEY) === "chats" ? "chats" : "projects";
+    } catch {
+        return "projects";
+    }
+}
+
 type PaneId = "left" | "right";
 export type { PaneId };
 
@@ -82,6 +97,7 @@ interface UIStore {
     cmdHeld: boolean;
     registeredPanels: Set<PanelId>;
     sidebarFocusedItem: { type: "project" | "task"; id: string } | null;
+    sidebarView: SidebarView;
     sidebarWidth: number;
     fileExplorerWidth: number;
     taskInfoWidth: number;
@@ -119,6 +135,7 @@ interface UIStore {
     setMasterWorkspaceActive(active: boolean): void;
     setSessionDropTarget(target: SessionDropTarget | null): void;
     setActiveProject(id: string | null): void;
+    setSidebarView(view: SidebarView): void;
     setSidebarWidth(width: number): void;
     setFileExplorerWidth(width: number): void;
     setTaskInfoWidth(width: number): void;
@@ -185,6 +202,7 @@ export const useUIStore = create<UIStore>((set, get) => ({
     cmdHeld: false,
     registeredPanels: new Set<PanelId>(["sidebar", "workspace"]),
     sidebarFocusedItem: null,
+    sidebarView: storedSidebarView(),
     sidebarWidth: 220,
     fileExplorerWidth: 220,
     taskInfoWidth: 220,
@@ -296,6 +314,14 @@ export const useUIStore = create<UIStore>((set, get) => ({
     },
     setActiveProject(id) {
         set({ activeProjectId: id, ...(id ? { masterWorkspaceActive: false } : {}) });
+    },
+    setSidebarView(view) {
+        set({ sidebarView: view });
+        try {
+            localStorage.setItem(SIDEBAR_VIEW_KEY, view);
+        } catch (err) {
+            console.warn("[taskflow] couldn't save the sidebar's view", err);
+        }
     },
     setSidebarWidth(width) {
         set({ sidebarWidth: width });

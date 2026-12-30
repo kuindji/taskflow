@@ -1,63 +1,21 @@
 import { useMemo, useRef, useState } from "react";
 import { attentionReasonText, shortElapsed } from "@taskflow/shared";
-import { useSdkSessionStore, useSettledList } from "@taskflow/session-ui/core";
+import { useSettledList } from "@taskflow/session-ui/core";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { StatusDot } from "@/components/ui/status-dot";
 import { AGENT_META } from "@/components/workspace/tab-constants";
-import { MASTER_WORKSPACE_KEY } from "@/hooks/useActiveWorkspace";
-import { useLiveBackendIds } from "@/hooks/useLiveBackendIds";
 import { useMinuteClock } from "@/hooks/useMinuteClock";
 import { openSession } from "@/lib/open-session";
 import { cn } from "@/lib/utils";
-import { useBackendStore } from "@/stores/backend-store";
-import { useProjectStore } from "@/stores/project-store";
-import { useSessionStore } from "@/stores/session-store";
-import { useTaskStore } from "@/stores/task-store";
 import { AttentionApproval } from "./AttentionApproval";
 import { buildAttentionRows, type AttentionRow } from "./attention-rows";
+import { useOpenChatSources } from "./hooks/useOpenChatSources";
 
 function useAttentionRows(): AttentionRow[] {
-    const projects = useProjectStore((s) => s.projects);
-    const tasks = useTaskStore((s) => s.tasks);
-    const masterLeft = useSessionStore((s) => s.tabsByWorkspace[MASTER_WORKSPACE_KEY]);
-    const masterRight = useSessionStore((s) => s.tabsByWorkspace[`${MASTER_WORKSPACE_KEY}:right`]);
-    const sessionStatus = useSessionStore((s) => s.sessionStatus);
-    const pending = useSessionStore((s) => s.pendingRequestsBySession);
-    const outcomes = useSessionStore((s) => s.sdkOutcomes);
-    const unsentSince = useSdkSessionStore((s) => s.unsentSinceBySession);
-    const machines = useBackendStore((s) => s.machines);
-    const primaryId = useBackendStore((s) => s.primaryId);
-    const liveIds = useLiveBackendIds();
-    return useMemo(
-        () =>
-            buildAttentionRows({
-                projects,
-                tasks,
-                masterTabs: [...(masterLeft ?? []), ...(masterRight ?? [])],
-                primaryId,
-                liveIds,
-                machines,
-                sessionStatus,
-                pending,
-                outcomes,
-                unsentSince,
-            }),
-        [
-            projects,
-            tasks,
-            masterLeft,
-            masterRight,
-            primaryId,
-            liveIds,
-            machines,
-            sessionStatus,
-            pending,
-            outcomes,
-            unsentSince,
-        ],
-    );
+    const sources = useOpenChatSources();
+    return useMemo(() => buildAttentionRows(sources), [sources]);
 }
 
 function AttentionList({ rows, onOpened }: { rows: AttentionRow[]; onOpened: () => void }) {

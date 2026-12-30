@@ -11,12 +11,19 @@ import { useProjectStore } from "@/stores/project-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useNotificationStore } from "@/stores/notification-store";
 import { useSettingsStore } from "@/stores/settings-store";
-import { SIDEBAR_MAX, updateCollapsedProjectIds, useUIStore } from "@/stores/ui-store";
+import {
+    SIDEBAR_MAX,
+    type SidebarView,
+    updateCollapsedProjectIds,
+    useUIStore,
+} from "@/stores/ui-store";
 import { useWsStatus } from "@/providers/ws-context";
 import { useSidebarNavigation } from "./hooks/useSidebarNavigation";
 import { ProjectGroup } from "./ProjectGroup";
 import { MachineSection } from "./MachineSection";
 import { groupProjectsByMachine, shownProjects } from "./machine-groups";
+import { ChatList } from "./ChatList";
+import { NewChatDialog } from "./NewChatDialog";
 import { NoDragSpacer } from "./NoDragSpacer";
 import { TaskDropZone } from "./TaskDropZone";
 import { NewProjectDialog } from "./NewProjectDialog";
@@ -29,6 +36,7 @@ import { groupTasksByParent } from "./task-groups";
 import { UpdateDialog } from "./UpdateDialog";
 import { OfflineIndicator } from "./OfflineIndicator";
 import { SidebarToolbar } from "./SidebarToolbar";
+import { SidebarViewSwitch } from "./SidebarViewSwitch";
 import { MachinesMenu } from "./MachinesMenu";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
@@ -60,6 +68,7 @@ export function TaskSidebar() {
     const toggleScheduleManagement = useUIStore((s) => s.toggleScheduleManagement);
     const toggleAppearance = useUIStore((s) => s.toggleAppearance);
     const [newProjectOpen, setNewProjectOpen] = useState(false);
+    const [newChatOpen, setNewChatOpen] = useState(false);
     const [projectError, setProjectError] = useState<string | null>(null);
     const [updateStatus, setUpdateStatus] = useState<DesktopUpdateState>({
         status: "idle",
@@ -107,7 +116,16 @@ export function TaskSidebar() {
     );
     const badgeIndexById = useMemo(() => new Map(shown.map((p, i) => [p.id, i])), [shown]);
 
-    useSidebarNavigation(shown, tasksByProject);
+    const storedView = useUIStore((s) => s.sidebarView);
+    const setSidebarView = useUIStore((s) => s.setSidebarView);
+    // Archived tasks and projects are listed only as projects.
+    const view = showArchive || showArchivedProjects ? "projects" : storedView;
+    const handleViewChange = (next: SidebarView) => {
+        if (next === "chats") setShowArchivedProjects(false);
+        setSidebarView(next);
+    };
+
+    useSidebarNavigation(shown, tasksByProject, view === "projects");
 
     const reorderProjects = useProjectStore((s) => s.reorderProjects);
     const allProjects = useProjectStore((s) => s.projects);
@@ -415,61 +433,87 @@ export function TaskSidebar() {
                         </span>
                     ) : (
                         <>
+                            <SidebarViewSwitch view={view} onChange={handleViewChange} />
+                            {view === "chats" && (
+                                <Button
+                                    variant="ghost"
+                                    size={useIconOnlyActionButtons ? "icon-xs" : "xs"}
+                                    onClick={() => setNewChatOpen(true)}
+                                    aria-label="New chat"
+                                    tooltip="New chat"
+                                    tooltipSide="bottom"
+                                    className="[-webkit-app-region:no-drag]">
+                                    <PenIcon name="plus" className="h-4 w-4" />
+                                    {!useIconOnlyActionButtons && "Chat"}
+                                </Button>
+                            )}
                             <NewTaskControl
                                 tooltipSide="bottom"
                                 iconOnly={useIconOnlyActionButtons}
                             />
-                            <Button
-                                variant="ghost"
-                                size={useIconOnlyActionButtons ? "icon-xs" : "xs"}
-                                onClick={() => handleOpenProjectDialog()}
-                                tooltip={useIconOnlyActionButtons ? "New project" : undefined}
-                                tooltipSide="bottom"
-                                className="[-webkit-app-region:no-drag]">
-                                {useIconOnlyActionButtons ? (
-                                    <PenIcon name="folder-plus" className="h-4 w-4" />
-                                ) : (
-                                    <>
-                                        <PenIcon name="plus" className="h-4 w-4" />
-                                        Project
-                                    </>
-                                )}
-                            </Button>
+                            {view === "projects" && (
+                                <Button
+                                    variant="ghost"
+                                    size={useIconOnlyActionButtons ? "icon-xs" : "xs"}
+                                    onClick={() => handleOpenProjectDialog()}
+                                    tooltip={useIconOnlyActionButtons ? "New project" : undefined}
+                                    tooltipSide="bottom"
+                                    className="[-webkit-app-region:no-drag]">
+                                    {useIconOnlyActionButtons ? (
+                                        <PenIcon name="folder-plus" className="h-4 w-4" />
+                                    ) : (
+                                        <>
+                                            <PenIcon name="plus" className="h-4 w-4" />
+                                            Project
+                                        </>
+                                    )}
+                                </Button>
+                            )}
                         </>
                     )}
                 </div>
             </Toolbar>
             <TaskDropZone className="flex-1 overflow-x-hidden overflow-y-auto pt-0.5 pb-1">
-                {!showArchive &&
-                    machineGroups.local.length === 0 &&
-                    machineGroups.remote.length === 0 && (
-                        <div className="text-muted-foreground p-3 text-sm">
-                            <div className="mb-2">
-                                {projects.length === 0 ? "No projects yet." : "No active projects."}
+                {view === "chats" ? (
+                    <ChatList />
+                ) : (
+                    <>
+                        {!showArchive &&
+                            machineGroups.local.length === 0 &&
+                            machineGroups.remote.length === 0 && (
+                                <div className="text-muted-foreground p-3 text-sm">
+                                    <div className="mb-2">
+                                        {projects.length === 0
+                                            ? "No projects yet."
+                                            : "No active projects."}
+                                    </div>
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => handleOpenProjectDialog()}
+                                        className="text-accent [-webkit-app-region:no-drag]">
+                                        Add Project
+                                    </Button>
+                                </div>
+                            )}
+                        {showArchive && displayTasks.length === 0 && (
+                            <div className="text-muted-foreground p-3 text-sm">
+                                No archived tasks.
                             </div>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleOpenProjectDialog()}
-                                className="text-accent [-webkit-app-region:no-drag]">
-                                Add Project
-                            </Button>
-                        </div>
-                    )}
-                {showArchive && displayTasks.length === 0 && (
-                    <div className="text-muted-foreground p-3 text-sm">No archived tasks.</div>
+                        )}
+                        {renderProjectList(machineGroups.local)}
+                        {machineGroups.remote.map(({ machine, projects: machineProjects }) => (
+                            <MachineSection
+                                key={machine.id}
+                                machine={machine}
+                                projects={machineProjects}
+                                open={!collapsedMachineIds.has(machine.id)}
+                                onOpenChange={(open) => handleMachineOpenChange(machine.id, open)}
+                                renderProjects={renderProjectList}
+                            />
+                        ))}
+                    </>
                 )}
-                {renderProjectList(machineGroups.local)}
-                {machineGroups.remote.map(({ machine, projects: machineProjects }) => (
-                    <MachineSection
-                        key={machine.id}
-                        machine={machine}
-                        projects={machineProjects}
-                        open={!collapsedMachineIds.has(machine.id)}
-                        onOpenChange={(open) => handleMachineOpenChange(machine.id, open)}
-                        renderProjects={renderProjectList}
-                    />
-                ))}
             </TaskDropZone>
             {/* <Separator /> */}
             {/* The buttons shrink: at the narrowest width they don't all fit at full size. */}
@@ -520,6 +564,7 @@ export function TaskSidebar() {
                     onSettings={openSettings}
                 />
             </Toolbar>
+            <NewChatDialog open={newChatOpen} onOpenChange={setNewChatOpen} />
             <NewProjectDialog
                 open={newProjectOpen}
                 onOpenChange={handleProjectDialogChange}

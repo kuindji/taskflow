@@ -1,5 +1,5 @@
 import { useMemo, useState, useCallback, type MouseEvent } from "react";
-import { cva, type VariantProps } from "class-variance-authority";
+import type { VariantProps } from "class-variance-authority";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { Task, SessionRef } from "@taskflow/shared";
 import { useShallow } from "zustand/react/shallow";
@@ -46,6 +46,7 @@ import { useRunMenu } from "@/hooks/useRunMenu";
 import { RunMenuItems } from "@/components/shared/RunMenuItems";
 import type { MenuComponents } from "@/components/shared/RunMenuItems";
 import { FlowInputDialog } from "@/components/flows/FlowInputDialog";
+import { sidebarRowVariants } from "./row-variants";
 import { SessionBadge } from "./SessionBadge";
 
 const contextMenuComponents: MenuComponents = {
@@ -55,19 +56,6 @@ const contextMenuComponents: MenuComponents = {
     Item: ContextMenuItem,
     Separator: ContextMenuSeparator,
 };
-
-const taskCardVariants = cva(
-    "px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors duration-300 hover:bg-[var(--row-hover,color-mix(in_oklab,var(--accent)_5%,transparent))]",
-    {
-        variants: {
-            active: {
-                true: "bg-[var(--row-selected,color-mix(in_oklab,var(--accent)_15%,transparent))] hover:bg-[var(--row-selected,color-mix(in_oklab,var(--accent)_15%,transparent))] text-foreground",
-                false: "text-secondary-foreground",
-            },
-        },
-        defaultVariants: { active: false },
-    },
-);
 
 const emptySessions: SessionRef[] = [];
 
@@ -83,7 +71,7 @@ function isWorktreeChoice(value: string): value is WorktreeChoice {
     return value in WORKTREE_CHOICES;
 }
 
-interface TaskCardProps extends VariantProps<typeof taskCardVariants> {
+interface TaskCardProps extends VariantProps<typeof sidebarRowVariants> {
     task: Scoped<Task>;
     projectId: string;
     projectPath: string;
@@ -178,7 +166,7 @@ export function TaskCard({
     const cardClasses = useMemo(
         () =>
             cn(
-                taskCardVariants({ active: isActive }),
+                sidebarRowVariants({ active: isActive }),
                 contextMenuOpen &&
                     !isActive &&
                     "bg-[var(--row-hover,color-mix(in_oklab,var(--accent)_8%,transparent))] text-foreground",

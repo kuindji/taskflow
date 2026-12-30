@@ -138,8 +138,13 @@ function handleSidebarArrow(
  * `shownProjects` is the sidebar's own top-to-bottom list, so navigation and
  * number badges follow the machine sections rather than the store's load order.
  * `shownTasks` is what those projects list: the archived tasks in the archive view.
+ * While the chats are listed instead, `enabled` is false and only Cmd+0 is handled here.
  */
-function useSidebarNavigation(shownProjects: readonly Scoped<Project>[], shownTasks: ShownTasks) {
+function useSidebarNavigation(
+    shownProjects: readonly Scoped<Project>[],
+    shownTasks: ShownTasks,
+    enabled = true,
+) {
     const shownRef = useRef(shownProjects);
     const shownTasksRef = useRef(shownTasks);
     useEffect(() => {
@@ -155,7 +160,7 @@ function useSidebarNavigation(shownProjects: readonly Scoped<Project>[], shownTa
             const state = useUIStore.getState();
             if (state.focusedPanel !== "sidebar" || state.navigationMode) return;
 
-            if (ARROW_KEYS.includes(e.key)) {
+            if (enabled && ARROW_KEYS.includes(e.key)) {
                 e.preventDefault();
                 handleSidebarArrow(e.key, shownRef.current, shownTasksRef.current);
                 return;
@@ -171,6 +176,7 @@ function useSidebarNavigation(shownProjects: readonly Scoped<Project>[], shownTa
                 return;
             }
 
+            if (!enabled) return;
             const digit = parseInt(e.key, 10);
             if (digit >= 1 && digit <= 9 && !e.altKey) {
                 e.preventDefault();
@@ -180,7 +186,7 @@ function useSidebarNavigation(shownProjects: readonly Scoped<Project>[], shownTa
 
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, []);
+    }, [enabled]);
 }
 
 export { useSidebarNavigation };
