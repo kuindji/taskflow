@@ -251,8 +251,8 @@ describe("MobileAccessSection", () => {
         expect(container.textContent).toContain("Connected");
         expect(container.textContent).toContain("iPad Pro");
         expect(container.textContent).toContain("Offline");
-        expect(container.textContent).toContain("Push key");
-        expect(container.textContent).toContain("Choose .p8 file");
+        expect(container.textContent).toContain("Notifications go through Taskflow's relay");
+        expect(container.textContent).toContain("Add your own key");
 
         // Click Pair Mobile Device
         const pairButton = [...container.querySelectorAll("button")].find((b) =>

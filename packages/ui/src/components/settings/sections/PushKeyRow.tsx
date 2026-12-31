@@ -12,9 +12,11 @@ import type { MobileAccessTransport } from "./MobileAccessSection";
 /** Apple's files are about 260 bytes. */
 const MAX_FILE_BYTES = 10 * 1024;
 
-const INTRO =
-    "Lets this Mac notify your phone while the app is closed. Create an APNs key for all topics at developer.apple.com → Certificates, Identifiers & Profiles → Keys. It needs a paid developer account and must belong to the team that signed the app.";
-const UNSUPPORTED = "Push keys are kept in the macOS Keychain, so this needs a Mac.";
+const CREATE_KEY =
+    "Create an APNs key for all topics at developer.apple.com → Certificates, Identifiers & Profiles → Keys. It needs a paid developer account and must belong to the team that signed the app.";
+const WITH_KEY = `Lets this Mac notify your phone while the app is closed. ${CREATE_KEY}`;
+const RELAY = "Notifications go through Taskflow's relay, which can't read them.";
+const WITHOUT_KEY = `${RELAY} Add your own key only if you build the iPhone app yourself.`;
 
 interface PushKeyRowProps {
     backendId: string;
@@ -30,14 +32,14 @@ function keyIdFromFileName(name: string): string | null {
     return /^AuthKey_([A-Z0-9]{10})\b/i.exec(name)?.[1] ?? null;
 }
 
-/** The key for Apple's push service. A machine has a key of its own, so each starts afresh. */
+/** How a machine notifies phones. Each has a key of its own or none, so each starts afresh. */
 export function PushKeyRow(props: PushKeyRowProps) {
     return <PushKeySettings key={props.backendId} {...props} />;
 }
 
 function PushKeySettings({ backendId, transport }: PushKeyRowProps) {
     const [status, setStatus] = useState<PushKeyStatus | null>(null);
-    const [replacing, setReplacing] = useState(false);
+    const [editing, setEditing] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [results, setResults] = useState<PushTestResponse["results"]>([]);
@@ -92,21 +94,32 @@ function PushKeySettings({ backendId, transport }: PushKeyRowProps) {
             setResults(answer.results);
         });
 
-    const showReplace = (next: boolean) => {
-        setReplacing(next);
+    const showForm = (next: boolean) => {
+        setEditing(next);
         setError(null);
         setResults([]);
     };
 
-    if (!status) return <PushKeyIntro text={INTRO} />;
-    if (status.state === "unsupported") return <PushKeyIntro text={UNSUPPORTED} />;
+    if (!status) return null;
 
-    const hasKey = status.state !== "none";
+    const hasKey = status.state === "set" || status.state === "error";
+    const testButton = (
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => void sendTest()}>
+            Send test
+        </Button>
+    );
     return (
         <div ref={rowRef} className="flex flex-col gap-2">
-            <PushKeyIntro text={INTRO} />
+            <div className="flex flex-col gap-0.5">
+                <span className="text-secondary-foreground text-[13px] font-medium">
+                    {hasKey ? "Push key" : "Notifications"}
+                </span>
+                <p className="text-muted-foreground text-[12px]">
+                    {hasKey ? WITH_KEY : status.state === "none" ? WITHOUT_KEY : RELAY}
+                </p>
+            </div>
 
-            {!hasKey || replacing ? (
+            {editing ? (
                 <PushKeyForm
                     busy={busy}
                     onFileRefused={setError}
@@ -114,10 +127,23 @@ function PushKeySettings({ backendId, transport }: PushKeyRowProps) {
                         const saved = await run(async () =>
                             changeKey(MSG.PUSH_KEY_SET, await readKey()),
                         );
-                        if (saved) setReplacing(false);
+                        if (saved) setEditing(false);
                     }}
-                    onCancel={hasKey ? () => showReplace(false) : undefined}
+                    onCancel={() => showForm(false)}
                 />
+            ) : !hasKey ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                    {testButton}
+                    {status.state === "none" && (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => showForm(true)}>
+                            Add your own key
+                        </Button>
+                    )}
+                </div>
             ) : (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     {status.state === "set" ? (
@@ -129,13 +155,7 @@ function PushKeySettings({ backendId, transport }: PushKeyRowProps) {
                     )}
                     <div className="flex items-center gap-1.5">
                         {status.state === "set" ? (
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={busy}
-                                onClick={() => void sendTest()}>
-                                Send test
-                            </Button>
+                            testButton
                         ) : (
                             <Button
                                 variant="outline"
@@ -149,7 +169,7 @@ function PushKeySettings({ backendId, transport }: PushKeyRowProps) {
                             variant="outline"
                             size="sm"
                             disabled={busy}
-                            onClick={() => showReplace(true)}>
+                            onClick={() => showForm(true)}>
                             Replace
                         </Button>
                         <Button
@@ -161,6 +181,10 @@ function PushKeySettings({ backendId, transport }: PushKeyRowProps) {
                         </Button>
                     </div>
                 </div>
+            )}
+
+            {editing && !hasKey && (
+                <p className="text-muted-foreground text-[12px]">{CREATE_KEY}</p>
             )}
 
             {error && (
@@ -184,21 +208,12 @@ function PushKeySettings({ backendId, transport }: PushKeyRowProps) {
     );
 }
 
-function PushKeyIntro({ text }: { text: string }) {
-    return (
-        <div className="flex flex-col gap-0.5">
-            <span className="text-secondary-foreground text-[13px] font-medium">Push key</span>
-            <p className="text-muted-foreground text-[12px]">{text}</p>
-        </div>
-    );
-}
-
 interface PushKeyFormProps {
     busy: boolean;
     onFileRefused: (message: string | null) => void;
     /** `readKey` reads the file, so that its text is only held while it is sent. */
     onSave: (readKey: () => Promise<PushKeySetPayload>) => Promise<void>;
-    onCancel?: () => void;
+    onCancel: () => void;
 }
 
 function PushKeyForm({ busy, onFileRefused, onSave, onCancel }: PushKeyFormProps) {
@@ -274,16 +289,9 @@ function PushKeyForm({ busy, onFileRefused, onSave, onCancel }: PushKeyFormProps
                 disabled={busy || !file || !keyId.trim() || !teamId.trim()}>
                 Save
             </Button>
-            {onCancel && (
-                <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={onCancel}>
-                    Cancel
-                </Button>
-            )}
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onCancel}>
+                Cancel
+            </Button>
         </form>
     );
 }

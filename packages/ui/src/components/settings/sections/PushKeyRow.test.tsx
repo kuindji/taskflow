@@ -77,15 +77,31 @@ function mount(answer: Answer) {
 const keyFile = (name = "AuthKey_ABC123DEFG.p8", content = P8) => new File([content], name);
 
 describe("PushKeyRow", () => {
-    test("without a key: a file, two IDs and Save", async () => {
+    test("without a key: the relay, a test, and a key only for those who want one", async () => {
         const row = mount(() => ({ state: "none" }));
         await row.show("mac");
-        expect(row.text()).toContain("Push key");
-        expect(row.text()).toContain("Create an APNs key for all topics at developer.apple.com");
+        expect(row.text()).toContain(
+            "Notifications go through Taskflow's relay, which can't read them. Add your own key only if you build the iPhone app yourself.",
+        );
+        expect(row.text()).not.toContain("developer.apple.com");
+        expect(row.button("Send test")?.disabled).toBe(false);
+        expect(row.button("Choose .p8 file")).toBeUndefined();
+        expect(document.querySelector("input")).toBeNull();
+    });
+
+    test("adding a key: a file, two IDs, Save, where to get one, and a way back", async () => {
+        const row = mount(() => ({ state: "none" }));
+        await row.show("mac");
+        await row.click("Add your own key");
         expect(row.button("Choose .p8 file")).toBeDefined();
         expect(row.button("Save")?.disabled).toBe(true);
         expect(row.button("Send test")).toBeUndefined();
-        expect(row.button("Cancel")).toBeUndefined();
+        const text = row.text();
+        const help = text.indexOf("Create an APNs key for all topics at developer.apple.com");
+        expect(help).toBeGreaterThan(text.indexOf("Save"));
+        await row.click("Cancel");
+        expect(row.button("Add your own key")).toBeDefined();
+        expect(row.text()).not.toContain("developer.apple.com");
     });
 
     test("with a key: its IDs and what can be done with it", async () => {
@@ -98,15 +114,23 @@ describe("PushKeyRow", () => {
             expect(row.button(name)).toBeDefined();
         }
         expect(row.button("Save")).toBeUndefined();
+        expect(row.text()).toContain("Create an APNs key for all topics at developer.apple.com");
+        expect(row.text()).not.toContain("relay");
     });
 
-    test("on another system: only why there is none", async () => {
-        const row = mount(() => ({ state: "unsupported" }));
+    test("on another system: the relay and a test, and no key to add", async () => {
+        const results = [{ deviceName: "iPhone", ok: true, message: null }];
+        const row = mount((type) =>
+            type === MSG.PUSH_TEST ? { results } : { state: "unsupported" },
+        );
         await row.show("linux");
         expect(row.text()).toContain(
-            "Push keys are kept in the macOS Keychain, so this needs a Mac.",
+            "Notifications go through Taskflow's relay, which can't read them.",
         );
-        expect(document.querySelector("button")).toBeNull();
+        expect(row.text()).not.toContain("your own key");
+        expect(document.querySelectorAll("button")).toHaveLength(1);
+        await row.click("Send test");
+        expect(row.text()).toContain("iPhone: sent");
     });
 
     test("a Keychain that refuses says so and can be asked again", async () => {
@@ -125,6 +149,7 @@ describe("PushKeyRow", () => {
     test("Apple's file name fills in the key ID; another name leaves what was typed", async () => {
         const row = mount(() => ({ state: "none" }));
         await row.show("mac");
+        await row.click("Add your own key");
         await row.choose(keyFile());
         expect(row.field("Key ID").value).toBe("ABC123DEFG");
         expect(row.text()).toContain("AuthKey_ABC123DEFG.p8");
@@ -136,6 +161,7 @@ describe("PushKeyRow", () => {
     test("Save sends the file's text and forgets the file", async () => {
         const row = mount((type) => (type === MSG.PUSH_KEY_SET ? SET : { state: "none" }));
         await row.show("mac");
+        await row.click("Add your own key");
         await row.choose(keyFile());
         await row.type("Team ID", "9SX8S58CA8");
         await row.click("Save");
@@ -158,6 +184,7 @@ describe("PushKeyRow", () => {
             return { state: "none" };
         });
         await row.show("mac");
+        await row.click("Add your own key");
         await row.choose(keyFile());
         await row.type("Team ID", "short");
         await row.click("Save");
@@ -181,8 +208,9 @@ describe("PushKeyRow", () => {
         await row.type("Team ID", "9SX8S58CA8");
         await row.click("Save");
         expect(row.text()).toContain("Couldn't save the push key in the Keychain.");
-        // Nothing to go back to.
-        expect(row.button("Cancel")).toBeUndefined();
+        await row.click("Cancel");
+        expect(row.text()).toContain("Notifications go through Taskflow's relay");
+        expect(row.text()).not.toContain("Key ABC123DEFG");
     });
 
     test("Replace can be cancelled", async () => {
@@ -197,7 +225,7 @@ describe("PushKeyRow", () => {
         expect(row.sent(MSG.PUSH_KEY_SET)).toEqual([]);
     });
 
-    test("Remove goes back to entering a key; a failure keeps it and says why", async () => {
+    test("Remove goes back to the relay; a failure keeps it and says why", async () => {
         let fail = true;
         const row = mount((type) => {
             if (type !== MSG.PUSH_KEY_REMOVE) return SET;
@@ -211,7 +239,8 @@ describe("PushKeyRow", () => {
         fail = false;
         await row.click("Remove");
         expect(row.text()).not.toContain("Couldn't remove");
-        expect(row.button("Choose .p8 file")).toBeDefined();
+        expect(row.text()).toContain("Notifications go through Taskflow's relay");
+        expect(row.button("Add your own key")).toBeDefined();
     });
 
     test("Send test shows the answer for each phone, or why nothing was sent", async () => {
@@ -238,6 +267,18 @@ describe("PushKeyRow", () => {
         expect(row.text()).not.toContain("iPhone: sent");
     });
 
+    test("without a key a test can fail for one phone and says why", async () => {
+        const message = "Open Taskflow on this device once, so it can receive notifications.";
+        const results = [{ deviceName: "iPad", ok: false, message }];
+        const row = mount((type) => (type === MSG.PUSH_TEST ? { results } : { state: "none" }));
+        await row.show("mac");
+        await row.click("Send test");
+        expect(row.text()).toContain(`iPad: ${message}`);
+        // It was about the state before.
+        await row.click("Add your own key");
+        expect(row.text()).not.toContain("iPad");
+    });
+
     test("one thing at a time", async () => {
         const answer = Promise.withResolvers<PushTestResponse>();
         const row = mount((type) => (type === MSG.PUSH_TEST ? answer.promise : SET));
@@ -262,14 +303,15 @@ describe("PushKeyRow", () => {
         await act(async () => {
             answer.resolve({ results: [{ deviceName: "iPhone", ok: true, message: null }] });
         });
-        expect(row.text()).not.toContain("iPhone");
+        expect(row.text()).not.toContain("iPhone: sent");
         expect(row.text()).not.toContain("ABC123DEFG");
-        expect(row.button("Choose .p8 file")?.disabled).toBe(false);
+        expect(row.button("Add your own key")?.disabled).toBe(false);
     });
 
     test("a file too big for a key is refused unread", async () => {
         const row = mount(() => ({ state: "none" }));
         await row.show("mac");
+        await row.click("Add your own key");
         await row.type("Team ID", "9SX8S58CA8");
         await row.choose(keyFile("AuthKey_ABC123DEFG.p8", "x".repeat(10 * 1024 + 1)));
         expect(row.text()).toContain("That file isn't an Apple push key");
