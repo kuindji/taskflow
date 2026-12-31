@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createDecipheriv } from "node:crypto";
-import type { RelaySendRequest, RelaySendResponse } from "@taskflow/shared/push-relay";
+import {
+    APNS_UNREACHABLE,
+    RELAY_MESSAGES,
+    type RelaySendRequest,
+    type RelaySendResponse,
+} from "@taskflow/shared/push-relay";
 import {
     createRelayClient,
     type RelayClient,
@@ -100,13 +105,47 @@ describe("relay client", () => {
     });
 
     test.each<[string, RelaySendResponse]>([
-        ["a dead token", { ok: false, reason: "bad-token", message: "Unregistered" }],
-        ["a refused ticket", { ok: false, reason: "bad-ticket", message: "Refused" }],
-        ["a failure", { ok: false, reason: "failed", message: "A problem" }],
-        ["a wait", { ok: false, reason: "failed", message: "Too many", retryAfterMs: 60_000 }],
+        [
+            "a dead token",
+            {
+                ok: false,
+                reason: "bad-token",
+                message: "Apple refused the notification: Unregistered",
+            },
+        ],
+        [
+            "a refused ticket",
+            { ok: false, reason: "bad-ticket", message: RELAY_MESSAGES.badTicket },
+        ],
+        ["a failure", { ok: false, reason: "failed", message: RELAY_MESSAGES.problem }],
+        [
+            "a wait",
+            {
+                ok: false,
+                reason: "failed",
+                message: RELAY_MESSAGES.tooMany,
+                retryAfterMs: 60_000,
+            },
+        ],
+        ["Apple being away", APNS_UNREACHABLE],
     ])("passes on %s", async (_name, response) => {
         const relay = clientFor(() => Response.json(response));
         expect(await relay.send(MESSAGE, always)).toEqual(response);
+    });
+
+    test.each<[string, string]>([
+        ["the ticket", `Refused ${MESSAGE.access.ticket}`],
+        ["a word after Apple's", `Apple refused the notification: ${MESSAGE.access.ticket}`],
+        ["anything unknown", "Visit https://example.com"],
+    ])("doesn't repeat %s from an answer, but keeps what it means", async (_name, message) => {
+        for (const reason of ["bad-ticket", "bad-token", "failed"] as const) {
+            const relay = clientFor(() => Response.json({ ok: false, reason, message }));
+            expect(await relay.send(MESSAGE, always)).toEqual({
+                ok: false,
+                reason,
+                message: RELAY_MESSAGES.problem,
+            });
+        }
     });
 
     test.each<[string, () => Response]>([

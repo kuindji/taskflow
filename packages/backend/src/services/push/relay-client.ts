@@ -1,5 +1,7 @@
 import type { PushRelayAccess } from "@taskflow/shared";
 import {
+    isRelayMessage,
+    RELAY_MESSAGES,
     RELAY_PATHS,
     type PushSendFailure,
     type RelaySendRequest,
@@ -57,8 +59,10 @@ function parseAnswer(text: string): RelaySendResponse | null {
     }
     if (!isRecord(value)) return null;
     if (value.ok === true) return { ok: true };
-    const { ok, reason, message, retryAfterMs } = value;
-    if (ok !== false || typeof message !== "string") return null;
+    const { ok, reason, retryAfterMs } = value;
+    if (ok !== false || typeof value.message !== "string") return null;
+    // It gets into the log and onto the screen, so an unknown text isn't repeated.
+    const message = isRelayMessage(value.message) ? value.message : RELAY_MESSAGES.problem;
     if (reason === "bad-ticket") return { ok, reason, message };
     if (reason !== "bad-token" && reason !== "bad-key" && reason !== "failed") return null;
     if (retryAfterMs === undefined) return { ok, reason, message };

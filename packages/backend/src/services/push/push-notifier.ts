@@ -188,7 +188,12 @@ export function createPushNotifier({
         const title = chat && (await workspaceTitle(chat.owner));
         if (!chat || title === null) return null;
         const { type, notifications } = chat.session;
-        return { key, notifications, text: sessionAlertText(type, title, kind) };
+        return {
+            // One saved during the look-ups wins over the relay.
+            key: key ?? (await keyStore.read().catch(errorOf)),
+            notifications,
+            text: sessionAlertText(type, title, kind),
+        };
     }
 
     /** Null without a route: no key here, and no ticket from the phone. */

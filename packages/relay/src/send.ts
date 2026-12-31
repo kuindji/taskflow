@@ -1,4 +1,8 @@
-import type { RelaySendRequest, RelaySendResponse } from "@taskflow/shared/push-relay";
+import {
+    RELAY_MESSAGES,
+    type RelaySendRequest,
+    type RelaySendResponse,
+} from "@taskflow/shared/push-relay";
 import { sendToApple } from "./apns";
 import { hashToken, isBlocked, isServed } from "./device";
 import type { Env, RelayDeps } from "./env";
@@ -12,12 +16,12 @@ const LIMIT_PERIOD_MS = 60_000;
 const BAD_TICKET: RelaySendResponse = {
     ok: false,
     reason: "bad-ticket",
-    message: "The relay refused the ticket.",
+    message: RELAY_MESSAGES.badTicket,
 };
 const TOO_MANY: RelaySendResponse = {
     ok: false,
     reason: "failed",
-    message: "Too many notifications at once.",
+    message: RELAY_MESSAGES.tooMany,
     retryAfterMs: LIMIT_PERIOD_MS,
 };
 

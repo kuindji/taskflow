@@ -8,6 +8,8 @@ export {
     type ApnsAnswer,
 } from "./apns-answer";
 
+export { isRelayMessage, RELAY_MESSAGES } from "./relay-messages";
+
 /** Where Apple delivers a phone's notifications. */
 export interface PushAddress {
     /** The app's device token, in hex. */

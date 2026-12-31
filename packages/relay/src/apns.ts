@@ -2,6 +2,7 @@ import {
     APNS_UNREACHABLE,
     apnsReason,
     readApnsAnswer,
+    RELAY_MESSAGES,
     type ApnsAnswer,
     type PushAddress,
     type PushEnvelope,
@@ -23,7 +24,7 @@ const TOKEN_UPDATES_RETRY_MS = 30_000;
 const RELAY_PROBLEM: PushSendFailure = {
     ok: false,
     reason: "failed",
-    message: "Taskflow's notification service has a problem.",
+    message: RELAY_MESSAGES.problem,
 };
 
 export interface ApnsNotification {

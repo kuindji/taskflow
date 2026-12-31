@@ -61,6 +61,7 @@ describe("push notifier", () => {
     let answer: (message: ApnsMessage) => ApnsResult | Promise<ApnsResult>;
     let relayed: RelayMessage[];
     let relayAnswer: () => RelayResult | Promise<RelayResult>;
+    let findingChat: () => void;
     /** What happens while the connection opens. */
     let connecting: () => void;
     let noted: Array<{ phone: string; token: string; ticket?: string; result: PushSendResult }>;
@@ -178,6 +179,7 @@ describe("push notifier", () => {
         relayed = [];
         relayAnswer = () => ({ ok: true });
         connecting = () => {};
+        findingChat = () => {};
         noted = [];
         warn = spyOn(console, "warn").mockImplementation(() => {});
         task("t1");
@@ -217,6 +219,7 @@ describe("push notifier", () => {
             isVisibleToMobile: (id) => chats.get(id)?.visible ?? false,
             findSession: (id) => {
                 chatReads += 1;
+                findingChat();
                 const found = chats.get(id);
                 if (!found) return Promise.resolve(null);
                 const session: SessionRef = {
@@ -716,6 +719,16 @@ describe("push notifier", () => {
                 [1, 1],
                 [2, 1],
             ]);
+        });
+
+        test("gets nothing when a key is saved while the chat is looked up", async () => {
+            key = null;
+            relayPhone("a", ON);
+            chat("s1");
+            findingChat = () => (key = KEY);
+            ask("s1");
+            await advance(2_000);
+            expect([sent.length, relayed.length]).toEqual([1, 0]);
         });
 
         test("sees one group for a chat, also after the phone renewed its key", async () => {
