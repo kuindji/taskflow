@@ -1,6 +1,6 @@
 # Handoff: push relay
 
-**Next step:** Section 6, from 6.1 (the final review). Then stop at the gate in 6.2: nothing is deployed without the owner's word.
+**Next step:** the gate at the start of 6.2. The owner has to approve deploying `taskflow-push-dev` and create a sandbox push key for it, or name the one to reuse. Start no session before that. Nothing is deployed or pushed.
 
 ## Done
 
@@ -10,6 +10,7 @@
 - 2026-12-31: Section 3. Commits 426382da (registration), cb892c1c (encryption, relay client), 8a8d9159 (route choice), 052a95ea (desktop settings), f1a49cf8 (review fixes). Two rounds at level 1: Codex wanted changes, Neon was clear on the fixes. Nothing was sent through a real relay.
 - 2026-12-31: Section 4. Commits 62147802 (decryption), b58ec4a4 (extension, config plugin), 7d869e4d (signing check), c5a827b2 (review fix). Two rounds at level 1: Codex wanted changes, Neon was clear on the fix. iOS starting the extension is not proven yet (see Facts).
 - 2026-12-31: Section 5. Commits 36186ebe (storage), 87fb1d6b (getting and renewing), 22306cd0 (review fixes), and one small fix after the second review (the status after a switch), which was not reviewed again. Two rounds at level 1: Codex wanted changes, Neon was clear on the fixes. No ticket was requested from a real relay. The next review is Codex's turn, usage permitting.
+- 2026-12-31: 6.1, the final review of the whole change. Codex, level 2 for the relay and level 1 for the rest, wanted changes; nothing blocking was in the relay. Fixed in f0b7dfe4 (a machine removed during its re-pair kept its earlier pairing and message key), 92c0b8b2 (a push key removed during the look-ups was still used) and 66959fe0 (device tokens of odd length). Neon's second round found three more edge cases, fixed in 99825d88 and 301ef5c0 and not reviewed again: they needed a failed Keychain write or two codes within milliseconds, so they weren't counted as blocking. The history from 5a15b654 to ff635240 and the fixes hold no secret, account ID or real token.
 
 ## Facts
 
@@ -71,3 +72,4 @@
 - A failed `forget` is tried again every 30 seconds. `keepOnly` isn't: its list would be out of date.
 - A cancelled re-pair whose new token was already in use ends that connection and goes back to the earlier pairing. Before, it stayed on the cancelled token.
 - `requestTicket` takes `FetchLike` from mobile-core, like the other clients.
+- Not changed after the final review: when the saved machines in the Keychain aren't valid JSON, the phone starts with an empty list and deletes the message keys. Only the app writes that entry, and without the list those pairings can't be used from the phone anyway.

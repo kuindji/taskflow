@@ -4,8 +4,8 @@ Read the spec's "Checks" and "What the owner does". Each deployment, the secrets
 
 ### Task 6.1: Final review before anything is live
 
-- [ ] Review the whole change against the spec, as `chain.md` says, with extra weight on the relay: it will be public code guarding the owner's push key.
-- [ ] `git log -p <first commit>^.. -- packages/relay packages/shared packages/backend packages/mobile` holds no secret, account ID or real token.
+- [x] Review the whole change against the spec, as `chain.md` says, with extra weight on the relay: it will be public code guarding the owner's push key.
+- [x] `git log -p <first commit>^.. -- packages/relay packages/shared packages/backend packages/mobile` holds no secret, account ID or real token.
 
 ### Task 6.2: The development relay
 
