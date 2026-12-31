@@ -1,12 +1,13 @@
 # Handoff: push relay
 
-**Next step:** Section 3.
+**Next step:** Section 4.
 
 ## Done
 
 - 2026-12-31: spec and plan approved by the owner. Plan reviewed in three rounds (Codex, Neon, Codex), every confirmed finding worked in. The third round's only finding (`setReadyEpoch(0)` missing in `remove`) was fixed after it and not reviewed again.
 - 2026-12-31: Section 1. Commits 7d932cc0 (contract), 58b78088 (challenge), c9b73b31 (tickets), 137b34d7 (App Attest), eb4f0705 (review follow-ups). Neon's review at level 2: clear, with follow-ups. The useful ones are in the last commit, which was not reviewed again.
-- 2026-12-31: Section 2. Commits 5f2229db (Apple's answers shared), 982f5080 (signing), 953004d5 (sending, tickets), d18220a6 (routes, config, deploy script, README), 6ed5f2f9 (review fixes). Two rounds at level 2: Codex wanted changes, Neon was clear on the fixes. Nothing is deployed. The next review is Codex's turn, usage permitting.
+- 2026-12-31: Section 2. Commits 5f2229db (Apple's answers shared), 982f5080 (signing), 953004d5 (sending, tickets), d18220a6 (routes, config, deploy script, README), 6ed5f2f9 (review fixes). Two rounds at level 2: Codex wanted changes, Neon was clear on the fixes. Nothing is deployed.
+- 2026-12-31: Section 3. Commits 426382da (registration), cb892c1c (encryption, relay client), 8a8d9159 (route choice), 052a95ea (desktop settings), f1a49cf8 (review fixes). Two rounds at level 1: Codex wanted changes, Neon was clear on the fixes. Nothing was sent through a real relay. The next review is Codex's turn, usage permitting.
 
 ## Facts
 
@@ -27,6 +28,12 @@
 - happy-dom, loaded when tests run from the repo root, has an `atob` that refuses line breaks. Real ones accept them.
 - In `test.each`, bun passes a `done` callback when a row is shorter than the function's parameters, and the test then hangs.
 - `bun test` over the whole repo fails in hundreds of UI tests, because mocks leak between files. Run the packages you touch separately.
+- `packages/shared/src/push-relay/fixtures/envelope.json` is `{ key: { id, secret }, nonce, contents, envelope }`. WebCrypto wrote it, not `sealPush`. The decrypted JSON has an extra `pad` field that the phone ignores.
+- The computer accepts a relay address only as an exact origin, such as `https://host`: no slash at the end. A malformed `relay` makes the whole registration fail (Section 5).
+- `lastError` keeps "The relay refused the ticket." until a notification gets through, also after the phone brought a new ticket (Section 5).
+- The Mobile Access page is 474 px wide inside the dialog. Vite needs `bunx --bun vite`: with Node 26 the Monaco plugin crashes.
+- The computer repeats a relay message only if `isRelayMessage` (shared `relay-messages.ts`) knows it. Any other becomes "Taskflow's notification service has a problem.", so a new relay text has to be added there.
+- A security scanner flags that the phone chooses the relay's address. The spec wants it so: only a paired phone can, and it can already run terminals on the computer.
 
 ## Deviations
 
@@ -39,3 +46,7 @@
 - The smoke run takes its secrets from a temporary `--env-file`, not `.dev.vars.dev`, so it can't overwrite anyone's.
 - `main` is set per environment in `wrangler.jsonc`. At the top level, Wrangler would deploy a Worker without bindings when `--env` is missing.
 - Not changed after the review: the deploy script takes any account ID that is set. The spec asks for no more, and ours can't be in the repo.
+- `sealPush` pads to at least 512 bytes. The IDs alone take about 226, so with 256 the length would tell a short title from a long one. IDs that leave no room for a text give "The notification is too long." without a retry.
+- `createRelayClient` takes `fetch` as a plain function type, like the relay.
+- `mobile-auth.ts` has `hasRelayAccess(id)` for the `route` answer. `PushSendResult` is now the shared `RelaySendResponse`.
+- Without a push key the desktop row is titled "Notifications" instead of "Push key", and it shows nothing until the state is known.
