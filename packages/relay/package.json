@@ -9,6 +9,7 @@
     },
     "dependencies": {
         "@levischuck/tiny-cbor": "^0.4.2",
+        "@noble/curves": "^2.5.2",
         "@peculiar/asn1-schema": "^3.3.0",
         "@peculiar/x509": "^3.1.1",
         "@taskflow/shared": "workspace:*",
@@ -16,6 +17,7 @@
         "reflect-metadata": "^0.2.2"
     },
     "devDependencies": {
-        "typescript": "^5.7.0"
+        "typescript": "^5.7.0",
+        "wrangler": "^4.177.0"
     }
 }
