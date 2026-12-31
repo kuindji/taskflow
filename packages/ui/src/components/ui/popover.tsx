@@ -1,4 +1,4 @@
-import { useOverlayRef } from "@/lib/overlay-registry";
+import { useDismissableOverlayRef } from "@/lib/drag-area-cover";
 import * as React from "react";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { cn } from "@/lib/utils";
@@ -27,7 +27,7 @@ function PopoverContent({
     ref,
     ...props
 }: PopoverContentProps) {
-    const overlayRef = useOverlayRef(ref);
+    const overlayRef = useDismissableOverlayRef(ref);
     return (
         <PopoverPrimitive.Portal container={container}>
             <PopoverPrimitive.Content

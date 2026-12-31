@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { act, useState } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
     DropdownMenu,
@@ -20,6 +20,8 @@ import {
     ContextMenuTrigger,
 } from "./context-menu";
 import { useMenuClose } from "./menu-shared";
+import { Popover, PopoverContent, PopoverTrigger } from "./popover";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "./select";
 
 // @ts-expect-error react act env flag, no upstream type for this global
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -351,6 +353,77 @@ describe("DropdownMenu primitives", () => {
             const surface = document.querySelector(`[data-slot="${slot}"]`);
             expect(surface?.classList.contains("[-webkit-app-region:no-drag]")).toBe(true);
         }
+    });
+});
+
+// A click on a drag area never reaches the page, so nothing would close on it.
+describe("window dragging pauses while a surface that closes on an outside click is open", () => {
+    const cases: [string, (open: boolean) => ReactNode][] = [
+        [
+            "dropdown menu",
+            (open) => (
+                <DropdownMenu open={open}>
+                    <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+                    <DropdownMenuContent>
+                        <DropdownMenuItem>Item</DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            ),
+        ],
+        [
+            "popover",
+            (open) => (
+                <Popover open={open}>
+                    <PopoverTrigger>Open</PopoverTrigger>
+                    <PopoverContent>Text</PopoverContent>
+                </Popover>
+            ),
+        ],
+        [
+            "select",
+            (open) => (
+                <Select open={open}>
+                    <SelectTrigger>Open</SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="a">A</SelectItem>
+                    </SelectContent>
+                </Select>
+            ),
+        ],
+    ];
+    const covers = () => document.querySelectorAll('body > [data-slot="drag-area-cover"]').length;
+
+    test.each(cases)("%s", async (_name, tree) => {
+        await act(async () => root.render(tree(false)));
+        expect(covers()).toBe(0);
+        await act(async () => root.render(tree(true)));
+        expect(covers()).toBe(1);
+        await act(async () => root.render(tree(false)));
+        expect(covers()).toBe(0);
+    });
+
+    test("context menu", async () => {
+        await act(async () => {
+            root.render(
+                <ContextMenu>
+                    <ContextMenuTrigger asChild>
+                        <div id="row">Row</div>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent>
+                        <ContextMenuItem>Item</ContextMenuItem>
+                    </ContextMenuContent>
+                </ContextMenu>,
+            );
+        });
+        expect(covers()).toBe(0);
+        await act(async () => {
+            document
+                .querySelector("#row")
+                ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        });
+        expect(covers()).toBe(1);
+        await act(async () => keyDown(document.activeElement ?? document, "Escape"));
+        expect(covers()).toBe(0);
     });
 });
 

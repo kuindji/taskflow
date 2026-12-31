@@ -1,4 +1,4 @@
-import { useOverlayRef } from "@/lib/overlay-registry";
+import { useDismissableOverlayRef } from "@/lib/drag-area-cover";
 import * as React from "react";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Select as SelectPrimitive } from "radix-ui";
@@ -54,7 +54,7 @@ function SelectContent({
     ref,
     ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
-    const overlayRef = useOverlayRef(ref);
+    const overlayRef = useDismissableOverlayRef(ref);
     return (
         <SelectPrimitive.Portal>
             <SelectPrimitive.Content

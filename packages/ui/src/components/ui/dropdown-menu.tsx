@@ -1,3 +1,4 @@
+import { useDismissableOverlayRef } from "@/lib/drag-area-cover";
 import { useOverlayRef } from "@/lib/overlay-registry";
 import * as React from "react";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
@@ -80,7 +81,7 @@ function DropdownMenuContent({
     onInteractOutside,
     ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
-    const overlayRef = useOverlayRef(ref);
+    const overlayRef = useDismissableOverlayRef(ref);
     const typeahead = useMenuTypeaheadTracker();
 
     return (

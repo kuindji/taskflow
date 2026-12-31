@@ -1,3 +1,4 @@
+import { useDismissableOverlayRef } from "@/lib/drag-area-cover";
 import { useOverlayRef } from "@/lib/overlay-registry";
 import * as React from "react";
 import { createPortal } from "react-dom";
@@ -235,7 +236,7 @@ function ContextMenuContent({
     onInteractOutside,
     ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
-    const overlayRef = useOverlayRef(ref);
+    const overlayRef = useDismissableOverlayRef(ref);
     const typeahead = useMenuTypeaheadTracker();
     const { opening, markOutsideInteraction, registerContentEl, getRestoreTarget } =
         React.useContext(ContextMenuStateContext);
