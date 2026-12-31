@@ -25,7 +25,7 @@ Use the `agent-device` skill. The computer runs a sandbox backend without a push
 - [x] Unpair on the phone while the computer can't be reached, so that it keeps the registration, then make it send: general text, silent.
 - Dropped by the owner on 2026-12-31: Show Previews set to Never.
 - [x] Two alerts on both sides of a 40-minute step (xx:00, xx:40, xx:20 UTC and so on) arrive, and `wrangler tail` shows no `TooManyProviderTokenUpdates`.
-- [ ] Restart the phone and don't unlock it: general text with sound. Unlocking needs the owner.
+- Dropped by the owner on 2026-12-31: a restart without unlocking.
 - [x] Add a push key on the computer, then remove it: the route changes both ways without pairing again.
 - [x] Change the dev sealing secret without the previous one: the next alert fails, and reconnecting repairs it.
 - [ ] Optional: keep one real development attestation as a test fixture only if the owner agrees. It holds a device-bound public key and the app ID.
