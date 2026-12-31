@@ -1,5 +1,13 @@
 /** What the phone, the computer and the push relay (`packages/relay`) say to each other. */
 
+export {
+    APNS_BAD_KEY,
+    APNS_UNREACHABLE,
+    apnsReason,
+    readApnsAnswer,
+    type ApnsAnswer,
+} from "./apns-answer";
+
 /** Where Apple delivers a phone's notifications. */
 export interface PushAddress {
     /** The app's device token, in hex. */

@@ -1,7 +1,14 @@
 import { createHash, sign } from "node:crypto";
 import http2 from "node:http2";
 import type { PushAlertData, PushRegistration } from "@taskflow/shared";
-import { isRecord } from "../cli-probe";
+import {
+    APNS_BAD_KEY,
+    APNS_UNREACHABLE,
+    apnsReason,
+    readApnsAnswer,
+    type ApnsAnswer,
+    type PushSendFailure,
+} from "@taskflow/shared/push-relay";
 import type { PushKey } from "./push-key-store";
 
 type ApnsEnvironment = PushRegistration["environment"];
@@ -20,12 +27,7 @@ export interface ApnsMessage extends PushRegistration {
 export type ApnsResult =
     | { ok: true }
     /** `retryAfterMs`: one more try is allowed after this long. The caller decides whether it still makes sense. */
-    | {
-          ok: false;
-          reason: "bad-token" | "bad-key" | "failed";
-          message: string;
-          retryAfterMs?: number;
-      }
+    | PushSendFailure
     | { ok: false; reason: "not-wanted" };
 
 export interface ApnsClient {
@@ -56,23 +58,6 @@ const JWT_LIFETIME_MS = 50 * 60_000;
 const IDLE_MS = 60 * 60_000;
 const COLLAPSE_ID_BYTES = 64;
 
-const NETWORK_RETRY_MS = 2_000;
-const TOO_MANY_RETRY_MS = 30_000;
-/** Apple's rule for its own errors. */
-const SERVER_ERROR_RETRY_MS = 15 * 60_000;
-
-const BAD_KEY: ApnsResult = {
-    ok: false,
-    reason: "bad-key",
-    message: "Apple refused the push key. Check the key ID and team ID.",
-};
-const UNREACHABLE: ApnsResult = {
-    ok: false,
-    reason: "failed",
-    message: "Couldn't reach Apple's push service.",
-    retryAfterMs: NETWORK_RETRY_MS,
-};
-
 interface Connection {
     session: http2.ClientHttp2Session;
     /** False when it ended before it opened. */
@@ -81,11 +66,6 @@ interface Connection {
     ended: Promise<null>;
     lastUsedAt: number;
     idleTimer?: ReturnType<typeof setTimeout>;
-}
-
-interface Answer {
-    status: number;
-    body: string;
 }
 
 function signJwt({ p8, keyId, teamId }: PushKey, issuedAt: number): string {
@@ -105,48 +85,8 @@ function collapseHeader(id: string): string {
     return createHash("sha256").update(id).digest("hex");
 }
 
-/** Apple's reason is one word. Anything else comes from something in between and isn't repeated. */
-function answerReason({ status, body }: Answer): string {
-    try {
-        const value: unknown = JSON.parse(body);
-        if (
-            isRecord(value) &&
-            typeof value.reason === "string" &&
-            /^\w{1,64}$/.test(value.reason)
-        ) {
-            return value.reason;
-        }
-    } catch {
-        // Not Apple's JSON.
-    }
-    return `HTTP ${status}`;
-}
-
-function readAnswer(answer: Answer): ApnsResult {
-    const { status } = answer;
-    if (status === 200) return { ok: true };
-    const reason = answerReason(answer);
-    const message = `Apple refused the notification: ${reason}`;
-    const failed = (retryAfterMs?: number): ApnsResult => ({
-        ok: false,
-        reason: "failed",
-        message,
-        ...(retryAfterMs !== undefined && { retryAfterMs }),
-    });
-    if (
-        status === 410 ||
-        (status === 400 && (reason === "BadDeviceToken" || reason === "DeviceTokenNotForTopic"))
-    ) {
-        return { ok: false, reason: "bad-token", message };
-    }
-    if (status === 403) return reason === "ExpiredProviderToken" ? failed(0) : BAD_KEY;
-    if (status === 429 && reason === "TooManyRequests") return failed(TOO_MANY_RETRY_MS);
-    if (status >= 500) return failed(SERVER_ERROR_RETRY_MS);
-    return failed();
-}
-
 /** Null when the stream ends without a whole answer. */
-function readStream(stream: http2.ClientHttp2Stream): Promise<Answer | null> {
+function readStream(stream: http2.ClientHttp2Stream): Promise<ApnsAnswer | null> {
     return new Promise((resolve) => {
         let status = 0;
         const chunks: Buffer[] = [];
@@ -255,13 +195,13 @@ export function createApnsClient({
         try {
             if (!(await Promise.race([connection.opened, late]))) {
                 retire(connection);
-                return UNREACHABLE;
+                return APNS_UNREACHABLE;
             }
             let jwt: string;
             try {
                 jwt = jwtFor(key);
             } catch {
-                return BAD_KEY;
+                return APNS_BAD_KEY;
             }
             if (!mayStart()) return { ok: false, reason: "not-wanted" };
             stream = connection.session.request({
@@ -290,16 +230,15 @@ export function createApnsClient({
             if (!answer) {
                 stream.close(http2.constants.NGHTTP2_CANCEL);
                 retire(connection);
-                return UNREACHABLE;
+                return APNS_UNREACHABLE;
             }
-            const result = readAnswer(answer);
+            const result = readApnsAnswer(answer);
             // Refused as too old, so the next try needs a new one.
-            if (answerReason(answer) === "ExpiredProviderToken" && signed?.jwt === jwt)
-                signed = null;
+            if (apnsReason(answer) === "ExpiredProviderToken" && signed?.jwt === jwt) signed = null;
             return result;
         } catch {
             retire(connection);
-            return UNREACHABLE;
+            return APNS_UNREACHABLE;
         }
     }
 
