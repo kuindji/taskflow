@@ -12,8 +12,8 @@ Read the spec's "The relay", "Errors", "Signing for Apple", "Rate limits", "Secr
 
 **Produces:** `readApnsAnswer(answer: { status: number; body: string }): { ok: true } | PushSendFailure` and `apnsReason(answer): string` from `@taskflow/shared/push-relay`. Behaviour and texts stay exactly as in `apns-client.ts`; its existing tests are the proof.
 
-- [ ] Move `answerReason`, `readAnswer`, `BAD_KEY` and the retry constants they use. Run `bun test packages/backend/tests/services/apns-client.test.ts`: PASS without editing it.
-- [ ] Commit `refactor(push): share the reading of Apple's answers`.
+- [x] Move `answerReason`, `readAnswer`, `BAD_KEY` and the retry constants they use. Run `bun test packages/backend/tests/services/apns-client.test.ts`: PASS without editing it.
+- [x] Commit `refactor(push): share the reading of Apple's answers`.
 
 ### Task 2.2: One signing token for all copies
 
@@ -21,8 +21,8 @@ Read the spec's "The relay", "Errors", "Signing for Apple", "Rate limits", "Secr
 
 - `iat = floor(seconds / 2400) * 2400`. Sign with `p256.sign(bytes, secret, { lowS: false })` from `@noble/curves/nist.js`; v2 hashes the message itself and is deterministic. Get the private scalar by importing the PKCS#8 with WebCrypto as extractable and exporting a JWK (`d`).
 
-- [ ] Test `tests/signing.test.ts`: `node:crypto` verifies the signature (`dsaEncoding: "ieee-p1363"`); two calls at the first and last millisecond of a step give the identical string; the next step differs; header `{alg:"ES256",kid}` and claims `{iss,iat}` exactly; a broken PEM rejects without the PEM in the message.
-- [ ] Implement, run, commit `feat(relay): sign for Apple`.
+- [x] Test `tests/signing.test.ts`: `node:crypto` verifies the signature (`dsaEncoding: "ieee-p1363"`); two calls at the first and last millisecond of a step give the identical string; the next step differs; header `{alg:"ES256",kid}` and claims `{iss,iat}` exactly; a broken PEM rejects without the PEM in the message.
+- [x] Implement, run, commit `feat(relay): sign for Apple`.
 
 ### Task 2.3: Send
 
@@ -53,9 +53,9 @@ To Apple: `POST /3/device/<token>`, the same headers as `apns-client.ts` (`apns-
 
 A network failure gives `failed` with `retryAfterMs: 2_000`. Apple's `bad-key` is logged with its reason and becomes `failed` with `Taskflow's notification service has a problem.` Apple's `429 TooManyProviderTokenUpdates`, which the shared reading treats as final, gets `retryAfterMs: 30_000` here. Cap `expiresAt` at one hour from now.
 
-- [ ] Test `tests/send.test.ts` with a fake `fetch`: the exact URL, headers and body above; extra fields in the request or the envelope (`text`, `aps`) never reach Apple; each refusal in the order above sends nothing to Apple; two tickets of one token share `DEVICE_LIMIT`; a blocked phone stays blocked after the sealing secret changes, with a ticket under the previous one; `TooManyProviderTokenUpdates` gives 30 s; `410` gives `bad-token`; `403 InvalidProviderToken` gives the text above; `429` and `503` keep their waits; a thrown fetch gives 2 s; captured `console` output never holds the token, ticket, `c` or JWT.
-- [ ] Test `tests/tickets.test.ts` with `fake-attestation.ts`: a good proof gives a ticket that `openTicket` reads, with `renewAt` 30 days on; the same proof twice gives the same ticket ID; an old challenge, another bundle, another environment, a changed token and a blocked token give null.
-- [ ] Implement, run, commit `feat(relay): send notifications through Apple`.
+- [x] Test `tests/send.test.ts` with a fake `fetch`: the exact URL, headers and body above; extra fields in the request or the envelope (`text`, `aps`) never reach Apple; each refusal in the order above sends nothing to Apple; two tickets of one token share `DEVICE_LIMIT`; a blocked phone stays blocked after the sealing secret changes, with a ticket under the previous one; `TooManyProviderTokenUpdates` gives 30 s; `410` gives `bad-token`; `403 InvalidProviderToken` gives the text above; `429` and `503` keep their waits; a thrown fetch gives 2 s; captured `console` output never holds the token, ticket, `c` or JWT.
+- [x] Test `tests/tickets.test.ts` with `fake-attestation.ts`: a good proof gives a ticket that `openTicket` reads, with `renewAt` 30 days on; the same proof twice gives the same ticket ID; an old challenge, another bundle, another environment, a changed token and a blocked token give null.
+- [x] Implement, run, commit `feat(relay): send notifications through Apple`.
 
 ### Task 2.4: Routes and configuration
 
@@ -79,7 +79,7 @@ Field rules: `k` 11, `n` 16 and `c` 24 to 2600 base64url characters; `group` 32 
 
 `README.md`: what the relay is, the five secrets and how to enter them (`bunx wrangler secret put APNS_KEY --env production < AuthKey_….p8`; `openssl rand -base64 32 | bunx wrangler secret put SEALING_SECRET --env production`), changing the sealing secret with and without a gap, blocking a phone, the rate limiting rule on the domain, running your own.
 
-- [ ] Test `tests/routes.test.ts`: every row above, a full challenge → ticket → send run, and a body over 16 KB without a `Content-Length`.
-- [ ] Implement. `bunx wrangler deploy --dry-run --env dev` and `--env production` both bundle. Read their printed bindings: no secret values.
-- [ ] Start `bunx wrangler dev --env dev --port <free port>` with throwaway values in `.dev.vars.dev`. A challenge works. Then run a second entry, `tests/smoke-worker.ts`, which is `createRelay` with the test root: a ticket request with a `fake-attestation.ts` proof gives **200** and a ticket, and one with a changed byte gives 403. That proves the certificate and CBOR libraries work in the Workers runtime. The deployed entry has no way to set another root. Stop it and delete `.dev.vars.dev`.
-- [ ] Section checks as in Section 1. Commit `feat(relay): add the Worker and its deploy script`. Don't deploy.
+- [x] Test `tests/routes.test.ts`: every row above, a full challenge → ticket → send run, and a body over 16 KB without a `Content-Length`.
+- [x] Implement. `bunx wrangler deploy --dry-run --env dev` and `--env production` both bundle. Read their printed bindings: no secret values.
+- [x] Start `bunx wrangler dev --env dev --port <free port>` with throwaway values in `.dev.vars.dev`. A challenge works. Then run a second entry, `tests/smoke-worker.ts`, which is `createRelay` with the test root: a ticket request with a `fake-attestation.ts` proof gives **200** and a ticket, and one with a changed byte gives 403. That proves the certificate and CBOR libraries work in the Workers runtime. The deployed entry has no way to set another root. Stop it and delete `.dev.vars.dev`.
+- [x] Section checks as in Section 1. Commit `feat(relay): add the Worker and its deploy script`. Don't deploy.
