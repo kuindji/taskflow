@@ -21,13 +21,13 @@ Use the `agent-device` skill. The computer runs a sandbox backend without a push
 - [x] "Show notifications" on: a ticket arrives, the status line says notifications arrive while the app is closed.
 - [x] Each of these, with the app closed: full text; Approve on the notification reaches the agent; a tap opens the chat; two alerts of one chat replace each other; opening the chat clears it; "Send test".
 - [ ] The same alert with the phone locked: full text, and Approve on the lock screen.
-- [ ] An alert before and after a renewed ticket still replace each other. Do it together with the sealing secret below.
+- [x] An alert before and after a renewed ticket still replace each other. Do it together with the sealing secret below.
 - [x] Unpair on the phone while the computer can't be reached, so that it keeps the registration, then make it send: general text, silent.
 - [ ] Set iOS's Show Previews to Never, lock the phone, send an alert, and record what shows and whether Approve works. iOS may not run the extension then.
 - [x] Two alerts on both sides of a 40-minute step (xx:00, xx:40, xx:20 UTC and so on) arrive, and `wrangler tail` shows no `TooManyProviderTokenUpdates`.
 - [ ] Restart the phone and don't unlock it: general text with sound. Unlocking needs the owner.
 - [x] Add a push key on the computer, then remove it: the route changes both ways without pairing again.
-- [ ] Change the dev sealing secret without the previous one: the next alert fails, and reconnecting repairs it.
+- [x] Change the dev sealing secret without the previous one: the next alert fails, and reconnecting repairs it.
 - [ ] Optional: keep one real development attestation as a test fixture only if the owner agrees. It holds a device-bound public key and the app ID.
 
 ### Task 6.4: Production
