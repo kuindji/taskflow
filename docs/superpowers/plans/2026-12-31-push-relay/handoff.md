@@ -1,6 +1,6 @@
 # Handoff: push relay
 
-**Next step:** the gate in 6.4. 6.3 is finished. Production isn't approved: ask the owner first.
+**Next step:** 6.4, after two answers from the owner: the rate limiting rule in the Cloudflare dashboard, and the gate before the version bump, push, desktop release and TestFlight upload. The production relay is live.
 
 ## Done
 
@@ -13,6 +13,7 @@
 - 2026-12-31: 6.1, the final review of the whole change. Codex, level 2 for the relay and level 1 for the rest, wanted changes; nothing blocking was in the relay. Fixed in f0b7dfe4 (a machine removed during its re-pair kept its earlier pairing and message key), 92c0b8b2 (a push key removed during the look-ups was still used) and 66959fe0 (device tokens of odd length). Neon's second round found three more edge cases, fixed in 99825d88 and 301ef5c0 and not reviewed again: they needed a failed Keychain write or two codes within milliseconds, so they weren't counted as blocking. The history from 5a15b654 to ff635240 and the fixes hold no secret, account ID or real token.
 - 2026-12-31: 6.2 except the CPU check. With the owner's go-ahead, `taskflow-push-dev` is live at `https://taskflow-push-dev.bearingkind.workers.dev` with all four secrets. It reuses the owner's sandbox key for `com.bearingkind.taskflow.dev`; Apple's sandbox accepts it. From outside: a challenge works, a made-up ticket gives `bad-ticket`, a made-up proof 403, malformed 400, too large 413, and 7 of 15 fast challenge requests got 429. No real ticket was issued yet, so signing on the deployed Worker is unproven.
 - 2026-12-31: the CPU check of 6.2 and most of 6.3, on the iPhone 15 Pro with a Release build of the dev app and a sandboxed backend. No code changed. The relay accepted the first real App Attest proof, and iOS starts the extension: full text, Approve with the app closed, tap, replacing and clearing all work. An unpaired phone shows the general text without a banner. With a push key the computer never uses the relay, also when Apple refuses the key; without it the relay is back, after opening the app once if there was no ticket yet. The key was a throwaway one, so only the route was tested. With the owner's OK the dev sealing secret was replaced: about 10 seconds later the old ticket was refused, opening the app brought a new one, and the next alert replaced the earlier one. Three alerts around 12:00 local, a 40-minute step, all arrived.
+- 2026-12-31: `taskflow-push` is live at `https://taskflow-push.bearingkind.com` with the owner's approval and all four secrets. The owner chose to share the production key their Mac uses, so revoking it stops both. Apple accepts it for `com.bearingkind.taskflow` (a made-up device gave `BadDeviceToken`). From outside: a challenge works, a made-up ticket gives `bad-ticket`, a made-up proof 403, malformed 400, too large 413. The rate limit let the first 15 fast requests through, then refused 62 of 72 over about 20 seconds. No real ticket was issued there yet.
 
 ## Facts
 
@@ -52,6 +53,9 @@
 - The owner keeps the two key files in their Downloads folder and lets agents pipe them to `wrangler secret put` without looking inside. For any other secret, use Taskflow's `request_secret`. The dev sealing secret was made on the way in and saved nowhere, so in 6.3 it can only be replaced, not moved to `SEALING_SECRET_PREVIOUS`.
 - The owner dropped two checks of 6.3: Show Previews set to Never, and a restart without unlocking. So the general text after a restart is covered by tests only. The sandbox and the dev app on the iPhone are removed.
 - Locked phone (12:38 local): the alert arrives and reads "Notification" while the phone is locked. The owner tapped it, the chat opened, and they approved there within 11 seconds.
+- The `bearingkind.com` zone is in the BearingKind account, on the free website plan. The Workers plan can't be read with the Wrangler login; the owner sees it in the dashboard.
+- The production sealing secret was made on the way in and saved nowhere, like the dev one. Changing it cancels all tickets until each phone connects again.
+- The production relay also answers over plain HTTP. The app and the computers only use HTTPS.
 - CPU on the deployed dev Worker: a ticket 21 to 28 ms, a notification after a pause 16 to 19 ms, right after another 2 ms. All are over or near the free plan's 10 ms, but none of these requests was cut off. `wrangler tail --format json` shows it as `cpuTime`.
 - For device checks, build with `APP_VARIANT=development bun scripts/install-device.ts --udid <id> --generic --configuration Release`: the app then starts without Metro. Its signing check passed on a build signed with the team's certificate.
 - The phone reaches a sandboxed backend through Tailscale: `mobileAccess: { enabled: true, tailscalePort: 8443 }` in the sandbox's `settings.json`. Port 443 belongs to the owner's Taskflow. Stopping the backend with SIGINT removes the mapping.
