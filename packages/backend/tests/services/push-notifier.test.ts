@@ -731,6 +731,15 @@ describe("push notifier", () => {
             expect([sent.length, relayed.length]).toEqual([1, 0]);
         });
 
+        test("gets what was asked when the key is removed while the chat is looked up", async () => {
+            relayPhone("a", ON);
+            chat("s1");
+            findingChat = () => (key = null);
+            ask("s1");
+            await advance(2_000);
+            expect([sent.length, relayed.length]).toEqual([0, 1]);
+        });
+
         test("sees one group for a chat, also after the phone renewed its key", async () => {
             key = null;
             const target = relayPhone("a", ON);

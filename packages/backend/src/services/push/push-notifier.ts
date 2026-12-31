@@ -189,8 +189,8 @@ export function createPushNotifier({
         if (!chat || title === null) return null;
         const { type, notifications } = chat.session;
         return {
-            // One saved during the look-ups wins over the relay.
-            key: key ?? (await keyStore.read().catch(errorOf)),
+            // Read again, as it can be saved or removed during the look-ups.
+            key: await keyStore.read().catch(errorOf),
             notifications,
             text: sessionAlertText(type, title, kind),
         };
