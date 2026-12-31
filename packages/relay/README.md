@@ -72,7 +72,7 @@ A changed sealing secret doesn't lift a block. A new device token does, and a ph
 
 The Worker allows 30 notifications a minute per ticket, 60 per phone, and 10 challenge and ticket requests per IP address. Cloudflare counts them per location, so they are approximate.
 
-Refused requests still count towards your Cloudflare plan. For the production domain, add a rate limiting rule under Security in the dashboard that blocks an IP address over 100 requests in 10 seconds. It acts before the Worker runs.
+Refused requests still count towards your Cloudflare plan. For the production domain, add a rate limiting rule under Security > Security rules in the dashboard that blocks an IP address over 100 requests in 10 seconds. It acts before the Worker runs. The free plan can't match a hostname, so match the paths: `(http.request.uri.path in {"/v1/challenge" "/v1/tickets" "/v1/notifications"})`. The rule then covers these paths on every site of the domain.
 
 ## Run your own
 

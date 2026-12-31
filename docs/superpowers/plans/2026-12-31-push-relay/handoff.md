@@ -1,6 +1,6 @@
 # Handoff: push relay
 
-**Next step:** the last check on the owner's iPhone with the TestFlight build: one permission alert with the phone locked, and Approve, from a computer without a push key (the owner's Mac has one, so it never uses the relay). Still open for the owner: the rate limiting rule in the Cloudflare dashboard.
+**Next step:** the last check on the owner's iPhone with the TestFlight build: one permission alert with the phone locked, and Approve, from a computer without a push key (the owner's Mac has one, so it never uses the relay).
 
 ## Done
 
@@ -15,6 +15,7 @@
 - 2026-12-31: the CPU check of 6.2 and most of 6.3, on the iPhone 15 Pro with a Release build of the dev app and a sandboxed backend. No code changed. The relay accepted the first real App Attest proof, and iOS starts the extension: full text, Approve with the app closed, tap, replacing and clearing all work. An unpaired phone shows the general text without a banner. With a push key the computer never uses the relay, also when Apple refuses the key; without it the relay is back, after opening the app once if there was no ticket yet. The key was a throwaway one, so only the route was tested. With the owner's OK the dev sealing secret was replaced: about 10 seconds later the old ticket was refused, opening the app brought a new one, and the next alert replaced the earlier one. Three alerts around 12:00 local, a 40-minute step, all arrived.
 - 2026-12-31: `taskflow-push` is live at `https://taskflow-push.bearingkind.com` with the owner's approval and all four secrets. The owner chose to share the production key their Mac uses, so revoking it stops both. Apple accepts it for `com.bearingkind.taskflow` (a made-up device gave `BadDeviceToken`). From outside: a challenge works, a made-up ticket gives `bad-ticket`, a made-up proof 403, malformed 400, too large 413. The rate limit let the first 15 fast requests through, then refused 62 of 72 over about 20 seconds. No real ticket was issued there yet.
 - 2026-12-31: released at the owner's word, together with TSK-119 and TSK-120. Desktop 0.21.11 (Mac arm64 and x64, Linux) is published, and the phone build went to TestFlight at 13:51 local. `testflight.ts` passed its signing check on the archive.
+- 2026-12-31: the rate limiting rule is live, added in the dashboard after the owner signed in. Free plan: one rule per domain, no hostname, 10 seconds only, so it matches the relay's three paths on all of `bearingkind.com`. No other site there uses them. In a burst of 160 requests the rule blocked 30 with Cloudflare's own 429 page; 12 seconds later requests reached the relay again.
 
 ## Facts
 
