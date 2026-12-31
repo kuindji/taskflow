@@ -1,0 +1,16 @@
+{
+    "name": "@taskflow/relay",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "test": "bun test",
+        "typecheck": "bun check"
+    },
+    "dependencies": {
+        "@taskflow/shared": "workspace:*"
+    },
+    "devDependencies": {
+        "typescript": "^5.7.0"
+    }
+}
