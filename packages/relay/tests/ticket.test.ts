@@ -52,7 +52,9 @@ describe("sealed ticket", () => {
         const next = randomSecret();
         expect(await openTicket(await deriveKeys(next, secret), sealed, NOW)).toEqual(ticket);
         expect(await openTicket(await deriveKeys(next), sealed, NOW)).toBeNull();
-        expect(await openTicket(await deriveKeys(next, ""), sealed, NOW)).toBeNull();
+        for (const none of ["", "\n"]) {
+            expect(await openTicket(await deriveKeys(next, none), sealed, NOW)).toBeNull();
+        }
     });
 
     test("is sealed with the current secret, not the previous one", async () => {

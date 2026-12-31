@@ -35,13 +35,15 @@ function deriveSeal(secret: CryptoKey, usages: KeyUsage[]): Promise<CryptoKey> {
     return crypto.subtle.deriveKey(hkdf("taskflow-seal-v1"), secret, algorithm, false, usages);
 }
 
-/** The relay's keys, all from its sealing secret. An empty `previous` counts as none. */
+/** The relay's keys, all from its sealing secret. A blank `previous` counts as none. */
 export async function deriveKeys(sealingSecret: string, previous?: string): Promise<RelayKeys> {
     const secret = await importSecret(sealingSecret);
     return {
         challenge: await deriveHmac(secret, "taskflow-challenge-v1", ["sign", "verify"]),
         ticketId: await deriveHmac(secret, "taskflow-ticket-id-v1", ["sign"]),
         seal: await deriveSeal(secret, ["encrypt", "decrypt"]),
-        previousSeal: previous ? await deriveSeal(await importSecret(previous), ["decrypt"]) : null,
+        previousSeal: previous?.trim()
+            ? await deriveSeal(await importSecret(previous), ["decrypt"])
+            : null,
     };
 }

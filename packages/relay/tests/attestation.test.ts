@@ -98,7 +98,9 @@ describe("the certificates", () => {
     });
 
     test("must be within their dates", async () => {
-        expect(await check({ leafExpired: true })).toBe("untrusted certificate");
+        for (const expired of ["leaf", "intermediate", "root"] as const) {
+            expect(await check({ expired })).toBe("untrusted certificate");
+        }
         const day = 24 * 60 * 60_000;
         expect(await check({}, { now: NOW + 2 * day })).toBe("untrusted certificate");
         expect(await check({}, { now: NOW - 2 * day })).toBe("untrusted certificate");
@@ -161,6 +163,21 @@ describe("the proof", () => {
             return changed;
         };
         expect(await check({ category: 2, changeAuthData })).toBe("another kind of build");
+    });
+
+    test("must have a category of four bytes, if any", async () => {
+        const changeAuthData = (authData: Bytes) => {
+            const changed = authData.slice(0, -1);
+            changed.set([0x43], changed.length - 4); // a string of 3 bytes instead of 4
+            return changed;
+        };
+        expect(await check({ category: 2, changeAuthData })).toBe("unreadable authenticator data");
+    });
+
+    test("must have a map for its public key", async () => {
+        const changeAuthData = (authData: Bytes) =>
+            concatBytes(authData.slice(0, AUTH_DATA.publicKey), new Uint8Array([1]));
+        expect(await check({ changeAuthData })).toBe("unreadable authenticator data");
     });
 
     test("must end after its last map", async () => {

@@ -19,7 +19,8 @@ export interface FakeAttestationOptions {
     certificates?: "leaf" | "root";
     /** The leaf is signed by a CA of the same name with another key. */
     foreignLeaf?: boolean;
-    leafExpired?: boolean;
+    /** The others are still valid. */
+    expired?: "leaf" | "intermediate" | "root";
     intermediateIsNoCa?: boolean;
     withoutNonce?: boolean;
     /** Runs before the certificate is made, so the proof is consistent but for this change. */
@@ -76,16 +77,19 @@ export async function createFakeAttestation(
         createKeys("P-384"),
         createKeys("P-256"),
     ]);
-    const dates = { notBefore: new Date(now - DAY), notAfter: new Date(now + DAY) };
+    const datesOf = (certificate: "leaf" | "intermediate" | "root") => ({
+        notBefore: new Date(now - DAY),
+        notAfter: new Date(options.expired === certificate ? now - 1 : now + DAY),
+    });
     const root = await X509CertificateGenerator.createSelfSigned({
-        ...dates,
+        ...datesOf("root"),
         name: "CN=Fake root",
         keys: rootKeys,
         signingAlgorithm: { name: "ECDSA", hash: "SHA-384" },
         extensions: [new BasicConstraintsExtension(true, undefined, true)],
     });
     const intermediate = await X509CertificateGenerator.create({
-        ...dates,
+        ...datesOf("intermediate"),
         subject: "CN=Fake intermediate",
         issuer: root.subject,
         publicKey: intermediateKeys.publicKey,
@@ -111,8 +115,7 @@ export async function createFakeAttestation(
     const nonce = await sha256(concatBytes(authData, await sha256(utf8(options.clientData))));
 
     const leaf = await X509CertificateGenerator.create({
-        notBefore: dates.notBefore,
-        notAfter: options.leafExpired ? new Date(now - 1) : dates.notAfter,
+        ...datesOf("leaf"),
         subject: "CN=Fake leaf",
         issuer: intermediate.subject,
         publicKey: leafKeys.publicKey,

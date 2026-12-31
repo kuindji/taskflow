@@ -99,26 +99,30 @@ function parseAttestation(bytes: Bytes): AttestationObject {
     };
 }
 
+async function checkCertificate(
+    certificate: X509Certificate,
+    issuer: X509Certificate,
+    now: number,
+): Promise<void> {
+    // Checks the certificate's dates too.
+    const { publicKey } = issuer;
+    if (!(await certificate.verify({ publicKey, date: new Date(now) }))) {
+        throw new AttestationError("untrusted certificate");
+    }
+}
+
+/** From the root down, so no key is used before it is trusted. */
 async function checkCertificates(
     { leaf, intermediate }: AttestationObject,
     root: X509Certificate,
     now: number,
 ): Promise<void> {
-    const date = new Date(now);
-    const chain = [
-        [leaf, intermediate],
-        [intermediate, root],
-        [root, root],
-    ] as const;
-    for (const [certificate, issuer] of chain) {
-        // Checks the certificate's dates too.
-        if (!(await certificate.verify({ publicKey: issuer.publicKey, date }))) {
-            throw new AttestationError("untrusted certificate");
-        }
-    }
+    await checkCertificate(root, root, now);
+    await checkCertificate(intermediate, root, now);
     if (!intermediate.getExtension(BasicConstraintsExtension)?.ca) {
         throw new AttestationError("intermediate is no CA");
     }
+    await checkCertificate(leaf, intermediate, now);
 }
 
 /** SHA-256 of the certificate's key as an uncompressed point, which is what Apple calls key ID. */
