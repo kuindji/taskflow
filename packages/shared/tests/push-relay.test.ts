@@ -28,6 +28,10 @@ describe("parsePushAddress", () => {
         expect(parsePushAddress({ ...address, token: "a".repeat(201) })).toBeNull();
     });
 
+    test("refuses a token that isn't whole bytes", () => {
+        expect(parsePushAddress({ ...address, token: `${address.token}a` })).toBeNull();
+    });
+
     test("refuses a line break, so no field can pose as another", () => {
         expect(parsePushAddress({ ...address, token: `${address.token}\n` })).toBeNull();
         expect(parsePushAddress({ ...address, bundleId: "com.example\nproduction" })).toBeNull();

@@ -81,7 +81,7 @@ export function attestedText(challenge: string, address: PushAddress): string {
 export function parsePushAddress(value: unknown): PushAddress | null {
     if (typeof value !== "object" || value === null) return null;
     const { token, bundleId, environment } = value as Record<string, unknown>;
-    if (typeof token !== "string" || !/^[0-9a-f]{64,200}$/i.test(token)) return null;
+    if (typeof token !== "string" || !/^(?:[0-9a-f]{2}){32,100}$/i.test(token)) return null;
     if (typeof bundleId !== "string" || !/^[A-Za-z0-9.-]{1,155}$/.test(bundleId)) return null;
     if (environment !== "development" && environment !== "production") return null;
     return { token: token.toLowerCase(), bundleId, environment };
