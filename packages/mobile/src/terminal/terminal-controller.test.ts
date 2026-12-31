@@ -421,6 +421,8 @@ describe("terminal controller: connection", () => {
             loadData: () => Promise.resolve(),
             resetStores: () => {},
             forgetMachine: () => {},
+            keepPairings: () => {},
+            forgetPairing: () => {},
             now: Date.now,
             schedule: () => () => {},
         });

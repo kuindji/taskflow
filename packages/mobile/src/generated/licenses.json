@@ -755,6 +755,12 @@
             "text": 0
         },
         {
+            "name": "@expo/app-integrity",
+            "version": "58.0.2",
+            "license": "MIT",
+            "text": 4
+        },
+        {
             "name": "@expo/cli",
             "version": "58.1.25",
             "license": "MIT",

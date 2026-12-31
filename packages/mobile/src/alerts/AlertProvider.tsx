@@ -48,7 +48,7 @@ export function AlertProvider(props: {
         /** False when the alert's push came first: the detector can wait for the workspace. */
         const claim = ({ sessionId, requestId, outcome }: MobileAlert): boolean => {
             const state = controller.getState();
-            const device = "machine" in state ? pairingId(state.machine) : null;
+            const device = "machine" in state ? pairingId(state.machine.token) : null;
             return shownAlerts.showBanner(
                 device === null
                     ? null

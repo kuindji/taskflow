@@ -10,6 +10,7 @@ import type { SdkSessionMedia, SdkTransport } from "@taskflow/session-ui/core";
 import { MOBILE_PROTOCOL_VERSION, normalizePairCode, type SystemInfo } from "@taskflow/shared";
 import {
     markRevoked,
+    pairingId,
     removeMachine,
     renameMachine,
     upsertMachine,
@@ -148,6 +149,10 @@ export interface ConnectionControllerDeps {
     resetStores: () => void;
     /** The machine was removed for good; runs after its connection is gone. */
     forgetMachine: (id: string) => void;
+    /** The saved machines were read. Runs once, with the public IDs of their pairings. */
+    keepPairings: (devices: string[]) => void;
+    /** The pairing with this public ID is over for good; its connection is gone already. */
+    forgetPairing: (device: string) => void;
     now: () => number;
     schedule: (run: () => void, delayMs: number) => () => void;
 }
@@ -245,6 +250,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         loading ??= deps.load().then(
             (loaded) => {
                 list = loaded;
+                deps.keepPairings(loaded.machines.flatMap(({ token }) => pairingId(token) ?? []));
                 notify();
                 return true;
             },
@@ -255,6 +261,11 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             },
         );
         return loading;
+    }
+
+    function forgetPairings(...tokens: (string | null)[]): void {
+        const devices = tokens.flatMap((token) => pairingId(token) ?? []);
+        for (const device of new Set(devices)) deps.forgetPairing(device);
     }
 
     function shownMachineId(): string | null {
@@ -436,6 +447,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         if (!l || l.generation !== gen) return;
         const machine = l.machine;
         teardown();
+        forgetPairings(machine.token);
         // Only the rejected token: a re-pair may already have saved a new one on this entry.
         const saved = findMachine(machine.id);
         if (saved && saved.token === machine.token) {
@@ -625,6 +637,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                     };
                     void persist();
                     void signOut(origin, result.token);
+                    forgetPairings(result.token);
                 };
                 // The code is spent: report a lost token now rather than on the next launch.
                 if (!(await persist())) {
@@ -642,6 +655,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 // The backend keeps a session per exchange: retire the replaced token too.
                 if (existing?.token && existing.token !== result.token) {
                     void signOut(origin, existing.token);
+                    forgetPairings(existing.token);
                 }
                 return { ok: true };
             })().finally(() => {
@@ -705,6 +719,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 // First, as in teardown: the draft discards go out before the transport shuts.
                 l.detach();
                 live = null;
+                setReadyEpoch(0);
                 setMedia(null);
                 setFacts(NO_FACTS);
                 generation += 1;
@@ -725,6 +740,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 signingOut = signOut(machine.origin, machine.token);
             }
             deps.forgetMachine(id);
+            forgetPairings(machine.token, l?.machine.id === id ? l.machine.token : null);
 
             // Reconcile with whatever is current now: an overlapping action may have changed
             // the list, but Home must never stay on a machine that is gone.

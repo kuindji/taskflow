@@ -8,6 +8,24 @@ const bundleIdentifier = isDevelopment
 const appleTeamId = "9SX8S58CA8";
 const deploymentTarget = "18.0";
 
+/**
+ * The push relay, which only works for apps of the team it belongs to. Someone who builds under
+ * their own team must set `TASKFLOW_RELAY_URL` to their own relay, or to nothing for none; their
+ * computers then need a push key.
+ */
+function relayUrl(): string {
+    const configured: unknown = process.env.TASKFLOW_RELAY_URL;
+    const standard = isDevelopment
+        ? "https://taskflow-push-dev.bearingkind.workers.dev"
+        : "https://taskflow-push.bearingkind.com";
+    const url = typeof configured === "string" ? configured : standard;
+    if (url === "") return "";
+    // Computers refuse a registration with anything else.
+    const { protocol, origin } = new URL(url);
+    if (protocol !== "https:") throw new Error("TASKFLOW_RELAY_URL must be an HTTPS address");
+    return origin;
+}
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
     ...config,
     name: "Taskflow",
@@ -77,6 +95,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     extra: {
         // The Keychain group with the message keys, which the notification extension reads too.
         pushKeyGroup: `${appleTeamId}.${bundleIdentifier}.push`,
+        relayUrl: relayUrl(),
     },
     experiments: { reactCompiler: false },
 });

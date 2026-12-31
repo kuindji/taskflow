@@ -49,6 +49,9 @@ await mock.module("../native/secure-store", () => ({
         machines = list;
     },
 }));
+await mock.module("../native/relay", () => ({
+    relayStore: { keepOnly: () => Promise.resolve(), forget: () => Promise.resolve() },
+}));
 await mock.module("expo/fetch", () => ({ fetch: () => Promise.reject(new Error("offline")) }));
 await mock.module("../native/device-name", () => ({ deviceName: () => "Phone" }));
 await mock.module("../native/lifecycle", () => ({ createAppLifecycleSource: () => ({}) }));

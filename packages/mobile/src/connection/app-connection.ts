@@ -27,6 +27,7 @@ import { themeSelectionNeedsFetch } from "../lib/theme-pick";
 import { deviceName } from "../native/device-name";
 import { createAppLifecycleSource } from "../native/lifecycle";
 import { loadLastMachineId, saveLastMachineId } from "../native/preferences";
+import { relayStore } from "../native/relay";
 import { loadSavedMachines, saveSavedMachines } from "../native/secure-store";
 import { createNativeWebSocket } from "../native/websocket";
 import { attachmentDrafts } from "../session/attachment-drafts-store";
@@ -105,6 +106,11 @@ function isUnseenActiveParentRestore(event: WsEvent, store: MobileStoreState): b
         task.status === "active" &&
         !store.tasks.some((t) => t.id === task.id)
     );
+}
+
+/** What stays is cleared at the next start. */
+function warnOfRelayStore(err: unknown): void {
+    console.warn("[taskflow] couldn't clear a pairing's message keys", err);
 }
 
 function selectedThemeId(): string | undefined {
@@ -243,6 +249,12 @@ export function createAppConnection(): AppConnection {
             if (scope.isCurrent()) await loadData(scope);
         },
         forgetMachine: drafts.forgetMachine,
+        keepPairings: (devices) => {
+            relayStore.keepOnly(devices).catch(warnOfRelayStore);
+        },
+        forgetPairing: (device) => {
+            relayStore.forget(device).catch(warnOfRelayStore);
+        },
         resetStores: () => {
             const previous = snapshot.scope;
             useMobileStore.getState().reset();

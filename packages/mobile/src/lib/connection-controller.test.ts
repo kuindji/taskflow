@@ -156,6 +156,9 @@ interface Harness {
     handshakes: Array<Deferred<SystemInfo>>;
     loads: Array<Deferred<undefined>>;
     applied: WsEvent[];
+    /** What `keepPairings` and `forgetPairing` were called with. */
+    kept: string[][];
+    forgotten: string[];
     advance: (ms: number) => void;
     autoHandshake: SystemInfo | null;
     autoLoad: boolean;
@@ -169,6 +172,8 @@ function harness(initial: MachineList, opts: { autoHandshake?: SystemInfo | null
     const handshakes: Array<Deferred<SystemInfo>> = [];
     const loads: Array<Deferred<undefined>> = [];
     const applied: WsEvent[] = [];
+    const kept: string[][] = [];
+    const forgotten: string[] = [];
     let clock = 0;
     const timers: Array<{ at: number; run: () => void; cancelled: boolean }> = [];
     const h: Harness = {
@@ -179,6 +184,8 @@ function harness(initial: MachineList, opts: { autoHandshake?: SystemInfo | null
         handshakes,
         loads,
         applied,
+        kept,
+        forgotten,
         autoHandshake: opts.autoHandshake === undefined ? OK : opts.autoHandshake,
         autoLoad: true,
         advance(ms) {
@@ -233,6 +240,12 @@ function harness(initial: MachineList, opts: { autoHandshake?: SystemInfo | null
             },
             forgetMachine: (id) => {
                 log.push(`forget:${id}`);
+            },
+            keepPairings: (devices) => {
+                kept.push(devices);
+            },
+            forgetPairing: (device) => {
+                forgotten.push(device);
             },
             now: () => clock,
             schedule: (run, delayMs) => {
@@ -1316,6 +1329,124 @@ describe("connection controller: remove", () => {
         expect(h.clients[0]?.closed).toBe(false);
         expect(c.getState()).toMatchObject({ kind: "connected", machine: { id: "a" } });
         expect(c.getMachines().map((m) => m.id)).toEqual(["a"]);
+    });
+});
+
+describe("connection controller: ended pairings", () => {
+    const paired = (id: string, origin: string) => machine(id, origin, `pair-${id}.secret`);
+    const list = (): MachineList => ({
+        machines: [paired("a", A), paired("b", B)],
+        lastUsedId: "a",
+    });
+    const fresh: PairExchangeResult = {
+        ok: true,
+        token: "pair-fresh.secret",
+        device: {
+            id: "pair-fresh",
+            deviceName: "iPhone",
+            createdAt: "",
+            lastSeenAt: "",
+            expiresAt: "",
+            connected: false,
+        },
+    };
+
+    test("the saved pairings are kept once, after the list loaded", async () => {
+        const h = harness({
+            machines: [...list().machines, machine("c", "https://gamma.example", null)],
+            lastUsedId: "a",
+        });
+        const load = h.deps.load;
+        h.deps.load = () => Promise.reject(new Error("locked"));
+        const c = createConnectionController(h.deps);
+        await c.init();
+        expect(h.kept).toEqual([]);
+        h.deps.load = load;
+        await c.init();
+        await c.switchTo("b");
+        expect(h.kept).toEqual([["pair-a", "pair-b"]]);
+        expect(h.forgotten).toEqual([]);
+    });
+
+    test("a removed machine's pairing is forgotten once its connection is over", async () => {
+        const h = harness(list());
+        const c = createConnectionController(h.deps);
+        const epochs: number[] = [];
+        h.deps.forgetPairing = (device) => {
+            h.forgotten.push(device);
+            epochs.push(c.getReadyEpoch());
+        };
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getReadyEpoch()).toBe(1);
+        await c.remove("a");
+        expect(h.forgotten).toEqual(["pair-a"]);
+        expect(epochs).toEqual([0]);
+        await c.remove("b");
+        expect(h.forgotten).toEqual(["pair-a", "pair-b"]);
+    });
+
+    test("a removal that can't be saved forgets nothing", async () => {
+        const h = harness(list());
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.deps.save = () => Promise.reject(new Error("locked"));
+        expect(await c.remove("a")).toBe("save-failed");
+        expect(h.forgotten).toEqual([]);
+    });
+
+    test("a removal during a re-pair's save forgets both pairings", async () => {
+        const h = harness(list());
+        h.deps.exchange = async () => fresh;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const gate = deferred<undefined>();
+        let saves = 0;
+        h.deps.save = () => (++saves === 1 ? gate.promise : Promise.resolve());
+        const pairing = c.pair(A, "AB12CD34");
+        await flush();
+        const removing = c.remove("a");
+        gate.resolve(undefined);
+        await Promise.all([pairing, removing]);
+        expect(new Set(h.forgotten)).toEqual(new Set(["pair-a", "pair-fresh"]));
+    });
+
+    test("a revoked pairing is forgotten", async () => {
+        const h = harness(list());
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.onUnauthorized();
+        expect(h.forgotten).toEqual(["pair-a"]);
+    });
+
+    test("a re-pair forgets only the pairing it replaces", async () => {
+        const h = harness(list());
+        h.deps.exchange = async () => fresh;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        expect(await c.pair(A, "AB12CD34")).toEqual({ ok: true });
+        expect(h.forgotten).toEqual(["pair-a"]);
+    });
+
+    test("a re-pair that is cancelled or can't be saved forgets only the new pairing", async () => {
+        const h = harness(list());
+        h.deps.exchange = async () => fresh;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const gate = deferred<undefined>();
+        h.deps.save = () => gate.promise;
+        const pairing = c.pair(A, "AB12CD34");
+        await flush();
+        c.cancelPair();
+        gate.resolve(undefined);
+        expect((await pairing).ok).toBe(false);
+        expect(h.forgotten).toEqual(["pair-fresh"]);
+
+        h.deps.save = () => Promise.reject(new Error("locked"));
+        expect((await c.pair(A, "EF56GH78")).ok).toBe(false);
+        expect(h.forgotten).toEqual(["pair-fresh", "pair-fresh"]);
+        expect(c.getMachines().find(({ id }) => id === "a")?.token).toBe("pair-a.secret");
     });
 });
 
