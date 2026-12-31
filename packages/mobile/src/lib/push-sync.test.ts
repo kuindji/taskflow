@@ -404,11 +404,12 @@ describe("through the relay", () => {
     /** Requests to the machine wait for the test; so do those to the relay with `slow`. */
     function withRelay(options: Parameters<typeof setup>[0] & { slow?: boolean } = {}) {
         const { slow, ...initial } = options;
-        const disk = { raw: null as string | null, failing: false };
+        const disk = { raw: null as string | null, failing: false, full: false };
         const store = createRelayStore({
             read: () =>
                 disk.failing ? Promise.reject(new Error("locked")) : Promise.resolve(disk.raw),
             write: (raw) => {
+                if (disk.full) return Promise.reject(new Error("no write"));
                 disk.raw = raw;
                 return Promise.resolve();
             },
@@ -654,6 +655,61 @@ describe("through the relay", () => {
         await t.answer(RELAY);
         expect(t.stored().map(({ expiresAt }) => expiresAt !== undefined)).toEqual([true, false]);
         expect(t.requests).toHaveLength(1);
+        expect(t.retries()).toEqual([]);
+    });
+
+    test("a new ticket is sent again until an answer comes, however many are lost", async () => {
+        const t = withRelay();
+        await t.run();
+        await t.answer(NONE, new Error("Request timed out"));
+        for (const wait of [1, 2, 4]) {
+            expect(t.retries().map(({ delayMs }) => delayMs)).toEqual([wait * RELAY_RETRY_MS]);
+            // Losing more answers during the wait doesn't make it longer.
+            await t.run();
+            await t.answer(new Error("Request timed out"));
+            await t.retry();
+            expect(t.registrations().at(-1)).toEqual(t.registration(1));
+            await t.answer(new Error("Request timed out"));
+        }
+        await t.retry();
+        await t.answer(RELAY);
+        expect(t.sync.getStatus()).toBe("ready");
+        expect(t.requests).toHaveLength(1);
+        expect(t.retries()).toEqual([]);
+    });
+
+    test("a refused ticket that can't be deleted isn't sent again", async () => {
+        const t = withRelay();
+        await t.have(t.entry(7));
+        t.disk.full = true;
+        await t.run();
+        await t.answer(NONE);
+        expect(t.sync.getStatus()).toBe("relay-failed");
+        await t.run();
+        expect(t.registrations()).toEqual([t.registration(7), PHONE]);
+        await t.answer(NONE);
+        t.disk.full = false;
+        await t.retry();
+        expect(t.registrations().at(-1)).toEqual(PHONE);
+        await t.answer(NONE, RELAY);
+        expect(t.stored().map(({ keyId }) => keyId)).toEqual(["key-2"]);
+        expect(t.sync.getStatus()).toBe("ready");
+    });
+
+    test("a ticket whose confirmation can't be saved isn't replaced yet", async () => {
+        const t = withRelay();
+        await t.store.add(t.entry(7, { renewAt: 0 }));
+        t.disk.full = true;
+        await t.run();
+        await t.answer(RELAY);
+        // The machine uses this key, and a new ticket would take its place.
+        expect(t.requests).toHaveLength(0);
+        expect(t.stored().map(({ keyId }) => keyId)).toEqual(["key-7"]);
+        expect(t.sync.getStatus()).toBe("ready");
+        t.disk.full = false;
+        await t.retry();
+        await t.answer(RELAY, RELAY);
+        expect(t.stored().map(({ keyId }) => keyId)).toEqual(["key-7", "key-1"]);
         expect(t.retries()).toEqual([]);
     });
 

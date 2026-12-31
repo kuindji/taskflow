@@ -148,6 +148,19 @@ export function createRelayStore(deps: {
     };
 }
 
+const FORGET_RETRY_MS = 30_000;
+
+/** Tries again until it works: the extension opens notifications with every key that is left. */
+export function forgetPairingKeys(
+    device: string,
+    deps: { store: RelayStore; schedule: (run: () => void, delayMs: number) => unknown },
+): void {
+    deps.store.forget(device).catch((err: unknown) => {
+        console.warn("[taskflow] couldn't delete a pairing's message keys", err);
+        deps.schedule(() => forgetPairingKeys(device, deps), FORGET_RETRY_MS);
+    });
+}
+
 /** This device can't prove that it runs the real app. */
 export class RelayUnsupportedError extends Error {}
 

@@ -552,6 +552,22 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         client.connect();
     }
 
+    /** Moves off a machine that is no longer in the list, unless something else is live. */
+    function leaveMissingMachine(): void {
+        const shownId = shownMachineId();
+        if (live || shownId === null || findMachine(shownId)) return;
+        const fallback = list.machines.find((m) => m.id === list.lastUsedId) ?? list.machines[0];
+        if (!fallback) {
+            setState({ kind: "no-machines" });
+            return;
+        }
+        if (list.lastUsedId !== fallback.id) {
+            list = { ...list, lastUsedId: fallback.id };
+            void persist();
+        }
+        startConnection(fallback);
+    }
+
     /** Best-effort revocation of a token this device no longer keeps. True when confirmed. */
     async function signOut(origin: string, token: string | null): Promise<boolean> {
         if (token === null) return true;
@@ -636,6 +652,13 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                             list.lastUsedId === machine.id ? before.lastUsedId : list.lastUsedId,
                     };
                     void persist();
+                    // The owner may have opened the machine while the token was being saved.
+                    if (live?.machine.token === result.token) {
+                        teardown();
+                        const earlier = findMachine(machine.id);
+                        if (earlier) startConnection(earlier);
+                        else leaveMissingMachine();
+                    }
                     void signOut(origin, result.token);
                     forgetPairings(result.token);
                 };
@@ -744,20 +767,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
 
             // Reconcile with whatever is current now: an overlapping action may have changed
             // the list, but Home must never stay on a machine that is gone.
-            const shownId = shownMachineId();
-            if (!live && shownId !== null && !findMachine(shownId)) {
-                const fallback =
-                    list.machines.find((m) => m.id === list.lastUsedId) ?? list.machines[0];
-                if (fallback) {
-                    if (list.lastUsedId !== fallback.id) {
-                        list = { ...list, lastUsedId: fallback.id };
-                        void persist();
-                    }
-                    startConnection(fallback);
-                } else {
-                    setState({ kind: "no-machines" });
-                }
-            }
+            leaveMissingMachine();
             const confirmed = await signingOut.catch(() => false);
             return confirmed ? "removed" : "removed-not-signed-out";
         },

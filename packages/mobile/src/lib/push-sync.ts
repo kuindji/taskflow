@@ -121,6 +121,8 @@ export function createPushSync(deps: {
     const relayRetries = new Map<string, RelayRetry>();
     /** Until the app restarts. */
     let isRelayUnsupported = false;
+    /** Key IDs of refused tickets, in case one can't be deleted. */
+    const refused = new Set<string>();
 
     const setStatus = (next: PushStatus) => {
         if (disposed || isSame(status, next)) return;
@@ -185,10 +187,11 @@ export function createPushSync(deps: {
         return registration;
     }
 
+    /** A wait that already runs stays as it is. */
     function retryRelayLater(device: string): void {
-        if (disposed) return;
-        const failures = relayRetries.get(device)?.failures ?? 0;
-        stopRelayRetry(device);
+        const earlier = relayRetries.get(device);
+        if (disposed || earlier?.cancel) return;
+        const failures = earlier?.failures ?? 0;
         const retry: RelayRetry = { failures: failures + 1, cancel: null };
         retry.cancel = deps.schedule(
             () => {
@@ -237,17 +240,24 @@ export function createPushSync(deps: {
     ): Promise<PushStatus | null> {
         const { relay } = connection;
         const isOver = () => disposed || !connection.isCurrent();
-        const saved = async (change: Promise<void>) => {
-            await change.catch((err: unknown) => {
-                console.warn("[taskflow] couldn't save the relay's ticket", err);
-            });
-        };
+        const isSaved = (change: Promise<void>) =>
+            change.then(
+                () => true,
+                (err: unknown) => {
+                    console.warn("[taskflow] couldn't save the relay's ticket", err);
+                    return false;
+                },
+            );
 
         let entry: RelayEntry | null = null;
         let isUnreadable = false;
         if (address && relay) {
             try {
                 entry = await relay.current(address);
+                if (entry && refused.has(entry.keyId)) {
+                    await isSaved(relay.drop(entry));
+                    entry = null;
+                }
             } catch (err) {
                 // It still registers: a computer with its own push key needs nothing else.
                 console.warn("[taskflow] couldn't read the relay's ticket", err);
@@ -269,8 +279,8 @@ export function createPushSync(deps: {
                 if (isOver()) return null;
                 if (isUnsupportedRequest(err, MSG.MOBILE_PUSH_REGISTER)) return "old-machine";
                 console.warn("[taskflow] couldn't register for notifications", err);
-                // The new ticket is kept, and sent again.
-                if (renewed && relay) retryRelayLater(relay.device);
+                // A ticket the computer hasn't confirmed is kept, and sent again.
+                if (relay && (renewed || entry?.pending)) retryRelayLater(relay.device);
                 return working ?? "checking";
             }
             if (isOver()) return null;
@@ -284,22 +294,30 @@ export function createPushSync(deps: {
             if (route === "relay") {
                 working = lastResult(lastError);
                 if (!entry) return working;
-                await saved(relay.confirm(entry));
+                const isConfirmed = await isSaved(relay.confirm(entry));
                 if (isOver()) return null;
+                if (!isConfirmed) {
+                    // A new ticket would take the place of this one, which the computer uses.
+                    retryRelayLater(relay.device);
+                    return working;
+                }
                 if (entry.renewAt > deps.now()) {
                     stopRelayRetry(relay.device);
                     return working;
                 }
             } else {
                 working = null;
-                if (entry) await saved(relay.drop(entry));
+                if (entry) {
+                    refused.add(entry.keyId);
+                    await isSaved(relay.drop(entry));
+                }
                 if (isOver()) return null;
             }
 
             // `run` says what stands in the way.
             if (!address || !isWanted()) return working ?? "checking";
             if (renewed || isUnreadable) {
-                if (!relayRetries.get(relay.device)?.cancel) retryRelayLater(relay.device);
+                retryRelayLater(relay.device);
                 return working ?? "relay-failed";
             }
             const next = await renewRelay(relay, address, isOver);

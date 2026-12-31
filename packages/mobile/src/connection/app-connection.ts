@@ -23,6 +23,7 @@ import {
     type ConnectionScope,
 } from "../lib/connection-controller";
 import type { MachineList } from "../lib/machines";
+import { forgetPairingKeys } from "../lib/relay-access";
 import { themeSelectionNeedsFetch } from "../lib/theme-pick";
 import { deviceName } from "../native/device-name";
 import { createAppLifecycleSource } from "../native/lifecycle";
@@ -106,11 +107,6 @@ function isUnseenActiveParentRestore(event: WsEvent, store: MobileStoreState): b
         task.status === "active" &&
         !store.tasks.some((t) => t.id === task.id)
     );
-}
-
-/** What stays is cleared at the next start. */
-function warnOfRelayStore(err: unknown): void {
-    console.warn("[taskflow] couldn't clear a pairing's message keys", err);
 }
 
 function selectedThemeId(): string | undefined {
@@ -250,10 +246,13 @@ export function createAppConnection(): AppConnection {
         },
         forgetMachine: drafts.forgetMachine,
         keepPairings: (devices) => {
-            relayStore.keepOnly(devices).catch(warnOfRelayStore);
+            // Not tried again before the next start: these are the pairings of this moment.
+            relayStore.keepOnly(devices).catch((err: unknown) => {
+                console.warn("[taskflow] couldn't clear old message keys", err);
+            });
         },
         forgetPairing: (device) => {
-            relayStore.forget(device).catch(warnOfRelayStore);
+            forgetPairingKeys(device, { store: relayStore, schedule });
         },
         resetStores: () => {
             const previous = snapshot.scope;

@@ -5,6 +5,7 @@ import { attestedText, RELAY_PATHS, type PushAddress } from "@taskflow/shared/pu
 
 import {
     createRelayStore,
+    forgetPairingKeys,
     RelayUnsupportedError,
     requestTicket,
     type RelayEntry,
@@ -145,6 +146,21 @@ describe("the relay store", () => {
         await store.add(entry("k2", { device: "pair-b" }));
         await store.forget("pair-a");
         expect(keys()).toEqual(["k2"]);
+    });
+
+    test("a pairing that can't be forgotten yet is tried again until it is", async () => {
+        const { store, disk, keys } = setup();
+        await store.add(entry("k1"));
+        const waiting: (() => void)[] = [];
+        disk.failing = true;
+        forgetPairingKeys("pair-a", { store, schedule: (run) => waiting.push(run) });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(waiting).toHaveLength(1);
+        disk.failing = false;
+        waiting[0]?.();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(keys()).toEqual([]);
+        expect(waiting).toHaveLength(1);
     });
 
     test("keeps only the given pairings, without what has expired", async () => {

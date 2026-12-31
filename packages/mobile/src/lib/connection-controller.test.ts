@@ -1596,6 +1596,76 @@ describe("connection controller: a pairing that ends while the relay is asked", 
     });
 });
 
+describe("connection controller: a switch onto a pairing that is then undone", () => {
+    const token = "pair-fresh.secret";
+    const G = "https://gamma.tail1234.ts.net";
+
+    /** The owner opens the machine while its new token is still being saved. */
+    async function undone(start: MachineList, origin: string) {
+        const h = harness(start);
+        h.deps.exchange = async () => ({
+            ok: true,
+            token,
+            device: {
+                id: "pair-fresh",
+                deviceName: "iPhone",
+                createdAt: "",
+                lastSeenAt: "",
+                expiresAt: "",
+                connected: false,
+            },
+        });
+        const c = createConnectionController(h.deps);
+        let epoch = -1;
+        h.deps.forgetPairing = (device) => {
+            h.forgotten.push(device);
+            epoch = c.getReadyEpoch();
+        };
+        await c.init();
+        const gate = deferred<undefined>();
+        const { save } = h.deps;
+        let saves = 0;
+        h.deps.save = async (list) => {
+            if (++saves === 1) await gate.promise;
+            await save(list);
+        };
+        const pairing = c.pair(origin, "AB12CD34");
+        await flush();
+        const id = c.getMachines().find((m) => m.origin === origin)?.id ?? "";
+        await c.switchTo(id);
+        const provisional = h.clients.at(-1);
+        expect(provisional?.target.token).toBe(token);
+        provisional?.open();
+        await flush();
+        expect(c.getReadyEpoch()).toBe(1);
+        gate.resolve(undefined);
+        expect((await pairing).ok).toBe(false);
+        await flush();
+        expect(h.forgotten).toEqual(["pair-fresh"]);
+        expect(epoch).toBe(0);
+        expect(provisional?.closed).toBe(true);
+        return { h, c };
+    }
+
+    test("goes back to the earlier pairing of that machine", async () => {
+        const { h, c } = await undone({ ...two, lastUsedId: "b" }, A);
+        expect(h.clients.filter((cl) => !cl.closed && cl.connected).map((cl) => cl.target)).toEqual(
+            [{ origin: A, token: "tok-a" }],
+        );
+        expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "a" } });
+    });
+
+    test("goes to another machine when it was a new one", async () => {
+        const { c } = await undone(two, G);
+        expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "a" } });
+    });
+
+    test("ends without a machine when it was the only one", async () => {
+        const { c } = await undone({ machines: [], lastUsedId: null }, G);
+        expect(c.getState().kind).toBe("no-machines");
+    });
+});
+
 describe("connection controller: machine facts", () => {
     test("come with an accepted handshake and go with the machine", async () => {
         const h = harness(two, { autoHandshake: null });
