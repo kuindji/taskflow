@@ -5,19 +5,11 @@
 // Signs in through the Apple account added to Xcode (Settings > Accounts). The app record for
 // the bundle id must already exist in App Store Connect. Xcode raises the build number past the
 // latest upload, so the version in app.config.ts only changes for a new release line.
-import { $ } from "bun";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { buildEnv, prepareNative, root, run, SCHEME, TEAM_ID, xcodebuildBase } from "./ios-build";
-
-/** Without it the app installs and runs, but never gets a notification. */
-async function requirePushEntitlement(app: string): Promise<void> {
-    const entitlements = await $`codesign -d --entitlements - --xml ${app}`.quiet().text();
-    if (!entitlements.includes("<key>aps-environment</key>")) {
-        throw new Error(`${app} is signed without aps-environment; nothing was uploaded.`);
-    }
-}
+import { requirePushSigning } from "./push-signing";
 
 const env = buildEnv("production");
 if (env.APP_VARIANT !== "production") {
@@ -46,7 +38,7 @@ await run(
     ],
     env,
 );
-await requirePushEntitlement(archivedApp);
+await requirePushSigning(archivedApp);
 await Bun.write(
     exportOptions,
     `<?xml version="1.0" encoding="UTF-8"?>

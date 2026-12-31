@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { buildEnv, prepareNative, root, run, SCHEME, xcodebuildBase } from "./ios-build";
+import { requirePushSigning } from "./push-signing";
 
 const { values } = parseArgs({
     options: {
@@ -53,6 +54,7 @@ await run(
     env,
 );
 const app = join(derivedData, "Build", "Products", `${configuration}-iphoneos`, `${SCHEME}.app`);
+await requirePushSigning(app);
 if (udid && !buildOnly) {
     await run(["xcrun", "devicectl", "device", "install", "app", "--device", udid, app], env);
     console.log(`Installed ${app}`);
