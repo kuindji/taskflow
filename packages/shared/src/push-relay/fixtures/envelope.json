@@ -1,0 +1,23 @@
+{
+    "key": {
+        "id": "oKGio6Slpqc",
+        "secret": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    },
+    "nonce": "AAECAwQFBgcICQoL",
+    "contents": {
+        "text": "Claude needs approval in \"Release\" 👩‍🚀",
+        "answerable": true,
+        "thread": "0b9a1f7e-5c1d-4a57-9a53-2f8f1f6f4a11",
+        "data": {
+            "device": "exampleDevice000",
+            "sessionId": "0b9a1f7e-5c1d-4a57-9a53-2f8f1f6f4a11",
+            "requestId": "request-1"
+        }
+    },
+    "envelope": {
+        "v": 1,
+        "k": "oKGio6Slpqc",
+        "n": "AAECAwQFBgcICQoL",
+        "c": "PCCifr2R4CGvAvvqxI0dTe2z4lCDWz4MSBWK83wFINtvMPLe_aR-_RXXGrGqp9inf_CCDdcmPEC_tQY7eY2GmZVOpxi_tARbaCbfC8OteoBK76gGVFlxWJ_E__0ex9yg_ptogol1qS-pMQfTfUYMTdxfBJqF80OuLM5m767ECm_PMyL8z_WvNn6IK8Qf4G6nTpWORVl01y_6NosSyuLZzL-17XCajKURySq52OWittmkr_tEvM5eiQbupOpFpILEPnXrzz7w5K8PMOKAjCft5dBP2lofct-ABPTpswgsrcBhUbHek0VwUX92mnWZMwwwzLGDV70QqYU3S0dTq7xioTTx0rC9-mgeV_9SJ5cNGir6lOrtoKuhj1EPTXEq1JprISP-aJrl7jeyHBp6KrWA87jqe35ptO83uBE9NrcdZcnptV8Kq0BYyYPAWwB98z1Cszr3pLw0pShpg1hGrZFo33kP2fmldFLrAI-EA7eVQgik3T9ZztEg4b_FFPz8d3kShaPg-acn8_yBUN5fHmAyp8IrTJu_AHL0HTD-Zm3Gm3Y5WndL4_FxUoCY_HLf2JCFfUtkMjyjAMXHmcPNpos_WFpajv2Od59dyzrAd9G09XFJqkty47o-HGPlmpAx36aUOc8JIbez_-5xiiStyIzNoLCM8bodjsEAlyKxfefIcWHrqC0-xzdmWBatBPJ9ebKY"
+    }
+}
