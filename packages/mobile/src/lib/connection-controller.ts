@@ -210,6 +210,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
     let saveQueue: Promise<void> = Promise.resolve();
     let loading: Promise<boolean> | null = null;
     const inflightPairs = new Map<string, Promise<PairResult>>();
+    /** By ID, the machines as they were before a re-pair that is being saved. */
+    const beforeRePair = new Map<string, SavedMachine>();
     const listeners = new Set<(s: ConnectionState) => void>();
     let gateOpenings = 0;
     let readyEpoch = 0;
@@ -662,8 +664,11 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                     void signOut(origin, result.token);
                     forgetPairings(result.token);
                 };
+                if (existing) beforeRePair.set(existing.id, existing);
+                const isSaved = await persist();
+                beforeRePair.delete(machine.id);
                 // The code is spent: report a lost token now rather than on the next launch.
-                if (!(await persist())) {
+                if (!isSaved) {
                     // A later write may already have saved the token: write the list again.
                     rollBack();
                     return { ok: false, message: SAVE_FAILED };
@@ -714,8 +719,10 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         async remove(id) {
             intent += 1;
             if (!(await ensureLoaded())) return "save-failed";
-            const machine = findMachine(id);
-            if (!machine) return "removed";
+            const saved = findMachine(id);
+            if (!saved) return "removed";
+            // A re-pair still being saved is undone and ends its own token, not the one before.
+            const machine = beforeRePair.get(id) ?? saved;
             const shown = shownMachineId() === id;
 
             // Commit the removal and the fallback choice in one write before anything else
