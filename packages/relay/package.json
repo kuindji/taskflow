@@ -4,6 +4,8 @@
     "private": true,
     "type": "module",
     "scripts": {
+        "deploy": "bun scripts/deploy.ts",
+        "smoke": "bun tests/smoke.ts",
         "test": "bun test",
         "typecheck": "bun check"
     },

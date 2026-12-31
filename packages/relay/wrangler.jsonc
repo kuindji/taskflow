@@ -1,0 +1,78 @@
+// The relay's two deployments. There is no default one: without --env there is nothing to deploy.
+// No secret and no account ID belongs in here; see README.md.
+{
+    "$schema": "./node_modules/wrangler/config-schema.json",
+    "compatibility_date": "2026-12-17",
+    "send_metrics": false,
+    "env": {
+        "production": {
+            "name": "taskflow-push",
+            "main": "src/index.ts",
+            "workers_dev": false,
+            "preview_urls": false,
+            "routes": [{ "pattern": "taskflow-push.bearingkind.com", "custom_domain": true }],
+            "vars": {
+                "BUNDLE_ID": "com.bearingkind.taskflow",
+                "ENVIRONMENT": "production",
+                "BLOCKED": "",
+            },
+            "ratelimits": [
+                {
+                    "name": "TICKET_LIMIT",
+                    "namespace_id": "11801",
+                    "simple": { "limit": 30, "period": 60 },
+                },
+                {
+                    "name": "DEVICE_LIMIT",
+                    "namespace_id": "11802",
+                    "simple": { "limit": 60, "period": 60 },
+                },
+                {
+                    "name": "REGISTER_LIMIT",
+                    "namespace_id": "11803",
+                    "simple": { "limit": 10, "period": 60 },
+                },
+            ],
+            // Only what the relay itself logs. Invocation logs would keep IP addresses and headers,
+            // and traces would keep the address asked at Apple, which holds the device token.
+            "observability": {
+                "enabled": true,
+                "logs": { "enabled": true, "invocation_logs": false },
+                "traces": { "enabled": false },
+            },
+        },
+        "dev": {
+            "name": "taskflow-push-dev",
+            "main": "src/index.ts",
+            "workers_dev": true,
+            "preview_urls": false,
+            "vars": {
+                "BUNDLE_ID": "com.bearingkind.taskflow.dev",
+                "ENVIRONMENT": "development",
+                "BLOCKED": "",
+            },
+            "ratelimits": [
+                {
+                    "name": "TICKET_LIMIT",
+                    "namespace_id": "11811",
+                    "simple": { "limit": 30, "period": 60 },
+                },
+                {
+                    "name": "DEVICE_LIMIT",
+                    "namespace_id": "11812",
+                    "simple": { "limit": 60, "period": 60 },
+                },
+                {
+                    "name": "REGISTER_LIMIT",
+                    "namespace_id": "11813",
+                    "simple": { "limit": 10, "period": 60 },
+                },
+            ],
+            "observability": {
+                "enabled": true,
+                "logs": { "enabled": true, "invocation_logs": false },
+                "traces": { "enabled": false },
+            },
+        },
+    },
+}

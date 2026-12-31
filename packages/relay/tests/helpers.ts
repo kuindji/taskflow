@@ -1,3 +1,7 @@
+/** How `smoke.ts` tells `smoke-worker.ts` which root to trust and where its Apple is. */
+export const ROOT_HEADER = "x-test-root";
+export const APPLE_HEADER = "x-test-apple";
+
 /** A throwaway sealing secret, in the form the relay's owner enters it. */
 export function randomSecret(bytes = 32): string {
     return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("base64");

@@ -13,7 +13,7 @@ interface ApnsKey {
 
 /** The key's secret number. The error never shows the key. */
 async function readSecret(p8: string): Promise<Bytes> {
-    const der = fromBase64(p8.replace(/-----[A-Z ]+-----/g, ""));
+    const der = fromBase64(p8.replace(/-----[A-Z ]+-----|\s/g, ""));
     try {
         if (!der) throw new Error("not base64");
         // Only to read the format. WebCrypto's own signatures are random.
