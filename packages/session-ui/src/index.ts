@@ -1,4 +1,5 @@
 export * from "./core";
+export { SELECTED_ROW } from "./utils/selected-row";
 export { useSeen } from "./utils/use-seen";
 
 export { githubHeadingSlug } from "./markdown/headingSlug";

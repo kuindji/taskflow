@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import type { Project, SdkPendingApprovalRequest, SessionRef, Task } from "@taskflow/shared";
 import type { Scoped } from "@/lib/backend-scope";
 import { setPrimary } from "@/lib/connection-registry";
-import { useBackendStore } from "@/stores/backend-store";
+import { useBackendStore, type MachineState } from "@/stores/backend-store";
 import { useDiffStore } from "@/stores/diff-store";
 import { useProjectStore } from "@/stores/project-store";
 import { createSessionTab } from "@/stores/session-helpers";
@@ -68,6 +68,7 @@ afterEach(() => {
             activeProjectId: null,
             masterWorkspaceActive: false,
             focusedPanel: "workspace",
+            cmdHeld: false,
             navigationMode: false,
         });
         useSessionStore.setState({
@@ -143,7 +144,7 @@ const buttonNamed = (name: string) =>
 const openRows = () =>
     rows()
         .filter((row) => row.getAttribute("aria-current") === "true")
-        .map((row) => row.querySelector("[title]")?.textContent);
+        .map((row) => row.querySelector(".line-clamp-2")?.textContent);
 
 async function click(target: HTMLButtonElement | undefined): Promise<void> {
     if (!target) throw new Error("nothing to click");
@@ -237,6 +238,95 @@ test("the keys do nothing while another panel has the focus", async () => {
     act(() => useUIStore.setState({ focusedPanel: "workspace" }));
     press("ArrowDown");
     expect(openRows()).toEqual([]);
+});
+
+const elementWithText = (row: HTMLElement | undefined, text: string) =>
+    [...(row?.querySelectorAll("*") ?? [])].find(
+        (el) => el.children.length === 0 && el.textContent === text,
+    );
+
+test("the project leads the row, larger and bolder than the chat's name", async () => {
+    seed();
+    await render();
+    const row = rows()[0];
+    expect(row?.textContent).toStartWith("Taskflow / Auth cleanup");
+    const project = elementWithText(row, "Taskflow");
+    expect(project?.classList).toContain("text-[15px]");
+    expect(project?.classList).toContain("font-semibold");
+    const name = elementWithText(row, "Fix login redirect");
+    expect(name?.classList).toContain("text-[13px]");
+    expect(name?.classList).not.toContain("font-semibold");
+});
+
+const machine = (id: string, displayName: string): MachineState => ({
+    id,
+    displayName,
+    host: `${id}.lan`,
+    instanceId: "main",
+    state: "attached",
+    isLocal: id === "local",
+    keepAttached: true,
+});
+
+test("with several machines the project still leads, and the machine is by the branch", async () => {
+    seed();
+    act(() => {
+        useBackendStore.setState({
+            machines: [machine("local", "Mac Studio"), machine("laptop", "Laptop")],
+        });
+        useDiffStore.setState({ branchByProject: { p1: "main", p2: "main" } });
+        useProjectStore.setState((s) => ({
+            projects: s.projects.flatMap((project) => [
+                project,
+                {
+                    ...project,
+                    id: "p2",
+                    name: "TaskTray",
+                    backendId: "laptop",
+                    sessions: [chat("s-far", "Far chat", 5)],
+                },
+            ]),
+        }));
+    });
+    await render();
+    const row = rows().find((r) => r.textContent?.includes("Far chat"));
+    expect(row?.textContent).toStartWith("TaskTray");
+    expect(elementWithText(row, "Laptop")?.parentElement?.textContent).toBe("Laptopmainidle");
+});
+
+test("a long name takes a second line before it is cut", async () => {
+    seed();
+    await render();
+    const name = elementWithText(rows()[0], "Fix login redirect");
+    expect(name?.classList).toContain("line-clamp-2");
+    expect(name?.classList).not.toContain("truncate");
+});
+
+test("the time, the branch and the state are in the smallest text", async () => {
+    seed();
+    await render();
+    for (const text of ["10m", "main", "idle"]) {
+        const small = elementWithText(rows()[1], text)?.closest('[class*="text-["]');
+        expect(small?.classList).toContain("text-[11px]");
+    }
+    const request = elementWithText(rows()[0], "needs approval · Run command");
+    expect(request?.classList).toContain("text-[11px]");
+});
+
+test("every chat is on a card, and only the open one is outlined", async () => {
+    seed();
+    await render();
+    await click(rows()[2]);
+    expect(rows().map((row) => row.closest(".bg-card") !== null)).toEqual([true, true, true]);
+    expect(rows().map((row) => row.closest(".ring-1") !== null)).toEqual([false, false, true]);
+});
+
+test("a key badge takes the place of the time", async () => {
+    seed();
+    await render();
+    expect(elementWithText(rows()[1], "10m")?.classList).not.toContain("invisible");
+    act(() => useUIStore.setState({ focusedPanel: "sidebar", cmdHeld: true }));
+    expect(elementWithText(rows()[1], "10m")?.classList).toContain("invisible");
 });
 
 test("without chats it says so", async () => {
