@@ -12,19 +12,21 @@ Read the spec's "Checks" and "What the owner does". Each deployment, the secrets
 - [x] **Gate:** ask the owner to approve deploying `taskflow-push-dev`, and to create a sandbox push key for it or name the one to reuse.
 - [x] Deploy with `scripts/deploy.ts dev`. The owner enters the four secrets from `packages/relay/README.md`. Until then ticket and send requests answer 500, and that is fine.
 - [x] From outside: a challenge works; a made-up ticket gives `bad-ticket`; a made-up proof gives 403; 15 fast challenge requests bring at least one 429 (the limit is approximate).
-- [ ] CPU time in the Worker's metrics, for a ticket and for the first notification after a pause. The free plan allows 10 ms per request, and the first signature of a fresh copy took over 40 ms on this Mac. If requests end with "exceeded CPU", ask the owner about the paid plan, or fill `@noble/curves`' tables when the module loads (`p256.Point.BASE.precompute`), which counts as start-up.
+- [x] CPU time in the Worker's metrics, for a ticket and for the first notification after a pause. The free plan allows 10 ms per request, and the first signature of a fresh copy took over 40 ms on this Mac. If requests end with "exceeded CPU", ask the owner about the paid plan, or fill `@noble/curves`' tables when the module loads (`p256.Point.BASE.precompute`), which counts as start-up.
 
 ### Task 6.3: The owner's iPhone, dev app
 
 Use the `agent-device` skill. The computer runs a sandbox backend without a push key.
 
-- [ ] "Show notifications" on: a ticket arrives, the status line says notifications arrive while the app is closed.
-- [ ] Each of these: app closed and phone locked, full text; Approve on the lock screen reaches the agent; a tap opens the chat; two alerts of one chat replace each other; opening the chat clears it; "Send test"; an alert before and after a renewed ticket still replace each other.
-- [ ] Unpair on the phone while the computer can't be reached, so that it keeps the registration, then make it send: general text, silent.
+- [x] "Show notifications" on: a ticket arrives, the status line says notifications arrive while the app is closed.
+- [x] Each of these, with the app closed: full text; Approve on the notification reaches the agent; a tap opens the chat; two alerts of one chat replace each other; opening the chat clears it; "Send test".
+- [ ] The same alert with the phone locked: full text, and Approve on the lock screen.
+- [ ] An alert before and after a renewed ticket still replace each other. Do it together with the sealing secret below.
+- [x] Unpair on the phone while the computer can't be reached, so that it keeps the registration, then make it send: general text, silent.
 - [ ] Set iOS's Show Previews to Never, lock the phone, send an alert, and record what shows and whether Approve works. iOS may not run the extension then.
-- [ ] Two alerts on both sides of a 40-minute step (xx:00, xx:40, xx:20 UTC and so on) arrive, and `wrangler tail` shows no `TooManyProviderTokenUpdates`.
+- [x] Two alerts on both sides of a 40-minute step (xx:00, xx:40, xx:20 UTC and so on) arrive, and `wrangler tail` shows no `TooManyProviderTokenUpdates`.
 - [ ] Restart the phone and don't unlock it: general text with sound. Unlocking needs the owner.
-- [ ] Add a push key on the computer, then remove it: the route changes both ways without pairing again.
+- [x] Add a push key on the computer, then remove it: the route changes both ways without pairing again.
 - [ ] Change the dev sealing secret without the previous one: the next alert fails, and reconnecting repairs it.
 - [ ] Optional: keep one real development attestation as a test fixture only if the owner agrees. It holds a device-bound public key and the app ID.
 
