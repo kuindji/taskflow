@@ -12,8 +12,10 @@ import {
 import type { MobileAuthService, PushSendResult, PushTarget } from "../mobile-auth";
 import type { SdkSessionManager } from "../sdk/sdk-session-manager";
 import type { TaskStore } from "../task-store";
-import type { ApnsClient } from "./apns-client";
+import type { ApnsClient, ApnsResult } from "./apns-client";
+import { pushGroup, type PushContents } from "./push-envelope";
 import type { PushKey, PushKeyStore } from "./push-key-store";
+import type { RelayClient, RelayResult } from "./relay-client";
 
 /** An answer or a look at the chat within this time makes the alert pointless. */
 const REQUEST_DELAY_MS = 2_000;
@@ -22,6 +24,7 @@ const EXPIRY_MS = 60 * 60_000;
 
 const TEST_TEXT = "Taskflow can reach this device.";
 const TEST_COLLAPSE_ID = "taskflow-test";
+const NO_ROUTE = "Open Taskflow on this device once, so it can receive notifications.";
 
 /** Nothing here blocks the caller or fails it, except `sendTest`. */
 export interface PushNotifier {
@@ -37,6 +40,8 @@ export interface PushNotifier {
 interface PushNotifierDeps {
     keyStore: Pick<PushKeyStore, "read">;
     client: Pick<ApnsClient, "send">;
+    /** Sends for a computer without a key. */
+    relay: Pick<RelayClient, "send">;
     auth: Pick<MobileAuthService, "pushTargets" | "notePushResult">;
     isMobileEnabled: () => boolean;
     isVisibleToMobile: (sessionId: string) => boolean;
@@ -64,9 +69,19 @@ interface Alert {
 /** What is read before a send. It can be a few milliseconds old when the send starts. */
 interface Prepared {
     /** The error when the Keychain refused, for the phones that want the alert. */
-    key: PushKey | Error;
+    key: PushKey | Error | null;
     notifications: SessionRef["notifications"];
     text: string;
+}
+
+/** What a notification went out with. The ticket only when it went through the relay. */
+interface SentTo {
+    token: string;
+    ticket?: string;
+}
+
+interface Notification extends PushContents {
+    expiresAt: number;
 }
 
 function scheduleTimer(run: () => void, delayMs: number): () => void {
@@ -82,6 +97,7 @@ function errorOf(error: unknown): Error {
 export function createPushNotifier({
     keyStore,
     client,
+    relay,
     auth,
     isMobileEnabled,
     isVisibleToMobile,
@@ -138,16 +154,16 @@ export function createPushNotifier({
         return auth.pushTargets().find((target) => target.mobileSessionId === phone);
     }
 
-    /** The phone's registration if it still wants the alert. Asked again right before a send. */
+    /** The phone if it still wants the alert. Asked again right before a send. */
     function stillWanted(
         alert: Alert,
         phone: string,
         notifications: SessionRef["notifications"],
-    ): PushTarget["registration"] | null {
+    ): PushTarget | null {
         if (!isCurrent(alert)) return null;
         const target = findTarget(phone);
         return target && wantsSessionAlert(target.alerts, notifications, alert.kind)
-            ? target.registration
+            ? target
             : null;
     }
 
@@ -165,9 +181,9 @@ export function createPushNotifier({
         return projectId ? ((await taskStore.getProject(projectId))?.name ?? null) : null;
     }
 
-    async function prepare({ sessionId, kind }: Alert): Promise<Prepared | null> {
+    async function prepare({ sessionId, kind }: Alert, phones: string[]): Promise<Prepared | null> {
         const key = await keyStore.read().catch(errorOf);
-        if (!key) return null;
+        if (!key && !phones.some((phone) => findTarget(phone)?.registration.relay)) return null;
         const chat = await findSession(sessionId);
         const title = chat && (await workspaceTitle(chat.owner));
         if (!chat || title === null) return null;
@@ -175,10 +191,49 @@ export function createPushNotifier({
         return { key, notifications, text: sessionAlertText(type, title, kind) };
     }
 
-    async function note(phone: string, token: string, result: PushSendResult): Promise<void> {
-        // The message never holds the token or the text.
+    /** Null without a route: no key here, and no ticket from the phone. */
+    function routeTo(
+        key: PushKey | null,
+        { registration, groupKey }: PushTarget,
+    ): {
+        sentTo: SentTo;
+        send(
+            notification: Notification,
+            findCurrent: () => PushTarget | null | undefined,
+        ): Promise<ApnsResult | RelayResult>;
+    } | null {
+        const { relay: access, ...address } = registration;
+        const { token } = address;
+        if (key) {
+            return {
+                sentTo: { token },
+                send: ({ thread, ...notification }, findCurrent) =>
+                    client.send(
+                        key,
+                        { ...address, ...notification, collapseId: thread },
+                        () => findCurrent()?.registration.token === token,
+                    ),
+            };
+        }
+        if (!access) return null;
+        const { ticket } = access;
+        return {
+            sentTo: { token, ticket },
+            send: ({ expiresAt, ...contents }, findCurrent) =>
+                relay.send(
+                    { access, contents, group: pushGroup(groupKey, contents.thread), expiresAt },
+                    () => {
+                        const current = findCurrent()?.registration;
+                        return current?.token === token && current.relay?.ticket === ticket;
+                    },
+                ),
+        };
+    }
+
+    async function note(phone: string, sentTo: SentTo, result: PushSendResult): Promise<void> {
+        // The message never holds the token, the ticket or the text.
         if (!result.ok) console.warn("[push] A notification failed:", result.message);
-        await auth.notePushResult(phone, { token }, result);
+        await auth.notePushResult(phone, sentTo, result);
     }
 
     async function sendTo(
@@ -187,33 +242,34 @@ export function createPushNotifier({
         { key, notifications, text }: Prepared,
         isRetry: boolean,
     ): Promise<void> {
-        const registration = stillWanted(alert, phone, notifications);
-        if (!registration || !claim(alert, phone)) return;
-        const { token } = registration;
+        const target = stillWanted(alert, phone, notifications);
+        if (!target) return;
         if (key instanceof Error) {
-            await note(phone, token, { ok: false, reason: "failed", message: key.message });
+            if (!claim(alert, phone)) return;
+            const { token } = target.registration;
+            await note(phone, { token }, { ok: false, reason: "failed", message: key.message });
             return;
         }
+        const route = routeTo(key, target);
+        if (!route || !claim(alert, phone)) return;
         const { sessionId, about, expiresAt } = alert;
-        const result = await client.send(
-            key,
+        const result = await route.send(
             {
-                ...registration,
                 text,
-                collapseId: sessionId,
+                thread: sessionId,
                 data: { device: phone, sessionId, ...about },
                 answerable:
                     "requestId" in about && chats.isAnswerableByButton(sessionId, about.requestId),
                 expiresAt,
             },
-            () => stillWanted(alert, phone, notifications)?.token === token,
+            () => stillWanted(alert, phone, notifications),
         );
         if (!result.ok) {
             if (result.reason === "not-wanted") {
                 release(alert, phone);
                 return;
             }
-            const { retryAfterMs } = result;
+            const retryAfterMs = "retryAfterMs" in result ? result.retryAfterMs : undefined;
             if (
                 !isRetry &&
                 !disposed &&
@@ -226,7 +282,7 @@ export function createPushNotifier({
                 }, retryAfterMs);
             }
         }
-        await note(phone, token, result);
+        await note(phone, route.sentTo, result);
     }
 
     /** To every phone that wants it, or once more to the one it failed for. */
@@ -239,7 +295,7 @@ export function createPushNotifier({
                 ? [retryFor]
                 : auth.pushTargets().map((target) => target.mobileSessionId);
             if (!phones.some(findTarget)) return;
-            const prepared = await prepare(alert);
+            const prepared = await prepare(alert, phones);
             if (!prepared) return;
             for (const phone of phones) {
                 sendTo(phone, alert, prepared, retryFor !== undefined).catch(fail);
@@ -255,25 +311,26 @@ export function createPushNotifier({
     }
 
     async function sendTestTo(
-        key: PushKey,
-        { mobileSessionId, deviceName, registration }: PushTarget,
+        key: PushKey | null,
+        target: PushTarget,
     ): Promise<PushTestResponse["results"][number]> {
-        const { token } = registration;
-        const result = await client.send(
-            key,
+        const { mobileSessionId, deviceName } = target;
+        const route = routeTo(key, target);
+        if (!route) return { deviceName, ok: false, message: NO_ROUTE };
+        const result = await route.send(
             {
-                ...registration,
                 text: TEST_TEXT,
-                collapseId: TEST_COLLAPSE_ID,
+                thread: TEST_COLLAPSE_ID,
                 data: { device: mobileSessionId },
+                answerable: false,
                 expiresAt: now() + EXPIRY_MS,
             },
-            () => !disposed && findTarget(mobileSessionId)?.registration.token === token,
+            () => (disposed ? null : findTarget(mobileSessionId)),
         );
         if (!result.ok && result.reason === "not-wanted") {
             return { deviceName, ok: false, message: "It is no longer registered." };
         }
-        await note(mobileSessionId, token, result);
+        await note(mobileSessionId, route.sentTo, result);
         return { deviceName, ok: result.ok, message: result.ok ? null : result.message };
     }
 
@@ -286,7 +343,6 @@ export function createPushNotifier({
         },
         async sendTest() {
             const key = await keyStore.read();
-            if (!key) throw new Error("Add a push key first");
             const targets = auth.pushTargets();
             if (targets.length === 0) throw new Error("No phone is registered for notifications");
             return { results: await Promise.all(targets.map((t) => sendTestTo(key, t))) };

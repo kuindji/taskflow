@@ -1,19 +1,22 @@
 import { createHash, sign } from "node:crypto";
 import http2 from "node:http2";
-import type { PushAlertData, PushRegistration } from "@taskflow/shared";
+import type { PushAlertData } from "@taskflow/shared";
 import {
     APNS_BAD_KEY,
     APNS_UNREACHABLE,
     apnsReason,
     readApnsAnswer,
     type ApnsAnswer,
+    type PushAddress,
     type PushSendFailure,
 } from "@taskflow/shared/push-relay";
 import type { PushKey } from "./push-key-store";
 
-type ApnsEnvironment = PushRegistration["environment"];
+type ApnsEnvironment = PushAddress["environment"];
 
-export interface ApnsMessage extends PushRegistration {
+export interface ApnsMessage extends PushAddress {
+    /** Apple mustn't get it, not even by a careless spread of the registration. */
+    relay?: never;
     text: string;
     /** A notification replaces an earlier one with the same ID. */
     collapseId: string;

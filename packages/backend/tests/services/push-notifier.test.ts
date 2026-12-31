@@ -3,6 +3,7 @@ import type {
     ChatNotifications,
     PhoneAlertSettings,
     Project,
+    PushRelayAccess,
     SessionOwnerRef,
     SessionRef,
     Task,
@@ -10,7 +11,9 @@ import type {
 import type { PushSendResult, PushTarget } from "../../src/services/mobile-auth";
 import type { ApnsMessage, ApnsResult } from "../../src/services/push/apns-client";
 import type { PushKey } from "../../src/services/push/push-key-store";
+import { pushGroup } from "../../src/services/push/push-envelope";
 import { createPushNotifier, type PushNotifier } from "../../src/services/push/push-notifier";
+import type { RelayMessage, RelayResult } from "../../src/services/push/relay-client";
 import { expectRejects } from "../expect-rejects";
 
 const MINUTE = 60_000;
@@ -18,7 +21,12 @@ const HOUR = 60 * MINUTE;
 const KEY: PushKey = { p8: "secret", keyId: "ABC1234567", teamId: "9SX8S58CA8" };
 const OFF: PhoneAlertSettings = { enabled: false, requests: true, finished: false };
 const ON: PhoneAlertSettings = { enabled: true, requests: true, finished: true };
-const UNREACHABLE: ApnsResult = {
+const BAD_TICKET = {
+    ok: false,
+    reason: "bad-ticket",
+    message: "The relay refused the ticket.",
+} as const;
+const UNREACHABLE: ApnsResult & RelayResult = {
     ok: false,
     reason: "failed",
     message: "Unreachable",
@@ -51,9 +59,11 @@ describe("push notifier", () => {
     let chatReads: number;
     let sent: ApnsMessage[];
     let answer: (message: ApnsMessage) => ApnsResult | Promise<ApnsResult>;
+    let relayed: RelayMessage[];
+    let relayAnswer: () => RelayResult | Promise<RelayResult>;
     /** What happens while the connection opens. */
     let connecting: () => void;
-    let noted: Array<{ phone: string; token: string; result: PushSendResult }>;
+    let noted: Array<{ phone: string; token: string; ticket?: string; result: PushSendResult }>;
     let warn: Mock<typeof console.warn>;
     let notifier: PushNotifier;
 
@@ -85,6 +95,24 @@ describe("push notifier", () => {
             groupKey: `group-${id}`,
         };
         phones.push(target);
+        return target;
+    }
+
+    function access(ticket: string, keyId = "key-1"): PushRelayAccess {
+        return {
+            url: "https://relay.example.com",
+            ticket,
+            key: { id: keyId, secret: "message-key" },
+        };
+    }
+
+    function giveTicket(target: PushTarget, relay: PushRelayAccess): void {
+        target.registration = { ...target.registration, relay };
+    }
+
+    function relayPhone(id: string, alerts: PhoneAlertSettings): PushTarget {
+        const target = phone(id, alerts);
+        giveTicket(target, access(`ticket-${id}`));
         return target;
     }
 
@@ -147,6 +175,8 @@ describe("push notifier", () => {
         keyReads = chatReads = 0;
         sent = [];
         answer = () => ({ ok: true });
+        relayed = [];
+        relayAnswer = () => ({ ok: true });
         connecting = () => {};
         noted = [];
         warn = spyOn(console, "warn").mockImplementation(() => {});
@@ -167,10 +197,19 @@ describe("push notifier", () => {
                     return answer(message);
                 },
             },
+            relay: {
+                async send(message, mayStart) {
+                    await Promise.resolve();
+                    connecting();
+                    if (!mayStart()) return { ok: false, reason: "not-wanted" };
+                    relayed.push(message);
+                    return relayAnswer();
+                },
+            },
             auth: {
                 pushTargets: () => [...phones],
-                notePushResult: (mobileSessionId, { token }, result) => {
-                    noted.push({ phone: mobileSessionId, token, result });
+                notePushResult: (mobileSessionId, sentTo, result) => {
+                    noted.push({ phone: mobileSessionId, ...sentTo, result });
                     return Promise.resolve();
                 },
             },
@@ -607,6 +646,157 @@ describe("push notifier", () => {
         });
     });
 
+    describe("the relay", () => {
+        test("gets what a computer without a key sends", async () => {
+            key = null;
+            relayPhone("a", ON);
+            chat("s1").answerable = true;
+            ask("s1", "r7");
+            const openedAt = now;
+            await advance(2_000);
+            expect(sent).toEqual([]);
+            expect(relayed).toEqual([
+                {
+                    access: access("ticket-a"),
+                    contents: {
+                        text: "Claude needs approval in Task t1",
+                        answerable: true,
+                        thread: "s1",
+                        data: { device: "a", sessionId: "s1", requestId: "r7" },
+                    },
+                    group: pushGroup("group-a", "s1"),
+                    expiresAt: openedAt + HOUR,
+                },
+            ]);
+            expect(noted).toEqual([
+                { phone: "a", token: "token-a", ticket: "ticket-a", result: { ok: true } },
+            ]);
+        });
+
+        test("gets nothing when there is a key, and Apple gets nothing about the relay", async () => {
+            relayPhone("a", ON);
+            chat("s1");
+            ask("s1");
+            await advance(2_000);
+            expect(relayed).toEqual([]);
+            expect(sent).toHaveLength(1);
+            expect(JSON.stringify(sent)).not.toContain("ticket");
+            expect(JSON.stringify(sent)).not.toContain("message-key");
+            expect(noted[0]?.ticket).toBeUndefined();
+        });
+
+        test("doesn't step in for a key that can't be read or that fails", async () => {
+            relayPhone("a", ON);
+            chat("s1");
+            readKey = () => Promise.reject(new Error("Keychain locked"));
+            ask("s1");
+            await advance(HOUR);
+            expect([sent.length, relayed.length]).toEqual([0, 0]);
+            expect(noted.map(({ result }) => result)).toEqual([
+                { ok: false, reason: "failed", message: "Keychain locked" },
+            ]);
+            readKey = () => Promise.resolve(KEY);
+            answer = () => UNREACHABLE;
+            ask("s1", "r2");
+            await advance(HOUR);
+            expect([sent.length, relayed.length]).toEqual([2, 0]);
+        });
+
+        test("takes over when the key is removed, until there is one again", async () => {
+            relayPhone("a", ON);
+            chat("s1");
+            const counts: number[][] = [];
+            for (key of [null, KEY, null]) {
+                ask("s1");
+                await advance(2_000);
+                counts.push([relayed.length, sent.length]);
+            }
+            expect(counts).toEqual([
+                [1, 0],
+                [1, 1],
+                [2, 1],
+            ]);
+        });
+
+        test("sees one group for a chat, also after the phone renewed its key", async () => {
+            key = null;
+            const target = relayPhone("a", ON);
+            chat("s1");
+            ask("s1");
+            await advance(2_000);
+            giveTicket(target, access("renewed", "key-2"));
+            ask("s1", "r2");
+            await advance(2_000);
+            expect(relayed.map((message) => message.access.key.id)).toEqual(["key-1", "key-2"]);
+            expect(relayed[1]?.group).toBe(relayed[0]?.group);
+        });
+
+        test("serves the phones that have a ticket, and the others are skipped silently", async () => {
+            key = null;
+            relayPhone("a", ON);
+            phone("b", ON);
+            chat("s1");
+            finish("s1");
+            await advance(5_000);
+            expect(relayed.map((message) => message.access.ticket)).toEqual(["ticket-a"]);
+            expect(noted.map((note) => note.phone)).toEqual(["a"]);
+            // Nothing was claimed for the other one, so it gets the alert once it can.
+            giveTicket(phones[1], access("ticket-b"));
+            finish("s1");
+            await advance(5_000);
+            expect(relayed.map((message) => message.access.ticket)).toEqual([
+                "ticket-a",
+                "ticket-b",
+            ]);
+        });
+
+        test("is tried once more after a failure", async () => {
+            key = null;
+            relayPhone("a", ON);
+            chat("s1");
+            relayAnswer = () => UNREACHABLE;
+            finish("s1");
+            await advance(HOUR);
+            expect(relayed).toHaveLength(2);
+        });
+
+        test("isn't tried again with a ticket it refused", async () => {
+            key = null;
+            relayPhone("a", ON);
+            chat("s1");
+            relayAnswer = () => BAD_TICKET;
+            ask("s1");
+            await advance(HOUR);
+            expect(relayed).toHaveLength(1);
+            expect(noted).toEqual([
+                { phone: "a", token: "token-a", ticket: "ticket-a", result: BAD_TICKET },
+            ]);
+            expect(JSON.stringify(warn.mock.calls)).not.toContain("ticket-a");
+        });
+
+        test("gets nothing with a ticket replaced just before", async () => {
+            key = null;
+            const target = relayPhone("a", ON);
+            chat("s1");
+            ask("s1");
+            connecting = () => giveTicket(target, access("newer"));
+            await advance(2_000);
+            expect(relayed).toEqual([]);
+            expect(noted).toEqual([]);
+        });
+
+        test("carries the retry when the key is gone by then", async () => {
+            relayPhone("a", ON);
+            chat("s1");
+            answer = () => ({ ...UNREACHABLE, retryAfterMs: MINUTE });
+            ask("s1");
+            await advance(2_000);
+            key = null;
+            await advance(MINUTE);
+            expect([sent.length, relayed.length]).toEqual([1, 1]);
+        });
+    });
+
     describe("the test", () => {
         test("goes to every phone, whatever its switches, and isn't repeated", async () => {
             phone("a", OFF);
@@ -627,11 +817,60 @@ describe("push notifier", () => {
             expect(sent).toHaveLength(2);
         });
 
-        test("needs a key and a phone", async () => {
+        test("needs a phone", async () => {
+            for (key of [null, KEY]) {
+                await expectRejects(
+                    notifier.sendTest(),
+                    "No phone is registered for notifications",
+                );
+            }
+        });
+
+        test("goes through the relay without a key, and says which phone can't get it", async () => {
             key = null;
-            await expectRejects(notifier.sendTest(), "Add a push key first");
-            key = KEY;
-            await expectRejects(notifier.sendTest(), "No phone is registered for notifications");
+            relayPhone("a", OFF);
+            phone("b", ON);
+            const target = relayPhone("c", ON);
+            giveTicket(target, access("old"));
+            const answers: RelayResult[] = [{ ok: true }, BAD_TICKET];
+            relayAnswer = () => answers.shift() ?? { ok: true };
+            expect(await notifier.sendTest()).toEqual({
+                results: [
+                    { deviceName: "Phone a", ok: true, message: null },
+                    {
+                        deviceName: "Phone b",
+                        ok: false,
+                        message:
+                            "Open Taskflow on this device once, so it can receive notifications.",
+                    },
+                    { deviceName: "Phone c", ok: false, message: BAD_TICKET.message },
+                ],
+            });
+            expect(sent).toEqual([]);
+            expect(relayed[0]).toEqual({
+                access: access("ticket-a"),
+                contents: {
+                    text: "Taskflow can reach this device.",
+                    answerable: false,
+                    thread: "taskflow-test",
+                    data: { device: "a" },
+                },
+                group: pushGroup("group-a", "taskflow-test"),
+                expiresAt: now + HOUR,
+            });
+            expect(noted.map(({ phone, ticket }) => [phone, ticket])).toEqual([
+                ["a", "ticket-a"],
+                ["c", "old"],
+            ]);
+        });
+
+        test("goes to Apple with a key, and nowhere when the key can't be read", async () => {
+            relayPhone("a", ON);
+            await notifier.sendTest();
+            expect([sent.length, relayed.length]).toEqual([1, 0]);
+            readKey = () => Promise.reject(new Error("Keychain locked"));
+            await expectRejects(notifier.sendTest(), "Keychain locked");
+            expect([sent.length, relayed.length]).toEqual([1, 0]);
         });
 
         test("says when a phone was removed meanwhile", async () => {

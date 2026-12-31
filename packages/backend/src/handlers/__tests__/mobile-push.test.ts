@@ -310,8 +310,8 @@ describe("mobile push handlers", () => {
             const response = { results: [{ deviceName: "iPhone", ok: true, message: null }] };
             sendTest = () => Promise.resolve(response);
             expect(await ask(MSG.PUSH_TEST)).toEqual(response);
-            sendTest = () => Promise.reject(new Error("Add a push key first"));
-            await expectRejects(ask(MSG.PUSH_TEST), "Add a push key first");
+            sendTest = () => Promise.reject(new Error("No phone is registered"));
+            await expectRejects(ask(MSG.PUSH_TEST), "No phone is registered");
         });
 
         test("is none of a phone's business", async () => {

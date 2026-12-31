@@ -25,6 +25,7 @@ import { MobileAuthService } from "./services/mobile-auth";
 import { createApnsClient } from "./services/push/apns-client";
 import { createPushKeyStore } from "./services/push/push-key-store";
 import { createPushNotifier, type PushNotifier } from "./services/push/push-notifier";
+import { createRelayClient } from "./services/push/relay-client";
 import { TailscaleServeService } from "./services/tailscale-serve";
 import { registerMobileHandlers } from "./handlers/mobile";
 import { TaskStore } from "./services/task-store";
@@ -594,9 +595,11 @@ async function main() {
         mobileRefs.sdkSessionManager = sdkSessionManager;
         sessionLifecycle.setSdkSessionManager(sdkSessionManager);
         const apnsClient = createApnsClient();
+        const relayClient = createRelayClient();
         const pushNotifier = createPushNotifier({
             keyStore: pushKeys,
             client: apnsClient,
+            relay: relayClient,
             auth: mobileAuth,
             isMobileEnabled,
             isVisibleToMobile: (sessionId) =>
@@ -1305,6 +1308,7 @@ async function main() {
             devServerService.dispose();
             pushNotifier.dispose();
             apnsClient.dispose();
+            relayClient.dispose();
             // Immediately clear Tailscale authority & disconnect mobile WebSockets synchronously,
             // and run bounded Serve teardown in parallel with session shutdown so a hung tailscaled
             // never blocks Electron's 5s graceful quit deadline.
