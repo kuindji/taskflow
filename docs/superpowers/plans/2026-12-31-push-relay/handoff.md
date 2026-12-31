@@ -1,6 +1,6 @@
 # Handoff: push relay
 
-**Next step:** 6.4, after two answers from the owner: the rate limiting rule in the Cloudflare dashboard, and the gate before the version bump, push, desktop release and TestFlight upload. The production relay is live.
+**Next step:** wait. On 2026-12-31 the owner approved the version bump but wants two more tasks done before the release. When they say so, do the rest of 6.4: bump from 0.21.10, push, desktop release, TestFlight, then the last check on the iPhone. The production relay is live. Still open for the owner: the rate limiting rule in the Cloudflare dashboard.
 
 ## Done
 
