@@ -4,14 +4,18 @@ import { Alert } from "react-native";
 
 import { errorMessage } from "../lib/composer-state";
 
-/** Asks for a new name, starting from the current one. An empty name changes nothing. */
+/**
+ * Asks for a new name, starting from the current one. An empty name changes nothing. Confirming a
+ * default name keeps it: no generated name replaces it.
+ */
 export function promptRenameSession(
     transport: SdkTransport,
-    session: Pick<SessionRef, "id" | "label">,
+    session: Pick<SessionRef, "id" | "label" | "labelSource">,
 ): void {
     const rename = (name: string | undefined): void => {
         const label = name?.trim() ?? "";
-        if (label === "" || label === session.label) return;
+        if (label === "") return;
+        if (label === session.label && session.labelSource !== "default") return;
         const payload: SessionRenamePayload = { sessionId: session.id, label };
         transport.sendRequest(MSG.SESSION_RENAME, payload).catch((error: unknown) => {
             Alert.alert("Couldn't rename session", errorMessage(error));

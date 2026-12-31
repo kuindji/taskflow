@@ -553,7 +553,7 @@ describe("SessionMenuButton", () => {
         expect(requests).toHaveLength(0);
     });
 
-    test("shows only Close session for interrupted SDK sessions", async () => {
+    test("hides Session options and Stop for interrupted SDK sessions", async () => {
         mockTransport = {
             sendRequest: async <TRes,>() => ({}) as TRes,
             subscribeEvents: () => () => {},
@@ -769,6 +769,63 @@ describe("SessionMenuButton", () => {
 
         await pick(container, "Close session");
         expect(closeCalls).toEqual([{ sessionId: "s-cli", interrupted: false }]);
+    });
+
+    test("a chat can be renamed while it works and once it is interrupted", async () => {
+        const requests: { type: string; payload: unknown }[] = [];
+        mockTransport = {
+            sendRequest: async <TRes,>(type: string, payload: unknown) => {
+                requests.push({ type, payload });
+                return {} as TRes;
+            },
+            subscribeEvents: () => () => {},
+        };
+        const chat = { id: "s1", type: "claude", mode: "sdk", label: "Fix login" } as const;
+        seedProject(chat);
+        seedLiveSdkSession("s1", "turn-1");
+        const live = await mountMenu("s1");
+        await openMenu(live.container);
+        const own = ["Rename", "Session options", "Stop", "Close session"];
+        expect(menuLabels(live.container).filter((label) => own.includes(label ?? ""))).toEqual(
+            own,
+        );
+        await act(async () => item(live.container, "Rename").click());
+        expect(prompts.at(-1)?.current).toBe("Fix login");
+        prompts.at(-1)?.rename(" Login page ");
+        expect(requests).toEqual([
+            { type: MSG.SESSION_RENAME, payload: { sessionId: "s1", label: "Login page" } },
+        ]);
+
+        useSdkSessionStore.setState({ sessions: {} });
+        seedProject({ ...chat, state: "interrupted" });
+        const interrupted = await mountMenu("s1");
+        await openMenu(interrupted.container);
+        expect(menuLabels(interrupted.container)).toContain("Rename");
+    });
+
+    test("confirming a chat's default name keeps it, and any other unchanged name sends nothing", async () => {
+        const requests: { type: string; payload: unknown }[] = [];
+        mockTransport = {
+            sendRequest: async <TRes,>(type: string, payload: unknown) => {
+                requests.push({ type, payload });
+                return {} as TRes;
+            },
+            subscribeEvents: () => () => {},
+        };
+        const chat = { id: "s1", type: "claude", mode: "sdk", label: "Claude" } as const;
+        seedProject({ ...chat, labelSource: "generated" });
+        const named = await mountMenu("s1");
+        await pick(named.container, "Rename");
+        prompts.at(-1)?.rename("Claude");
+        expect(requests).toEqual([]);
+
+        seedProject({ ...chat, labelSource: "default" });
+        const unnamed = await mountMenu("s1");
+        await pick(unnamed.container, "Rename");
+        prompts.at(-1)?.rename("Claude");
+        expect(requests).toEqual([
+            { type: MSG.SESSION_RENAME, payload: { sessionId: "s1", label: "Claude" } },
+        ]);
     });
 
     test("text size stops at 8 and 20", async () => {

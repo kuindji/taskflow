@@ -42,8 +42,8 @@ type SessionMenuAction =
     | `stop:${string}`;
 
 /**
- * Header `…` action menu. For a chat: Chats (where no panel has them), Chat gallery, Session options, Stop / Force
- * stop while a turn is running, and Close session. For a terminal: Chats, text size, Rename and
+ * Header `…` action menu. For a chat: Chats (where no panel has them), Chat gallery, Rename, Session options,
+ * Stop / Force stop while a turn is running, and Close session. For a terminal: Chats, text size, Rename and
  * Close session. Shared by the iPhone `NavBar` and iPad `WorkspaceHeader`.
  */
 export function SessionMenuButton(props: {
@@ -162,9 +162,9 @@ export function SessionMenuButton(props: {
                     codeWell: "A+",
                     disabled: textSize === null || !terminalFontSize.canStep(1),
                 },
-                { value: "rename", label: "Rename", icon: "notes" },
             );
         }
+        list.push({ value: "rename", label: "Rename", icon: "notes" });
         if (canControlLive) {
             list.push({
                 value: "options",
