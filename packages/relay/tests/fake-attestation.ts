@@ -2,7 +2,7 @@ import "reflect-metadata";
 import { encodeCBOR, type CBORType } from "@levischuck/tiny-cbor";
 import { BasicConstraintsExtension, Extension, X509CertificateGenerator } from "@peculiar/x509";
 import type { PushAddress } from "@taskflow/shared/push-relay";
-import { concatBytes, utf8, type Bytes } from "../src/bytes";
+import { concatBytes, sha256, utf8, type Bytes } from "../src/bytes";
 
 const DAY = 24 * 60 * 60_000;
 const NONCE_EXTENSION = "1.2.840.113635.100.8.2";
@@ -36,10 +36,6 @@ export interface FakeAttestation {
 
 /** Where the parts of `authData` start. */
 export const AUTH_DATA = { counter: 33, aaguid: 37, credentialId: 55, publicKey: 87 } as const;
-
-async function sha256(bytes: Bytes): Promise<Bytes> {
-    return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-}
 
 function base64(bytes: Uint8Array): string {
     return Buffer.from(bytes).toString("base64");

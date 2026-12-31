@@ -3,7 +3,7 @@ import "reflect-metadata";
 import { decodeCBOR, decodePartialCBOR, type CBORType } from "@levischuck/tiny-cbor";
 import { BasicConstraintsExtension, X509Certificate } from "@peculiar/x509";
 import type { PushAddress } from "@taskflow/shared/push-relay";
-import { concatBytes, fromBase64, utf8, type Bytes } from "./bytes";
+import { concatBytes, fromBase64, sha256, utf8, type Bytes } from "./bytes";
 
 /** https://www.apple.com/certificateauthority/Apple_App_Attestation_Root_CA.pem */
 export const APPLE_ROOT = `-----BEGIN CERTIFICATE-----
@@ -71,10 +71,6 @@ interface AttestationObject {
     leaf: X509Certificate;
     intermediate: X509Certificate;
     authData: Bytes;
-}
-
-async function sha256(bytes: Bytes): Promise<Bytes> {
-    return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
 }
 
 function areEqual(a: Uint8Array, b: Uint8Array): boolean {

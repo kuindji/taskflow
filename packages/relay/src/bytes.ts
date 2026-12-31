@@ -16,6 +16,10 @@ export function concatBytes(...parts: Uint8Array[]): Bytes {
     return all;
 }
 
+export async function sha256(bytes: Bytes): Promise<Bytes> {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+}
+
 /** Null when the text isn't base64. */
 export function fromBase64(text: string): Bytes | null {
     let binary: string;
