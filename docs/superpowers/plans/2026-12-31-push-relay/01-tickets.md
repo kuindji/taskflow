@@ -28,9 +28,9 @@ export function parsePushAddress(value: unknown): PushAddress | null;
 
 `PushRegistration` in `types/mobile.ts` becomes `extends PushAddress` with nothing added yet, and `parsePushRegistration` in `mobile-auth.ts` uses `parsePushAddress` (its rules move as they are: hex token of 64 to 200 characters, lower-cased).
 
-- [ ] Test `packages/shared/tests/push-relay.test.ts`: `attestedText("c", {token:"aa",bundleId:"b",environment:"production"}) === "c\naa\nb\nproduction"`; `parsePushAddress` refuses a token with a newline, a wrong environment and a missing field, and lower-cases the token.
-- [ ] Implement. Run it and `bun test packages/backend/src/services/__tests__/mobile-auth.test.ts`: PASS.
-- [ ] Commit `feat(shared): add the push relay's contract`.
+- [x] Test `packages/shared/tests/push-relay.test.ts`: `attestedText("c", {token:"aa",bundleId:"b",environment:"production"}) === "c\naa\nb\nproduction"`; `parsePushAddress` refuses a token with a newline, a wrong environment and a missing field, and lower-cases the token.
+- [x] Implement. Run it and `bun test packages/backend/src/services/__tests__/mobile-auth.test.ts`: PASS.
+- [x] Commit `feat(shared): add the push relay's contract`.
 
 ### Task 1.2: Package, secrets, challenge
 
@@ -50,8 +50,8 @@ export function checkChallenge(keys: RelayKeys, challenge: string, now: number):
 - The secret is base64 of at least 32 bytes; anything shorter throws. Each key comes from HKDF-SHA-256 with its own `info` string: HMAC-SHA-256 for the first two, AES-256-GCM for the seals.
 - A challenge is `<time in base36>.<16 random bytes>.<HMAC of the first two parts>`. Compare with `crypto.subtle.verify`, never `===`. Refuse one from the future.
 
-- [ ] Test `tests/challenge.test.ts`: accepted at once and at 5 min; refused at 5 min + 1 ms, from 1 ms in the future, with one character of each part changed, with another secret, and for `""`, `"a.b"` and a 10 KB string.
-- [ ] Implement, run, commit `feat(relay): sign challenges`.
+- [x] Test `tests/challenge.test.ts`: accepted at once and at 5 min; refused at 5 min + 1 ms, from 1 ms in the future, with one character of each part changed, with another secret, and for `""`, `"a.b"` and a 10 KB string.
+- [x] Implement, run, commit `feat(relay): sign challenges`.
 
 ### Task 1.3: Sealed tickets
 
@@ -66,8 +66,8 @@ export function openTicket(keys: RelayKeys, sealed: string, now: number): Promis
 
 - Format: `t1.` + base64url(12-byte nonce + ciphertext), the nonce fresh from `crypto.getRandomValues` for every seal, with `taskflow-ticket-v1` as additional data. `openTicket` tries the current key, then the previous one. Null for expired (365 days), malformed or foreign tickets; it never throws on input.
 
-- [ ] Test `tests/ticket.test.ts`: a round trip; sealed with the previous secret opens, and not once that is unset; one changed byte, `t2.`, an empty string and a challenge passed as a ticket give null; valid at 365 days, null 1 ms later; the same challenge gives the same ID; sealing the same ticket twice gives different text; the sealed text doesn't contain the token.
-- [ ] Implement, run, commit `feat(relay): seal tickets`.
+- [x] Test `tests/ticket.test.ts`: a round trip; sealed with the previous secret opens, and not once that is unset; one changed byte, `t2.`, an empty string and a challenge passed as a ticket give null; valid at 365 days, null 1 ms later; the same challenge gives the same ID; sealing the same ticket twice gives different text; the sealed text doesn't contain the token.
+- [x] Implement, run, commit `feat(relay): seal tickets`.
 
 ### Task 1.4: App Attest
 
@@ -90,12 +90,12 @@ Checks, all required:
 
 Apple's root: `https://www.apple.com/certificateauthority/Apple_App_Attestation_Root_CA.pem`, SHA-256 fingerprint `1C:B9:82:3B:A2:8B:A6:AD:2D:33:A0:06:94:1D:E2:AE:4F:51:3E:F1:D4:E8:31:B9:F7:E0:FA:7B:62:42:C9:32`. It goes in the source as a constant (it is public), and a test checks the fingerprint.
 
-- [ ] Write `tests/fake-attestation.ts`: makes a P-384 root and intermediate, a P-256 leaf with the nonce extension, and the CBOR, with an option to break each part. Its `authData` has the COSE key, and the extensions map after it when asked for.
-- [ ] Test `tests/attestation.test.ts`: a good one passes in both environments. One failing test per numbered part: wrong `fmt`; one and three certificates; a leaf from another CA; the test root not given (so Apple's is used); an expired leaf; an intermediate that is no CA; other client data; another key ID; another app ID; counter 1; the development marker on production and the reverse; a changed credential ID; category 3 on production and 4 on development; a good one without extensions and one with the right category pass; extra bytes after the last map; `authData` cut short; not CBOR; not base64.
-- [ ] Test Apple's own example too, since the generated ones share our reading of the format: the attestation object, app ID, key ID and challenge from Apple's "Attestation Object Validation Guide" (`https://developer.apple.com/tutorials/data/documentation/devicecheck/attestation-object-validation-guide.json`), with `now` inside its certificate's dates and Apple's real root. It passes, and fails with one byte of the challenge changed. If the guide's example lacks a needed value, say so in the handoff; then 6.3 is the first real proof and nothing goes to production before it.
-- [ ] Implement, run, commit `feat(relay): check App Attest proofs`.
+- [x] Write `tests/fake-attestation.ts`: makes a P-384 root and intermediate, a P-256 leaf with the nonce extension, and the CBOR, with an option to break each part. Its `authData` has the COSE key, and the extensions map after it when asked for.
+- [x] Test `tests/attestation.test.ts`: a good one passes in both environments. One failing test per numbered part: wrong `fmt`; one and three certificates; a leaf from another CA; the test root not given (so Apple's is used); an expired leaf; an intermediate that is no CA; other client data; another key ID; another app ID; counter 1; the development marker on production and the reverse; a changed credential ID; category 3 on production and 4 on development; a good one without extensions and one with the right category pass; extra bytes after the last map; `authData` cut short; not CBOR; not base64.
+- [x] Test Apple's own example too, since the generated ones share our reading of the format: the attestation object, app ID, key ID and challenge from Apple's "Attestation Object Validation Guide" (`https://developer.apple.com/tutorials/data/documentation/devicecheck/attestation-object-validation-guide.json`), with `now` inside its certificate's dates and Apple's real root. It passes, and fails with one byte of the challenge changed. If the guide's example lacks a needed value, say so in the handoff; then 6.3 is the first real proof and nothing goes to production before it.
+- [x] Implement, run, commit `feat(relay): check App Attest proofs`.
 
 ### Section checks
 
-- [ ] `bun test packages/relay packages/shared/tests/push-relay.test.ts`, `bun run --filter '@taskflow/{relay,shared,backend}' typecheck`, `bunx oxlint packages/relay packages/shared packages/backend`: clean.
-- [ ] `git check-ignore packages/relay/.dev.vars packages/relay/.env.production packages/relay/x.p8 packages/relay/.wrangler/x` prints all four.
+- [x] `bun test packages/relay packages/shared/tests/push-relay.test.ts`, `bun run --filter '@taskflow/{relay,shared,backend}' typecheck`, `bunx oxlint packages/relay packages/shared packages/backend`: clean.
+- [x] `git check-ignore packages/relay/.dev.vars packages/relay/.env.production packages/relay/x.p8 packages/relay/.wrangler/x` prints all four.
