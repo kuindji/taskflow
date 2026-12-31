@@ -35,6 +35,6 @@ Use the `agent-device` skill. The computer runs a sandbox backend without a push
 - [x] **Gate:** ask the owner to approve deploying `taskflow-push`, and to create its production key. First confirm that the `bearingkind.com` zone is in the BearingKind account, and which Workers plan it has: the free one stops at 100,000 requests a day, refused ones included.
 - [ ] With the owner's word, add a rate limiting rule for `taskflow-push.bearingkind.com` in the Cloudflare dashboard: block an IP address over 100 requests in 10 seconds. It stops floods before they reach the Worker.
 - [x] Deploy, the owner enters the secrets, repeat the outside checks of 6.2 on the custom domain.
-- [ ] **Gate:** the owner asks for the version bump, push, desktop release and TestFlight upload. The relay is live before the phone build ships.
+- [x] **Gate:** the owner asks for the version bump, push, desktop release and TestFlight upload. The relay is live before the phone build ships.
 - [ ] On TestFlight, with a computer without a key: one permission alert with the phone locked, and Approve.
 - [ ] Reply to the open TaskTray comment on secrets, update the wiki if the project has one, the TaskTray log and handoff, and set the task to in review.
