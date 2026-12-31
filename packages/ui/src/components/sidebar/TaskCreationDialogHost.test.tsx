@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { FlowDefinition, Project, Task } from "@taskflow/shared";
 import type { Scoped } from "@/lib/backend-scope";
+import { chooseStartWith } from "@/lib/test-select";
 
 // The description field loads monaco through this dialog; NewTaskDialog's
 // prefill test stubs it for the same reason.
@@ -127,7 +128,7 @@ test("a new task's flow with inputs asks for them and starts with them", async (
 
     await act(async () => setValue(byId("new-task-description"), "Look into it"));
     await act(async () => byId("new-task-worktree").click());
-    await choose("new-task-start-with", "Flow");
+    await chooseStartWith("Flow");
     await choose("new-task-flow", "Research");
     await act(async () => button("Create Task").click());
 
@@ -219,7 +220,7 @@ test("a subtask of a task whose worktree is still being set up starts its agent 
     await act(async () => mounted.render(<TaskCreationDialogHost />));
 
     await act(async () => setValue(byId("new-task-description"), "Look into it"));
-    await choose("new-task-start-with", "Claude Code");
+    await chooseStartWith("Claude");
     await act(async () => button("Create Subtask").click());
     expect(sessions).toEqual([]);
 

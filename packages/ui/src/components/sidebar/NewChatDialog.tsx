@@ -9,6 +9,7 @@ import {
 } from "@taskflow/shared";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
+import { ChoiceRadio } from "@/components/ui/choice-radio";
 import {
     Dialog,
     DialogContent,
@@ -326,22 +327,17 @@ function NewChatForm({
                             {agents.map((type) => {
                                 const { icon: AgentIcon, colorClass } = AGENT_META[type];
                                 return (
-                                    <label
+                                    <ChoiceRadio
                                         key={type}
-                                        className="border-border has-checked:border-accent has-checked:bg-muted has-focus-visible:ring-ring hover:bg-muted flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 text-sm has-focus-visible:ring-2">
-                                        <input
-                                            type="radio"
-                                            name={`${id}-agent`}
-                                            value={type}
-                                            checked={type === agent}
-                                            onChange={() => setPicked(type)}
-                                            className="sr-only"
-                                        />
+                                        name={`${id}-agent`}
+                                        value={type}
+                                        checked={type === agent}
+                                        onChange={() => setPicked(type)}>
                                         <span className={colorClass}>
                                             <AgentIcon className="h-4 w-4" />
                                         </span>
                                         {AGENT_DISPLAY_NAMES[type]}
-                                    </label>
+                                    </ChoiceRadio>
                                 );
                             })}
                         </div>

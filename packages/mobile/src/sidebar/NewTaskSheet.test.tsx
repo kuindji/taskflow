@@ -5,6 +5,8 @@ import { useMobileStore } from "@taskflow/mobile-core";
 import {
     bundledThemes,
     MSG,
+    type AgentType,
+    type AppSettings,
     type GitBranchesPayload,
     type GitBranchesResult,
     type TaskCreatePayload,
@@ -20,6 +22,8 @@ const Box = (props: { children?: ReactNode }) => createElement("div", null, prop
 const Press = (props: {
     label?: string;
     accessibilityLabel?: string;
+    accessibilityRole?: string;
+    accessibilityState?: { checked?: boolean };
     disabled?: boolean;
     onPress: () => void;
     children?: ReactNode;
@@ -28,7 +32,9 @@ const Press = (props: {
         "button",
         {
             type: "button",
+            role: props.accessibilityRole,
             "aria-label": props.accessibilityLabel,
+            "aria-checked": props.accessibilityState?.checked,
             disabled: props.disabled,
             onClick: props.onPress,
         },
@@ -196,12 +202,29 @@ const pickBranch = async () => {
     await press("task/native-app");
 };
 
+/** The agent tiles in order, the chosen one with a star. */
+const agentTiles = () =>
+    Array.from(container.querySelectorAll('button[role="radio"]')).map((el) =>
+        el.getAttribute("aria-checked") === "true" ? `${el.textContent}*` : el.textContent,
+    );
+const setAgents = (
+    installed: AgentType[],
+    favoriteAgents: AgentType[],
+    defaultAgent: AgentType = "claude",
+) =>
+    useMobileStore.setState({
+        agents: installed.map((agent) => ({ type: agent, available: true, path: "", version: "" })),
+        settings: { general: { defaultAgent, favoriteAgents } } as AppSettings,
+    });
+
 beforeEach(() => {
     container = document.createElement("div");
     root = createRoot(container);
     useMobileStore.setState({
         projects: ["p1", "p2"].map((id) => makeProject({ id, name: `Project ${id}` })),
         tasks: [],
+        agents: [],
+        settings: null,
     });
     branchesAnswer = async () => answer();
     asked = [];
@@ -319,4 +342,56 @@ test("asks again after a lost connection, and a failure keeps the list", async (
     branchesAnswer = () => Promise.reject(new Error("Connection lost"));
     await act(async () => reconnect?.());
     expect(branchRow()).toBe("Branch: New branch");
+});
+
+test("shows the toolbar's agents, and the others behind More", async () => {
+    setAgents(["claude", "codex", "pi", "kimi", "antigravity"], ["codex", "pi", "claude"]);
+    await render();
+    expect(agentTiles()).toEqual(["Codex", "Claude*", "No agent"]);
+    await press("More agents (2)");
+    await press("Kimi");
+    expect(agentTiles()).toEqual(["Codex", "Claude", "No agent", "Kimi*", "Antigravity"]);
+
+    await press("Show fewer agents");
+    expect(agentTiles()).toEqual(["Codex", "Claude*", "No agent"]);
+    await press("No agent");
+    expect(agentTiles()).toEqual(["Codex", "Claude", "No agent*"]);
+    expect(buttons("Create task")[0]?.textContent).toBe("Create task");
+
+    await press("More agents (2)");
+    await render(false);
+    await render();
+    expect(agentTiles()).toEqual(["Codex", "Claude*", "No agent"]);
+});
+
+test("a hidden default agent gives way to the first of the toolbar's", async () => {
+    setAgents(["claude", "codex", "kimi"], ["codex", "claude"], "kimi");
+    await render();
+    expect(agentTiles()).toEqual(["Codex*", "Claude", "No agent"]);
+});
+
+test("agents are not folded away when the toolbar has none of them", async () => {
+    setAgents(["claude", "codex", "pi"], ["pi"], "codex");
+    await render();
+    expect(agentTiles()).toEqual(["No agent", "Claude", "Codex*"]);
+    expect(buttons("More agents")).toEqual([]);
+});
+
+test("the default agent follows what loads late, a tapped one stays", async () => {
+    await render();
+    expect(agentTiles()).toEqual(["No agent*"]);
+    await act(async () => {
+        setAgents(["claude", "codex", "kimi"], []);
+        useMobileStore.setState({ settings: null });
+    });
+    expect(agentTiles()).toEqual(["Claude*", "Codex", "Kimi", "No agent"]);
+    await act(async () => setAgents(["claude", "codex", "kimi"], ["codex"]));
+    expect(agentTiles()).toEqual(["Codex*", "No agent"]);
+    await press("No agent");
+    await act(async () => setAgents(["claude", "codex", "kimi"], ["claude", "codex"]));
+    expect(agentTiles()).toEqual(["Claude", "Codex", "No agent*"]);
+
+    await press("Codex");
+    await act(async () => setAgents(["claude", "kimi"], ["claude"]));
+    expect(agentTiles()).toEqual(["Claude*", "No agent"]);
 });

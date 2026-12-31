@@ -9,7 +9,6 @@ import {
     AGENT_DISPLAY_NAMES,
     branchTaskTitle,
     mixColors,
-    supportsSdkMode,
     type SdkAgentType,
 } from "@taskflow/shared";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
@@ -27,10 +26,12 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
+import { partitionNewSessionAgents } from "../lib/new-session-agents";
 import { projectCodeWell } from "../lib/project-code-well";
 import { getSelectableProjects } from "../lib/sidebar-model";
 import type { MobileTheme } from "../lib/theme-build";
 import { workspaceTarget } from "../navigation/workspace-target";
+import { ChoiceGrid, ChoiceTile, MoreAgentsToggle } from "../session/ChoiceTile";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
@@ -46,10 +47,6 @@ import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { BranchPicker, NEW_BRANCH_LABEL } from "./BranchPicker";
 import { useProjectBranches } from "./useProjectBranches";
-
-const NO_AGENT_VALUE = "__none__";
-
-type AgentDropdownValue = SdkAgentType | typeof NO_AGENT_VALUE;
 
 function agentAccentColor(agent: SdkAgentType, theme: MobileTheme): string {
     return agent === "claude" ? theme.agentClaudeText : theme.agentCodexText;
@@ -78,13 +75,13 @@ export function NewTaskSheet(props: {
 
     const installedSdkAgents = useMemo(() => getInstalledSdkAgents(agents), [agents]);
 
-    const defaultAgent = useMemo<SdkAgentType | null>(() => {
-        const configured = settings?.general.defaultAgent;
-        if (configured && supportsSdkMode(configured) && installedSdkAgents.includes(configured)) {
-            return configured;
-        }
-        return installedSdkAgents[0] ?? null;
-    }, [settings, installedSdkAgents]);
+    const { primary, more, ...defaults } = useMemo(
+        () => partitionNewSessionAgents(installedSdkAgents, settings),
+        [installedSdkAgents, settings],
+    );
+    // With no toolbar agent here, the only agents there are aren't folded away.
+    const onlyMore = primary.length === 0;
+    const defaultAgent = onlyMore ? defaults.fallbackAgent : defaults.defaultAgent;
 
     const initialProjectId = useMemo(() => {
         if (
@@ -103,7 +100,14 @@ export function NewTaskSheet(props: {
     const [worktree, setWorktree] = useState(true);
     const [pickedBranch, setPickedBranch] = useState<string | null>(null);
     const [pickingBranch, setPickingBranch] = useState(false);
-    const [selectedAgent, setSelectedAgent] = useState<SdkAgentType | null>(defaultAgent);
+    /** What the owner tapped, null for no agent. Until then, or once it is gone, the default. */
+    const [pickedAgent, setPickedAgent] = useState<SdkAgentType | null>();
+    const selectedAgent =
+        pickedAgent === undefined ||
+        (pickedAgent !== null && !installedSdkAgents.includes(pickedAgent))
+            ? defaultAgent
+            : pickedAgent;
+    const [isExpanded, setIsExpanded] = useState(false);
     const [flowState, setFlowState] = useState<TaskLaunchFlowState>({ phase: "idle" });
 
     const flowRef = useRef<TaskLaunchFlow | null>(null);
@@ -117,8 +121,7 @@ export function NewTaskSheet(props: {
     }, [props.onOpened, props.onClose]);
 
     // Initialize draft fields on closed -> open without validating the previous draft;
-    // while already open, clear a removed project (requiring explicit confirmation) and fall back
-    // if an installed agent disappears without wiping the user's draft.
+    // while already open, clear a removed project (requiring explicit confirmation).
     useEffect(() => {
         const wasOpen = wasOpenRef.current;
         wasOpenRef.current = props.open;
@@ -131,7 +134,8 @@ export function NewTaskSheet(props: {
             setWorktree(true);
             setPickedBranch(null);
             setPickingBranch(false);
-            setSelectedAgent(defaultAgent);
+            setPickedAgent(undefined);
+            setIsExpanded(false);
             return;
         }
         if (flowState.phase !== "idle") return;
@@ -141,19 +145,7 @@ export function NewTaskSheet(props: {
             setPickedBranch(null);
             setPickingBranch(false);
         }
-        if (selectedAgent !== null && !installedSdkAgents.includes(selectedAgent)) {
-            setSelectedAgent(defaultAgent);
-        }
-    }, [
-        props.open,
-        initialProjectId,
-        defaultAgent,
-        flowState.phase,
-        projectId,
-        selectableProjects,
-        selectedAgent,
-        installedSdkAgents,
-    ]);
+    }, [props.open, initialProjectId, flowState.phase, projectId, selectableProjects]);
 
     // Own one TaskLaunchFlow per open session + transport.
     useEffect(() => {
@@ -231,23 +223,14 @@ export function NewTaskSheet(props: {
         [selectableProjects, changeStats],
     );
 
-    const agentOptions = useMemo<DropdownOption<AgentDropdownValue>[]>(() => {
-        const list: DropdownOption<AgentDropdownValue>[] = installedSdkAgents.map((agent) => ({
-            value: agent,
-            label: AGENT_DISPLAY_NAMES[agent],
-            icon: agentPenIconName(agent),
-            iconColor: agentAccentColor(agent, theme),
-            meta: "SDK",
-        }));
-        list.push({
-            value: NO_AGENT_VALUE,
-            label: "No agent",
-            icon: "close",
-            iconColor: theme.mutedForeground,
-            dividerBefore: installedSdkAgents.length > 0,
-        });
-        return list;
-    }, [installedSdkAgents, theme]);
+    const isSelectedHidden = selectedAgent !== null && more.includes(selectedAgent);
+    const showMore = onlyMore || isExpanded || isSelectedHidden;
+    const agentChoices: (SdkAgentType | null)[] = [...primary, null, ...(showMore ? more : [])];
+
+    const toggleMore = () => {
+        if (showMore && isSelectedHidden) setPickedAgent(undefined);
+        setIsExpanded(!showMore);
+    };
 
     const inputsLocked = flowState.phase !== "idle";
     const showForm =
@@ -449,18 +432,50 @@ export function NewTaskSheet(props: {
                                             ) : null}
                                         </ListSection>
 
-                                        <Dropdown<AgentDropdownValue>
-                                            label="Agent"
-                                            placeholder="Choose an agent"
-                                            value={selectedAgent ?? NO_AGENT_VALUE}
-                                            options={agentOptions}
-                                            disabled={inputsLocked}
-                                            onSelect={(next) =>
-                                                setSelectedAgent(
-                                                    next === NO_AGENT_VALUE ? null : next,
-                                                )
-                                            }
-                                        />
+                                        <View style={styles.agents}>
+                                            <AppText
+                                                weight="semibold"
+                                                style={[
+                                                    styles.agentsLabel,
+                                                    { color: theme.mutedForeground },
+                                                ]}>
+                                                Agent
+                                            </AppText>
+                                            <ChoiceGrid label="Agent">
+                                                {agentChoices.map((agent) => (
+                                                    <ChoiceTile
+                                                        key={agent ?? "none"}
+                                                        compact
+                                                        label={
+                                                            agent
+                                                                ? AGENT_DISPLAY_NAMES[agent]
+                                                                : "No agent"
+                                                        }
+                                                        icon={
+                                                            agent
+                                                                ? agentPenIconName(agent)
+                                                                : "close"
+                                                        }
+                                                        iconColor={
+                                                            agent
+                                                                ? agentAccentColor(agent, theme)
+                                                                : theme.mutedForeground
+                                                        }
+                                                        active={agent === selectedAgent}
+                                                        disabled={inputsLocked}
+                                                        onPress={() => setPickedAgent(agent)}
+                                                    />
+                                                ))}
+                                            </ChoiceGrid>
+                                            {more.length > 0 && !onlyMore ? (
+                                                <MoreAgentsToggle
+                                                    count={more.length}
+                                                    expanded={showMore}
+                                                    disabled={inputsLocked}
+                                                    onPress={toggleMore}
+                                                />
+                                            ) : null}
+                                        </View>
                                     </>
                                 ) : flowState.phase === "waiting-worktree" ? (
                                     <View
@@ -772,6 +787,8 @@ const styles = StyleSheet.create({
         paddingBottom: BOTTOM_SKIRT_HEIGHT + 20,
     },
     section: { marginBottom: 14 },
+    agents: { marginBottom: 14, gap: 10 },
+    agentsLabel: { fontSize: TYPE.caption, marginBottom: -4 },
     dropdownReset: { marginBottom: 0 },
     label: { fontSize: TYPE.caption, marginBottom: 6 },
     projectWarning: { fontSize: TYPE.caption, marginTop: 6 },

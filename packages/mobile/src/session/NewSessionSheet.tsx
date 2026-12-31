@@ -28,6 +28,7 @@ import { agentPenIconName } from "../ui/pen-icon-names";
 import { SheetFooter, SheetHeader } from "../ui/SheetChrome";
 import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
+import { ChoiceGrid, ChoiceTile, MoreAgentsToggle } from "./ChoiceTile";
 import { WorkspacePicker, type WorkspaceChoices } from "./WorkspacePicker";
 
 type Choice = AgentType | "shell";
@@ -326,49 +327,27 @@ export function NewSessionSheet(props: {
                             <EmptyNote text="No toolbar agents enabled on desktop." />
                         ) : null}
                         {choices.length > 0 ? (
-                            <View
-                                accessibilityRole="radiogroup"
-                                accessibilityLabel="What to start"
-                                style={styles.grid}>
+                            <ChoiceGrid label="What to start">
                                 {choices.map((type) => (
                                     <ChoiceTile
                                         key={type}
-                                        choice={type}
+                                        label={CHOICE_LABELS[type]}
+                                        icon={agentPenIconName(type)}
+                                        iconColor={choiceColor(type, theme)}
                                         active={type === choice}
                                         disabled={creating}
                                         onPress={() => choose(type)}
                                     />
                                 ))}
-                            </View>
+                            </ChoiceGrid>
                         ) : null}
                         {more.length > 0 && !onlyMore ? (
-                            <Pressable
-                                accessibilityRole="button"
-                                accessibilityState={{ expanded: showMore, disabled: creating }}
+                            <MoreAgentsToggle
+                                count={more.length}
+                                expanded={showMore}
                                 disabled={creating}
                                 onPress={toggleMore}
-                                style={({ pressed }) => [
-                                    styles.moreToggle,
-                                    { backgroundColor: theme.secondary },
-                                    (pressed || creating) && styles.dimmed,
-                                ]}>
-                                <AppText
-                                    weight="medium"
-                                    style={[
-                                        styles.moreLabel,
-                                        { color: theme.secondaryForeground },
-                                    ]}>
-                                    {showMore
-                                        ? "Show fewer agents"
-                                        : `More agents (${more.length})`}
-                                </AppText>
-                                <PenIcon
-                                    name="chevron"
-                                    turn={showMore ? "up" : "down"}
-                                    color={theme.secondaryMutedForeground}
-                                    size={13}
-                                />
-                            </Pressable>
+                            />
                         ) : null}
                         {terminalsSupported && choice !== null && choice !== "shell" ? (
                             <OpenAsSwitch
@@ -489,46 +468,6 @@ function EmptyNote(props: { text: string }): ReactElement {
     );
 }
 
-function ChoiceTile(props: {
-    choice: Choice;
-    active: boolean;
-    disabled: boolean;
-    onPress: () => void;
-}): ReactElement {
-    const theme = useTheme();
-    const { choice, active, disabled } = props;
-    return (
-        <Pressable
-            accessibilityRole="radio"
-            accessibilityState={{ checked: active, disabled }}
-            disabled={disabled}
-            onPress={props.onPress}
-            style={({ pressed }) => [
-                styles.tile,
-                { backgroundColor: active ? theme.selectedOnCard : theme.card },
-                (pressed || disabled) && styles.dimmed,
-            ]}>
-            <View style={styles.tileTop}>
-                <PenIcon
-                    name={agentPenIconName(choice)}
-                    color={active ? theme.accent : choiceColor(choice, theme)}
-                    size={20}
-                />
-                {active ? <PenIcon name="check" color={theme.accent} size={14} /> : null}
-            </View>
-            <AppText
-                weight={active ? "semibold" : "medium"}
-                numberOfLines={1}
-                style={[
-                    styles.tileLabel,
-                    { color: active ? theme.selectedForeground : theme.cardForeground },
-                ]}>
-                {CHOICE_LABELS[choice]}
-            </AppText>
-        </Pressable>
-    );
-}
-
 /** An agent as a chat, or as its own app in a terminal. */
 function OpenAsSwitch(props: {
     value: OpenAs;
@@ -604,34 +543,7 @@ const styles = StyleSheet.create({
         borderRadius: RADIUS.md,
     },
     hint: { fontSize: TYPE.second },
-    grid: {
-        flexDirection: "row",
-        flexWrap: "wrap",
-        gap: 10,
-    },
-    tile: {
-        width: "48%",
-        flexGrow: 1,
-        minHeight: 86,
-        padding: 16,
-        borderRadius: 16,
-        justifyContent: "space-between",
-        gap: 12,
-    },
-    tileTop: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-    },
     tileLabel: { fontSize: TYPE.second, lineHeight: 20 },
-    moreToggle: {
-        minHeight: 42,
-        paddingHorizontal: 14,
-        borderRadius: RADIUS.md,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-    },
     moreLabel: { fontSize: TYPE.caption, lineHeight: 18 },
     actions: { gap: 8 },
     action: {

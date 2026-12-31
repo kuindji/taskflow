@@ -34,6 +34,7 @@ import { activeProjects, selectableProjectId } from "@/lib/project-visibility";
 import { setUnsavedWork, unsavedId } from "@/lib/unsaved-work";
 import { settingsFor } from "@/stores/settings-store";
 import { BranchPicker } from "./BranchPicker";
+import { StartWithPicker, type StartWith } from "./StartWithPicker";
 
 export interface NewTaskSubmission {
     projectId: string;
@@ -110,7 +111,7 @@ export function NewTaskDialog({
     const [openedWithBranch, setOpenedWithBranch] = useState(false);
     const [initCommand, setInitCommand] = useState("");
     const [expandedDescription, setExpandedDescription] = useState<string | null>(null);
-    const [startWith, setStartWith] = useState("none");
+    const [startWith, setStartWith] = useState<StartWith>("none");
     const [agentOptions, setAgentOptions] = useState<AgentLaunchOptions | undefined>(undefined);
     const [startWithFlowId, setStartWithFlowId] = useState("");
     const [agentOptionsOpen, setAgentOptionsOpen] = useState(false);
@@ -193,12 +194,6 @@ export function NewTaskDialog({
         (branch !== null ||
             openedWithBranch ||
             (branchesView.status === "ready" && branchesView.result?.isGitRepo === true));
-    const claudeAvailable = isAgentAvailable(agents, "claude");
-    const codexAvailable = isAgentAvailable(agents, "codex");
-    const opencodeAvailable = isAgentAvailable(agents, "opencode");
-    const piAvailable = isAgentAvailable(agents, "pi");
-    const kimiAvailable = isAgentAvailable(agents, "kimi");
-    const antigravityAvailable = isAgentAvailable(agents, "antigravity");
 
     const getProjectDefaultInitCommand = useCallback(
         (targetProjectId: string) =>
@@ -222,7 +217,7 @@ export function NewTaskDialog({
     );
 
     const handleStartWithChange = useCallback(
-        (value: string) => {
+        (value: StartWith) => {
             if (isAgentType(value) && !isAgentAvailable(agents, value)) return;
             setStartWith(value);
             if (!isAgentType(value)) setAgentOptions(undefined);
@@ -436,36 +431,12 @@ export function NewTaskDialog({
                         </div>
                     )}
 
-                    <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="new-task-start-with">Start immediately with</Label>
-                        <Select value={startWithChoice} onValueChange={handleStartWithChange}>
-                            <SelectTrigger id="new-task-start-with" className="w-full">
-                                <SelectValue placeholder="Don't start" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="none">Don't start</SelectItem>
-                                <SelectItem value="claude" disabled={!claudeAvailable}>
-                                    Claude Code{!claudeAvailable ? " (not installed)" : ""}
-                                </SelectItem>
-                                <SelectItem value="codex" disabled={!codexAvailable}>
-                                    Codex{!codexAvailable ? " (not installed)" : ""}
-                                </SelectItem>
-                                <SelectItem value="opencode" disabled={!opencodeAvailable}>
-                                    OpenCode{!opencodeAvailable ? " (not installed)" : ""}
-                                </SelectItem>
-                                <SelectItem value="pi" disabled={!piAvailable}>
-                                    Pi{!piAvailable ? " (not installed)" : ""}
-                                </SelectItem>
-                                <SelectItem value="kimi" disabled={!kimiAvailable}>
-                                    Kimi{!kimiAvailable ? " (not installed)" : ""}
-                                </SelectItem>
-                                <SelectItem value="antigravity" disabled={!antigravityAvailable}>
-                                    Antigravity{!antigravityAvailable ? " (not installed)" : ""}
-                                </SelectItem>
-                                {flows.length > 0 && <SelectItem value="flow">Flow</SelectItem>}
-                            </SelectContent>
-                        </Select>
-                    </div>
+                    <StartWithPicker
+                        value={startWithChoice}
+                        onChange={handleStartWithChange}
+                        agents={agents}
+                        hasFlows={flows.length > 0}
+                    />
 
                     {startWith === "flow" && flows.length > 0 && (
                         <div className="flex flex-col gap-1.5">

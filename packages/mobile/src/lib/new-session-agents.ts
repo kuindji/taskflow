@@ -6,15 +6,15 @@ import {
     type AppSettings,
 } from "@taskflow/shared";
 
-interface NewSessionAgentPartition {
+interface NewSessionAgentPartition<T extends AgentType> {
     /** Agents shown directly in the dialog (desktop toolbar favorites). */
-    readonly primary: readonly AgentType[];
+    readonly primary: readonly T[];
     /** Remaining agents hidden behind the "More" toggle. */
-    readonly more: readonly AgentType[];
+    readonly more: readonly T[];
     /** Default pre-selected agent from `primary` (null if `primary` is empty). */
-    readonly defaultAgent: AgentType | null;
+    readonly defaultAgent: T | null;
     /** Default agent across all of them (used when expanding "More"). */
-    readonly fallbackAgent: AgentType | null;
+    readonly fallbackAgent: T | null;
 }
 
 /** The installed agents this app can start. Without terminals, only those with a chat. */
@@ -36,18 +36,20 @@ export function getStartableAgents(
  * contains no installed agent) while two or more are installed, `primary` stays empty and every
  * installed agent stays under `more` rather than exposing them all.
  */
-export function partitionNewSessionAgents(
-    installed: readonly AgentType[],
+export function partitionNewSessionAgents<T extends AgentType>(
+    installed: readonly T[],
     settings: Pick<AppSettings, "general"> | null | undefined,
-): NewSessionAgentPartition {
+): NewSessionAgentPartition<T> {
     const configured = settings?.general.defaultAgent;
-    const configuredAgent = configured && installed.includes(configured) ? configured : null;
+    const configuredAgent = installed.find((agent) => agent === configured) ?? null;
     const fallbackAgent = configuredAgent ?? installed[0] ?? null;
 
     const favoriteAgents = settings?.general.favoriteAgents;
     const primary =
         installed.length > 1 && Array.isArray(favoriteAgents)
-            ? [...new Set(favoriteAgents)].filter((agent) => installed.includes(agent))
+            ? [...new Set(favoriteAgents)].flatMap(
+                  (agent) => installed.find((t) => t === agent) ?? [],
+              )
             : [...installed];
     return {
         primary,

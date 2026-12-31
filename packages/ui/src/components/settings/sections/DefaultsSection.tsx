@@ -207,7 +207,8 @@ function DefaultsSection({
                             />
                         </TooltipTrigger>
                         <TooltipContent side="top">
-                            Favorited agents appear as buttons in the workspace toolbar
+                            Favorited agents appear as buttons in the workspace toolbar and in new
+                            tasks
                         </TooltipContent>
                     </Tooltip>
                 </div>

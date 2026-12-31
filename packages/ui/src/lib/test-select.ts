@@ -27,3 +27,29 @@ export async function chooseOption(trigger: HTMLElement, label: string): Promise
 export function sessionModePicker(): HTMLElement | null {
     return document.body.querySelector<HTMLElement>('[aria-label="Session Mode"]');
 }
+
+export const startWithArrow = () =>
+    document.body.querySelector<HTMLButtonElement>('button[aria-label="More options"]');
+
+export const startWithMenu = () => [
+    ...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+];
+
+/** Picks what a new task starts with, from the arrow's menu when it has no button. */
+export async function chooseStartWith(label: string) {
+    const radio = [...document.body.querySelectorAll("label")]
+        .find((el) => el.textContent === label)
+        ?.querySelector<HTMLInputElement>('input[type="radio"]');
+    if (radio) {
+        await act(async () => radio.click());
+        return;
+    }
+    await act(async () =>
+        startWithArrow()?.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        ),
+    );
+    const item = startWithMenu().find((el) => el.textContent === label);
+    if (!item) throw new Error(`nothing to start with named ${label}`);
+    await act(async () => item.click());
+}

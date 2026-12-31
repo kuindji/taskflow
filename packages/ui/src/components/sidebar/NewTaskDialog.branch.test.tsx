@@ -14,7 +14,7 @@ await mock.module("@/components/ui/monaco-editor-dialog", () => ({
 const { TaskCreationDialogHost } = await import("./TaskCreationDialogHost");
 const { closeConnection, openConnection, sendRequest } = await import("@/lib/connection-registry");
 const { startTestServer } = await import("@/lib/test-ws-server");
-const { chooseOption } = await import("@/lib/test-select");
+const { chooseOption, chooseStartWith } = await import("@/lib/test-select");
 const { useProjectStore } = await import("@/stores/project-store");
 const { useTaskStore } = await import("@/stores/task-store");
 const { useFlowStore } = await import("@/stores/flow-store");
@@ -314,7 +314,7 @@ test("without a description the agent starts without a prompt once the worktree 
         },
     });
     await openOnBranch();
-    await chooseOption(byId("new-task-start-with"), "Claude Code");
+    await chooseStartWith("Claude");
     await submit();
     await waitUntil(() => useTaskStore.getState().tasks.length === 1);
     expect(started).toEqual([]);
