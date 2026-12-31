@@ -1,13 +1,14 @@
 # Handoff: push relay
 
-**Next step:** Section 4.
+**Next step:** Section 5.
 
 ## Done
 
 - 2026-12-31: spec and plan approved by the owner. Plan reviewed in three rounds (Codex, Neon, Codex), every confirmed finding worked in. The third round's only finding (`setReadyEpoch(0)` missing in `remove`) was fixed after it and not reviewed again.
 - 2026-12-31: Section 1. Commits 7d932cc0 (contract), 58b78088 (challenge), c9b73b31 (tickets), 137b34d7 (App Attest), eb4f0705 (review follow-ups). Neon's review at level 2: clear, with follow-ups. The useful ones are in the last commit, which was not reviewed again.
 - 2026-12-31: Section 2. Commits 5f2229db (Apple's answers shared), 982f5080 (signing), 953004d5 (sending, tickets), d18220a6 (routes, config, deploy script, README), 6ed5f2f9 (review fixes). Two rounds at level 2: Codex wanted changes, Neon was clear on the fixes. Nothing is deployed.
-- 2026-12-31: Section 3. Commits 426382da (registration), cb892c1c (encryption, relay client), 8a8d9159 (route choice), 052a95ea (desktop settings), f1a49cf8 (review fixes). Two rounds at level 1: Codex wanted changes, Neon was clear on the fixes. Nothing was sent through a real relay. The next review is Codex's turn, usage permitting.
+- 2026-12-31: Section 3. Commits 426382da (registration), cb892c1c (encryption, relay client), 8a8d9159 (route choice), 052a95ea (desktop settings), f1a49cf8 (review fixes). Two rounds at level 1: Codex wanted changes, Neon was clear on the fixes. Nothing was sent through a real relay.
+- 2026-12-31: Section 4. Commits 62147802 (decryption), b58ec4a4 (extension, config plugin), 7d869e4d (signing check), c5a827b2 (review fix). Two rounds at level 1: Codex wanted changes, Neon was clear on the fix. iOS starting the extension is not proven yet (see Facts). The next review is Codex's turn, usage permitting.
 
 ## Facts
 
@@ -34,6 +35,12 @@
 - The Mobile Access page is 474 px wide inside the dialog. Vite needs `bunx --bun vite`: with Node 26 the Monaco plugin crashes.
 - The computer repeats a relay message only if `isRelayMessage` (shared `relay-messages.ts`) knows it. Any other becomes "Taskflow's notification service has a problem.", so a new relay text has to be added there.
 - A security scanner flags that the phone chooses the relay's address. The spec wants it so: only a paired phone can, and it can already run terminals on the computer.
+- `simctl push` shows a notification without starting the extension (iOS 27.0 simulator), also after the app registered for remote notifications. That iOS starts it is unproven until 6.3. Everything else was seen in the simulator: the extension's code, run there with the extension's entitlements, opens the message with the key from the shared group and doesn't find the saved machines. Its result, pushed as a plain notification, shows Approve and Deny, and a tap opens the right session.
+- To run code with a target's entitlements in the simulator: compile it with `-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker <the build's …-Simulated.xcent>`, then `xcrun simctl spawn <udid> <binary>`.
+- In a development build, native modules can be called through Metro's debugger: `globalThis.expo.modules.ExpoSecureStore`. It doesn't wait for promises, so put the result in a global.
+- The signing check ran on a simulator build signed by hand, not yet on one signed with the team's certificate. The first device build (6.3) also registers the App ID `<bundle ID>.notifications` with Apple.
+- `extra.pushKeyGroup` is in the config. Section 5 passes it as `accessGroup`. In a development build the config comes from Metro, not from the app, so Metro has to run with the app's `APP_VARIANT`. `bun run dev` sets `development`; the same goes for `extra.relayUrl`.
+- `testflight.ts` checks the archive, before Xcode signs it again for distribution. 6.4 is the first proof of the uploaded build.
 
 ## Deviations
 
@@ -50,3 +57,6 @@
 - `createRelayClient` takes `fetch` as a plain function type, like the relay.
 - `mobile-auth.ts` has `hasRelayAccess(id)` for the `route` answer. `PushSendResult` is now the shared `RelaySendResponse`.
 - Without a push key the desktop row is titled "Notifications" instead of "Push key", and it shows nothing until the state is known.
+- The extension's target is called `TaskflowNotifications`; its sources are copied from `targets/notification-service` at each prebuild. A Swift file added later needs a prebuild with `--clean`.
+- The extension guards its state with `NSLock`: Swift 6 refuses a `Mutex` around the system's content handler.
+- The signing check is in `scripts/push-signing.ts`. It replaces `requirePushEntitlement` and also runs in `install-device.ts`.
