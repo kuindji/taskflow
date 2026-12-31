@@ -1,6 +1,6 @@
 # Handoff: push relay
 
-**Next step:** the gate at the start of 6.2. The owner has to approve deploying `taskflow-push-dev` and create a sandbox push key for it, or name the one to reuse. Start no session before that. Nothing is deployed or pushed.
+**Next step:** 6.3, the owner's iPhone with the dev app, and with its first ticket and notification the CPU check that is left from 6.2. Then stop at the gate in 6.4: production isn't approved.
 
 ## Done
 
@@ -11,6 +11,7 @@
 - 2026-12-31: Section 4. Commits 62147802 (decryption), b58ec4a4 (extension, config plugin), 7d869e4d (signing check), c5a827b2 (review fix). Two rounds at level 1: Codex wanted changes, Neon was clear on the fix. iOS starting the extension is not proven yet (see Facts).
 - 2026-12-31: Section 5. Commits 36186ebe (storage), 87fb1d6b (getting and renewing), 22306cd0 (review fixes), and one small fix after the second review (the status after a switch), which was not reviewed again. Two rounds at level 1: Codex wanted changes, Neon was clear on the fixes. No ticket was requested from a real relay. The next review is Codex's turn, usage permitting.
 - 2026-12-31: 6.1, the final review of the whole change. Codex, level 2 for the relay and level 1 for the rest, wanted changes; nothing blocking was in the relay. Fixed in f0b7dfe4 (a machine removed during its re-pair kept its earlier pairing and message key), 92c0b8b2 (a push key removed during the look-ups was still used) and 66959fe0 (device tokens of odd length). Neon's second round found three more edge cases, fixed in 99825d88 and 301ef5c0 and not reviewed again: they needed a failed Keychain write or two codes within milliseconds, so they weren't counted as blocking. The history from 5a15b654 to ff635240 and the fixes hold no secret, account ID or real token.
+- 2026-12-31: 6.2 except the CPU check. With the owner's go-ahead, `taskflow-push-dev` is live at `https://taskflow-push-dev.bearingkind.workers.dev` with all four secrets. It reuses the owner's sandbox key for `com.bearingkind.taskflow.dev`; Apple's sandbox accepts it. From outside: a challenge works, a made-up ticket gives `bad-ticket`, a made-up proof 403, malformed 400, too large 413, and 7 of 15 fast challenge requests got 429. No real ticket was issued yet, so signing on the deployed Worker is unproven.
 
 ## Facts
 
@@ -47,6 +48,7 @@
 - `pod install` needs `LANG=en_US.UTF-8` in an agent's shell. `xcrun simctl launch <udid> <bundle ID> --initialUrl http://localhost:<port>` opens a development build on Metro without iOS's "Open in" question.
 - `relay-failed` can also mean that the Keychain couldn't be read or written. The log says which.
 - App Attest needs no entitlement in the config as far as known; without one a build signed for development uses Apple's sandbox. 6.3 proves it.
+- The owner keeps the two key files in their Downloads folder and lets agents pipe them to `wrangler secret put` without looking inside. For any other secret, use Taskflow's `request_secret`. The dev sealing secret was made on the way in and saved nowhere, so in 6.3 it can only be replaced, not moved to `SEALING_SECRET_PREVIOUS`.
 
 ## Deviations
 

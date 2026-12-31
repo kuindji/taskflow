@@ -9,9 +9,9 @@ Read the spec's "Checks" and "What the owner does". Each deployment, the secrets
 
 ### Task 6.2: The development relay
 
-- [ ] **Gate:** ask the owner to approve deploying `taskflow-push-dev`, and to create a sandbox push key for it or name the one to reuse.
-- [ ] Deploy with `scripts/deploy.ts dev`. The owner enters the four secrets from `packages/relay/README.md`. Until then ticket and send requests answer 500, and that is fine.
-- [ ] From outside: a challenge works; a made-up ticket gives `bad-ticket`; a made-up proof gives 403; 15 fast challenge requests bring at least one 429 (the limit is approximate).
+- [x] **Gate:** ask the owner to approve deploying `taskflow-push-dev`, and to create a sandbox push key for it or name the one to reuse.
+- [x] Deploy with `scripts/deploy.ts dev`. The owner enters the four secrets from `packages/relay/README.md`. Until then ticket and send requests answer 500, and that is fine.
+- [x] From outside: a challenge works; a made-up ticket gives `bad-ticket`; a made-up proof gives 403; 15 fast challenge requests bring at least one 429 (the limit is approximate).
 - [ ] CPU time in the Worker's metrics, for a ticket and for the first notification after a pause. The free plan allows 10 ms per request, and the first signature of a fresh copy took over 40 ms on this Mac. If requests end with "exceeded CPU", ask the owner about the paid plan, or fill `@noble/curves`' tables when the module loads (`p256.Point.BASE.precompute`), which counts as start-up.
 
 ### Task 6.3: The owner's iPhone, dev app
