@@ -152,9 +152,12 @@ export function registerMobileHandlers(deps: MobileHandlerDeps): void {
             if (!push) throw new Error("Invalid notification settings");
             await mobileAuth.setPush(mobileSessionId, push);
             const key = await pushKeys.status();
+            // One that can't be read is there, so the phone shows the error instead.
+            const hasKey = key.state === "set" || key.state === "error";
+            const hasRelay = mobileAuth.hasRelayAccess(mobileSessionId);
             return {
-                // A key that can't be read is there, so the phone shows the error instead.
-                key: key.state === "set" || key.state === "error" ? "set" : "missing",
+                key: hasKey ? "set" : "missing",
+                route: hasKey ? "own-key" : hasRelay ? "relay" : "none",
                 lastError:
                     key.state === "error" ? key.message : mobileAuth.lastPushError(mobileSessionId),
             };

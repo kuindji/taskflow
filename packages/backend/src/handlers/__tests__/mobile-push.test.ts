@@ -6,9 +6,11 @@ import {
     DEFAULT_PHONE_ALERT_SETTINGS,
     MSG,
     type MobilePushRegisterPayload,
+    type MobilePushRegisterResponse,
     type PushKeySetPayload,
     type PushKeyStatus,
     type PushRegistration,
+    type PushRelayAccess,
     type PushTestResponse,
 } from "@taskflow/shared";
 import { expectRejects } from "../../../tests/expect-rejects";
@@ -22,6 +24,14 @@ const REGISTRATION: PushRegistration = {
     token: "ab".repeat(32),
     bundleId: "com.example.app",
     environment: "development",
+};
+const RELAY: PushRelayAccess = {
+    url: "https://relay.example.com",
+    ticket: "v1.the-ticket",
+    key: {
+        id: Buffer.alloc(8, 1).toString("base64url"),
+        secret: Buffer.alloc(32, 2).toString("base64url"),
+    },
 };
 const PAYLOAD: MobilePushRegisterPayload = {
     registration: REGISTRATION,
@@ -90,14 +100,14 @@ describe("mobile push handlers", () => {
         test("for its own pairing, whatever the payload says", async () => {
             const other = await pairedPhone();
             await register({ ...PAYLOAD, mobileSessionId: other.mobileSessionId });
-            expect(auth.pushTargets()).toEqual([
-                {
-                    mobileSessionId: phone.mobileSessionId,
-                    deviceName: "iPhone",
-                    registration: REGISTRATION,
-                    alerts: PAYLOAD.alerts,
-                },
-            ]);
+            const targets = auth.pushTargets();
+            expect(targets).toHaveLength(1);
+            expect(targets[0]).toMatchObject({
+                mobileSessionId: phone.mobileSessionId,
+                deviceName: "iPhone",
+                registration: REGISTRATION,
+                alerts: PAYLOAD.alerts,
+            });
         });
 
         test("without permission, with its switches only", async () => {
@@ -107,21 +117,110 @@ describe("mobile push handlers", () => {
         });
 
         test("and hears whether there is a key and what went wrong last", async () => {
-            expect(await register(PAYLOAD)).toEqual({ key: "missing", lastError: null });
+            expect(await register(PAYLOAD)).toEqual({
+                key: "missing",
+                lastError: null,
+                route: "none",
+            });
             keyStatus = { state: "set", keyId: "ABC1234567", teamId: "9SX8S58CA8" };
-            await auth.notePushResult(phone.mobileSessionId, "ab".repeat(32), {
+            await auth.notePushResult(phone.mobileSessionId, REGISTRATION, {
                 ok: false,
                 reason: "failed",
                 message: "Unreachable",
             });
-            expect(await register(PAYLOAD)).toEqual({ key: "set", lastError: "Unreachable" });
+            expect(await register(PAYLOAD)).toEqual({
+                key: "set",
+                lastError: "Unreachable",
+                route: "own-key",
+            });
         });
 
         test("and hears that the key can't be read rather than that there is none", async () => {
             keyStatus = { state: "error", message: "Keychain locked" };
-            expect(await register(PAYLOAD)).toEqual({ key: "set", lastError: "Keychain locked" });
+            expect(await register(PAYLOAD)).toEqual({
+                key: "set",
+                lastError: "Keychain locked",
+                route: "own-key",
+            });
             keyStatus = { state: "unsupported" };
-            expect(await register(PAYLOAD)).toEqual({ key: "missing", lastError: null });
+            expect(await register(PAYLOAD)).toEqual({
+                key: "missing",
+                lastError: null,
+                route: "none",
+            });
+        });
+
+        describe("with access to the relay", () => {
+            const relayed = (relay: unknown) => ({
+                ...PAYLOAD,
+                registration: { ...REGISTRATION, relay },
+            });
+            const routeOf = async (payload: unknown) =>
+                ((await register(payload)) as MobilePushRegisterResponse).route;
+
+            test("and hears which route its alerts take", async () => {
+                expect(await routeOf(PAYLOAD)).toBe("none");
+                expect(await routeOf(relayed(RELAY))).toBe("relay");
+                expect(auth.pushTargets()[0]?.registration).toEqual({
+                    ...REGISTRATION,
+                    relay: RELAY,
+                });
+                keyStatus = { state: "unsupported" };
+                expect(await routeOf(relayed(RELAY))).toBe("relay");
+                keyStatus = { state: "set", keyId: "ABC1234567", teamId: "9SX8S58CA8" };
+                expect(await routeOf(relayed(RELAY))).toBe("own-key");
+                keyStatus = { state: "error", message: "Keychain locked" };
+                expect(await routeOf(relayed(RELAY))).toBe("own-key");
+            });
+
+            test("and hears that its ticket was refused, until it has another", async () => {
+                await register(relayed(RELAY));
+                await auth.notePushResult(
+                    phone.mobileSessionId,
+                    { token: REGISTRATION.token, ticket: RELAY.ticket },
+                    { ok: false, reason: "bad-ticket", message: "Refused" },
+                );
+                expect(await routeOf(relayed(RELAY))).toBe("none");
+                expect(await routeOf(relayed({ ...RELAY, ticket: "v1.another" }))).toBe("relay");
+            });
+
+            test("and nobody can read the ticket or the key", async () => {
+                await register(relayed(RELAY));
+                const listed = JSON.stringify(
+                    await router.handle(MSG.MOBILE_DEVICES_LIST, {}, DESKTOP),
+                );
+                expect(listed).toContain("iPhone");
+                expect(listed).not.toContain(RELAY.ticket);
+                expect(listed).not.toContain(RELAY.key.secret);
+            });
+
+            const { key } = RELAY;
+            test.each<[string, unknown]>([
+                ["null", null],
+                ["text", "relay"],
+                ["no address", { ...RELAY, url: undefined }],
+                ["an address without TLS", { ...RELAY, url: "http://relay.example.com" }],
+                ["a path", { ...RELAY, url: "https://relay.example.com/v1" }],
+                ["a slash at the end", { ...RELAY, url: "https://relay.example.com/" }],
+                ["a query", { ...RELAY, url: "https://relay.example.com?a=b" }],
+                ["credentials", { ...RELAY, url: "https://me:pw@relay.example.com" }],
+                ["a long address", { ...RELAY, url: `https://${"a.".repeat(100)}com` }],
+                ["no ticket", { ...RELAY, ticket: undefined }],
+                ["an empty ticket", { ...RELAY, ticket: "" }],
+                ["a long ticket", { ...RELAY, ticket: "a".repeat(1025) }],
+                ["a ticket with a line break", { ...RELAY, ticket: "a\n" }],
+                ["no key", { ...RELAY, key: undefined }],
+                ["a short key ID", { ...RELAY, key: { ...key, id: "AQEB" } }],
+                [
+                    "a key ID no bytes are written like",
+                    { ...RELAY, key: { ...key, id: "AQEBAQEBAQF" } },
+                ],
+                ["a short secret", { ...RELAY, key: { ...key, secret: key.id } }],
+                ["a padded secret", { ...RELAY, key: { ...key, secret: `${key.secret}=` } }],
+            ])("not with %s", async (_name, relay) => {
+                await expectRejects(register(relayed(relay)), "Invalid notification settings");
+                expect(auth.pushTargets()).toEqual([]);
+            });
         });
 
         const registration = REGISTRATION;

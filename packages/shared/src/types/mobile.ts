@@ -54,8 +54,24 @@ export interface PhoneAlertSettings {
     finished: boolean;
 }
 
+/** How a computer without a push key reaches a phone. */
+export interface PushRelayAccess {
+    /** An HTTPS origin. */
+    url: string;
+    ticket: string;
+    /** What the notifications are encrypted with. */
+    key: {
+        /** 8 bytes, base64url. */
+        id: string;
+        /** 32 bytes, base64url. */
+        secret: string;
+    };
+}
+
 /** How this computer reaches a phone. */
-export type PushRegistration = PushAddress;
+export interface PushRegistration extends PushAddress {
+    relay?: PushRelayAccess;
+}
 
 export interface MobilePushRegisterPayload {
     /** Null without the owner's permission in iOS. */
@@ -68,6 +84,8 @@ export interface MobilePushRegisterResponse {
     key: "set" | "missing";
     /** Why the last notification for this phone failed; null once one got through. */
     lastError: string | null;
+    /** How notifications get to this phone. Absent from computers older than the relay. */
+    route?: "own-key" | "relay" | "none";
 }
 
 /** The key for Apple's push service. The key itself never leaves the backend. */

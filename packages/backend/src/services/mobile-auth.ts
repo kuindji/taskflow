@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt, timingSafeEqual } from "crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "crypto";
 import { readFile } from "fs/promises";
 import { isDeepStrictEqual } from "util";
 import {
@@ -10,10 +10,10 @@ import {
     type MobilePushRegisterPayload,
     type PhoneAlertSettings,
     type PushRegistration,
+    type PushRelayAccess,
 } from "@taskflow/shared";
-import { parsePushAddress } from "@taskflow/shared/push-relay";
+import { parsePushAddress, type RelaySendResponse } from "@taskflow/shared/push-relay";
 import { isRecord } from "./cli-probe";
-import type { ApnsResult } from "./push/apns-client";
 import { writePrivateJsonAtomic } from "./write-file-atomic";
 
 const PAIRING_CODE_TTL_MS = 5 * 60 * 1000;
@@ -24,6 +24,7 @@ const MOBILE_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const LAST_SEEN_PERSIST_INTERVAL_MS = 60 * 1000;
 const MAX_DEVICE_NAME_LENGTH = 64;
 const PAIRING_CODE_LENGTH = 8;
+const MAX_RELAY_URL_LENGTH = 200;
 
 interface StoredMobileSession {
     id: string;
@@ -35,6 +36,8 @@ interface StoredMobileSession {
     push?: MobilePushRegisterPayload;
     /** Kept beside `push`, so it outlives a registration Apple refused. */
     lastPushError?: string;
+    /** SHA-256 of the last ticket the relay refused, so the phone can't bring it back. */
+    refusedTicket?: string;
 }
 
 interface StoredMobileSessionsFile {
@@ -62,10 +65,12 @@ export interface PushTarget {
     deviceName: string;
     registration: PushRegistration;
     alerts: PhoneAlertSettings;
+    /** Hides chat IDs from the relay. It stays the same for as long as the pairing. */
+    groupKey: string;
 }
 
-/** What became of a notification that was sent. */
-export type PushSendResult = Exclude<ApnsResult, { reason: "not-wanted" }>;
+/** What became of a notification that was sent, by either route. */
+export type PushSendResult = RelaySendResponse;
 
 export type MobilePairExchangeResult =
     | { ok: true; token: string; device: MobileDeviceSummary }
@@ -123,6 +128,48 @@ function isStoredSession(value: unknown): value is StoredMobileSession {
     );
 }
 
+function isBase64Url(value: unknown, bytes: number): value is string {
+    if (typeof value !== "string") return false;
+    const decoded = Buffer.from(value, "base64url");
+    return decoded.length === bytes && decoded.toString("base64url") === value;
+}
+
+function isHttpsOrigin(value: unknown): value is string {
+    return (
+        typeof value === "string" &&
+        value.length <= MAX_RELAY_URL_LENGTH &&
+        value.startsWith("https://") &&
+        URL.canParse(value) &&
+        new URL(value).origin === value
+    );
+}
+
+/** Null when anything in it is malformed. */
+function parseRelayAccess(value: unknown): PushRelayAccess | null {
+    if (!isRecord(value) || !isRecord(value.key)) return null;
+    const {
+        url,
+        ticket,
+        key: { id, secret },
+    } = value;
+    if (!isHttpsOrigin(url)) return null;
+    if (typeof ticket !== "string" || !/^[\w.-]{1,1024}$/.test(ticket)) return null;
+    if (!isBase64Url(id, 8) || !isBase64Url(secret, 32)) return null;
+    return { url, ticket, key: { id, secret } };
+}
+
+/** Null when anything in it is malformed. */
+function parseRegistration(value: unknown): PushRegistration | null {
+    const address = parsePushAddress(value);
+    if (!address || !isRecord(value) || value.relay === undefined) return address;
+    const relay = parseRelayAccess(value.relay);
+    return relay && { ...address, relay };
+}
+
+function withoutRelay({ token, bundleId, environment }: PushRegistration): PushRegistration {
+    return { token, bundleId, environment };
+}
+
 /** Null when anything in it is malformed. */
 export function parsePushRegister(value: unknown): MobilePushRegisterPayload | null {
     if (!isRecord(value) || !isRecord(value.alerts)) return null;
@@ -136,7 +183,7 @@ export function parsePushRegister(value: unknown): MobilePushRegisterPayload | n
     }
     const alerts = { enabled, requests, finished };
     if (value.registration === null) return { registration: null, alerts };
-    const registration = parsePushAddress(value.registration);
+    const registration = parseRegistration(value.registration);
     return registration && { registration, alerts };
 }
 
@@ -150,6 +197,9 @@ export class MobileAuthService {
     private readonly pairingCodes = new Map<string, PendingPairingCode>();
     private exchangeAttempts: number[] = [];
     private persistQueue: Promise<void> = Promise.resolve();
+    /** Counts the saves asked for, and which of them is on disk. */
+    private wantedSave = 0;
+    private finishedSave = 0;
     private lastSeenPersistedAt = new Map<string, number>();
 
     constructor(deps: MobileAuthServiceDeps) {
@@ -189,6 +239,8 @@ export class MobileAuthService {
                 push: parsePushRegister(entry.push) ?? undefined,
                 lastPushError:
                     typeof entry.lastPushError === "string" ? entry.lastPushError : undefined,
+                refusedTicket:
+                    typeof entry.refusedTicket === "string" ? entry.refusedTicket : undefined,
             });
         }
         if (droppedExpired) {
@@ -221,12 +273,15 @@ export class MobileAuthService {
     }
 
     private schedulePersist(): Promise<void> {
+        this.wantedSave += 1;
         const run = async (): Promise<void> => {
+            const save = this.wantedSave;
             const payload: StoredMobileSessionsFile = {
                 version: 1,
                 sessions: [...this.sessions.values()],
             };
             await writePrivateJsonAtomic(this.sessionsFile, payload);
+            this.finishedSave = save;
         };
         const next = this.persistQueue.then(run, run);
         this.persistQueue = next.then(
@@ -460,32 +515,52 @@ export class MobileAuthService {
         return result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
 
-    /** A token is one phone: a pairing it had before stops being a target. */
-    async setPush(mobileSessionId: string, push: MobilePushRegisterPayload): Promise<void> {
+    /**
+     * A token is one phone: a pairing it had before stops being a target. Resolves only once it
+     * is on disk, also when an earlier save failed: the phone then relies on the new key.
+     */
+    async setPush(
+        mobileSessionId: string,
+        { registration, alerts }: MobilePushRegisterPayload,
+    ): Promise<void> {
         const record = this.isSessionActive(mobileSessionId)
             ? this.sessions.get(mobileSessionId)
             : undefined;
         if (!record) throw new Error("Mobile session has been revoked");
+        const relay = registration?.relay;
+        const isRefused =
+            relay !== undefined &&
+            sha256Buffer(relay.ticket).toString("hex") === record.refusedTicket;
+        if (relay && !isRefused) record.refusedTicket = undefined;
+        const push = {
+            registration: registration && isRefused ? withoutRelay(registration) : registration,
+            alerts,
+        };
         let changed = !isDeepStrictEqual(record.push, push);
         record.push = push;
-        const token = push.registration?.token;
+        const token = registration?.token;
         for (const other of this.sessions.values()) {
             if (!token || other === record || other.push?.registration?.token !== token) continue;
             other.push = { ...other.push, registration: null };
             changed = true;
         }
-        if (changed) await this.persistNow();
+        if (changed || this.finishedSave < this.wantedSave) await this.persistNow();
+    }
+
+    hasRelayAccess(mobileSessionId: string): boolean {
+        return this.sessions.get(mobileSessionId)?.push?.registration?.relay !== undefined;
     }
 
     /** The phones to notify. Asking doesn't count as the phone using its pairing. */
     pushTargets(): PushTarget[] {
-        return [...this.sessions.values()].flatMap(({ id, deviceName, push }) =>
+        return [...this.sessions.values()].flatMap(({ id, deviceName, tokenHash, push }) =>
             push?.registration && this.isSessionActive(id)
                 ? {
                       mobileSessionId: id,
                       deviceName,
                       registration: push.registration,
                       alerts: push.alerts,
+                      groupKey: createHmac("sha256", tokenHash).update("push-group").digest("hex"),
                   }
                 : [],
         );
@@ -495,21 +570,30 @@ export class MobileAuthService {
         return this.sessions.get(mobileSessionId)?.lastPushError ?? null;
     }
 
-    /** `token` is the one the notification went to; the phone may have a new one by now. */
+    /**
+     * `sentTo` is what the notification went out with; the phone may have something new by now.
+     * What became of a replaced ticket no longer matters.
+     */
     async notePushResult(
         mobileSessionId: string,
-        token: string,
+        sentTo: { token: string; ticket?: string },
         result: PushSendResult,
     ): Promise<void> {
         const record = this.sessions.get(mobileSessionId);
         if (!record) return;
-        const refused =
-            !result.ok &&
-            result.reason === "bad-token" &&
-            record.push?.registration?.token === token;
+        const registration = record.push?.registration;
+        if (sentTo.ticket !== undefined && registration?.relay?.ticket !== sentTo.ticket) return;
+        const reason = result.ok ? undefined : result.reason;
         const error = result.ok ? undefined : result.message;
-        if (!refused && record.lastPushError === error) return;
-        if (refused && record.push) record.push = { ...record.push, registration: null };
+        if (record.push && registration) {
+            if (reason === "bad-token" && registration.token === sentTo.token) {
+                record.push = { ...record.push, registration: null };
+            } else if (reason === "bad-ticket" && sentTo.ticket !== undefined) {
+                record.push = { ...record.push, registration: withoutRelay(registration) };
+                record.refusedTicket = sha256Buffer(sentTo.ticket).toString("hex");
+            }
+        }
+        if (record.push?.registration === registration && record.lastPushError === error) return;
         record.lastPushError = error;
         await this.persistNow();
     }

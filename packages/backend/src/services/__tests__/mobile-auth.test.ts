@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat, writeFile } from "fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
     DEFAULT_PHONE_ALERT_SETTINGS,
     formatPairingLink,
     type MobilePushRegisterPayload,
+    type PushRelayAccess,
 } from "@taskflow/shared";
 import { expectRejects } from "../../../tests/expect-rejects";
 import { MobileAuthService } from "../mobile-auth";
@@ -310,10 +311,9 @@ describe("MobileAuthService", () => {
             const id = await pair(auth);
             expect(auth.pushTargets()).toEqual([]);
             await auth.setPush(id, push());
-            const expected = { mobileSessionId: id, deviceName: "iPhone", ...push() };
-            expect(auth.pushTargets()).toEqual([
-                expected as ReturnType<MobileAuthService["pushTargets"]>[number],
-            ]);
+            const [target] = auth.pushTargets();
+            expect(target).toMatchObject({ mobileSessionId: id, deviceName: "iPhone", ...push() });
+            expect(target?.groupKey).toMatch(/^[0-9a-f]{64}$/);
 
             const reloaded = await reload();
             expect(reloaded.pushTargets()).toEqual(auth.pushTargets());
@@ -380,9 +380,9 @@ describe("MobileAuthService", () => {
             const id = await pair(auth);
             const refused = { ok: false, reason: "bad-token", message: "Unregistered" } as const;
             await auth.setPush(id, push(OTHER_TOKEN));
-            await auth.notePushResult(id, TOKEN, refused);
+            await auth.notePushResult(id, { token: TOKEN }, refused);
             expect(tokens(auth)).toEqual([OTHER_TOKEN]);
-            await auth.notePushResult(id, OTHER_TOKEN, refused);
+            await auth.notePushResult(id, { token: OTHER_TOKEN }, refused);
             expect(auth.pushTargets()).toEqual([]);
             expect((await reload()).pushTargets()).toEqual([]);
         });
@@ -393,26 +393,30 @@ describe("MobileAuthService", () => {
             expect(auth.lastPushError(id)).toBeNull();
             await auth.setPush(id, push());
             const refused = { ok: false, reason: "bad-token", message: "Unregistered" } as const;
-            await auth.notePushResult(id, TOKEN, refused);
+            await auth.notePushResult(id, { token: TOKEN }, refused);
             await auth.setPush(id, push(OTHER_TOKEN));
             expect(auth.lastPushError(id)).toBe("Unregistered");
 
             const reloaded = await reload();
             expect(reloaded.lastPushError(id)).toBe("Unregistered");
-            await reloaded.notePushResult(id, OTHER_TOKEN, {
-                ok: false,
-                reason: "failed",
-                message: "Unreachable",
-            });
+            await reloaded.notePushResult(
+                id,
+                { token: OTHER_TOKEN },
+                {
+                    ok: false,
+                    reason: "failed",
+                    message: "Unreachable",
+                },
+            );
             expect(reloaded.lastPushError(id)).toBe("Unreachable");
-            await reloaded.notePushResult(id, OTHER_TOKEN, { ok: true });
+            await reloaded.notePushResult(id, { token: OTHER_TOKEN }, { ok: true });
             expect(reloaded.lastPushError(id)).toBeNull();
             expect((await reload()).lastPushError(id)).toBeNull();
         });
 
         test("a result for a pairing that is gone is ignored", async () => {
             const auth = new MobileAuthService({ sessionsFile });
-            await auth.notePushResult("gone", TOKEN, { ok: true });
+            await auth.notePushResult("gone", { token: TOKEN }, { ok: true });
             expect(auth.lastPushError("gone")).toBeNull();
         });
 
@@ -427,6 +431,7 @@ describe("MobileAuthService", () => {
                 "text",
                 { registration: null },
                 { ...push(), registration: { ...push().registration, token: "short" } },
+                { ...push(), registration: { ...push().registration, relay: { url: "http://a" } } },
             ]) {
                 file.sessions[0].push = bad;
                 file.sessions[0].lastPushError = 5;
@@ -445,6 +450,129 @@ describe("MobileAuthService", () => {
             expect(JSON.stringify([auth.listDevices(), auth.getDeviceSummary(id)])).not.toContain(
                 TOKEN,
             );
+        });
+
+        describe("with access to the relay", () => {
+            const REFUSED = {
+                ok: false,
+                reason: "bad-ticket",
+                message: "The relay refused the ticket.",
+            } as const;
+
+            function access(ticket: string): PushRelayAccess {
+                return {
+                    url: "https://relay.example.com",
+                    ticket,
+                    key: {
+                        id: Buffer.alloc(8, 1).toString("base64url"),
+                        secret: Buffer.alloc(32, 2).toString("base64url"),
+                    },
+                };
+            }
+
+            function relayed(ticket: string): MobilePushRegisterPayload {
+                const { registration, alerts } = push();
+                return {
+                    registration: registration && { ...registration, relay: access(ticket) },
+                    alerts,
+                };
+            }
+
+            const ticketOf = (auth: MobileAuthService) =>
+                auth.pushTargets()[0]?.registration.relay?.ticket;
+
+            test("it is kept through a reload, in a file only the user can read", async () => {
+                const auth = new MobileAuthService({ sessionsFile });
+                const id = await pair(auth);
+                await auth.setPush(id, relayed("one"));
+                expect(auth.hasRelayAccess(id)).toBe(true);
+                const reloaded = await reload();
+                expect(reloaded.pushTargets()).toEqual(auth.pushTargets());
+                expect(reloaded.pushTargets()[0]?.registration.relay).toEqual(access("one"));
+                if (process.platform !== "win32") {
+                    expect((await stat(sessionsFile)).mode & 0o777).toBe(0o600);
+                }
+            });
+
+            test("a chat's group stays the same with a new ticket and key, and differs by pairing", async () => {
+                const auth = new MobileAuthService({ sessionsFile });
+                const first = await pair(auth);
+                const second = await pair(auth);
+                await auth.setPush(first, relayed("one"));
+                await auth.setPush(second, push(OTHER_TOKEN));
+                const [before, other] = auth.pushTargets().map((target) => target.groupKey);
+                await auth.setPush(first, relayed("two"));
+                expect(auth.pushTargets()[0]?.groupKey).toBe(before);
+                expect(other).not.toBe(before);
+            });
+
+            test("a refused ticket is dropped and not taken again, a new one is", async () => {
+                const auth = new MobileAuthService({ sessionsFile });
+                const id = await pair(auth);
+                await auth.setPush(id, relayed("one"));
+                await auth.notePushResult(id, { token: TOKEN, ticket: "one" }, REFUSED);
+                expect(auth.pushTargets()[0]).toMatchObject(push());
+                expect(auth.hasRelayAccess(id)).toBe(false);
+                expect(auth.lastPushError(id)).toBe(REFUSED.message);
+                await auth.setPush(id, relayed("one"));
+                expect(auth.hasRelayAccess(id)).toBe(false);
+
+                const reloaded = await reload();
+                await reloaded.setPush(id, relayed("one"));
+                expect(reloaded.hasRelayAccess(id)).toBe(false);
+                expect(tokens(reloaded)).toEqual([TOKEN]);
+                await reloaded.setPush(id, relayed("two"));
+                expect(ticketOf(reloaded)).toBe("two");
+                expect(ticketOf(await reload())).toBe("two");
+                expect(await readFile(sessionsFile, "utf-8")).not.toContain("refusedTicket");
+            });
+
+            test("a late result for a replaced ticket changes nothing", async () => {
+                const auth = new MobileAuthService({ sessionsFile });
+                const id = await pair(auth);
+                await auth.setPush(id, relayed("one"));
+                await auth.setPush(id, relayed("two"));
+                await auth.notePushResult(id, { token: TOKEN, ticket: "one" }, REFUSED);
+                expect(ticketOf(auth)).toBe("two");
+                expect(auth.lastPushError(id)).toBeNull();
+            });
+
+            test("a phone Apple no longer knows is dropped on this route too", async () => {
+                const auth = new MobileAuthService({ sessionsFile });
+                const id = await pair(auth);
+                await auth.setPush(id, relayed("one"));
+                const refused = {
+                    ok: false,
+                    reason: "bad-token",
+                    message: "Unregistered",
+                } as const;
+                await auth.notePushResult(id, { token: TOKEN, ticket: "one" }, refused);
+                expect(auth.pushTargets()).toEqual([]);
+            });
+
+            test("a save that failed is made up for by the same request", async () => {
+                const auth = new MobileAuthService({ sessionsFile });
+                const id = await pair(auth);
+                await auth.setPush(id, relayed("one"));
+                const saved = await readFile(sessionsFile, "utf-8");
+                // A folder in its place can't be replaced by a file.
+                await rm(sessionsFile);
+                await mkdir(sessionsFile);
+                await expectRejects(auth.setPush(id, relayed("two")));
+                await rm(sessionsFile, { recursive: true });
+                await writeFile(sessionsFile, saved);
+                await auth.setPush(id, relayed("two"));
+                expect(ticketOf(await reload())).toBe("two");
+            });
+
+            test("the device list holds neither ticket nor secret", async () => {
+                const auth = new MobileAuthService({ sessionsFile });
+                const id = await pair(auth);
+                await auth.setPush(id, relayed("the-ticket"));
+                const listed = JSON.stringify([auth.listDevices(), auth.getDeviceSummary(id)]);
+                expect(listed).not.toContain("the-ticket");
+                expect(listed).not.toContain(access("").key.secret);
+            });
         });
     });
 });

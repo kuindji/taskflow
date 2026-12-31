@@ -178,7 +178,7 @@ export function createPushNotifier({
     async function note(phone: string, token: string, result: PushSendResult): Promise<void> {
         // The message never holds the token or the text.
         if (!result.ok) console.warn("[push] A notification failed:", result.message);
-        await auth.notePushResult(phone, token, result);
+        await auth.notePushResult(phone, { token }, result);
     }
 
     async function sendTo(

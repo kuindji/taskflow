@@ -82,6 +82,7 @@ describe("push notifier", () => {
                 environment: "development",
             },
             alerts,
+            groupKey: `group-${id}`,
         };
         phones.push(target);
         return target;
@@ -168,7 +169,7 @@ describe("push notifier", () => {
             },
             auth: {
                 pushTargets: () => [...phones],
-                notePushResult: (mobileSessionId, token, result) => {
+                notePushResult: (mobileSessionId, { token }, result) => {
                     noted.push({ phone: mobileSessionId, token, result });
                     return Promise.resolve();
                 },
