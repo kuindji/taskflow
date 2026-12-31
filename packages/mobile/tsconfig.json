@@ -6,5 +6,5 @@
         "skipLibCheck": true,
         "types": ["bun"]
     },
-    "include": ["index.ts", "app.config.ts", "src", "scripts", "modules/*/index.ts"]
+    "include": ["index.ts", "app.config.ts", "src", "plugins", "scripts", "modules/*/index.ts"]
 }

@@ -66,9 +66,9 @@ struct PushKeyring {
       let ciphertext = Self.bytes(sealed["c"])
     else { return .unreadable }
     let nowMs = now.timeIntervalSince1970 * 1000
-    guard let entry = entries.first(where: { $0.keyId == keyId && $0.expiresAt ?? .infinity > nowMs })
-    else { return .unknownKey }
-    guard let secret = Self.bytes(entry.secret),
+    let current = entries.first { $0.keyId == keyId && $0.expiresAt ?? .infinity > nowMs }
+    guard let current else { return .unknownKey }
+    guard let secret = Self.bytes(current.secret),
       let box = try? AES.GCM.SealedBox(combined: nonce + ciphertext),
       let json = try? AES.GCM.open(
         box, using: SymmetricKey(data: secret), authenticating: Self.additionalData),

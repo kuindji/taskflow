@@ -1,6 +1,12 @@
 import type { ConfigContext, ExpoConfig } from "expo/config";
 
 const isDevelopment = process.env.APP_VARIANT === "development";
+// A separate id for development builds, so one can sit next to the TestFlight install.
+const bundleIdentifier = isDevelopment
+    ? "com.bearingkind.taskflow.dev"
+    : "com.bearingkind.taskflow";
+const appleTeamId = "9SX8S58CA8";
+const deploymentTarget = "18.0";
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
     ...config,
@@ -12,11 +18,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     orientation: "default",
     userInterfaceStyle: "dark",
     ios: {
-        // A separate id for development builds, so one can sit next to the TestFlight install.
-        bundleIdentifier: isDevelopment
-            ? "com.bearingkind.taskflow.dev"
-            : "com.bearingkind.taskflow",
-        appleTeamId: "9SX8S58CA8",
+        bundleIdentifier,
+        appleTeamId,
         supportsTablet: true,
         // Simulator over loopback only; release builds reach Tailscale's valid certificates. Set
         // both ways: prebuild merges into an existing Info.plist, so leaving the key out would
@@ -34,7 +37,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         },
     },
     plugins: [
-        ["expo-build-properties", { ios: { deploymentTarget: "18.0" } }],
+        ["expo-build-properties", { ios: { deploymentTarget } }],
         [
             "expo-camera",
             {
@@ -46,6 +49,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         "expo-image",
         // Alerts only: nothing wakes the app in the background.
         ["expo-notifications", { enableBackgroundRemoteNotifications: false }],
+        ["./plugins/notification-service", { deploymentTarget }],
         // Chat media plays in the foreground only; nothing records.
         ["expo-video", { supportsBackgroundPlayback: false, supportsPictureInPicture: false }],
         [
@@ -70,5 +74,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
             },
         ],
     ],
+    extra: {
+        // The Keychain group with the message keys, which the notification extension reads too.
+        pushKeyGroup: `${appleTeamId}.${bundleIdentifier}.push`,
+    },
     experiments: { reactCompiler: false },
 });
