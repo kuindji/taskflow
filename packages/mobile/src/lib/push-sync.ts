@@ -6,8 +6,10 @@ import {
     type PhoneAlertSettings,
     type PushRegistration,
 } from "@taskflow/shared";
+import { RELAY_MESSAGES, type PushAddress } from "@taskflow/shared/push-relay";
 
 import type { PushPermission } from "../native/push";
+import { RelayUnsupportedError, type RelayEntry } from "./relay-access";
 
 /** What stops alerts from arriving while the app is closed, for the line in Settings. */
 export type PushStatus =
@@ -21,6 +23,10 @@ export type PushStatus =
     | "old-machine"
     /** iOS gives this device no token. */
     | "unavailable"
+    /** No ticket from the relay; the next try is planned. */
+    | "relay-failed"
+    /** This device can't prove to the relay that it runs the real app. */
+    | "relay-unsupported"
     /** The last notification failed. */
     | { error: string };
 
@@ -33,30 +39,70 @@ export interface PushSync {
     dispose(): void;
 }
 
+/** The push relay for one pairing. */
+export interface PushConnectionRelay {
+    /** The pairing's public ID. */
+    device: string;
+    /** What the computer should have; a new one comes before the one it confirmed. */
+    current(address: PushAddress): Promise<RelayEntry | null>;
+    /** Asks the relay and makes the new key. Stores nothing. */
+    request(address: PushAddress): Promise<RelayEntry>;
+    add(entry: RelayEntry): Promise<void>;
+    confirm(entry: RelayEntry): Promise<void>;
+    drop(entry: RelayEntry): Promise<void>;
+}
+
 /** One ready socket to a machine. */
-interface PushConnection {
+export interface PushConnection {
     isCurrent(): boolean;
     send(payload: MobilePushRegisterPayload): Promise<MobilePushRegisterResponse>;
+    /** Null when this app was built without a relay. */
+    relay: PushConnectionRelay | null;
 }
 
 /** iOS can leave a request for the token open, such as without a network. */
 export const TOKEN_WAIT_MS = 10_000;
 
+/** Between tries to get a ticket: doubled each time, up to the longest. */
+export const RELAY_RETRY_MS = 60_000;
+export const RELAY_RETRY_MAX_MS = 60 * 60_000;
+
+interface RelayRetry {
+    failures: number;
+    /** Null once the wait is over. */
+    cancel: (() => void) | null;
+}
+
 function isSame(a: PushStatus, b: PushStatus): boolean {
     return typeof a === "object" && typeof b === "object" ? a.error === b.error : a === b;
+}
+
+function withRelay(address: PushAddress | null, entry: RelayEntry | null): PushRegistration | null {
+    if (!address || !entry) return address;
+    const { url, ticket, keyId, secret } = entry;
+    return { ...address, relay: { url, ticket, key: { id: keyId, secret } } };
+}
+
+/** What a computer with a way to this phone says about the last notification. */
+function lastResult(lastError: string | null): PushStatus {
+    // It keeps this until a notification gets through, also after it got a new ticket.
+    return lastError === null || lastError === RELAY_MESSAGES.badTicket
+        ? "ready"
+        : { error: lastError };
 }
 
 /** Keeps the connected machine up to date on where and when this device wants notifications. */
 export function createPushSync(deps: {
     permission: () => Promise<PushPermission>;
     askPermission: () => Promise<PushPermission>;
-    readRegistration: () => Promise<PushRegistration>;
+    readRegistration: () => Promise<PushAddress>;
     onTokenChange: (run: (token: string) => void) => () => void;
     settings: { get(): PhoneAlertSettings; isLoaded(): boolean };
     /** Whether a chat notifies even with "Show notifications" off. */
     anyChatOn: () => boolean;
     isActive: () => boolean;
     connection: () => PushConnection | null;
+    now: () => number;
     schedule: (run: () => void, delayMs: number) => () => void;
 }): PushSync {
     let disposed = false;
@@ -65,12 +111,16 @@ export function createPushSync(deps: {
     let running = false;
     let again = false;
     let asked = false;
-    let registration: PushRegistration | null = null;
+    let registration: PushAddress | null = null;
     let reading: Promise<void> | null = null;
     /** A run went on without the read's result. */
     let readIsLate = false;
     /** The token heard during a read, which can be newer than the one it returns. */
     let heardToken: string | null = null;
+    /** By pairing, so one computer's trouble doesn't hold up another. */
+    const relayRetries = new Map<string, RelayRetry>();
+    /** Until the app restarts. */
+    let isRelayUnsupported = false;
 
     const setStatus = (next: PushStatus) => {
         if (disposed || isSame(status, next)) return;
@@ -118,7 +168,7 @@ export function createPushSync(deps: {
     }
 
     /** Null when iOS gives no token, or not in time. */
-    async function currentRegistration(): Promise<PushRegistration | null> {
+    async function currentRegistration(): Promise<PushAddress | null> {
         if (registration) return registration;
         // Its end starts another run.
         if (reading && readIsLate) return null;
@@ -133,6 +183,130 @@ export function createPushSync(deps: {
         await Promise.race([reading, tooLate]);
         cancel();
         return registration;
+    }
+
+    function retryRelayLater(device: string): void {
+        if (disposed) return;
+        const failures = relayRetries.get(device)?.failures ?? 0;
+        stopRelayRetry(device);
+        const retry: RelayRetry = { failures: failures + 1, cancel: null };
+        retry.cancel = deps.schedule(
+            () => {
+                retry.cancel = null;
+                sync();
+            },
+            Math.min(RELAY_RETRY_MS * 2 ** failures, RELAY_RETRY_MAX_MS),
+        );
+        relayRetries.set(device, retry);
+    }
+
+    function stopRelayRetry(device: string): void {
+        relayRetries.get(device)?.cancel?.();
+        relayRetries.delete(device);
+    }
+
+    /** A new ticket and key, stored before the computer hears of them. */
+    async function renewRelay(
+        relay: PushConnectionRelay,
+        address: PushAddress,
+        isOver: () => boolean,
+    ): Promise<RelayEntry | "over" | "relay-failed" | "relay-unsupported"> {
+        if (isRelayUnsupported) return "relay-unsupported";
+        if (relayRetries.get(relay.device)?.cancel) return "relay-failed";
+        try {
+            const entry = await relay.request(address);
+            // The pairing may have been forgotten meanwhile, and its keys with it.
+            if (isOver()) return "over";
+            await relay.add(entry);
+            return isOver() ? "over" : entry;
+        } catch (err) {
+            if (err instanceof RelayUnsupportedError) {
+                isRelayUnsupported = true;
+                return "relay-unsupported";
+            }
+            console.warn("[taskflow] couldn't get a ticket from the relay", err);
+            retryRelayLater(relay.device);
+            return "relay-failed";
+        }
+    }
+
+    /** Registers, and gets a ticket when the computer needs one. Null when the connection is over. */
+    async function register(
+        connection: PushConnection,
+        address: PushAddress | null,
+    ): Promise<PushStatus | null> {
+        const { relay } = connection;
+        const isOver = () => disposed || !connection.isCurrent();
+        const saved = async (change: Promise<void>) => {
+            await change.catch((err: unknown) => {
+                console.warn("[taskflow] couldn't save the relay's ticket", err);
+            });
+        };
+
+        let entry: RelayEntry | null = null;
+        let isUnreadable = false;
+        if (address && relay) {
+            try {
+                entry = await relay.current(address);
+            } catch (err) {
+                // It still registers: a computer with its own push key needs nothing else.
+                console.warn("[taskflow] couldn't read the relay's ticket", err);
+                isUnreadable = true;
+            }
+            if (isOver()) return null;
+        }
+
+        /** What holds while an old ticket still works, however its renewal ends. */
+        let working: PushStatus | null = null;
+        for (let renewed = false; ; renewed = true) {
+            let answer: MobilePushRegisterResponse;
+            try {
+                answer = await connection.send({
+                    registration: withRelay(address, entry),
+                    alerts: deps.settings.get(),
+                });
+            } catch (err) {
+                if (isOver()) return null;
+                if (isUnsupportedRequest(err, MSG.MOBILE_PUSH_REGISTER)) return "old-machine";
+                console.warn("[taskflow] couldn't register for notifications", err);
+                // The new ticket is kept, and sent again.
+                if (renewed && relay) retryRelayLater(relay.device);
+                return working ?? "checking";
+            }
+            if (isOver()) return null;
+
+            const { key, lastError, route } = answer;
+            if (!relay || !route) {
+                if (key === "set") return lastResult(lastError);
+                return relay ? "old-machine" : "no-key";
+            }
+            if (route === "own-key") return lastResult(lastError);
+            if (route === "relay") {
+                working = lastResult(lastError);
+                if (!entry) return working;
+                await saved(relay.confirm(entry));
+                if (isOver()) return null;
+                if (entry.renewAt > deps.now()) {
+                    stopRelayRetry(relay.device);
+                    return working;
+                }
+            } else {
+                working = null;
+                if (entry) await saved(relay.drop(entry));
+                if (isOver()) return null;
+            }
+
+            // `run` says what stands in the way.
+            if (!address || !isWanted()) return working ?? "checking";
+            if (renewed || isUnreadable) {
+                if (!relayRetries.get(relay.device)?.cancel) retryRelayLater(relay.device);
+                return working ?? "relay-failed";
+            }
+            const next = await renewRelay(relay, address, isOver);
+            if (next === "over") return null;
+            if (typeof next === "string") return working ?? next;
+            entry = next;
+        }
     }
 
     async function run(): Promise<void> {
@@ -150,18 +324,9 @@ export function createPushSync(deps: {
 
         let answer: PushStatus = "checking";
         if (connection) {
-            try {
-                const { key, lastError } = await connection.send({
-                    registration: target,
-                    alerts: deps.settings.get(),
-                });
-                if (key === "missing") answer = "no-key";
-                else answer = lastError === null ? "ready" : { error: lastError };
-            } catch (err) {
-                if (isUnsupportedRequest(err, MSG.MOBILE_PUSH_REGISTER)) answer = "old-machine";
-                else console.warn("[taskflow] couldn't register for notifications", err);
-            }
-            if (isStale()) return;
+            const registered = await register(connection, target);
+            if (registered === null) return;
+            answer = registered;
         }
         if (!isWanted()) setStatus("off");
         else if (allowed === "denied") setStatus("denied");
@@ -198,6 +363,7 @@ export function createPushSync(deps: {
         dispose() {
             disposed = true;
             offToken();
+            for (const { cancel } of relayRetries.values()) cancel?.();
             listeners.clear();
         },
     };
@@ -220,5 +386,9 @@ export function pushStatusLine(status: PushStatus, machine: string): string | nu
             return `Update Taskflow on ${machine} to get notifications while the app is closed.`;
         case "unavailable":
             return "This device can't receive notifications while the app is closed.";
+        case "relay-failed":
+            return "Couldn't set up notifications for when the app is closed. Taskflow will try again.";
+        case "relay-unsupported":
+            return "This device can't confirm that it runs the real app, so notifications only arrive while the app is open.";
     }
 }

@@ -1,6 +1,5 @@
 import type { NavigationContainerRefWithCurrent } from "@react-navigation/native";
 import { useMobileStore } from "@taskflow/mobile-core";
-import { MSG, type MobilePushRegisterResponse } from "@taskflow/shared";
 import {
     useEffect,
     useMemo,
@@ -14,6 +13,7 @@ import { Alert, AppState } from "react-native";
 import { alertSettings } from "../alerts/alert-settings-store";
 import { shownAlerts } from "../alerts/shown-alerts-store";
 import { useConnection } from "../connection/useConnection";
+import { createPushConnection } from "../lib/push-connection";
 import { createPushOpen, type PushOpen } from "../lib/push-open";
 import { createPushSync, type PushSync } from "../lib/push-sync";
 import { hasChatSetToNotify } from "../lib/session-lookup";
@@ -25,6 +25,7 @@ import {
     readPushRegistration,
     setForegroundPushRule,
 } from "../native/push";
+import { pushRelay } from "../native/relay";
 import { useForeground } from "../native/use-foreground";
 import { openAlert } from "../navigation/open-alert";
 import type { RootStackParamList } from "../navigation/types";
@@ -133,20 +134,13 @@ export function PushProvider(props: {
             settings: alertSettings,
             anyChatOn,
             isActive: () => AppState.currentState === "active",
-            connection: () => {
-                const epoch = controller.getReadyEpoch();
-                const current = latestTransport.get();
-                if (epoch === 0 || !current) return null;
-                return {
-                    // New for every ready socket, so a switch and a reconnect both end it.
-                    isCurrent: () => controller.getReadyEpoch() === epoch,
-                    send: (payload) =>
-                        current.sendRequest<MobilePushRegisterResponse>(
-                            MSG.MOBILE_PUSH_REGISTER,
-                            payload,
-                        ),
-                };
-            },
+            connection: () =>
+                createPushConnection({
+                    controller,
+                    transport: latestTransport.get(),
+                    relay: pushRelay,
+                }),
+            now: Date.now,
             schedule,
         }),
     );

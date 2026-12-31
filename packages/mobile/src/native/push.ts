@@ -1,4 +1,5 @@
-import type { PushAlertData, PushRegistration } from "@taskflow/shared";
+import type { PushAlertData } from "@taskflow/shared";
+import type { PushAddress } from "@taskflow/shared/push-relay";
 import * as Application from "expo-application";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
@@ -20,7 +21,7 @@ export async function askPushPermission(): Promise<PushPermission> {
 }
 
 /** Throws when this device has no token: a simulator, or Apple didn't answer. */
-export async function readPushRegistration(): Promise<PushRegistration> {
+export async function readPushRegistration(): Promise<PushAddress> {
     const bundleId = Application.applicationId;
     if (!Device.isDevice || !bundleId) throw new Error("This device can't receive notifications");
     const token: unknown = (await Notifications.getDevicePushTokenAsync()).data;

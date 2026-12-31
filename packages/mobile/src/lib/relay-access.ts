@@ -1,5 +1,14 @@
 /** How this device lets its computers reach it through the push relay. */
 
+import type { FetchInitLike, FetchLike } from "@taskflow/mobile-core";
+import {
+    attestedText,
+    RELAY_PATHS,
+    type PushAddress,
+    type RelayTicketRequest,
+    type RelayTicketResponse,
+} from "@taskflow/shared/push-relay";
+
 /** The notification extension reads it too: `targets/notification-service/PushEnvelope.swift`. */
 export const PUSH_KEYS_STORAGE_KEY = "taskflow.push-keys.v1";
 
@@ -137,4 +146,81 @@ export function createRelayStore(deps: {
                     devices.includes(device) && (expiresAt === undefined || expiresAt > deps.now()),
             ),
     };
+}
+
+/** This device can't prove that it runs the real app. */
+export class RelayUnsupportedError extends Error {}
+
+/** For everything together, Apple's part included. */
+const TICKET_TIMEOUT_MS = 20_000;
+
+const UNREADABLE = "The relay's answer can't be read";
+
+/** Empty for anything that isn't an object. */
+function fieldsOf(value: unknown): Record<string, unknown> {
+    return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/** A challenge or a ticket. The computer refuses a registration with anything else. */
+function isRelayText(value: unknown): value is string {
+    return typeof value === "string" && /^[\w.-]{1,1024}$/.test(value);
+}
+
+/** Proves this app to the relay and gets a ticket. Its errors never name the device token. */
+export async function requestTicket(
+    address: PushAddress,
+    deps: {
+        url: string;
+        fetch: FetchLike;
+        attest(text: string): Promise<{ keyId: string; attestation: string }>;
+        timeoutMs?: number;
+    },
+): Promise<RelayTicketResponse> {
+    const abort = new AbortController();
+
+    async function ask(path: string, init: FetchInitLike): Promise<unknown> {
+        if (abort.signal.aborted) throw new Error("The request was given up");
+        const response = await deps
+            .fetch(deps.url + path, { ...init, redirect: "manual", signal: abort.signal })
+            .catch(() => {
+                throw new Error("Couldn't reach the relay");
+            });
+        if (!response.ok) throw new Error(`The relay answered ${response.status}`);
+        // A login page in between answers too.
+        return response.json().catch(() => null);
+    }
+
+    async function run(): Promise<RelayTicketResponse> {
+        const { bundleId, environment } = address;
+        // The relay checks the proof against the token in lower case.
+        const sent: PushAddress = { token: address.token.toLowerCase(), bundleId, environment };
+        const { challenge } = fieldsOf(
+            await ask(RELAY_PATHS.challenge, { method: "GET", cache: "no-store" }),
+        );
+        if (!isRelayText(challenge)) throw new Error(UNREADABLE);
+        const { keyId, attestation } = await deps.attest(attestedText(challenge, sent));
+        const request: RelayTicketRequest = { ...sent, challenge, keyId, attestation };
+        const { ticket, renewAt } = fieldsOf(
+            await ask(RELAY_PATHS.ticket, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(request),
+            }),
+        );
+        if (!isRelayText(ticket) || typeof renewAt !== "number") throw new Error(UNREADABLE);
+        return { ticket, renewAt };
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLate = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error("The relay took too long"));
+            abort.abort();
+        }, deps.timeoutMs ?? TICKET_TIMEOUT_MS);
+    });
+    try {
+        return await Promise.race([run(), tooLate]);
+    } finally {
+        clearTimeout(timer);
+    }
 }

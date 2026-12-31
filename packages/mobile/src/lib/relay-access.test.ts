@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
-import { createRelayStore, type RelayEntry } from "./relay-access";
+import type { FetchInitLike, FetchLike, FetchResponseLike } from "@taskflow/mobile-core";
+import { attestedText, RELAY_PATHS, type PushAddress } from "@taskflow/shared/push-relay";
+
+import {
+    createRelayStore,
+    RelayUnsupportedError,
+    requestTicket,
+    type RelayEntry,
+} from "./relay-access";
 
 const URL = "https://relay.example";
 const HOUR = 60 * 60_000;
@@ -186,4 +194,121 @@ describe("the relay store", () => {
             expect(keys()).toEqual(["k2"]);
         },
     );
+});
+
+describe("asking for a ticket", () => {
+    const TOKEN = "AB".repeat(32);
+    const ADDRESS: PushAddress = {
+        token: TOKEN,
+        bundleId: "com.example.app",
+        environment: "development",
+    };
+    const SENT = { ...ADDRESS, token: TOKEN.toLowerCase() };
+    const TICKET = { ticket: "v1.sealed-ticket_1", renewAt: 123 };
+    const json = (value: unknown, status = 200) => Response.json(value, { status });
+
+    function relay(answers: Partial<Record<string, () => Promise<FetchResponseLike>>> = {}) {
+        const requests: { url: string; init: FetchInitLike }[] = [];
+        const attested: string[] = [];
+        const all: typeof answers = {
+            [RELAY_PATHS.challenge]: async () => json({ challenge: "nonce.1" }),
+            [RELAY_PATHS.ticket]: async () => json(TICKET),
+            ...answers,
+        };
+        const fetch: FetchLike = (url, init) => {
+            requests.push({ url, init });
+            const answer = all[url.slice(URL.length)];
+            return answer ? answer() : Promise.reject(new Error(`no route: ${url}`));
+        };
+        const attest = async (text: string) => {
+            attested.push(text);
+            return { keyId: "a+/=", attestation: "b+/=" };
+        };
+        return { requests, attested, fetch, attest, url: URL };
+    }
+
+    async function failure(promise: Promise<unknown>): Promise<string> {
+        const error: unknown = await promise.then(
+            () => null,
+            (err: unknown) => err,
+        );
+        if (!(error instanceof Error)) throw new Error("it didn't fail");
+        return error.message;
+    }
+
+    test("attests the challenge with the address, and sends both", async () => {
+        const r = relay();
+        expect(await requestTicket(ADDRESS, r)).toEqual(TICKET);
+        expect(r.attested).toEqual([attestedText("nonce.1", SENT)]);
+        expect(r.requests.map(({ url, init }) => [init.method, url])).toEqual([
+            ["GET", `${URL}/v1/challenge`],
+            ["POST", `${URL}/v1/tickets`],
+        ]);
+        expect(JSON.parse(r.requests[1]?.init.body ?? "")).toEqual({
+            ...SENT,
+            challenge: "nonce.1",
+            keyId: "a+/=",
+            attestation: "b+/=",
+        });
+    });
+
+    const page = async () => new Response("<html>Log in</html>");
+    test.each<[string, () => Promise<FetchResponseLike>, string]>([
+        ["403", async () => json({ error: "refused" }, 403), "The relay answered 403"],
+        ["429", async () => json({ error: "too-many-requests" }, 429), "The relay answered 429"],
+        ["500", async () => json({ error: "internal" }, 500), "The relay answered 500"],
+        ["a login page", page, "The relay's answer can't be read"],
+        ["other JSON", async () => json({ ok: true }), "The relay's answer can't be read"],
+        ["null", async () => json(null), "The relay's answer can't be read"],
+        [
+            "no network",
+            () => Promise.reject(new Error(`failed: ${TOKEN}`)),
+            "Couldn't reach the relay",
+        ],
+    ])("fails without naming the token: %s", async (_, answer, message) => {
+        for (const path of [RELAY_PATHS.challenge, RELAY_PATHS.ticket]) {
+            const r = relay({ [path]: answer });
+            expect(await failure(requestTicket(ADDRESS, r))).toBe(message);
+        }
+    });
+
+    test.each([
+        { ticket: "has a space", renewAt: 1 },
+        { ticket: "", renewAt: 1 },
+        { ticket: "fine" },
+        { ticket: "fine", renewAt: "1" },
+    ])("a ticket the computer wouldn't take fails: %p", async (answer) => {
+        const r = relay({ [RELAY_PATHS.ticket]: async () => json(answer) });
+        expect(await failure(requestTicket(ADDRESS, r))).toBe("The relay's answer can't be read");
+    });
+
+    test("gives up on a relay that doesn't answer, and stops the request", async () => {
+        const r = relay({ [RELAY_PATHS.challenge]: () => new Promise(() => {}) });
+        const message = await failure(requestTicket(ADDRESS, { ...r, timeoutMs: 5 }));
+        expect(message).toBe("The relay took too long");
+        expect(r.requests[0]?.init.signal?.aborted).toBe(true);
+    });
+
+    test("sends nothing more when Apple answers too late", async () => {
+        const r = relay();
+        let give: () => void = () => {};
+        const attest = () =>
+            new Promise<{ keyId: string; attestation: string }>((resolve) => {
+                give = () => resolve({ keyId: "a", attestation: "b" });
+            });
+        await failure(requestTicket(ADDRESS, { ...r, attest, timeoutMs: 5 }));
+        give();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(r.requests).toHaveLength(1);
+    });
+
+    test("an unsupported device stays recognizable", async () => {
+        const r = relay();
+        const attest = () => Promise.reject(new RelayUnsupportedError("no App Attest"));
+        const error: unknown = await requestTicket(ADDRESS, { ...r, attest }).catch(
+            (err: unknown) => err,
+        );
+        expect(error).toBeInstanceOf(RelayUnsupportedError);
+        expect(r.requests).toHaveLength(1);
+    });
 });

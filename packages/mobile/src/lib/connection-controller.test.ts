@@ -20,6 +20,9 @@ import {
     type ConnectionScope,
 } from "./connection-controller";
 import type { MachineList, SavedMachine } from "./machines";
+import { createPushConnection } from "./push-connection";
+import { createPushSync } from "./push-sync";
+import { createRelayStore, type RelayEntry } from "./relay-access";
 
 interface Deferred<T> {
     promise: Promise<T>;
@@ -1447,6 +1450,149 @@ describe("connection controller: ended pairings", () => {
         expect((await c.pair(A, "EF56GH78")).ok).toBe(false);
         expect(h.forgotten).toEqual(["pair-fresh", "pair-fresh"]);
         expect(c.getMachines().find(({ id }) => id === "a")?.token).toBe("pair-a.secret");
+    });
+});
+
+describe("connection controller: a pairing that ends while the relay is asked", () => {
+    const list = (): MachineList => ({
+        machines: [machine("a", A, "pair-a.secret")],
+        lastUsedId: "a",
+    });
+
+    /** The real store, sync and guard, up to the request for a ticket. */
+    async function asking() {
+        const h = harness(list());
+        const disk = { raw: null as string | null };
+        const store = createRelayStore({
+            read: () => Promise.resolve(disk.raw),
+            write: async (raw) => {
+                disk.raw = raw;
+            },
+            now: () => 0,
+        });
+        const entries = () => JSON.parse(disk.raw ?? "[]") as RelayEntry[];
+        h.deps.keepPairings = (devices) => void store.keepOnly(devices);
+        h.deps.forgetPairing = (device) => void store.forget(device);
+        const c = createConnectionController(h.deps);
+        const tickets: Deferred<{ ticket: string; renewAt: number }>[] = [];
+        const sync = createPushSync({
+            permission: () => Promise.resolve("granted"),
+            askPermission: () => Promise.resolve("granted"),
+            readRegistration: () =>
+                Promise.resolve({ token: "aa", bundleId: "app", environment: "development" }),
+            onTokenChange: () => () => {},
+            settings: {
+                get: () => ({ enabled: true, requests: true, finished: true }),
+                isLoaded: () => true,
+            },
+            anyChatOn: () => false,
+            isActive: () => true,
+            connection: () =>
+                createPushConnection({
+                    controller: c,
+                    transport: h.scopes.at(-1)?.transport ?? null,
+                    relay: {
+                        url: "https://relay.example",
+                        store,
+                        requestTicket: () => {
+                            const ticket = deferred<{ ticket: string; renewAt: number }>();
+                            tickets.push(ticket);
+                            return ticket.promise;
+                        },
+                        randomBytes: (count) => Promise.resolve(new Uint8Array(count).fill(255)),
+                    },
+                }),
+            now: () => 0,
+            schedule: h.deps.schedule,
+        });
+        await c.init();
+        const client = h.clients[0];
+        if (!client) throw new Error("no client");
+        client.replies.set(MSG.MOBILE_PUSH_REGISTER, (payload) => ({
+            key: "missing",
+            route: JSON.stringify(payload).includes('"relay"') ? "relay" : "none",
+            lastError: null,
+        }));
+        client.open();
+        await flush();
+        sync.sync();
+        await settle();
+        expect(tickets).toHaveLength(1);
+        return {
+            h,
+            c,
+            client,
+            entries,
+            async give() {
+                tickets[0]?.resolve({ ticket: "ticket", renewAt: 1 });
+                await settle();
+            },
+            sent: () => h.clients.flatMap(({ sent }) => sent.filter(isRegister)).length,
+        };
+    }
+    const isRegister = (type: string) => type === MSG.MOBILE_PUSH_REGISTER;
+    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    test("a pairing that goes on gets its ticket and key", async () => {
+        const t = await asking();
+        await t.give();
+        expect(t.entries()).toEqual([
+            {
+                device: "pair-a",
+                url: "https://relay.example",
+                token: "aa",
+                ticket: "ticket",
+                renewAt: 1,
+                keyId: "__________8",
+                secret: `${"_".repeat(42)}8`,
+            },
+        ]);
+        expect(t.sent()).toBe(2);
+    });
+
+    test("removed: nothing is stored or sent", async () => {
+        const t = await asking();
+        await t.c.remove("a");
+        await t.give();
+        expect(t.entries()).toEqual([]);
+        expect(t.sent()).toBe(1);
+    });
+
+    test("removed right after the ticket was stored: the key goes too", async () => {
+        const t = await asking();
+        const removing = t.c.remove("a");
+        await t.give();
+        await removing;
+        await settle();
+        expect(t.entries()).toEqual([]);
+    });
+
+    test("revoked: nothing is stored or sent", async () => {
+        const t = await asking();
+        t.client.onUnauthorized();
+        await t.give();
+        expect(t.entries()).toEqual([]);
+        expect(t.sent()).toBe(1);
+    });
+
+    test("paired again: nothing is stored or sent for the old pairing", async () => {
+        const t = await asking();
+        t.h.deps.exchange = async () => ({
+            ok: true,
+            token: "pair-fresh.secret",
+            device: {
+                id: "pair-fresh",
+                deviceName: "iPhone",
+                createdAt: "",
+                lastSeenAt: "",
+                expiresAt: "",
+                connected: false,
+            },
+        });
+        expect(await t.c.pair(A, "AB12CD34")).toEqual({ ok: true });
+        await t.give();
+        expect(t.entries()).toEqual([]);
+        expect(t.sent()).toBe(1);
     });
 });
 
