@@ -1459,6 +1459,59 @@ describe("connection controller: ended pairings", () => {
         expect(h.forgotten).toEqual(["pair-fresh"]);
     });
 
+    test("a new machine removed during its save stays away, also when the removal can't be saved", async () => {
+        const h = harness({ machines: [paired("a", A)], lastUsedId: "a" });
+        h.deps.exchange = async () => fresh;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const gate = deferred<undefined>();
+        let saves = 0;
+        h.deps.save = (next) => {
+            saves += 1;
+            if (saves === 1) return gate.promise;
+            if (saves === 2) return Promise.reject(new Error("locked"));
+            h.stored.push(next);
+            return Promise.resolve();
+        };
+        const pairing = c.pair(B, "AB12CD34");
+        await flush();
+        const removing = c.remove(c.getMachines().find(({ origin }) => origin === B)?.id ?? "");
+        await flush();
+        gate.resolve(undefined);
+        await pairing;
+        expect(await removing).toBe("removed");
+        await flush();
+        expect(c.getMachines().map(({ id }) => id)).toEqual(["a"]);
+        expect(h.stored.at(-1)?.machines.map(({ id }) => id)).toEqual(["a"]);
+        expect(h.forgotten).toEqual(["pair-fresh"]);
+    });
+
+    test("a second code used while the first one's pairing saves replaces the earlier pairing", async () => {
+        const h = harness(list());
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.deps.exchange = async (_origin, code) => ({ ...fresh, token: `pair-${code}.secret` });
+        const gate = deferred<undefined>();
+        let saves = 0;
+        h.deps.save = (next) => {
+            h.stored.push(next);
+            return ++saves === 1 ? gate.promise : Promise.resolve();
+        };
+        const first = c.pair(B, "AB12CD34");
+        await flush();
+        const second = c.pair(B, "EF56GH78");
+        await flush();
+        gate.resolve(undefined);
+        expect((await first).ok).toBe(false);
+        expect(await second).toEqual({ ok: true });
+        await flush();
+        const tokenOfB = (machines: readonly SavedMachine[]) =>
+            machines.find(({ id }) => id === "b")?.token;
+        expect(tokenOfB(c.getMachines())).toBe("pair-EF56GH78.secret");
+        expect(tokenOfB(h.stored.at(-1)?.machines ?? [])).toBe("pair-EF56GH78.secret");
+        expect(h.forgotten).toEqual(["pair-AB12CD34", "pair-b"]);
+    });
+
     test("a revoked pairing is forgotten", async () => {
         const h = harness(list());
         const c = createConnectionController(h.deps);

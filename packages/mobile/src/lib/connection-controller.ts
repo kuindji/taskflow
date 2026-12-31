@@ -210,8 +210,9 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
     let saveQueue: Promise<void> = Promise.resolve();
     let loading: Promise<boolean> | null = null;
     const inflightPairs = new Map<string, Promise<PairResult>>();
-    /** By ID, the machines as they were before a re-pair that is being saved. */
-    const beforeRePair = new Map<string, SavedMachine>();
+    /** The pairing being saved: its machine, and what that was before. Null for a new machine. */
+    let savingPair: { id: string; before: SavedMachine | null } | null = null;
+    let pairSave: Promise<unknown> = Promise.resolve();
     const listeners = new Set<(s: ConnectionState) => void>();
     let gateOpenings = 0;
     let readyEpoch = 0;
@@ -625,6 +626,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 // Read the list before spending the code, so a save can't overwrite it.
                 if (!(await ensureLoaded())) return { ok: false, message: READ_FAILED };
                 const result = await deps.exchange(origin, code);
+                // An earlier pairing is undone first, so this one doesn't build on it.
+                await pairSave;
                 if (myIntent !== intent) {
                     // The code is spent; don't leave a session behind on the machine.
                     if (result.ok) void signOut(origin, result.token);
@@ -664,9 +667,11 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                     void signOut(origin, result.token);
                     forgetPairings(result.token);
                 };
-                if (existing) beforeRePair.set(existing.id, existing);
-                const isSaved = await persist();
-                beforeRePair.delete(machine.id);
+                savingPair = { id: machine.id, before: existing ?? null };
+                const saving = persist();
+                pairSave = saving;
+                const isSaved = await saving;
+                savingPair = null;
                 // The code is spent: report a lost token now rather than on the next launch.
                 if (!isSaved) {
                     // A later write may already have saved the token: write the list again.
@@ -721,8 +726,9 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             if (!(await ensureLoaded())) return "save-failed";
             const saved = findMachine(id);
             if (!saved) return "removed";
-            // A re-pair still being saved is undone and ends its own token, not the one before.
-            const machine = beforeRePair.get(id) ?? saved;
+            // A pairing still being saved is undone and ends its own token, not the one before.
+            const undone = savingPair?.id === id ? savingPair : null;
+            const machine = undone?.before ?? saved;
             const shown = shownMachineId() === id;
 
             // Commit the removal and the fallback choice in one write before anything else
@@ -732,6 +738,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             const next = shown ? list.machines[0] : undefined;
             if (next) list = { ...list, lastUsedId: next.id };
             if (!(await persist())) {
+                // Undoing the pairing wrote the list without it.
+                if (undone && !undone.before) return "removed";
                 // Put back only this machine; a later removal's write may already have
                 // committed without it, so write the list again.
                 if (!findMachine(id)) {
