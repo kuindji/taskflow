@@ -57,9 +57,10 @@ async function start(entry: string, secrets: string): Promise<string> {
         {
             cwd: PACKAGE,
             env: {
-                ...process.env,
+                // Nothing else, so neither a login nor a setting of this computer has a say.
+                PATH: process.env.PATH,
+                HOME: temporary,
                 CI: "1",
-                CLOUDFLARE_API_TOKEN: "none",
                 WRANGLER_HIDE_BANNER: "true",
             },
             stdin: "ignore",

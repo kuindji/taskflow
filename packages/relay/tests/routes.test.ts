@@ -169,10 +169,34 @@ describe("malformed", () => {
         ["c", "c".repeat(2601)],
         ["c", `${"c".repeat(24)}\n`],
         ["c", 24],
+        // No bytes are written like these.
+        ["k", `${"k".repeat(10)}l`],
+        ["c", "c".repeat(25)],
+        ["c", `${"c".repeat(25)}d`],
     ])("notification with a box whose %s is %j", async (field, value) => {
         const request = sendRequest("t1.AAAA");
         const envelope = { ...request.envelope, [field]: value };
         expect((await post(RELAY_PATHS.send, { ...request, envelope })).status).toBe(400);
+    });
+
+    test("text that is no UTF-8", async () => {
+        const text = JSON.stringify({ ...sendRequest("t1.AAAA"), extra: "?" });
+        const body = Buffer.from(text);
+        expect((await ask(RELAY_PATHS.send, { method: "POST", body })).status).toBe(200);
+        body[text.indexOf("?")] = 0xff;
+        expect((await ask(RELAY_PATHS.send, { method: "POST", body })).status).toBe(400);
+        const cut = Buffer.concat([Buffer.from(text), Buffer.from([0xc3])]);
+        expect((await ask(RELAY_PATHS.send, { method: "POST", body: cut })).status).toBe(400);
+    });
+
+    test("a body that breaks off, and the log doesn't repeat why", async () => {
+        for (const path of [RELAY_PATHS.ticket, RELAY_PATHS.send]) {
+            const body = new ReadableStream<Uint8Array>({
+                pull: (controller) => controller.error(new Error("lost")),
+            });
+            expect((await ask(path, { method: "POST", body })).status).toBe(400);
+        }
+        expect(log.lines()).toEqual([]);
     });
 
     test("not the longest box there may be", async () => {
@@ -239,5 +263,13 @@ describe("a body over 16 KB", () => {
         expect((await ask(RELAY_PATHS.send, { method: "POST", body })).status).toBe(413);
         expect(chunks).toBeLessThan(25);
         expect(cancelled).toBe(true);
+    });
+
+    test("is still too large when its sender can't be stopped", async () => {
+        const body = new ReadableStream<Uint8Array>({
+            pull: (controller) => controller.enqueue(new Uint8Array(LIMIT + 1)),
+            cancel: () => Promise.reject(new Error("lost")),
+        });
+        expect((await ask(RELAY_PATHS.send, { method: "POST", body })).status).toBe(413);
     });
 });

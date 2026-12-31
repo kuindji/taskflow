@@ -22,6 +22,16 @@ async function mayRegister(request: Request, env: Env): Promise<boolean> {
     return (await env.REGISTER_LIMIT.limit({ key })).success;
 }
 
+/** What was sent, or the answer to something that can't be read. */
+async function parseBody<T>(
+    request: Request,
+    parse: (text: string) => T | null,
+): Promise<T | Response> {
+    const body = await readBody(request);
+    if ("error" in body) return answer(body.error === "too-large" ? 413 : 400, body);
+    return parse(body.text) ?? answer(400, { error: "malformed" });
+}
+
 async function respond(request: Request, env: Env, deps: RelayDeps): Promise<Response> {
     const { pathname } = new URL(request.url);
     const isPost = request.method === "POST";
@@ -34,18 +44,14 @@ async function respond(request: Request, env: Env, deps: RelayDeps): Promise<Res
     }
     if (isPost && pathname === RELAY_PATHS.ticket) {
         if (!(await mayRegister(request, env))) return answer(429, { error: "too-many-requests" });
-        const text = await readBody(request);
-        if (text === null) return answer(413, { error: "too-large" });
-        const parsed = parseTicketRequest(text);
-        if (!parsed) return answer(400, { error: "malformed" });
+        const parsed = await parseBody(request, parseTicketRequest);
+        if (parsed instanceof Response) return parsed;
         const issued = await issueTicket(parsed, env, deps);
         return issued ? answer(200, issued) : answer(403, { error: "refused" });
     }
     if (isPost && pathname === RELAY_PATHS.send) {
-        const text = await readBody(request);
-        if (text === null) return answer(413, { error: "too-large" });
-        const parsed = parseSendRequest(text);
-        if (!parsed) return answer(400, { error: "malformed" });
+        const parsed = await parseBody(request, parseSendRequest);
+        if (parsed instanceof Response) return parsed;
         return answer(200, await sendNotification(parsed, env, deps));
     }
     return answer(404, { error: "not-found" });

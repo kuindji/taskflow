@@ -20,7 +20,8 @@ The second one runs the relay in Cloudflare's runtime with throwaway keys. Neith
 There are two deployments. `production` serves the TestFlight and App Store app, `dev` the development app with Apple's sandbox.
 
 ```bash
-export CLOUDFLARE_ACCOUNT_ID=…   # bunx wrangler whoami lists yours
+bunx wrangler whoami               # lists the accounts you can reach
+export CLOUDFLARE_ACCOUNT_ID=…
 bun scripts/deploy.ts dev
 ```
 
@@ -28,7 +29,7 @@ Keep the variable set for the commands below too. A login can reach several acco
 
 ## Secrets
 
-Run these in this folder, once per deployment. Until all four are in, requests get a 500 or a "has a problem" answer.
+Run these in this folder. They are for `dev`. For the other deployment, change `dev` to `production` in all four and use its own key and a new sealing secret. A command that names the wrong one replaces that deployment's secret, which can cancel all its tickets. Until all four are in, requests get a 500 or a "has a problem" answer.
 
 | Secret | What it is |
 |---|---|
@@ -39,10 +40,10 @@ Run these in this folder, once per deployment. Until all four are in, requests g
 | `SEALING_SECRET_PREVIOUS` | Only while you change the sealing secret |
 
 ```bash
-bunx wrangler secret put APNS_KEY --env production < AuthKey_….p8
-bunx wrangler secret put APNS_KEY_ID --env production
-bunx wrangler secret put APNS_TEAM_ID --env production
-openssl rand -base64 32 | bunx wrangler secret put SEALING_SECRET --env production
+bunx wrangler secret put APNS_KEY --env dev < AuthKey_….p8
+bunx wrangler secret put APNS_KEY_ID --env dev
+bunx wrangler secret put APNS_TEAM_ID --env dev
+openssl rand -base64 32 | bunx wrangler secret put SEALING_SECRET --env dev
 ```
 
 Cloudflare never shows a secret again. To change the sealing secret without a gap you need the old value, so save it in your password manager first and pipe it in from there instead.
@@ -59,10 +60,10 @@ After a leak, put a new `SEALING_SECRET` and make sure `SEALING_SECRET_PREVIOUS`
 
 ## Block a phone
 
-Add the hash of its device token to `BLOCKED` in `wrangler.jsonc`, separated by commas, and deploy. The log shows the hash when a phone goes over a limit. From a token in lower case:
+Add the hash of its device token to `BLOCKED` in `wrangler.jsonc`, separated by commas, and deploy. The log shows the hash when a phone goes over a limit. If you have the token instead, copy it in lower case and run this, which keeps it out of your shell's history:
 
 ```bash
-printf %s "<token>" | shasum -a 256 | cut -c1-32
+pbpaste | tr -d '[:space:]' | shasum -a 256 | cut -c1-32
 ```
 
 A changed sealing secret doesn't lift a block. A new device token does, and a phone gets one when the app is reinstalled.

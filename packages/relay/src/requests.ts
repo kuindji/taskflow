@@ -4,6 +4,7 @@ import {
     type RelaySendRequest,
     type RelayTicketRequest,
 } from "@taskflow/shared/push-relay";
+import { fromBase64Url } from "./bytes";
 
 /** All that a phone or a computer sends fits in it. */
 const MAX_BODY_BYTES = 16 * 1024;
@@ -12,23 +13,30 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 type Fields = Record<string, unknown>;
 
-/** Null when it is too long. Counts what arrives, as a sender needn't tell the length. */
-export async function readBody(request: Request): Promise<string | null> {
-    if (!request.body) return "";
+/** Counts what arrives, as a sender needn't tell the length. */
+export async function readBody(
+    request: Request,
+): Promise<{ text: string } | { error: "too-large" | "malformed" }> {
+    if (!request.body) return { text: "" };
     const reader = (request.body as ReadableStream<Uint8Array>).getReader();
-    const decoder = new TextDecoder();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
     let text = "";
     let length = 0;
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) return text + decoder.decode();
-        length += value.length;
-        if (length > MAX_BODY_BYTES) {
-            await reader.cancel();
-            return null;
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) return { text: text + decoder.decode() };
+            length += value.length;
+            if (length > MAX_BODY_BYTES) break;
+            text += decoder.decode(value, { stream: true });
         }
-        text += decoder.decode(value, { stream: true });
+    } catch {
+        // It broke off, or it isn't UTF-8.
+        return { error: "malformed" };
     }
+    // Whether the sender stops makes no difference.
+    reader.cancel().catch(() => {});
+    return { error: "too-large" };
 }
 
 function parseFields(value: unknown): Fields | null {
@@ -59,11 +67,16 @@ export function parseTicketRequest(text: string): RelayTicketRequest | null {
     return { ...address, challenge, keyId, attestation };
 }
 
+/** The length alone doesn't tell: some texts are what no bytes are written like. */
+function isBase64Url(value: unknown, pattern: RegExp): value is string {
+    return isMatch(value, pattern) && fromBase64Url(value) !== null;
+}
+
 function parseEnvelope(value: unknown): PushEnvelope | null {
     const { v, k, n, c } = parseFields(value) ?? {};
     if (v !== 1) return null;
-    if (!isMatch(k, /^[\w-]{11}$/) || !isMatch(n, /^[\w-]{16}$/)) return null;
-    if (!isMatch(c, /^[\w-]{24,2600}$/)) return null;
+    if (!isBase64Url(k, /^[\w-]{11}$/) || !isBase64Url(n, /^[\w-]{16}$/)) return null;
+    if (!isBase64Url(c, /^[\w-]{24,2600}$/)) return null;
     return { v, k, n, c };
 }
 
