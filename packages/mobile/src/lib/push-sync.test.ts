@@ -842,6 +842,20 @@ describe("through the relay", () => {
         expect(t.retries()).toEqual([]);
     });
 
+    test("a request that fails after a switch says nothing about the next machine", async () => {
+        for (const error of [new Error("no"), new RelayUnsupportedError("no")]) {
+            const t = withRelay({ slow: true });
+            const heard: PushStatus[] = [];
+            t.sync.subscribe(() => heard.push(t.sync.getStatus()));
+            await t.run();
+            await t.answer(NONE);
+            t.world.connection = { machine: "b", epoch: 2 };
+            t.requests[0]?.fail(error);
+            await settle();
+            expect(heard).toEqual(["checking"]);
+        }
+    });
+
     test("a ticket that can't be stored isn't sent", async () => {
         const t = withRelay({ slow: true });
         await t.run();

@@ -225,11 +225,11 @@ export function createPushSync(deps: {
         } catch (err) {
             if (err instanceof RelayUnsupportedError) {
                 isRelayUnsupported = true;
-                return "relay-unsupported";
+                return isOver() ? "over" : "relay-unsupported";
             }
             console.warn("[taskflow] couldn't get a ticket from the relay", err);
             retryRelayLater(relay.device);
-            return "relay-failed";
+            return isOver() ? "over" : "relay-failed";
         }
     }
 
