@@ -1,6 +1,6 @@
 # Handoff: push relay
 
-**Next step:** the rest of 6.3, which needs the owner with the iPhone: the locked phone, Show Previews set to Never and the restart. Then stop at the gate in 6.4: production isn't approved.
+**Next step:** the last check of 6.3, a restart without unlocking, which needs the owner's OK. Then clean up the sandbox (see Facts) and stop at the gate in 6.4: production isn't approved.
 
 ## Done
 
@@ -51,6 +51,7 @@
 - App Attest needs no entitlement in the config as far as known; without one a build signed for development uses Apple's sandbox. 6.3 proves it.
 - The owner keeps the two key files in their Downloads folder and lets agents pipe them to `wrangler secret put` without looking inside. For any other secret, use Taskflow's `request_secret`. The dev sealing secret was made on the way in and saved nowhere, so in 6.3 it can only be replaced, not moved to `SEALING_SECRET_PREVIOUS`.
 - The sandbox for 6.3 is in `/tmp/relay63` on this Mac, left running for the owner's checks: `up.sh` starts it, `pid` holds its process, `rpc.ts <message> <json>` talks to it, `ask.sh <label>` starts a chat that asks for approval, `python3 tail.py` prints the relay's log. The iPhone's dev app is paired with it. When 6.3 is done: stop that PID, check that `tailscale serve status` shows only port 443, uninstall `com.bearingkind.taskflow.dev`, delete the folder.
+- Locked phone (12:38 local): the alert arrives and reads "Notification" while the phone is locked. The owner tapped it, the chat opened, and they approved there within 11 seconds.
 - CPU on the deployed dev Worker: a ticket 21 to 28 ms, a notification after a pause 16 to 19 ms, right after another 2 ms. All are over or near the free plan's 10 ms, but none of these requests was cut off. `wrangler tail --format json` shows it as `cpuTime`.
 - For device checks, build with `APP_VARIANT=development bun scripts/install-device.ts --udid <id> --generic --configuration Release`: the app then starts without Metro. Its signing check passed on a build signed with the team's certificate.
 - The phone reaches a sandboxed backend through Tailscale: `mobileAccess: { enabled: true, tailscalePort: 8443 }` in the sandbox's `settings.json`. Port 443 belongs to the owner's Taskflow. Stopping the backend with SIGINT removes the mapping.
