@@ -1,6 +1,6 @@
 # Handoff: push relay
 
-**Next step:** Section 5.
+**Next step:** Section 6, from 6.1 (the final review). Then stop at the gate in 6.2: nothing is deployed without the owner's word.
 
 ## Done
 
@@ -8,7 +8,8 @@
 - 2026-12-31: Section 1. Commits 7d932cc0 (contract), 58b78088 (challenge), c9b73b31 (tickets), 137b34d7 (App Attest), eb4f0705 (review follow-ups). Neon's review at level 2: clear, with follow-ups. The useful ones are in the last commit, which was not reviewed again.
 - 2026-12-31: Section 2. Commits 5f2229db (Apple's answers shared), 982f5080 (signing), 953004d5 (sending, tickets), d18220a6 (routes, config, deploy script, README), 6ed5f2f9 (review fixes). Two rounds at level 2: Codex wanted changes, Neon was clear on the fixes. Nothing is deployed.
 - 2026-12-31: Section 3. Commits 426382da (registration), cb892c1c (encryption, relay client), 8a8d9159 (route choice), 052a95ea (desktop settings), f1a49cf8 (review fixes). Two rounds at level 1: Codex wanted changes, Neon was clear on the fixes. Nothing was sent through a real relay.
-- 2026-12-31: Section 4. Commits 62147802 (decryption), b58ec4a4 (extension, config plugin), 7d869e4d (signing check), c5a827b2 (review fix). Two rounds at level 1: Codex wanted changes, Neon was clear on the fix. iOS starting the extension is not proven yet (see Facts). The next review is Codex's turn, usage permitting.
+- 2026-12-31: Section 4. Commits 62147802 (decryption), b58ec4a4 (extension, config plugin), 7d869e4d (signing check), c5a827b2 (review fix). Two rounds at level 1: Codex wanted changes, Neon was clear on the fix. iOS starting the extension is not proven yet (see Facts).
+- 2026-12-31: Section 5. Commits 36186ebe (storage), 87fb1d6b (getting and renewing), 22306cd0 (review fixes), and one small fix after the second review (the status after a switch), which was not reviewed again. Two rounds at level 1: Codex wanted changes, Neon was clear on the fixes. No ticket was requested from a real relay. The next review is Codex's turn, usage permitting.
 
 ## Facts
 
@@ -23,15 +24,15 @@
 - `@peculiar/x509` needs `reflect-metadata` imported before it, and its peers `asn1js` and `@peculiar/asn1-schema` as dependencies of our own, because `bunfig.toml` turns peer installs off. All tried in Bun only; the Workers runtime is proven in 2.4.
 - `cd packages/relay && bun run smoke` runs the relay in the real Workers runtime on this Mac, with throwaway keys and a fake Apple. It proves the certificate, CBOR and signing libraries there.
 - The relay answers 200 for every notification it could read, refused or not. A computer also has to expect 400, 413, 429, 500 and pages from something in between. `k`, `n` and `c` must be base64url exactly as an encoder writes it, `group` lower-case hex, `expiresAt` a whole number.
-- The relay lower-cases the device token before it checks a proof. The phone has to attest the lower-case one (Section 5).
+- The relay lower-cases the device token before it checks a proof. The phone attests the lower-case one.
 - Workers record outgoing URLs in traces, and Apple's holds the device token. Keep `traces` off in `wrangler.jsonc`.
 - The free Workers plan allows 10 ms of CPU per request, and a fresh copy's first signature may take longer. 6.2 checks it.
 - happy-dom, loaded when tests run from the repo root, has an `atob` that refuses line breaks. Real ones accept them.
 - In `test.each`, bun passes a `done` callback when a row is shorter than the function's parameters, and the test then hangs.
 - `bun test` over the whole repo fails in hundreds of UI tests, because mocks leak between files. Run the packages you touch separately.
 - `packages/shared/src/push-relay/fixtures/envelope.json` is `{ key: { id, secret }, nonce, contents, envelope }`. WebCrypto wrote it, not `sealPush`. The decrypted JSON has an extra `pad` field that the phone ignores.
-- The computer accepts a relay address only as an exact origin, such as `https://host`: no slash at the end. A malformed `relay` makes the whole registration fail (Section 5).
-- `lastError` keeps "The relay refused the ticket." until a notification gets through, also after the phone brought a new ticket (Section 5).
+- The computer accepts a relay address only as an exact origin, such as `https://host`: no slash at the end. A malformed `relay` makes the whole registration fail, so `app.config.ts` turns `TASKFLOW_RELAY_URL` into an origin and the phone refuses a ticket with unexpected characters.
+- `lastError` keeps "The relay refused the ticket." until a notification gets through, also after the phone brought a new ticket. The phone therefore takes that text for `ready`.
 - The Mobile Access page is 474 px wide inside the dialog. Vite needs `bunx --bun vite`: with Node 26 the Monaco plugin crashes.
 - The computer repeats a relay message only if `isRelayMessage` (shared `relay-messages.ts`) knows it. Any other becomes "Taskflow's notification service has a problem.", so a new relay text has to be added there.
 - A security scanner flags that the phone chooses the relay's address. The spec wants it so: only a paired phone can, and it can already run terminals on the computer.
@@ -39,8 +40,12 @@
 - To run code with a target's entitlements in the simulator: compile it with `-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker <the build's …-Simulated.xcent>`, then `xcrun simctl spawn <udid> <binary>`.
 - In a development build, native modules can be called through Metro's debugger: `globalThis.expo.modules.ExpoSecureStore`. It doesn't wait for promises, so put the result in a global.
 - The signing check ran on a simulator build signed by hand, not yet on one signed with the team's certificate. The first device build (6.3) also registers the App ID `<bundle ID>.notifications` with Apple.
-- `extra.pushKeyGroup` is in the config. Section 5 passes it as `accessGroup`. In a development build the config comes from Metro, not from the app, so Metro has to run with the app's `APP_VARIANT`. `bun run dev` sets `development`; the same goes for `extra.relayUrl`.
+- `extra.pushKeyGroup` is in the config. `native/relay.ts` passes it as `accessGroup`. In a development build the config comes from Metro, not from the app, so Metro has to run with the app's `APP_VARIANT`. `bun run dev` sets `development`; the same goes for `extra.relayUrl`.
 - `testflight.ts` checks the archive, before Xcode signs it again for distribution. 6.4 is the first proof of the uploaded build.
+- Seen in the simulator (iOS 27.0) with Section 5's code: the app starts, the store saves, confirms and forgets an entry in the shared Keychain group, the development address is in the config, `attest` gives `RelayUnsupportedError`, and there is no push token. Not seen on a screen: the two new status lines.
+- `pod install` needs `LANG=en_US.UTF-8` in an agent's shell. `xcrun simctl launch <udid> <bundle ID> --initialUrl http://localhost:<port>` opens a development build on Metro without iOS's "Open in" question.
+- `relay-failed` can also mean that the Keychain couldn't be read or written. The log says which.
+- App Attest needs no entitlement in the config as far as known; without one a build signed for development uses Apple's sandbox. 6.3 proves it.
 
 ## Deviations
 
@@ -60,3 +65,9 @@
 - The extension's target is called `TaskflowNotifications`; its sources are copied from `targets/notification-service` at each prebuild. A Swift file added later needs a prebuild with `--clean`.
 - The extension guards its state with `NSLock`: Swift 6 refuses a `Mutex` around the system's content handler.
 - The signing check is in `scripts/push-signing.ts`. It replaces `requirePushEntitlement` and also runs in `install-device.ts`.
+- `PushConnection.relay` also has `device`, for the wait per pairing. The connection is built in `lib/push-connection.ts`, so the tests use the same guard as the app.
+- The controller has a second new dependency, `keepPairings`, which calls `keepOnly`. `pairingId` takes a token instead of a machine.
+- When the Keychain can't be read, the phone registers without a ticket, so a computer with its own key isn't affected.
+- A failed `forget` is tried again every 30 seconds. `keepOnly` isn't: its list would be out of date.
+- A cancelled re-pair whose new token was already in use ends that connection and goes back to the earlier pairing. Before, it stayed on the cancelled token.
+- `requestTicket` takes `FetchLike` from mobile-core, like the other clients.
