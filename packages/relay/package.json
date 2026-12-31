@@ -8,7 +8,12 @@
         "typecheck": "bun check"
     },
     "dependencies": {
-        "@taskflow/shared": "workspace:*"
+        "@levischuck/tiny-cbor": "^0.4.2",
+        "@peculiar/asn1-schema": "^3.3.0",
+        "@peculiar/x509": "^3.1.1",
+        "@taskflow/shared": "workspace:*",
+        "asn1js": "^4.1.0",
+        "reflect-metadata": "^0.2.2"
     },
     "devDependencies": {
         "typescript": "^5.7.0"
