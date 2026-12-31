@@ -1,3 +1,5 @@
+import type { PushAddress } from "../push-relay";
+
 export type TailscaleDiagnostic =
     | "not-installed"
     | "not-running"
@@ -52,13 +54,8 @@ export interface PhoneAlertSettings {
     finished: boolean;
 }
 
-/** Where Apple delivers a phone's notifications. */
-export interface PushRegistration {
-    /** The app's device token, in hex. */
-    token: string;
-    bundleId: string;
-    environment: "development" | "production";
-}
+/** How this computer reaches a phone. */
+export type PushRegistration = PushAddress;
 
 export interface MobilePushRegisterPayload {
     /** Null without the owner's permission in iOS. */

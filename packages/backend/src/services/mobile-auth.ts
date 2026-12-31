@@ -11,6 +11,7 @@ import {
     type PhoneAlertSettings,
     type PushRegistration,
 } from "@taskflow/shared";
+import { parsePushAddress } from "@taskflow/shared/push-relay";
 import { isRecord } from "./cli-probe";
 import type { ApnsResult } from "./push/apns-client";
 import { writePrivateJsonAtomic } from "./write-file-atomic";
@@ -122,15 +123,6 @@ function isStoredSession(value: unknown): value is StoredMobileSession {
     );
 }
 
-function parsePushRegistration(value: unknown): PushRegistration | null {
-    if (!isRecord(value)) return null;
-    const { token, bundleId, environment } = value;
-    if (typeof token !== "string" || !/^[0-9a-f]{64,200}$/i.test(token)) return null;
-    if (typeof bundleId !== "string" || !/^[A-Za-z0-9.-]{1,155}$/.test(bundleId)) return null;
-    if (environment !== "development" && environment !== "production") return null;
-    return { token: token.toLowerCase(), bundleId, environment };
-}
-
 /** Null when anything in it is malformed. */
 export function parsePushRegister(value: unknown): MobilePushRegisterPayload | null {
     if (!isRecord(value) || !isRecord(value.alerts)) return null;
@@ -144,7 +136,7 @@ export function parsePushRegister(value: unknown): MobilePushRegisterPayload | n
     }
     const alerts = { enabled, requests, finished };
     if (value.registration === null) return { registration: null, alerts };
-    const registration = parsePushRegistration(value.registration);
+    const registration = parsePushAddress(value.registration);
     return registration && { registration, alerts };
 }
 
