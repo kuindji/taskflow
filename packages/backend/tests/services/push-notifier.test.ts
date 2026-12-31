@@ -740,6 +740,15 @@ describe("push notifier", () => {
             expect([sent.length, relayed.length]).toEqual([0, 1]);
         });
 
+        test("a key that can't be read is asked for once", async () => {
+            phone("a", ON);
+            chat("s1");
+            readKey = () => Promise.reject(new Error("locked"));
+            ask("s1");
+            await advance(2_000);
+            expect(keyReads).toBe(1);
+        });
+
         test("sees one group for a chat, also after the phone renewed its key", async () => {
             key = null;
             const target = relayPhone("a", ON);
