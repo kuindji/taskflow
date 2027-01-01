@@ -7,6 +7,7 @@ import { accessSync, constants } from "fs";
 import { access, readFile, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+import { withAppPriority } from "./backend-priority";
 import { watchBackendRestart } from "./backend-restart";
 import { stopBackendProcessGracefully } from "./backend-shutdown";
 
@@ -118,7 +119,7 @@ async function startBackend(
 ): Promise<PortHandshake> {
     backendPortFile = join(tmpdir(), `taskflow-port-${process.pid}-${Date.now()}`);
 
-    const { binary, args } = getBackendPath();
+    const { binary, args } = withAppPriority(getBackendPath());
     const rgPath = resolveRgPathForBackend();
 
     const { CLAUDECODE: _cc, CLAUDE_CODE_ENTRYPOINT: _cce, ...safeEnv } = process.env;
