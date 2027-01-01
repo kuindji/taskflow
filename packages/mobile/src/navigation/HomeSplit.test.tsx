@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { ReactNode } from "react";
 import { useMobileStore } from "@taskflow/mobile-core";
 import type { SdkTransport } from "@taskflow/session-ui/core";
-import { bundledThemes, type Project, type SessionRef, type Task } from "@taskflow/shared";
+import { bundledThemes, MSG, type Project, type SessionRef, type Task } from "@taskflow/shared";
 
 import type { ConnectionContextValue } from "../connection/useConnection";
 import type { ChatRow, ChatRowGroup } from "../lib/chat-list";
 import type { HomeView } from "../lib/home-view";
 import type { PillModel, WorkspaceModel } from "../lib/sidebar-model";
+import type { WorkspaceSelection } from "../lib/workspace-selection";
 import type { WorkspaceChoices } from "../session/WorkspacePicker";
 import type { HomeHeaderProps } from "../sidebar/HomeHeader";
 import { act, createElement, createRoot, useState } from "../lib/test-react";
@@ -24,6 +25,10 @@ const shown = {
     menuClosed: (): void => {},
     dismissKey: undefined as string | number | undefined,
     pressWorkspace: (_id: string): void => {},
+    pressTask: (_id: string, _collapsed: boolean): void => {},
+    collapse: (_id: string, _collapsed: boolean): void => {},
+    /** The open row of the project list on one pane. */
+    expandedId: null as string | null,
     newSession: (): void => {},
     sheetWorkspace: null as WorkspaceModel | null,
     sheetPicker: undefined as WorkspaceChoices | undefined,
@@ -45,7 +50,9 @@ let mounts = 0;
 let focused = true;
 let width = 1300;
 
+let alerts: string[][] = [];
 await mock.module("react-native", () => ({
+    Alert: { alert: (...texts: string[]) => alerts.push(texts) },
     PanResponder: { create: () => ({ panHandlers: {} }) },
     StyleSheet: { create: <T,>(styles: T): T => styles, hairlineWidth: 1 },
     useWindowDimensions: () => ({ width, height: 900 }),
@@ -120,11 +127,18 @@ await mock.module("../sidebar/SidebarScreen", () => ({
     SidebarScreen: (props: {
         header: HomeHeaderProps;
         revealRequest: { workspaceId: string } | null;
+        selection: WorkspaceSelection;
         onPressWorkspace: (workspace: WorkspaceModel) => void;
+        onSetCollapsed: (workspace: WorkspaceModel, collapsed: boolean) => void;
     }) => {
         shown.header = props.header;
         shown.chats = null;
         shown.reveal = props.revealRequest?.workspaceId ?? null;
+        shown.expandedId = props.selection.expandedId;
+        shown.pressTask = (id, collapsed) =>
+            props.onPressWorkspace({ id, collapsed } as WorkspaceModel);
+        shown.collapse = (id, collapsed) =>
+            props.onSetCollapsed({ id } as WorkspaceModel, collapsed);
         shown.pressWorkspace = (id) => props.onPressWorkspace({ id } as WorkspaceModel);
         return null;
     },
@@ -172,9 +186,11 @@ const { workspaceTarget } = await import("./workspace-target");
 
 const theme = buildMobileTheme(bundledThemes[0].source);
 let sent: string[] = [];
+let refuseUpdate: string | null = null;
 const transport: SdkTransport = {
     sendRequest: async <TRes,>(type: string) => {
         sent.push(type);
+        if (type === MSG.TASK_UPDATE && refuseUpdate) throw new Error(refuseUpdate);
         return {} as TRes;
     },
     subscribeEvents: () => () => {},
@@ -254,6 +270,8 @@ beforeEach(async () => {
     focused = true;
     shown.dismissKey = undefined;
     sent = [];
+    alerts = [];
+    refuseUpdate = null;
     shown.session = null;
     shown.sheetWorkspace = null;
     shown.onClosed = undefined;
@@ -277,6 +295,44 @@ afterEach(() => {
 });
 
 describe("HomeSplit", () => {
+    test("on the iPhone, a tap on a collapsed task expands it and leaves it open", async () => {
+        width = 390;
+        await list(terminal("a"));
+        const task = { ...subtask(), id: "t1", parentId: undefined };
+        const collapsed = () => useMobileStore.getState().tasks[0]?.collapsed;
+        await act(async () => useMobileStore.setState({ tasks: [task] }));
+
+        await act(async () => shown.pressTask("t1", false));
+        expect(shown.expandedId).toBe("t1");
+        await act(async () => shown.collapse("t1", true));
+        expect(collapsed()).toBe(true);
+        await act(async () => shown.pressTask("t1", true));
+        expect(collapsed()).toBe(false);
+        expect(shown.expandedId).toBe("t1");
+
+        // The menu's "Expand task" doesn't open it.
+        await act(async () => shown.collapse("t1", true));
+        await act(async () => shown.collapse("t1", false));
+        expect(collapsed()).toBe(false);
+        expect(shown.expandedId).toBeNull();
+        expect(alerts).toEqual([]);
+    });
+
+    test("a computer with an older Taskflow refuses: the task stays as it was, and it says why", async () => {
+        width = 390;
+        await list(terminal("a"));
+        const task = { ...subtask(), id: "t1", parentId: undefined };
+        await act(async () => useMobileStore.setState({ tasks: [task] }));
+        await act(async () => shown.pressTask("t1", false));
+        refuseUpdate = `Message type "${MSG.TASK_UPDATE}" is not permitted for mobile`;
+        await act(async () => shown.collapse("t1", true));
+        expect(useMobileStore.getState().tasks[0]?.collapsed).toBe(false);
+        expect(shown.expandedId).toBe("t1");
+        expect(alerts).toEqual([
+            ["Couldn't collapse task", "Update Taskflow on the computer first."],
+        ]);
+    });
+
     test("covering the iPad workspace dismisses the gallery without replacing its chat", async () => {
         const chat: SessionRef = { ...terminal("b"), type: "claude", mode: "sdk" };
         await list(chat);

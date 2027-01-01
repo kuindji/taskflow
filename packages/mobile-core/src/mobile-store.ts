@@ -24,6 +24,7 @@ import {
     type SettingsUpdatedEvent,
     type Task,
     type TaskListResponse,
+    type TaskUpdatePayload,
     type UnseenOutcome,
     type WsEvent,
 } from "@taskflow/shared";
@@ -63,6 +64,12 @@ export interface MobileStoreState {
     loadArchivedTasks: (transport: SdkTransport) => Promise<boolean>;
     applyEvent: (event: WsEvent) => void;
     upsertTask: (task: Task) => void;
+    /** Shows it at once, and takes it back when the machine refuses. */
+    setTaskCollapsed: (
+        transport: SdkTransport,
+        taskId: string,
+        collapsed: boolean,
+    ) => Promise<void>;
     reset: () => void;
 }
 
@@ -387,6 +394,26 @@ let actionsRequest = 0;
 let actionsAnswered = 0;
 let taskRefreshBuffer: WsEvent[] | null = null;
 
+interface CollapseChange {
+    wanted: boolean;
+    /** What the machine has; a refused change goes back to it. */
+    saved: boolean;
+    /** Settles once the machine has what is wanted, or refused it. */
+    done: Promise<void>;
+}
+
+/** Tasks being collapsed or expanded, one request at a time each, so that the last tap wins. */
+const collapseChanges = new Map<string, CollapseChange>();
+
+/** A change that is still being saved stays shown when the machine sends the task meanwhile. */
+function keepWantedCollapse(event: WsEvent): WsEvent {
+    if (event.type !== MSG.TASK_UPDATED || !isTask(event.payload)) return event;
+    const change = collapseChanges.get(event.payload.id);
+    if (!change) return event;
+    change.saved = event.payload.collapsed === true;
+    return { ...event, payload: { ...event.payload, collapsed: change.wanted } };
+}
+
 /**
  * Every master list is the whole list, so the newest one wins: a request counts from when it is
  * sent, a broadcast from when it arrives.
@@ -614,6 +641,51 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
         }
     },
 
+    async setTaskCollapsed(transport, taskId, collapsed) {
+        const saved = get().tasks.find((task) => task.id === taskId)?.collapsed === true;
+        const show = (value: boolean) =>
+            set((state) => ({
+                tasks: state.tasks.map((task) =>
+                    task.id === taskId ? { ...task, collapsed: value } : task,
+                ),
+            }));
+        show(collapsed);
+        const pending = collapseChanges.get(taskId);
+        if (pending) {
+            pending.wanted = collapsed;
+            return pending.done;
+        }
+        const change: CollapseChange = {
+            wanted: collapsed,
+            saved,
+            done: Promise.resolve(),
+        };
+        const isCurrent = () => collapseChanges.get(taskId) === change;
+        const save = async (): Promise<void> => {
+            try {
+                for (;;) {
+                    const sent = change.wanted;
+                    const payload: TaskUpdatePayload = { id: taskId, collapsed: sent };
+                    const task = await transport.sendRequest<Task>(MSG.TASK_UPDATE, payload);
+                    if (!isCurrent()) return;
+                    change.saved = sent;
+                    if (change.wanted !== sent) continue;
+                    collapseChanges.delete(taskId);
+                    get().applyEvent({ type: MSG.TASK_UPDATED, payload: task });
+                    return;
+                }
+            } catch (error) {
+                if (!isCurrent()) return;
+                collapseChanges.delete(taskId);
+                show(change.saved);
+                throw error;
+            }
+        };
+        collapseChanges.set(taskId, change);
+        change.done = save();
+        return change.done;
+    },
+
     upsertTask(task) {
         set((state) => {
             const nextChangeStats = taskOwnsWorktreeStats(task)
@@ -676,8 +748,9 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
                 activeBuffers?.tasks?.push(event);
                 taskRefreshBuffer?.push(event);
                 archivedTaskBuffer?.push(event);
+                const shown = keepWantedCollapse(event);
                 set((state) => {
-                    const updated = applyTaskEventToLists(state.tasks, state.archivedTasks, event);
+                    const updated = applyTaskEventToLists(state.tasks, state.archivedTasks, shown);
                     const dropIds = new Set<string>();
                     if (event.type === MSG.TASK_DELETED) {
                         const payload = event.payload as { id?: unknown } | null;
@@ -766,6 +839,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
         activeBuffers = null;
         archivedTaskBuffer = null;
         taskRefreshBuffer = null;
+        collapseChanges.clear();
         masterListShown = ++masterListClock;
         set({ ...initialState });
     },

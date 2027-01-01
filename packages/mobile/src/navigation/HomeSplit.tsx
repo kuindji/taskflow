@@ -1,5 +1,6 @@
 import { useIsFocused } from "@react-navigation/native";
 import { useMobileStore } from "@taskflow/mobile-core";
+import { isUnsupportedRequest, MSG } from "@taskflow/shared";
 import * as Haptics from "expo-haptics";
 import {
     useCallback,
@@ -11,11 +12,12 @@ import {
     useSyncExternalStore,
     type ReactElement,
 } from "react";
-import { PanResponder, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Alert, PanResponder, StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
 import { buildChatList, newChatWorkspace, type ChatRow } from "../lib/chat-list";
+import { errorMessage } from "../lib/composer-state";
 import type { HomeView } from "../lib/home-view";
 import {
     chatsEntry,
@@ -142,7 +144,7 @@ export function HomeSplit(props: {
     const tabBarClearance = useTabBarClearance();
     const regular = isRegularWidth(width);
     const chatsWayIn = chatsEntry(width);
-    const { refreshArchived, setTaskWorkspaceOpen } = useConnection();
+    const { transport, refreshArchived, setTaskWorkspaceOpen } = useConnection();
 
     const [preferredSidebarWidth, setPreferredSidebarWidth] = useState<number>(
         () => getCachedSidebarWidth() ?? DEFAULT_SIDEBAR_WIDTH,
@@ -400,8 +402,46 @@ export function HomeSplit(props: {
         dispatch({ type: "toggle-fold", projectId });
     }, []);
 
+    const handleSetCollapsed = useCallback(
+        (workspace: WorkspaceModel, collapsed: boolean) => {
+            if (!transport) return;
+            useMobileStore
+                .getState()
+                .setTaskCollapsed(transport, workspace.id, collapsed)
+                .catch((error: unknown) => {
+                    Alert.alert(
+                        collapsed ? "Couldn't collapse task" : "Couldn't expand task",
+                        isUnsupportedRequest(error, MSG.TASK_UPDATE)
+                            ? "Update Taskflow on the computer first."
+                            : errorMessage(error),
+                    );
+                });
+        },
+        [transport],
+    );
+
+    /** From the menu, which opens nothing: one that was open when it was collapsed stays closed. */
+    const { expandedId } = selection;
+    const handleMenuCollapsed = useCallback(
+        (workspace: WorkspaceModel, collapsed: boolean) => {
+            if (!collapsed && expandedId === workspace.id) {
+                dispatch({ type: "toggle-expand", workspaceId: workspace.id });
+            }
+            handleSetCollapsed(workspace, collapsed);
+        },
+        [expandedId, handleSetCollapsed],
+    );
+
     const handlePressWorkspace = useCallback(
         (workspace: WorkspaceModel) => {
+            if (workspace.collapsed) {
+                handleSetCollapsed(workspace, false);
+                if (!regular) {
+                    // Not a toggle: it may have been open when it was collapsed.
+                    dispatch({ type: "expand", workspaceId: workspace.id });
+                    return;
+                }
+            }
             if (regular) {
                 setPaneFocus(null);
                 dispatch({ type: "select", workspaceId: workspace.id });
@@ -409,7 +449,7 @@ export function HomeSplit(props: {
             }
             dispatch({ type: "toggle-expand", workspaceId: workspace.id });
         },
-        [regular],
+        [regular, handleSetCollapsed],
     );
 
     const { onOpenSession } = props;
@@ -499,6 +539,7 @@ export function HomeSplit(props: {
             onRevealHandled={handleRevealHandled}
             onToggleFold={handleToggleFold}
             onPressWorkspace={handlePressWorkspace}
+            onSetCollapsed={handleMenuCollapsed}
             onOpenSession={(_workspace, pill) => props.onOpenSession(pill.sessionId)}
             onNewSession={(workspace) => openNewSession(workspace, false)}
             onChats={chatsWayIn === "rows-and-menu" ? props.onChats : undefined}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MSG } from "@taskflow/shared";
+import { MSG, type Task } from "@taskflow/shared";
 import type { TaskStore } from "../services/task-store";
 import { expectRejects } from "../../tests/expect-rejects";
 import {
@@ -184,6 +184,41 @@ describe("mobile WS allowlist", () => {
             await createGuard("sdk")(type, { sessionId: "s1" }, ctx);
             await createGuard("terminal")(type, { sessionId: "s1" }, ctx);
             await expectRejects(guard(type, { sessionId: "s1" }, ctx), /not accessible/);
+        }
+    });
+
+    test("a phone may collapse a task, but not change anything else in it", async () => {
+        const records: Record<string, Partial<Task>> = {
+            t1: { id: "t1", status: "active" },
+            sub: { id: "sub", status: "active", parentId: "t1" },
+            old: { id: "old", status: "archived" },
+        };
+        const read: string[] = [];
+        const taskStore = {
+            getTask: (id: string) => {
+                read.push(id);
+                return Promise.resolve(records[id] ?? null);
+            },
+        } as unknown as TaskStore;
+        const guard = createGuard(null, { taskStore });
+        await guard(MSG.TASK_UPDATE, { id: "t1", collapsed: true }, ctx);
+        await guard(MSG.TASK_UPDATE, { id: "t1", collapsed: false }, ctx);
+        for (const id of ["sub", "gone", "old", "../archive/t2", "../tasks/t1", ""]) {
+            await expectRejects(
+                guard(MSG.TASK_UPDATE, { id, collapsed: true }, ctx),
+                /Task is not active/,
+            );
+        }
+        // A path isn't even looked up.
+        expect(read).toEqual(["t1", "t1", "sub", "gone", "old"]);
+        for (const payload of [
+            { id: "t1" },
+            { collapsed: true },
+            { id: "t1", collapsed: "yes" },
+            { id: "t1", title: "New" },
+            { id: "t1", collapsed: true, worktree: { enabled: false } },
+        ]) {
+            await expectRejects(guard(MSG.TASK_UPDATE, payload, ctx), /only collapse or expand/);
         }
     });
 

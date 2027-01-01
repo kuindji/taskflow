@@ -88,6 +88,7 @@ const workspace: WorkspaceModel = {
     recovery: null,
     pills: [],
     pinnedSeparatorBefore: false,
+    collapsed: false,
 };
 
 let actions: ActionDefinition[] = [];

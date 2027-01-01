@@ -140,6 +140,10 @@ function parseGeneratedImage(entry: unknown): { path: string } | null {
     return { path: entry.path };
 }
 
+type TaskUpdates = Partial<
+    Pick<Task, "title" | "description" | "notes" | "worktree" | "sessions" | "pinned" | "collapsed">
+>;
+
 interface ParsedSessionHistoryFile {
     ownerId: string;
     sessionId: string;
@@ -2882,15 +2886,7 @@ export class TaskStore {
 
     async updateTask(
         id: string,
-        updates:
-            | Partial<
-                  Pick<Task, "title" | "description" | "notes" | "worktree" | "sessions" | "pinned">
-              >
-            | ((
-                  task: Task,
-              ) => Partial<
-                  Pick<Task, "title" | "description" | "notes" | "worktree" | "sessions" | "pinned">
-              >),
+        updates: TaskUpdates | ((task: Task) => TaskUpdates),
     ): Promise<Task> {
         return this.withTaskMutation(id, async () => {
             const task = await this.readTask(this.taskPath(id));

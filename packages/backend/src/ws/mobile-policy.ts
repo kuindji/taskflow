@@ -262,6 +262,26 @@ export function createMobileWsGuard(
             return;
         }
 
+        if (type === MSG.TASK_UPDATE) {
+            // An older machine refuses it: then the phone says so and the task stays as it was.
+            const { id, collapsed, ...others } = asRecord(payload);
+            if (
+                typeof id !== "string" ||
+                typeof collapsed !== "boolean" ||
+                Object.keys(others).length > 0
+            ) {
+                throw new MobilePolicyForbiddenError(
+                    "Mobile clients can only collapse or expand a task",
+                );
+            }
+            // The id becomes a file name: one with a path in it would read some other file.
+            const task = /^[\w-]+$/.test(id) ? await deps.taskStore.getTask(id) : null;
+            if (!task || task.status !== "active" || task.parentId) {
+                throw new MobilePolicyForbiddenError("Task is not active");
+            }
+            return;
+        }
+
         if (type === MSG.TASK_DISABLE_FAILED_WORKTREE) {
             const body = asRecord(payload);
             const taskId = typeof body.taskId === "string" ? body.taskId.trim() : "";

@@ -75,6 +75,8 @@ export interface WorkspaceModel {
     recovery: FailedWorktreeRecovery | null;
     pills: PillModel[];
     pinnedSeparatorBefore: boolean;
+    /** Shown as one line; only tasks can be. */
+    collapsed: boolean;
 }
 
 /** The task, project or master workspace that a workspace's sessions belong to. */
@@ -248,6 +250,7 @@ export function buildMasterWorkspace(
         recovery: null,
         pills: buildPills(input.masterSessions, input),
         pinnedSeparatorBefore: false,
+        collapsed: false,
     };
 }
 
@@ -301,6 +304,7 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
             recovery: null,
             pills: projectPills,
             pinnedSeparatorBefore: false,
+            collapsed: false,
         };
 
         const taskWorkspaces: WorkspaceModel[] = sortedTasks.map((task, index) => {
@@ -325,6 +329,7 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
                 recovery: getFailedWorktreeRecovery(task, [task], failedSubtasks),
                 pills: buildPills(task.sessions, input),
                 pinnedSeparatorBefore: prev?.pinned === true && !task.pinned,
+                collapsed: task.collapsed === true,
             };
         });
 

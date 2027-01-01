@@ -60,6 +60,7 @@ export function SidebarScreen(props: {
     onRevealHandled?: (seq: number) => void;
     onToggleFold: (projectId: string) => void;
     onPressWorkspace: (workspace: WorkspaceModel) => void;
+    onSetCollapsed: (workspace: WorkspaceModel, collapsed: boolean) => void;
     onOpenSession: (workspace: WorkspaceModel, pill: PillModel) => void;
     onNewSession: (workspace: WorkspaceModel) => void;
     /** Rows then reveal their chats on a swipe; not set where a panel has them. */
@@ -187,6 +188,11 @@ export function SidebarScreen(props: {
                             onNewSession={() => props.onNewSession(item.workspace)}
                             onChats={
                                 onChats && hasChats ? () => onChats(item.workspace) : undefined
+                            }
+                            onSetCollapsed={
+                                item.workspace.kind === "task"
+                                    ? (collapsed) => props.onSetCollapsed(item.workspace, collapsed)
+                                    : undefined
                             }
                         />
                     </View>

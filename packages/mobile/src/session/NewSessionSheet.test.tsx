@@ -102,6 +102,7 @@ const place = (patch: Partial<WorkspaceModel> & { id: string }): WorkspaceModel 
     recovery: null,
     pills: [],
     pinnedSeparatorBefore: false,
+    collapsed: false,
     ...patch,
 });
 const section = (id: string, tasks: WorkspaceModel[]): ProjectSection => ({

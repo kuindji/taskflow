@@ -518,6 +518,71 @@ describe("loadInitialData", () => {
     });
 });
 
+describe("setTaskCollapsed", () => {
+    const shown = () => useMobileStore.getState().tasks[0]?.collapsed === true;
+
+    /** Answers wait until the test gives them, in the order the requests were sent. */
+    function start(collapsed: boolean[]) {
+        useMobileStore.setState({ tasks: [task] });
+        const answers: { resolve: (task: Task) => void; reject: (error: Error) => void }[] = [];
+        const transport = {
+            sendRequest: <T>() =>
+                new Promise<T>((resolve, reject) => {
+                    answers.push({ resolve: (value) => resolve(value as T), reject });
+                }),
+            subscribeEvents: () => () => {},
+        };
+        const results = collapsed.map((value) =>
+            useMobileStore
+                .getState()
+                .setTaskCollapsed(transport, task.id, value)
+                .then(
+                    () => "saved",
+                    () => "refused",
+                ),
+        );
+        return { answers, results };
+    }
+
+    test("shows it before the machine answers, and keeps the machine's task", async () => {
+        const { answers, results } = start([true]);
+        expect(shown()).toBe(true);
+        answers[0].resolve({ ...task, title: "Newer", collapsed: true });
+        expect(await results[0]).toBe("saved");
+        expect(useMobileStore.getState().tasks[0]).toMatchObject({
+            title: "Newer",
+            collapsed: true,
+        });
+    });
+
+    test("a refused change leaves what the machine has, whatever was tapped meanwhile", async () => {
+        for (const taps of [[true], [true, false], [true, false, true]]) {
+            const { answers, results } = start(taps);
+            expect(answers).toHaveLength(1);
+            answers[0].reject(new Error("no"));
+            expect(await Promise.all(results)).toEqual(taps.map(() => "refused"));
+            expect(shown()).toBe(false);
+            expect(answers).toHaveLength(1);
+        }
+    });
+
+    test("quick taps are saved one after another, and the last one stays shown", async () => {
+        const { answers, results } = start([true, false]);
+        expect(answers).toHaveLength(1);
+        // The machine tells everyone about the first before it is asked for the second.
+        const first = { ...task, collapsed: true };
+        useMobileStore.getState().applyEvent({ type: MSG.TASK_UPDATED, payload: first });
+        expect(shown()).toBe(false);
+        answers[0].resolve(first);
+        await Bun.sleep(0);
+        expect(answers).toHaveLength(2);
+        expect(shown()).toBe(false);
+        answers[1].resolve({ ...task, collapsed: false });
+        expect(await Promise.all(results)).toEqual(["saved", "saved"]);
+        expect(shown()).toBe(false);
+    });
+});
+
 describe("listLoads", () => {
     const answers: Record<string, unknown> = {
         [MSG.PROJECT_LIST]: { projects: [project] },

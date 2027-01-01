@@ -15,7 +15,7 @@ import { AgentPill } from "./AgentPill";
 import { ExpandedWorkspace } from "./ExpandedWorkspace";
 import { GitBadge } from "./GitBadge";
 import { StatusDot } from "./StatusDot";
-import { swipeAccessibility } from "./swipe-context";
+import { rowAccessibility } from "./swipe-context";
 import { SwipeRow } from "./SwipeRow";
 
 /**
@@ -74,7 +74,7 @@ export function ProjectRow(props: {
                         accessibilityRole="button"
                         accessibilityLabel={projectAccessibilityLabel(section, folded)}
                         accessibilityState={{ expanded, selected }}
-                        {...swipeAccessibility("Chats", onChats)}
+                        {...rowAccessibility({ label: "Chats", run: onChats })}
                         hitSlop={showPills ? { top: 6, bottom: 2 } : { top: 5, bottom: 5 }}
                         onPress={props.onPressWorkspace}
                         style={[styles.hit, showPills && styles.hitWithPills]}>
@@ -108,7 +108,7 @@ export function ProjectRow(props: {
                     <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={projectAccessibilityLabel(section, folded)}
-                        {...swipeAccessibility("Chats", onChats)}
+                        {...rowAccessibility({ label: "Chats", run: onChats })}
                         onPress={props.onPressWorkspace}
                         style={styles.pills}>
                         {section.workspace.pills.map((pill) => (

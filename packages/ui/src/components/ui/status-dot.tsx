@@ -22,3 +22,8 @@ export function StatusDot({ status, className }: StatusDotProps) {
         />
     );
 }
+
+/** Something is there, but it has no status to show. */
+export function IdleDot() {
+    return <span className="bg-muted-foreground/30 inline-block h-2 w-2 shrink-0 rounded-full" />;
+}

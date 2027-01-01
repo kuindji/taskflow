@@ -47,7 +47,7 @@ import { RunMenuItems } from "@/components/shared/RunMenuItems";
 import type { MenuComponents } from "@/components/shared/RunMenuItems";
 import { FlowInputDialog } from "@/components/flows/FlowInputDialog";
 import { sidebarRowVariants } from "./row-variants";
-import { SessionBadge } from "./SessionBadge";
+import { SessionBadge, SessionDot } from "./SessionBadge";
 
 const contextMenuComponents: MenuComponents = {
     Sub: ContextMenuSub,
@@ -80,6 +80,8 @@ interface TaskCardProps extends VariantProps<typeof sidebarRowVariants> {
     className?: string;
     archived?: boolean;
     compact?: boolean;
+    /** Shown as one line: the title and a status dot per agent. */
+    collapsed?: boolean;
     diffStats?: { additions: number; deletions: number } | null;
     behind?: number;
     keyBadgeNumber?: number;
@@ -96,6 +98,7 @@ export function TaskCard({
     className,
     archived,
     compact,
+    collapsed = false,
     diffStats,
     behind = 0,
     keyBadgeNumber,
@@ -207,6 +210,18 @@ export function TaskCard({
         void updateTask(task, { pinned: !task.pinned });
     }, [task, updateTask]);
 
+    const setCollapsed = useCallback(
+        (next: boolean) => {
+            void updateTask(task, { collapsed: next });
+        },
+        [task, updateTask],
+    );
+
+    const handleClick = () => {
+        if (collapsed) setCollapsed(false);
+        onClick();
+    };
+
     const openDelete = useCallback(() => {
         setWorktreeChoice("keep");
         setDeleteOpen(true);
@@ -219,6 +234,9 @@ export function TaskCard({
 
     const isSessionDropTarget = useUIStore((s) => s.sessionDropTarget?.key === `task:${task.id}`);
 
+    const showBadges =
+        !collapsed && (displaySessions.length > 0 || (!isSubtask && task.worktree.enabled));
+
     const cardBody = (
         <div
             role="button"
@@ -227,12 +245,12 @@ export function TaskCard({
             data-session-drop-backend={task.backendId}
             onClick={(e) => {
                 e.stopPropagation();
-                onClick();
+                handleClick();
             }}
             onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    onClick?.();
+                    handleClick();
                 }
             }}
             className={cn(
@@ -240,28 +258,38 @@ export function TaskCard({
                 "ml-3 flex flex-col",
                 "group relative min-w-0 overflow-hidden [-webkit-app-region:no-drag]",
                 compact && "py-1.5",
+                collapsed && "flex-row items-center gap-2 py-1",
                 isSubtask && "ml-0.5 py-1.5",
                 isSessionDropTarget && "ring-accent ring-2",
             )}>
             <div className="min-w-0 flex-1">
                 <TruncatedText
-                    truncate={!!compact}
-                    tooltip={!!compact}
+                    truncate={compact || collapsed}
+                    tooltip={compact || collapsed}
                     tooltipSide="right"
                     className={cn(
                         isSubtask ? "text-xs" : "text-sm",
                         isActive && "text-foreground",
                         "leading-normal font-medium",
+                        collapsed && "font-normal",
+                        collapsed && !isActive && "text-foreground/68",
                     )}>
                     {title}
                 </TruncatedText>
             </div>
+            {collapsed && keyBadgeNumber == null && displaySessions.length > 0 && (
+                <div className="flex shrink-0 items-center gap-1">
+                    {displaySessions.map((session) => (
+                        <SessionDot key={session.id} session={session} />
+                    ))}
+                </div>
+            )}
             {keyBadgeNumber != null && (
-                <div className="absolute top-2 right-2">
+                <div className={collapsed ? "shrink-0" : "absolute top-2 right-2"}>
                     <KeyBadge number={keyBadgeNumber} />
                 </div>
             )}
-            {!compact && description && (
+            {!compact && !collapsed && description && (
                 <div className="min-w-0 flex-1">
                     <TruncatedText
                         tooltip
@@ -274,7 +302,7 @@ export function TaskCard({
                 </div>
             )}
 
-            {(displaySessions.length > 0 || (!isSubtask && task.worktree.enabled)) && (
+            {showBadges && (
                 <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
                     {!isSubtask && task.worktree.enabled && (
                         <Tooltip>
@@ -337,6 +365,14 @@ export function TaskCard({
                                     className="h-3.5 w-3.5"
                                 />
                                 {task.pinned ? "Unpin task" : "Pin task"}
+                            </ContextMenuItem>
+                            <ContextMenuItem onSelect={() => setCollapsed(!collapsed)}>
+                                <PenIcon
+                                    name={collapsed ? "chevron" : "minus"}
+                                    turn={collapsed ? "down" : undefined}
+                                    className="h-3.5 w-3.5"
+                                />
+                                {collapsed ? "Expand task" : "Collapse task"}
                             </ContextMenuItem>
                             <ContextMenuSeparator />
                         </>

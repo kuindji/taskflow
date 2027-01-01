@@ -24,6 +24,7 @@ function makeWorkspace(id: string, pills: WorkspaceModel["pills"] = []): Workspa
         recovery: null,
         pills,
         pinnedSeparatorBefore: false,
+        collapsed: false,
     };
 }
 

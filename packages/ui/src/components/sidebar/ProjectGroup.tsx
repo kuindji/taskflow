@@ -11,7 +11,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { StatusDot } from "@/components/ui/status-dot";
+import { IdleDot, StatusDot } from "@/components/ui/status-dot";
 import { SessionBadge } from "./SessionBadge";
 import { TaskCard } from "./TaskCard";
 import { NoDragSpacer } from "./NoDragSpacer";
@@ -229,9 +229,7 @@ export function ProjectGroup({
                         (projectStatus ? (
                             <StatusDot status={projectStatus} />
                         ) : (
-                            hasAgents && (
-                                <span className="bg-muted-foreground/30 inline-block h-2 w-2 shrink-0 rounded-full" />
-                            )
+                            hasAgents && <IdleDot />
                         ))}
                     <span
                         className={cn(
@@ -359,7 +357,10 @@ export function ProjectGroup({
                         {topLevelTasks.map((task, index) => {
                             const subtasks = subtaskMap.get(task.id);
                             const hasSubtasks = !!subtasks && subtasks.length > 0;
-                            const isExpanded = activeSubtaskParentIds.has(task.id);
+                            // The archive shows every task in full.
+                            const isCollapsed = task.collapsed === true && !archived;
+                            const holdsActive = activeSubtaskParentIds.has(task.id);
+                            const isExpanded = holdsActive && !isCollapsed;
                             const prevTask = index > 0 ? topLevelTasks[index - 1] : null;
                             const showPinnedSeparator = prevTask?.pinned === true && !task.pinned;
 
@@ -373,9 +374,13 @@ export function ProjectGroup({
                                         task={task}
                                         projectId={project.id}
                                         projectPath={project.path}
-                                        isActive={task.id === activeTaskId}
+                                        // Collapsed, it also stands for the open subtask it hides.
+                                        isActive={
+                                            task.id === activeTaskId || (isCollapsed && holdsActive)
+                                        }
                                         onClick={() => onTaskClick(task.id)}
                                         archived={archived}
+                                        collapsed={isCollapsed}
                                         compact={compact}
                                         diffStats={diffStatsByTask?.[task.id]}
                                         behind={behindByTask?.[task.id] ?? 0}

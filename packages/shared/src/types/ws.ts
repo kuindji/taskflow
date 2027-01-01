@@ -132,6 +132,7 @@ export interface TaskUpdatePayload {
     notes?: string;
     worktree?: TaskWorktree;
     pinned?: boolean;
+    collapsed?: boolean;
 }
 
 export interface TaskArchivePayload {

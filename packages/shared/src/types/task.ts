@@ -90,6 +90,8 @@ export interface Task {
     status: "active" | "archived";
     archivedAt: string | null;
     pinned: boolean;
+    /** Shown as one line in the sidebar, on every device. */
+    collapsed?: boolean;
     initCommand?: string;
 }
 
