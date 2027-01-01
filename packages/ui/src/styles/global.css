@@ -172,6 +172,11 @@
     --color-window-shell-fullscreen: var(--window-shell-fullscreen);
     --text-xxs: 0.625rem;
     --ease-quiet: cubic-bezier(0.2, 0, 0, 1);
+    /*
+      In steps: a smooth pulse redraws the window at the full refresh rate for as
+      long as one dot pulses. That cost half a CPU core, all day.
+    */
+    --animate-pulse: pulse 2s steps(8, jump-none) infinite;
 }
 
 @utility panel-shadow {
