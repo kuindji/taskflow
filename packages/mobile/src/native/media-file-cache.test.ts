@@ -154,7 +154,6 @@ describe("media file cache", () => {
         expect(native.uri).toBe(block.uri);
         // Streaming text appended: the message renders again.
         const again = await cache.localThumbnailFor(request);
-        const original = await cache.localOriginalFor(request);
 
         expect(again.uri).toBe(block.uri);
         expect(urls.calls.whenReady).toBe(1);
@@ -162,8 +161,34 @@ describe("media file cache", () => {
         expect(downloads[0]?.maxBytes).toBe(50 * MiB);
         expect(downloads[0]?.dest.startsWith(`${ROOT}/`)).toBe(true);
         expect(downloads[0]?.dest.endsWith(".png")).toBe(true);
-        expect(thumbnails).toEqual([original.uri]);
+        expect(thumbnails).toEqual([downloads[0]?.dest ?? ""]);
         expect(block).toMatchObject({ width: 200, height: 100 });
+    });
+
+    test("the chat downloads small copies, each size once; the viewer the original", async () => {
+        const { deps, downloads } = fakeDeps();
+        const cache = createMediaFileCache(deps);
+        cache.setMachine("mac");
+        const request = { sessionId: "s", item: fileItem("/a.png"), cache: fakeUrlCache().cache };
+        await cache.localThumbnailFor({ ...request, size: "thumbnail" });
+        await cache.localThumbnailFor({ ...request, size: "thumbnail" });
+        await cache.localThumbnailFor(request);
+        await cache.localOriginalFor(request);
+        expect(downloads.map(({ url }) => url)).toEqual([
+            "https://host/media/file?rev=r1&preview=480",
+            "https://host/media/file?rev=r1&preview=2048",
+            "https://host/media/file?rev=r1",
+        ]);
+    });
+
+    test("a thumbnail is made from the original when that is here already", async () => {
+        const { deps, downloads } = fakeDeps();
+        const cache = createMediaFileCache(deps);
+        cache.setMachine("mac");
+        const request = { sessionId: "s", item: fileItem("/a.png"), cache: fakeUrlCache().cache };
+        await cache.localOriginalFor(request);
+        await cache.localThumbnailFor(request);
+        expect(downloads).toHaveLength(1);
     });
 
     test("the same direct URL twice downloads once", async () => {

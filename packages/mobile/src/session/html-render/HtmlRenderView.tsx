@@ -1,6 +1,7 @@
 // Ported from t3code (MIT): apps/mobile/src/features/threads/HtmlRenderWebView.tsx and apps/mobile/src/lib/webViewDecelerationRate.ts at 6e8a3394 (HtmlRenderView).
 import {
     HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
+    MEDIA_LIGHT_PAGE_PARAM,
     htmlRenderFrameHeight,
     htmlRenderThemeFragment,
     htmlRenderThemeMessage,
@@ -40,6 +41,7 @@ import { webViewScrollProps, type PageOverflow } from "./web-view-scroll";
 const FULL_SCREEN_GUTTER = 16;
 const OVERFLOW_MESSAGE_TYPE = "taskflow-html-render-overflow";
 const DOM_READY_MESSAGE_TYPE = "taskflow-html-render-dom-ready";
+const VISIBLE_MESSAGE_TYPE = "taskflow-html-render-visible";
 const NO_OVERFLOW: PageOverflow = { x: false, y: false };
 const USER_ACTIVATION_WINDOW_MS = 1_000;
 const TAP_MAX_MOVE_PX = 12;
@@ -53,6 +55,9 @@ const ALLOWED_SUBFRAME_URL = /^(?:https?:|data:|blob:|about:)/i;
 const webViewDecelerationRate = Platform.OS === "ios" ? "normal" : undefined;
 
 const DOM_READY_SCRIPT = `(function(){function notify(){if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(DOM_READY_MESSAGE_TYPE)}}));}if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",notify,{once:true});}else{notify();}})();true;`;
+
+/** Reports content on the page while the rest of it is still arriving. */
+const VISIBLE_SCRIPT = `(function(){var timer=setInterval(function(){if(document.readyState!=="loading"){clearInterval(timer);return;}var b=document.body;if(!b||!b.firstElementChild||b.scrollHeight<40)return;clearInterval(timer);if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(VISIBLE_MESSAGE_TYPE)}}));},150);})();true;`;
 
 const OVERFLOW_SCRIPT = `(function(){var last,raf=0;function report(){raf=0;var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}function schedule(){if(raf)return;if(window.requestAnimationFrame){raf=requestAnimationFrame(report);}else{report();}}report();if(window.ResizeObserver){var r=new ResizeObserver(schedule);r.observe(document.documentElement);if(document.body)r.observe(document.body);}if(window.MutationObserver){var m=new MutationObserver(schedule);m.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});}window.addEventListener("resize",schedule);window.addEventListener("load",schedule);document.addEventListener("load",schedule,true);document.addEventListener("input",schedule,true);document.addEventListener("change",schedule,true);document.addEventListener("toggle",schedule,true);document.addEventListener("transitionend",schedule,true);document.addEventListener("animationend",schedule,true);})();true;`;
 
@@ -70,11 +75,11 @@ function parseMessage(data: string): unknown {
     }
 }
 
-function isDomReadyMessage(message: unknown): boolean {
+function isMessageOfType(message: unknown, type: string): boolean {
     return (
         typeof message === "object" &&
         message !== null &&
-        (message as Record<string, unknown>).type === DOM_READY_MESSAGE_TYPE
+        (message as Record<string, unknown>).type === type
     );
 }
 
@@ -124,6 +129,8 @@ function HtmlRenderViewBody(props: {
     }
 
     const [loaded, setLoaded] = useState(false);
+    /** The mount whose page shows something already, though it is still loading. */
+    const [visibleKey, setVisibleKey] = useState<string | null>(null);
     const [overflow, setOverflow] = useState<PageOverflow>(NO_OVERFLOW);
     const [failed, setFailed] = useState(false);
     const [recovering, setRecovering] = useState(false);
@@ -160,7 +167,9 @@ function HtmlRenderViewBody(props: {
     const source = useMemo(
         () =>
             frozenUrl !== null
-                ? { uri: `${withoutFragment(frozenUrl)}${htmlRenderThemeFragment(initialTheme)}` }
+                ? {
+                      uri: `${withoutFragment(frozenUrl)}?${MEDIA_LIGHT_PAGE_PARAM}${htmlRenderThemeFragment(initialTheme)}`,
+                  }
                 : null,
         [frozenUrl, initialTheme],
     );
@@ -372,7 +381,9 @@ function HtmlRenderViewBody(props: {
                             onHttpError={handleWebViewFailure}
                             onContentProcessDidTerminate={handleWebViewFailure}
                             onRenderProcessGone={handleWebViewFailure}
-                            injectedJavaScriptBeforeContentLoaded={DOM_READY_SCRIPT}
+                            injectedJavaScriptBeforeContentLoaded={
+                                DOM_READY_SCRIPT + VISIBLE_SCRIPT
+                            }
                             injectedJavaScript={
                                 nested
                                     ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
@@ -380,7 +391,7 @@ function HtmlRenderViewBody(props: {
                             }
                             onMessage={(event: WebViewMessageEvent) => {
                                 const message = parseMessage(event.nativeEvent.data);
-                                if (isDomReadyMessage(message)) {
+                                if (isMessageOfType(message, DOM_READY_MESSAGE_TYPE)) {
                                     domReadyRef.current = true;
                                     if (
                                         recoveringRef.current ||
@@ -396,7 +407,11 @@ function HtmlRenderViewBody(props: {
                                     markPageReady(reloaded);
                                     return;
                                 }
-                                const image = readHtmlRenderImageRequest(message);
+                                if (isMessageOfType(message, VISIBLE_MESSAGE_TYPE)) {
+                                    setVisibleKey(renderKey);
+                                    return;
+                                }
+                                const image = readHtmlRenderImageRequest(message, source.uri);
                                 if (image !== undefined) {
                                     const touchAt = lastTouchAtRef.current;
                                     const age = Date.now() - touchAt;
@@ -422,7 +437,7 @@ function HtmlRenderViewBody(props: {
                             }}
                         />
                     </BackSwipeGuard>
-                    {loaded ? null : (
+                    {loaded || visibleKey === renderKey ? null : (
                         <View pointerEvents="none" style={styles.spinnerOverlay}>
                             <ActivityIndicator color={uiTheme.mutedForeground} />
                         </View>

@@ -1,4 +1,5 @@
 // Ported from t3code (MIT): apps/mobile/src/features/threads/ThreadMarkdownImage.tsx at 9fee7d719e (measured-width frame, 16:9 placeholder until the size is known, contain fit, loading label).
+import { MEDIA_PREVIEW_SIZES } from "@taskflow/shared";
 import {
     fitImageBox,
     useMediaUrl,
@@ -7,7 +8,15 @@ import {
 } from "@taskflow/session-ui/core";
 import { Image } from "expo-image";
 import { useEffect, useRef, useState, type ComponentRef, type ReactElement } from "react";
-import { Pressable, StyleSheet, Text, View, findNodeHandle, type ViewStyle } from "react-native";
+import {
+    PixelRatio,
+    Pressable,
+    StyleSheet,
+    Text,
+    View,
+    findNodeHandle,
+    type ViewStyle,
+} from "react-native";
 import { SvgXml } from "react-native-svg";
 
 import { MediaFileError, type MediaFileCache } from "../../native/media-file-cache";
@@ -34,7 +43,7 @@ type LoadState =
     | { key: string; status: "ready"; shown: Shown }
     | { key: string; status: "failed"; tooLarge: boolean };
 
-type FileRequest = Parameters<MediaFileCache["localOriginalFor"]>[0];
+type FileRequest = Parameters<MediaFileCache["localThumbnailFor"]>[0];
 
 const MAX_BOX = 480;
 
@@ -103,7 +112,12 @@ export function ChatImage(props: {
     const unavailable = resource !== null && minted?.status === "unavailable";
     const sessionId = media?.sessionId ?? "";
     const cache = media?.cache ?? null;
-    const loadKey = `${item.key}@${revision ?? ""}`;
+    const { frame } = props;
+    const isSmall =
+        typeof frame === "object" &&
+        Math.max(frame.width, frame.height) * PixelRatio.get() <= MEDIA_PREVIEW_SIZES.thumbnail;
+    const size = isSmall ? "thumbnail" : "chat";
+    const loadKey = `${item.key}@${revision ?? ""}@${size}`;
 
     const [measuredWidth, setMeasuredWidth] = useState(0);
     const [load, setLoad] = useState<LoadState | null>(null);
@@ -124,7 +138,7 @@ export function ChatImage(props: {
         let cancelled = false;
         let release: (() => void) | null = null;
         const files = mediaFileCache();
-        loadImage(files, { sessionId, item, cache }).then(
+        loadImage(files, { sessionId, item, cache, size }).then(
             (result) => {
                 if (cancelled) {
                     result.release();
@@ -143,7 +157,7 @@ export function ChatImage(props: {
             cancelled = true;
             release?.();
         };
-    }, [item, loadKey, waiting, unavailable, sessionId, cache, attempt]);
+    }, [item, loadKey, size, waiting, unavailable, sessionId, cache, attempt]);
 
     const shown = current?.status === "ready" ? current.shown : null;
     const natural = shown ? { width: shown.width, height: shown.height } : null;

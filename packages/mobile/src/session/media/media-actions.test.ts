@@ -91,10 +91,11 @@ describe("media action lists", () => {
             "share",
             "copy-link",
         ]);
-        expect(ids(actions.actionsFor(item("data:image/png;base64,AAAA")))).toEqual([
-            "save-to-photos",
-            "share",
-        ]);
+        for (const own of [
+            "data:image/png;base64,AAAA",
+            "https://mac.ts.net/api/media/a.b/image.png?part",
+        ])
+            expect(ids(actions.actionsFor(item(own)))).toEqual(["save-to-photos", "share"]);
     });
 
     test("an attachment or draft: no copy actions", () => {

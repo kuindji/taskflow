@@ -14,6 +14,7 @@ import { read } from "fs";
 import { realpath } from "fs/promises";
 import { posix, win32 } from "path";
 import { promisify } from "util";
+import type { MediaPart } from "./light-media";
 import type { MediaStore } from "./media-store";
 import { isForbidden, openMediaFile, type OpenedMedia } from "./open-media-file";
 import type { PayloadSigner } from "./payload-signer";
@@ -23,6 +24,8 @@ const readFd = promisify(read);
 const DISPLAY_NAME_MAX_BYTES = 100;
 /** Image headers carry their size near the start; never read more than this to find it. */
 const HEADER_READ_BYTES = 256 * 1024;
+/** A page left open asks for some of its media late; the pairing is still checked each time. */
+const PART_TTL_MS = 24 * 3_600_000;
 
 type MediaErrorCode = "not-found" | "forbidden" | "not-media";
 
@@ -82,6 +85,10 @@ export interface ResolvedMedia {
     expiresAt: number;
     /** Only for a phone, asked while its bytes are sent: false once it is unpaired. */
     stillAllowed?: () => boolean;
+    /** The URL names only this base64 run of the file; `mimeType` is the type of what it encodes. */
+    part?: MediaPart;
+    /** Only for a page shown on a phone: a URL (path) for media embedded in it. */
+    partUrl?: (part: MediaPart, mimeType: string) => string;
 }
 
 export interface MediaAccess {
@@ -108,7 +115,7 @@ type MediaClaims = {
     /** `mime` is decided at mint: the file's from the literal path, the store entry's sniffed. */
     src:
         | { kind: "file"; path: string; dev: number; ino: number; mime: string }
-        | { kind: "store"; area: StoreArea; file: string; mime: string };
+        | { kind: "store"; area: StoreArea; file: string; mime: string; part?: MediaPart };
 };
 
 type MediaSessionHooks = Pick<
@@ -150,7 +157,14 @@ function isClaimsSource(value: unknown): value is MediaClaims["src"] {
     return (
         value.kind === "store" &&
         (value.area === "tool" || value.area === "att" || value.area === "html") &&
-        typeof value.file === "string"
+        typeof value.file === "string" &&
+        (value.part === undefined || isMediaPart(value.part))
+    );
+}
+
+function isMediaPart(value: unknown): value is MediaPart {
+    return (
+        isRecord(value) && Number.isSafeInteger(value.offset) && Number.isSafeInteger(value.length)
     );
 }
 
@@ -308,6 +322,22 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
         }
     };
 
+    const partUrl = (
+        claims: MediaClaims,
+        src: Extract<MediaClaims["src"], { kind: "store" }>,
+        part: MediaPart,
+        mime: string,
+    ): string => {
+        const name = mime.replace("/", ".");
+        const token = deps.signer.sign({
+            ...claims,
+            exp: deps.now() + PART_TTL_MS,
+            name,
+            src: { ...src, mime, part },
+        } satisfies MediaClaims);
+        return `${MEDIA_ROUTE_PREFIX}/${token}/${encodeURIComponent(name)}`;
+    };
+
     return {
         async mint(principal, sessionId, resource, opts) {
             if (resource.kind === "file") {
@@ -445,6 +475,14 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
                 ...(msid === undefined
                     ? {}
                     : { stillAllowed: () => deps.mobilePairingActive(msid) }),
+                ...(src.kind === "store" && src.part ? { part: src.part } : {}),
+                ...(src.kind === "store" &&
+                src.area === "html" &&
+                !src.part &&
+                !claims.dl &&
+                msid !== undefined
+                    ? { partUrl: (part, mime) => partUrl(claims, src, part, mime) }
+                    : {}),
             };
         },
     };

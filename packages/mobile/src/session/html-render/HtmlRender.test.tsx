@@ -480,7 +480,7 @@ describe("HtmlRenderView", () => {
 
         const firstView = latestWebView();
         expect(firstView.props.source.uri).toContain(
-            "https://machine.ts.net/api/media/tok1#theme=",
+            "https://machine.ts.net/api/media/tok1?light#theme=",
         );
         expect(firstView.props.allowsInlineMediaPlayback).toBe(true);
 
@@ -521,7 +521,7 @@ describe("HtmlRenderView", () => {
         const remounted = latestWebView();
         expect(remounted.mountId).not.toBe(initialMountId);
         expect(remounted.props.source.uri).toContain(
-            "https://machine.ts.net/api/media/tok1#theme=",
+            "https://machine.ts.net/api/media/tok1?light#theme=",
         );
 
         // Second error shows "Page unavailable" and stops auto-retrying.
@@ -721,7 +721,7 @@ describe("HtmlRenderView", () => {
         mount(<HtmlRenderView render={RENDER} nested width={358} />, { cache: fake.cache });
 
         expect(latestWebView().props.source.uri).toContain(
-            "https://machine.ts.net/api/media/old#theme=",
+            "https://machine.ts.net/api/media/old?light#theme=",
         );
 
         setSystemTime(new Date(30_000));
@@ -732,7 +732,7 @@ describe("HtmlRenderView", () => {
 
         expect(fake.mintFreshCalls()).toBe(1);
         expect(latestWebView().props.source.uri).toContain(
-            "https://machine.ts.net/api/media/fresh#theme=",
+            "https://machine.ts.net/api/media/fresh?light#theme=",
         );
 
         // Once the recovered page loads cleanly, a subsequent content-process termination
@@ -946,7 +946,7 @@ describe("HtmlRenderView", () => {
         expect(shouldStart({ url: "file:///etc/passwd", isTopFrame: false })).toBe(false);
         expect(
             shouldStart({
-                url: "https://machine.ts.net/api/media/tok1#section-2",
+                url: "https://machine.ts.net/api/media/tok1?light#section-2",
                 isTopFrame: true,
             }),
         ).toBe(true);
@@ -1059,6 +1059,67 @@ describe("HtmlRenderView", () => {
             sendOpenImage("https://evil.test/pic.png", "remote.png");
         });
         expect(openedViewer).toHaveLength(1);
+    });
+
+    test("a tapped image that the backend serves apart from the page opens", () => {
+        const openedViewer: MediaItem[] = [];
+        const url = "https://machine.ts.net/api/media/a.b/page.html";
+        const fake = makeFakeCache({ status: "ready", url, expiresAt: 60_000 }, () =>
+            Promise.resolve({ url, expiresAt: 60_000 }),
+        );
+        mount(<HtmlRenderView render={RENDER} nested width={358} />, {
+            cache: fake.cache,
+            openViewer: (items) => openedViewer.push(...items),
+        });
+        const view = latestWebView();
+        const touch = state.touchHandlers.at(-1);
+        const point = { pageX: 100, pageY: 100 };
+        const tap = (src: string) =>
+            act(() => {
+                touch?.onTouchStart?.({
+                    nativeEvent: { touches: [point], changedTouches: [point] },
+                });
+                touch?.onTouchEnd?.({ nativeEvent: { touches: [], changedTouches: [point] } });
+                const params = { src, name: "Plot" };
+                view.props.onMessage?.({
+                    nativeEvent: {
+                        data: JSON.stringify({ jsonrpc: "2.0", method: OPEN_IMAGE_METHOD, params }),
+                    },
+                });
+            });
+        tap("https://evil.test/api/media/c.d/image.png");
+        expect(openedViewer).toHaveLength(0);
+        const src = "https://machine.ts.net/api/media/c.d/image.png?part";
+        tap(src);
+        expect(openedViewer).toMatchObject([
+            { name: "Plot", kind: "image", source: { kind: "direct", uri: src } },
+        ]);
+    });
+
+    test("the spinner goes once the page shows something, and a failure is still noticed", async () => {
+        const url = "https://machine.ts.net/api/media/a.b/page.html";
+        const fake = makeFakeCache({ status: "ready", url, expiresAt: 60_000 }, () =>
+            Promise.resolve({ url, expiresAt: 60_000 }),
+        );
+        const { container } = mount(<HtmlRenderView render={RENDER} nested width={358} />, {
+            cache: fake.cache,
+        });
+        const spinner = () => container.querySelector('[data-testid="spinner"]');
+        expect(spinner()).not.toBeNull();
+        act(() => {
+            latestWebView().props.onMessage?.({
+                nativeEvent: { data: JSON.stringify({ type: "taskflow-html-render-visible" }) },
+            });
+        });
+        expect(spinner()).toBeNull();
+        // The page is not loaded yet: a failure still starts the recovery, which mounts it anew.
+        const { mountId } = latestWebView();
+        await act(async () => {
+            latestWebView().props.onError?.({});
+            await Promise.resolve();
+        });
+        expect(latestWebView().mountId).not.toBe(mountId);
+        expect(spinner()).not.toBeNull();
     });
 
     test("overflow script rechecks scroll extents when out-of-flow DOM content changes", async () => {

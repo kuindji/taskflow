@@ -2,7 +2,7 @@
 // at 9fee7d719e (action set per item, Photos-compatible image types, a local file held until
 // Save or Share completes).
 import type { MediaItem } from "@taskflow/session-ui/core";
-import { fileMediaMimeType, mediaMimeType } from "@taskflow/shared";
+import { fileMediaMimeType, mediaMimeType, mediaReadOrigin } from "@taskflow/shared";
 
 import { viewerSourceId } from "../../lib/viewer-items";
 import { MediaFileError, type MediaFileCache } from "../../native/media-file-cache";
@@ -61,10 +61,14 @@ function canSaveToPhotos(mimeType: string | null): mimeType is string {
     return mimeType !== null && LIBRARY_IMAGE_MIME_TYPE.test(baseMimeType(mimeType));
 }
 
-/** A direct item's web URL (`//` destinations are already `https:`); not `data:` URIs. */
+/**
+ * A direct item's web URL (`//` destinations are already `https:`); not `data:` URIs, nor the
+ * signed URLs of an HTML page's media, which are this phone's and expire.
+ */
 function webLink(item: MediaItem): string | null {
     const source = item.source;
-    return source.kind === "direct" && /^https?:/i.test(source.uri) ? source.uri : null;
+    if (source.kind !== "direct" || !/^https?:/i.test(source.uri)) return null;
+    return mediaReadOrigin(source.uri) === null ? source.uri : null;
 }
 
 /**

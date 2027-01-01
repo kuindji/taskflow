@@ -1,9 +1,10 @@
-import { HTML_RENDER_ESCAPE_SCRIPT, HTML_RENDER_PAGE_CSP } from "@taskflow/shared";
+import { HTML_RENDER_ESCAPE_SCRIPT, HTML_RENDER_PAGE_CSP, readImageSize } from "@taskflow/shared";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, realpathSync, statSync } from "fs";
 import { mkdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+import { deflateSync } from "zlib";
 import { ApiRouter, type ApiRequestContext } from "../../src/api/router";
 import { registerMediaRoutes } from "../../src/api/routes/media-routes";
 import {
@@ -293,6 +294,156 @@ describe("media routes", () => {
         expect(response.status).toBe(200);
         expect(response.headers.get("cache-control")).toBe("private, no-store");
         await response.arrayBuffer();
+    });
+
+    describe("smaller media for a phone", () => {
+        /** A noisy picture (so that it stays large as PNG), `side` pixels square. */
+        async function photo(side: number): Promise<Buffer> {
+            const rows = Buffer.alloc(side * (side * 3 + 1));
+            for (let y = 0; y < side; y++) {
+                for (let x = 0; x < side * 3; x++) {
+                    rows[y * (side * 3 + 1) + 1 + x] = (x * y * 7919 + x * 31 + y * 17) % 251;
+                }
+            }
+            const chunk = (type: string, data: Buffer): Buffer => {
+                const body = Buffer.concat([Buffer.from(type), data]);
+                const out = Buffer.alloc(body.length + 8);
+                out.writeUInt32BE(data.length, 0);
+                body.copy(out, 4);
+                out.writeUInt32BE(Bun.hash.crc32(body), body.length + 4);
+                return out;
+            };
+            const header = Buffer.alloc(13);
+            header.writeUInt32BE(side, 0);
+            header.writeUInt32BE(side, 4);
+            header.set([8, 2, 0, 0, 0], 8);
+            return Buffer.concat([
+                Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+                chunk("IHDR", header),
+                chunk("IDAT", deflateSync(rows)),
+                chunk("IEND", Buffer.alloc(0)),
+            ]);
+        }
+
+        async function mintPage(html: string, mobile = true): Promise<string> {
+            await mkdir(join(renderStore.sessionDir(SID), "html"), { recursive: true });
+            await writeFile(renderStore.path(SID, "html", "page.html"), html);
+            const principal = mobile
+                ? ({ kind: "mobile", mobileSessionId: MSID } as const)
+                : ({ kind: "local" } as const);
+            const resource = { kind: "html-render", renderId: "page" } as const;
+            return `${(await access.mint(principal, SID, resource)).url}?light`;
+        }
+
+        const partUrls = (html: string): string[] =>
+            [...html.matchAll(/\/api\/media\/[^"')\s]+/g)].map(([url]) => url);
+
+        test("an image with ?preview comes as a small WebP; without it, untouched", async () => {
+            const original = await photo(900);
+            const { url } = await mint("shot.png", original, { mobile: true });
+            const small = await send(`${url}?preview=480`);
+            expect(small.status).toBe(200);
+            expect(small.headers.get("content-type")).toBe("image/webp");
+            expect(small.headers.get("cache-control")).toBe("private, no-store");
+            const bytes = new Uint8Array(await small.arrayBuffer());
+            expect(small.headers.get("content-length")).toBe(String(bytes.length));
+            expect(readImageSize(bytes)).toEqual({ width: 480, height: 480 });
+            expect(bytes.length).toBeLessThan(original.length / 2);
+            const full = Buffer.from(await (await send(url)).arrayBuffer());
+            expect(full.equals(original)).toBe(true);
+        });
+
+        test("an unknown preview size, an unreadable image and a video come untouched", async () => {
+            const original = await photo(64);
+            const odd = await mint("odd.png", original, { mobile: true });
+            const sent = Buffer.from(await (await send(`${odd.url}?preview=7`)).arrayBuffer());
+            expect(sent.equals(original)).toBe(true);
+            for (const name of ["broken.png", "clip.mp4"]) {
+                const bytes = patternBytes(5000);
+                const { url } = await mint(name, bytes, { mobile: true });
+                const response = await send(`${url}?preview=480`);
+                expect(response.status).toBe(200);
+                expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+            }
+        });
+
+        test("a page for a phone names its media instead of carrying it", async () => {
+            const image = await photo(300);
+            const video = Buffer.from(patternBytes(40_000));
+            const html =
+                `<html><body>Grüße<img src="data:image/png;base64,${image.toString("base64")}">` +
+                `<video src='data:video/mp4;base64,${video.toString("base64")}'></video></body></html>`;
+            const page = await send(await mintPage(html), { headers: { Host: "mac.ts.net" } });
+            expect(page.headers.get("content-security-policy")).toContain(
+                "default-src https: mac.ts.net data:",
+            );
+            const text = await page.text();
+            expect(text).toStartWith('<html><body>Grüße<img src="/api/media/');
+            expect(text).not.toContain("data:");
+            const [imageUrl, videoUrl] = partUrls(text);
+
+            const shown = await send(imageUrl);
+            expect(shown.headers.get("content-type")).toBe("image/webp");
+            expect(shown.headers.get("cache-control")).toBe("private, max-age=300");
+            const again = await send(imageUrl, {
+                headers: { "If-None-Match": shown.headers.get("etag") ?? "" },
+            });
+            expect(again.status).toBe(304);
+            const shownBytes = new Uint8Array(await shown.arrayBuffer());
+            expect(readImageSize(shownBytes)).toEqual({ width: 300, height: 300 });
+
+            const range = await send(videoUrl, { headers: { Range: "bytes=10-19" } });
+            expect(range.status).toBe(206);
+            expect(range.headers.get("content-type")).toBe("video/mp4");
+            expect(range.headers.get("content-range")).toBe("bytes 10-19/40000");
+            const rangeBytes = Buffer.from(await range.arrayBuffer());
+            expect(rangeBytes.equals(video.subarray(10, 20))).toBe(true);
+        });
+
+        test("the page is compressed for a client that accepts it", async () => {
+            const html = `<html><body>${"<p>text</p>".repeat(5000)}</body></html>`;
+            const url = await mintPage(html);
+            const page = await send(url, { headers: { "Accept-Encoding": "gzip, br" } });
+            expect(page.headers.get("content-encoding")).toBe("gzip");
+            const packed = new Uint8Array(await page.arrayBuffer());
+            expect(packed.length).toBeLessThan(html.length / 10);
+            expect(Buffer.from(Bun.gunzipSync(packed)).toString()).toBe(html);
+        });
+
+        test("a page for the desktop or an older phone app is sent as it is stored", async () => {
+            const data = (await photo(200)).toString("base64");
+            const html = `<html><img src="data:image/png;base64,${data}"></html>`;
+            expect(await (await send(await mintPage(html, false))).text()).toBe(html);
+            const [withoutQuery] = (await mintPage(html)).split("?");
+            expect(await (await send(withoutQuery)).text()).toBe(html);
+        });
+
+        test("the desktop's URLs ignore ?preview", async () => {
+            const original = await photo(600);
+            const { url } = await mint("shot.png", original);
+            const response = await send(`${url}?preview=480`);
+            expect(response.headers.has("etag")).toBe(true);
+            expect(Buffer.from(await response.arrayBuffer()).equals(original)).toBe(true);
+        });
+
+        test("more images than there are stream slots all arrive", async () => {
+            const data = (await photo(120)).toString("base64");
+            const count = MAX_STREAMS * 3;
+            const html = `<img src="data:image/png;base64,${data}">`.repeat(count);
+            const urls = partUrls(await (await send(await mintPage(html))).text());
+            expect(urls).toHaveLength(count);
+            const responses = await Promise.all(urls.map((url) => send(url)));
+            expect(responses.every(({ status }) => status === 200)).toBe(true);
+            for (const response of responses) await response.body?.cancel();
+        });
+
+        test("once the phone is unpaired its page's media answer 404", async () => {
+            const data = (await photo(120)).toString("base64");
+            const url = await mintPage(`<img src="data:image/png;base64,${data}">`);
+            const [part] = partUrls(await (await send(url)).text());
+            paired = false;
+            expect((await send(part)).status).toBe(404);
+        });
     });
 
     test("unpairing between two chunks stops the stream, closes the fd and refuses the URL", async () => {

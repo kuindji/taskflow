@@ -295,6 +295,21 @@ describe("html render theme and bridge", () => {
                     notification("taskflow/notifications/open-image", { src }),
                 ),
             ).toBeUndefined();
+        const pageUrl = "https://mac.ts.net/api/media/a.b/page.html#theme=x";
+        const open = (src: string) =>
+            readHtmlRenderImageRequest(
+                notification("taskflow/notifications/open-image", { src }),
+                pageUrl,
+            );
+        const own = "https://mac.ts.net/api/media/c.d/image.png?part";
+        expect(open(own)).toEqual({ src: own, name: "Image" });
+        for (const src of [
+            "https://x.y/api/media/c.d/image.png",
+            "http://mac.ts.net/api/media/c.d/image.png",
+            "https://mac.ts.net/api/settings",
+            "/api/media/c.d/image.png",
+        ])
+            expect(open(src)).toBeUndefined();
         expect(
             readHtmlRenderEscape(
                 notification("taskflow/notifications/keydown", { key: "Escape", code: "Escape" }),

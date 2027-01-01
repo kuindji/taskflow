@@ -1,4 +1,5 @@
 // Ported from t3code (MIT): packages/shared/src/htmlRender.ts at 6e8a3394 (page theme and bridge helpers).
+import { mediaReadOrigin } from "../media-route";
 import { escape, nativeOpenImage } from "./assets.generated";
 import {
     HTML_RENDER_MAX_TITLE_LENGTH,
@@ -38,8 +39,15 @@ export function readHtmlRenderLinkRequest(
     const { url } = params as Record<string, unknown>;
     return typeof url === "string" && /^https?:\/\//i.test(url) ? { id, url } : undefined;
 }
+/** Media the backend took out of the page: a signed URL on the page's own origin. */
+function isPageMedia(src: string, pageUrl: string | undefined): boolean {
+    const origin = mediaReadOrigin(src);
+    return origin !== null && pageUrl !== undefined && origin === mediaReadOrigin(pageUrl);
+}
+/** `pageUrl` (the page's own address) also allows images the backend serves apart from the page. */
 export function readHtmlRenderImageRequest(
     data: unknown,
+    pageUrl?: string,
 ): { src: string; name: string } | undefined {
     if (typeof data !== "object" || data === null) return undefined;
     const { jsonrpc, method, params } = data as Record<string, unknown>;
@@ -51,7 +59,8 @@ export function readHtmlRenderImageRequest(
     )
         return undefined;
     const { src, name } = params as Record<string, unknown>;
-    if (typeof src !== "string" || !/^data:image\/[a-z0-9.+-]+[;,]/i.test(src)) return undefined;
+    if (typeof src !== "string") return undefined;
+    if (!/^data:image\/[a-z0-9.+-]+[;,]/i.test(src) && !isPageMedia(src, pageUrl)) return undefined;
     const trimmed = typeof name === "string" ? name.trim() : "";
     let label = "";
     for (const segment of trimmed) {

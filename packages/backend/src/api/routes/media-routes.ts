@@ -4,7 +4,11 @@
 // (If-None-Match, weak file ETag) and assets/MediaFile.ts (streaming an open fd).
 import { read } from "fs";
 import { promisify } from "util";
+import { gzip } from "zlib";
 import {
+    MEDIA_LIGHT_PAGE_PARAM,
+    MEDIA_PREVIEW_PARAM,
+    MEDIA_PREVIEW_SIZES,
     HTML_RENDER_PAGE_CSP,
     HTML_RENDER_ESCAPE_SCRIPT,
     HTML_RENDER_FULLSCREEN_PARAM,
@@ -13,14 +17,22 @@ import {
 import type { ApiRouter } from "../router";
 import type { MediaAccess, ResolvedMedia } from "../../services/media/media-access";
 import type { AttachmentStore } from "../../services/media/attachments";
+import { lightenPage } from "../../services/html-render/light-page";
+import { createLightMedia, readMedia, type LightMedia } from "../../services/media/light-media";
 
 const readFd = promisify(read);
+const gzipBytes = promisify(gzip);
 
 const STREAM_CHUNK_BYTES = 64 * 1024;
 const MAX_CONCURRENT_STREAMS = 32;
 /** How often a phone that stopped reading is checked for its pairing. */
 const PAIRING_CHECK_MS = 1000;
 const DESKTOP_MAX_AGE_SECONDS = 300;
+/** A page may show its media again and again (frames of an animation); after this it asks again. */
+const PART_MAX_AGE_SECONDS = 300;
+/** Marks the URLs of a page's own media: they wait for a slot instead of being refused. */
+const PART_PARAM = "part";
+const HOST = /^[\w.-]+(?::\d+)?$/;
 
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 const DOWNLOAD_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox";
@@ -143,20 +155,35 @@ function byteRange(header: string, size: number): ByteRange | null {
     };
 }
 
+/** Fills as much of `chunk` as it can from `position`. */
+type ReadBytes = (chunk: Uint8Array, position: number) => Promise<{ bytesRead: number }>;
+
+function fdReader(resolved: ResolvedMedia): ReadBytes {
+    return (chunk, position) => readFd(resolved.media.fd, chunk, 0, chunk.byteLength, position);
+}
+
+function memoryReader(bytes: Uint8Array): ReadBytes {
+    return (chunk, position) => {
+        const slice = bytes.subarray(position, position + chunk.byteLength);
+        chunk.set(slice);
+        return Promise.resolve({ bytesRead: slice.byteLength });
+    };
+}
+
 /**
  * Reads `length` bytes from `offset` in 64 KiB chunks. `release` (which closes
  * the fd) runs once: at the end, on a read error, when the client cancels, or
  * when its phone is unpaired; a cancel waits for a read in flight so the fd is
  * never closed under it.
  */
-function fdStream(
-    resolved: ResolvedMedia,
+function mediaStream(
+    { stillAllowed }: ResolvedMedia,
+    readBytes: ReadBytes,
     offset: number,
     length: number,
     release: () => Promise<void>,
     suffix?: Uint8Array,
 ): ReadableStream<Uint8Array> {
-    const { stillAllowed } = resolved;
     let position = offset;
     let remaining = length;
     let reading: Promise<unknown> = Promise.resolve();
@@ -186,7 +213,7 @@ function fdStream(
                 try {
                     checkAllowed();
                     const chunk = new Uint8Array(Math.min(STREAM_CHUNK_BYTES, remaining));
-                    const pending = readFd(resolved.media.fd, chunk, 0, chunk.byteLength, position);
+                    const pending = readBytes(chunk, position);
                     reading = pending.catch(() => undefined);
                     const { bytesRead } = await pending;
                     checkAllowed();
@@ -234,10 +261,13 @@ async function mediaResponse(
             await finish();
             return new Response(null, { status: 200, headers });
         }
-        return new Response(fdStream(resolved, 0, media.size, finish, suffix), {
-            status: 200,
-            headers,
-        });
+        return new Response(
+            mediaStream(resolved, fdReader(resolved), 0, media.size, finish, suffix),
+            {
+                status: 200,
+                headers,
+            },
+        );
     }
 
     // Every type carries the validator; audio, video and mobile claims stay `no-store`.
@@ -279,7 +309,94 @@ async function mediaResponse(
         await finish();
         return new Response(null, { status, headers });
     }
-    return new Response(fdStream(resolved, offset, length, finish), { status, headers });
+    return new Response(mediaStream(resolved, fdReader(resolved), offset, length, finish), {
+        status,
+        headers,
+    });
+}
+
+/**
+ * What a phone gets in place of the stored file: a page without its media, that media, or a small
+ * copy of an image. Null when the file itself is to be sent.
+ */
+async function lightResponse(
+    req: Request,
+    resolved: ResolvedMedia,
+    light: LightMedia,
+): Promise<Response | null> {
+    const { media, part, partUrl } = resolved;
+    const query = new URL(req.url).searchParams;
+    const headers = mediaHeaders(resolved, "");
+    let bytes: Uint8Array;
+    if (partUrl) {
+        if (!query.has(MEDIA_LIGHT_PAGE_PARAM)) return null;
+        const html = (await readMedia(media)).toString("latin1");
+        const page = lightenPage(
+            html,
+            (found, mimeType) => `${partUrl(found, mimeType)}?${PART_PARAM}`,
+        );
+        const suffix = query.has(HTML_RENDER_FULLSCREEN_PARAM) ? HTML_RENDER_ESCAPE_SCRIPT : "";
+        bytes = Buffer.concat([Buffer.from(page, "latin1"), Buffer.from(suffix)]);
+        // The policy allows media over https only; a phone on plain http needs the host named.
+        const host = req.headers.get("host");
+        if (host && HOST.test(host)) {
+            headers["Content-Security-Policy"] = HTML_RENDER_PAGE_CSP.replace(
+                "default-src https:",
+                `default-src https: ${host}`,
+            );
+        }
+        headers.Vary = "Accept-Encoding";
+        if (/\bgzip\b/i.test(req.headers.get("accept-encoding") ?? "")) {
+            bytes = await gzipBytes(bytes);
+            headers["Content-Encoding"] = "gzip";
+        }
+    } else {
+        if (part) {
+            headers["Cache-Control"] = `private, max-age=${PART_MAX_AGE_SECONDS}`;
+            headers.ETag = `W/"${part.offset.toString(16)}-${part.length.toString(16)}"`;
+            if (matchesIfNoneMatch(req.headers.get("if-none-match"), headers.ETag)) {
+                return new Response(null, { status: 304, headers });
+            }
+        }
+        // Only a phone asks for small copies.
+        const size = resolved.cache === "mobile" ? Number(query.get(MEDIA_PREVIEW_PARAM)) : 0;
+        const made = part
+            ? await light.part(media, resolved.mimeType, part)
+            : !resolved.download && Object.values<number>(MEDIA_PREVIEW_SIZES).includes(size)
+              ? await light.preview(media, resolved.mimeType, size)
+              : null;
+        if (!made) return null;
+        bytes = made.bytes;
+        headers["Content-Type"] = made.mimeType;
+        headers["Accept-Ranges"] = "bytes";
+    }
+    if (resolved.stillAllowed?.() === false) return notFound();
+
+    let status = 200;
+    let offset = 0;
+    let length = bytes.byteLength;
+    const rangeHeader = req.headers.get("range");
+    if (!partUrl && req.method === "GET" && rangeHeader && !req.headers.has("if-range")) {
+        const range = byteRange(rangeHeader, bytes.byteLength);
+        if (range?.kind === "unsatisfiable") {
+            return new Response(null, {
+                status: 416,
+                headers: { ...headers, "Content-Range": `bytes */${bytes.byteLength}` },
+            });
+        }
+        if (range?.kind === "range") {
+            status = 206;
+            offset = range.offset;
+            length = range.length;
+            headers["Content-Range"] = range.contentRange;
+        }
+    }
+    headers["Content-Length"] = String(length);
+    if (req.method === "HEAD" || length === 0) return new Response(null, { status, headers });
+    const body = mediaStream(resolved, memoryReader(bytes), offset, length, () =>
+        Promise.resolve(),
+    );
+    return new Response(body, { status, headers });
 }
 
 /** A `Content-Length` that is a plain non-negative integer, else null. */
@@ -298,10 +415,31 @@ function contentLength(req: Request): number | null {
  */
 function registerMediaRoutes({ apiRouter, mediaAccess, attachments }: MediaRouteDeps): void {
     let activeStreams = 0;
+    const light = createLightMedia();
 
-    const serveRead = async (req: Request): Promise<Response> => {
+    /** Answers from memory, so the file is closed before the first byte is sent. */
+    const serveLight = async (req: Request): Promise<Response | null> => {
         const match = matchMediaRoute(req.method, new URL(req.url).pathname);
         if (match?.kind !== "read" || !mediaAccess) return notFound();
+        const resolved = await mediaAccess.resolve(match.token, match.name);
+        if (resolved === null) return notFound();
+        try {
+            return await lightResponse(req, resolved, light);
+        } finally {
+            await resolved.media.close();
+        }
+    };
+
+    const serveRead = async (req: Request): Promise<Response> => {
+        const { pathname, searchParams } = new URL(req.url);
+        const match = matchMediaRoute(req.method, pathname);
+        if (match?.kind !== "read" || !mediaAccess) return notFound();
+        if (searchParams.has(PART_PARAM) || searchParams.has(MEDIA_PREVIEW_PARAM)) {
+            const served = light.run(() => serveLight(req));
+            if (served === null) return emptyResponse(503, "Too many media requests");
+            const response = await served;
+            if (response) return response;
+        }
         if (activeStreams >= MAX_CONCURRENT_STREAMS) {
             return emptyResponse(503, "Too many media streams");
         }
@@ -324,6 +462,15 @@ function registerMediaRoutes({ apiRouter, mediaAccess, attachments }: MediaRoute
             if (resolved === null) {
                 await finish();
                 return notFound();
+            }
+            if (resolved.part || (resolved.partUrl && searchParams.has(MEDIA_LIGHT_PAGE_PARAM))) {
+                const current = resolved;
+                const served = light.run(() => lightResponse(req, current, light));
+                const response = served && (await served);
+                if (response || !served) {
+                    await finish();
+                    return response ?? emptyResponse(503, "Too many media requests");
+                }
             }
             return await mediaResponse(req, resolved, match.name, finish);
         } catch (error) {

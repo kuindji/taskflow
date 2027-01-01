@@ -1,10 +1,12 @@
 /**
- * The phone's local copies of chat media: every image is fetched by JS into the app cache (the
- * *original*, ≤ 50 MiB, enforced while receiving) and shown through a bounded native thumbnail,
- * so signed URLs never reach the markdown renderer or expo-image. Pure core: native file and
+ * The phone's local copies of chat media: every image is fetched by JS into the app cache
+ * (≤ 50 MiB, enforced while receiving) and shown through a bounded native thumbnail. The chat
+ * fetches small copies; the viewer, Save and Share fetch the original. Either way,
+ * signed URLs never reach the markdown renderer or expo-image. Pure core: native file and
  * network access come in as `MediaFileCacheDeps` (production wiring: `media-file-store.ts`).
  */
 import type { MediaItem, MediaUrlCache, MediaUrlState } from "@taskflow/session-ui/core";
+import { MEDIA_PREVIEW_PARAM, MEDIA_PREVIEW_SIZES } from "@taskflow/shared";
 
 import { MAX_SVG_BYTES } from "../lib/svg-sanitize";
 import type { makeThumbnail } from "./media-thumbnail";
@@ -157,8 +159,13 @@ export interface MediaFileCache {
      * `MediaFileError`.
      */
     localOriginalFor(request: MediaFileRequest): Promise<LocalOriginal>;
-    /** A bounded thumbnail of the original (made once per file), leased. SVG rejects with `svg`. */
-    localThumbnailFor(request: MediaFileRequest): Promise<LocalThumbnail>;
+    /**
+     * A bounded thumbnail (made once per file and size), leased. Resource items download a small
+     * copy unless the original is here already. SVG rejects with `svg`.
+     */
+    localThumbnailFor(
+        request: MediaFileRequest & { size?: keyof typeof MEDIA_PREVIEW_SIZES },
+    ): Promise<LocalThumbnail>;
 }
 
 interface Entry {
@@ -380,7 +387,8 @@ export function createMediaFileCache(
         }
     }
 
-    async function originalFor(request: MediaFileRequest): Promise<Original> {
+    /** `preview`: a small copy of a resource will do; the original still serves if it is here. */
+    async function originalFor(request: MediaFileRequest, preview?: number): Promise<Original> {
         const { sessionId, item, cache } = request;
         const source = item.source;
         if (source.kind === "local") {
@@ -401,7 +409,11 @@ export function createMediaFileCache(
 
         if (cache === null) throw new MediaFileError("unavailable");
         const resource = source.resource;
-        const keyFor = (revision: string) => JSON.stringify([sessionId, item.key, revision]);
+        const keyFor = (revision: string) => {
+            const original = JSON.stringify([sessionId, item.key, revision]);
+            if (preview === undefined || entries.has(original)) return original;
+            return JSON.stringify([sessionId, item.key, revision, preview]);
+        };
         // The revision the URL cache already holds: its file (or the download making it) needs
         // no request at all.
         const wanted = readyRevision(cache.get(sessionId, resource));
@@ -419,14 +431,21 @@ export function createMediaFileCache(
         if (wanted !== null && (minted.revision ?? "") !== wanted) minted = await resolve();
         checkGeneration(gen);
         const fileKey = keyFor(minted.revision ?? "");
-        return leaseOriginal(fileKey, () => download(fileKey, minted.url, item, gen));
+        const { url } = minted;
+        const wantedUrl =
+            preview === undefined
+                ? url
+                : `${url}${url.includes("?") ? "&" : "?"}${MEDIA_PREVIEW_PARAM}=${preview}`;
+        return leaseOriginal(fileKey, () => download(fileKey, wantedUrl, item, gen));
     }
 
-    async function thumbnailFor(request: MediaFileRequest): Promise<LocalThumbnail> {
+    async function thumbnailFor(
+        request: Parameters<MediaFileCache["localThumbnailFor"]>[0],
+    ): Promise<LocalThumbnail> {
         if (request.item.isSvg) throw new MediaFileError("svg");
         const gen = generation;
         // Held until the thumbnail exists: the original must outlive the native read.
-        const original = await originalFor(request);
+        const original = await originalFor(request, MEDIA_PREVIEW_SIZES[request.size ?? "chat"]);
         try {
             checkGeneration(gen);
             if (original.mimeType === SVG_MIME) throw new MediaFileError("svg");
