@@ -37,6 +37,8 @@ type UserRow = {
     attachments: SdkUserMessageItem["attachments"];
     /** The agent that wrote it; undefined for the owner's own. */
     sender: SdkMessageSender | undefined;
+    /** Undefined when the message started its turn. */
+    steer: SdkUserMessageItem["steer"];
 };
 
 type AssistantRow = {
@@ -196,6 +198,7 @@ export function buildFeedRows(
                     truncated: item.textTruncated === true,
                     attachments: item.attachments,
                     sender: item.sender,
+                    steer: item.steer,
                 });
                 break;
             case "assistant_message":
@@ -322,6 +325,7 @@ export function sameUserRow(a: UserRow, b: UserRow): boolean {
         a.text === b.text &&
         a.truncated === b.truncated &&
         a.attachments === b.attachments &&
+        a.steer === b.steer &&
         sameSender(a.sender, b.sender)
     );
 }

@@ -1228,6 +1228,18 @@ function tokensMatch(a: string, b: string): boolean {
     return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
+/** The steers that the agent didn't read before their turn ended, marked so. */
+function unreadSteersOf(
+    session: Pick<SdkSessionState, "items">,
+    turnId: string,
+): SdkUserMessageItem[] {
+    return session.items.flatMap((item) =>
+        item.kind === "user_message" && item.turnId === turnId && item.steer === "waiting"
+            ? [{ ...item, steer: "unread" as const }]
+            : [],
+    );
+}
+
 /** Only the renderer parses Markdown. Keep potential embeds and file links for it. */
 function imageCandidate(item: SdkTurnItem): SdkTurnItem | null {
     switch (item.kind) {
@@ -2017,6 +2029,9 @@ export class SdkSessionManager {
             if ("streaming" in item && item.streaming) {
                 item.streaming = false;
             }
+            if (item.kind === "user_message" && item.steer === "waiting") {
+                item.steer = "unread";
+            }
             if (isAcpSession && "status" in item && item.status === "running") {
                 item.status = "failed";
             }
@@ -2132,6 +2147,12 @@ export class SdkSessionManager {
             }
             session.coalescer.push(event.turnId, event.itemId, event.field, event.delta);
             return;
+        }
+
+        if (event.type === "turn.completed") {
+            for (const item of unreadSteersOf(session, event.turnId)) {
+                this.handleDriverEvent(session, { type: "item.upsert", item });
+            }
         }
 
         // Flush any buffered live deltas synchronously before any non-delta event or turn completion.
@@ -4549,7 +4570,7 @@ export class SdkSessionManager {
                 if (!sender) this.deps.secretRequests?.messageSent(sessionId);
                 try {
                     await this.sendDirect(session, steerEntry, "last", () =>
-                        steerPrompt.call(session.handle, wireText, images),
+                        steerPrompt.call(session.handle, wireText, images, { readNow: !sender }),
                     );
                     return {
                         success: true,
@@ -5468,7 +5489,8 @@ export class SdkSessionManager {
                 session.steeringPromptCount += 1;
                 this.deps.secretRequests?.messageSent(session.sessionId);
                 try {
-                    await session.handle.steerPrompt(wireText, images);
+                    // Also another agent's message: the owner chose to send it now.
+                    await session.handle.steerPrompt(wireText, images, { readNow: true });
                 } finally {
                     session.steeringPromptCount -= 1;
                 }

@@ -253,6 +253,13 @@ describe("media on rows", () => {
             expect(sameUserRow(row, other)).toBe(false);
         }
     });
+    test("a user row carries how far a steer got, and a change to it makes the row unequal", () => {
+        const waiting = userRow(user({ steer: "waiting" }));
+        expect(waiting.steer).toBe("waiting");
+        expect(userRow(user()).steer).toBeUndefined();
+        expect(sameUserRow(waiting, userRow(user({ steer: "sent" })))).toBe(false);
+        expect(sameUserRow(waiting, userRow(user({ steer: "waiting" })))).toBe(true);
+    });
     test("an image-only user message still produces a row", () => {
         expect(userRow(user({ text: "", attachments: [attachment] })).text).toBe("");
     });

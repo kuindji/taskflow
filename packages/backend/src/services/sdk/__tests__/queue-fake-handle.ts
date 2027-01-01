@@ -1,4 +1,4 @@
-import type { SdkDriverHandle, SdkPromptImage } from "../types";
+import type { SdkDriverHandle, SdkPromptImage, SdkSteerOptions } from "../types";
 
 /** Records what the manager hands to the agent; a test may override each step. */
 export class QueueFakeHandle implements SdkDriverHandle {
@@ -7,6 +7,7 @@ export class QueueFakeHandle implements SdkDriverHandle {
     paused = false;
     prompts: Array<{ text: string; images?: SdkPromptImage[] }> = [];
     steers: Array<{ text: string; images?: SdkPromptImage[] }> = [];
+    steerOptions: Array<SdkSteerOptions | undefined> = [];
     sendImpl?: (text: string, images?: SdkPromptImage[]) => Promise<void>;
     steerImpl?: (text: string, images?: SdkPromptImage[]) => Promise<void>;
     interruptImpl?: (opts?: { force?: boolean }) => Promise<void>;
@@ -21,7 +22,12 @@ export class QueueFakeHandle implements SdkDriverHandle {
         this.prompts.push({ text, images });
     }
 
-    async steerPrompt(text: string, images?: SdkPromptImage[]): Promise<void> {
+    async steerPrompt(
+        text: string,
+        images?: SdkPromptImage[],
+        opts?: SdkSteerOptions,
+    ): Promise<void> {
+        this.steerOptions.push(opts);
         if (this.steerImpl) {
             await this.steerImpl(text, images);
             return;

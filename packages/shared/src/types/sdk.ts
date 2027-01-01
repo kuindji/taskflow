@@ -33,6 +33,13 @@ export interface SdkMessageSender {
     canReply: boolean;
 }
 
+/**
+ * A message sent into a running turn. `sent`: the agent has read it, or can't tell when it does.
+ * `waiting`: it reads the message once what it runs lets go. `unread`: the turn ended first.
+ */
+export const SDK_STEER_STATES = ["waiting", "sent", "unread"] as const;
+export type SdkSteerState = (typeof SDK_STEER_STATES)[number];
+
 export interface SdkUserMessageItem extends SdkTurnItemBase {
     kind: "user_message";
     text: string;
@@ -40,6 +47,8 @@ export interface SdkUserMessageItem extends SdkTurnItemBase {
     /** Images sent with the prompt (≤ `MEDIA_LIMITS.maxAttachments`). */
     attachments?: SdkImageAttachment[];
     sender?: SdkMessageSender;
+    /** Absent: the message started its turn. */
+    steer?: SdkSteerState;
 }
 
 type SdkAssistantMessagePhase = "commentary" | "final_answer";

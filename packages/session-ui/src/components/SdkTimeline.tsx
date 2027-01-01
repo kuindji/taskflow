@@ -30,6 +30,7 @@ import {
     summarizeWorkGroup,
     workGroupCountLabels,
 } from "../timeline/segments";
+import { steerLabel } from "../timeline/steer-label";
 import { secretAnswerRow, secretRequestOutcome } from "../requests/secret-requests";
 import { WorkLogBlock, WorkLogButton, WorkLogList } from "./WorkLog";
 import {
@@ -532,6 +533,7 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     switch (item.kind) {
         case "user_message": {
             const hasText = item.text.trim() !== "" || item.textTruncated === true;
+            const steer = steerLabel(item.steer);
             return (
                 <div className="flex flex-col items-end gap-1 py-1.5">
                     {item.sender ? <MessageSender sender={item.sender} /> : null}
@@ -556,6 +558,13 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
                                     {loadingText ? "Loading…" : "Load full message"}
                                 </button>
                             ) : null}
+                        </div>
+                    ) : null}
+                    {steer ? (
+                        <div
+                            data-testid="sdk-message-steer"
+                            className="text-muted-foreground px-1 text-xs">
+                            {steer}
                         </div>
                     ) : null}
                 </div>

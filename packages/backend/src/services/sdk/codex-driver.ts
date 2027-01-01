@@ -1905,6 +1905,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     if (attachments) userAttachmentsById.set(canonicalId, attachments);
                     const isPrimary = canonicalId === userMessageIdByTurn.get(turnId);
                     const typedText = isPrimary ? turnPrimaryTypedText.get(turnId) : undefined;
+                    // Codex repeats a steer once it takes it in.
+                    const isSteer = turnSteers?.some((s) => s.fallbackId === canonicalId) === true;
                     const item: SdkTurnItem = {
                         id: canonicalId,
                         turnId,
@@ -1912,6 +1914,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         kind: "user_message",
                         text: typedText ?? echoedText,
                         ...(attachments ? { attachments } : {}),
+                        ...(isSteer ? { steer: "sent" } : {}),
                     };
                     activeItemsById.set(canonicalId, item);
                     emitEvent({ type: "item.upsert", item });
@@ -3684,6 +3687,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         kind: "user_message",
                         text,
                         ...(attachments.length > 0 ? { attachments } : {}),
+                        // The turn may have ended while Codex answered.
+                        steer: completedTurnIds.has(targetTurnId) ? "unread" : "waiting",
                     };
                     activeItemsById.set(fallbackId, item);
                     emitEvent({ type: "item.upsert", item });

@@ -3881,6 +3881,248 @@ describe("ClaudeSdkDriver", () => {
         await handle.close();
     });
 
+    describe("a steer and the work Claude waits for", () => {
+        const frame = (fields: Record<string, unknown>) =>
+            ({ session_id: "claude-sess-1", ...fields }) as unknown as SDKMessage;
+        const lifecycle = (command_uuid: string, state: string) =>
+            frame({ type: "command_lifecycle", command_uuid, state });
+        const taskStarted = (tool_use_id: string, fields: Record<string, unknown> = {}) =>
+            frame({
+                type: "system",
+                subtype: "task_started",
+                task_id: `task-${tool_use_id}`,
+                tool_use_id,
+                description: "work",
+                is_backgrounded: false,
+                task_type: "local_bash",
+                ...fields,
+            });
+        const toolResult = (tool_use_id: string) =>
+            frame({
+                type: "user",
+                parent_tool_use_id: null,
+                message: {
+                    role: "user",
+                    content: [{ type: "tool_result", tool_use_id, content: "done" }],
+                },
+            });
+
+        async function startTurn(opts: { reportsReads?: boolean } = {}) {
+            const { queryFn, getLast } = createFakeQueryFn();
+            const driver = new ClaudeSdkDriver({
+                queryFn,
+                resolveExecutable: () => ({
+                    kind: "native",
+                    executablePath: "/usr/local/bin/claude",
+                }),
+                stopProcessTree: async () => ({ status: "stopped" }),
+                buildPath: () => "/usr/bin",
+                baseEnv: () => ({}),
+            });
+            const collector = createEventCollector();
+            const handle = await driver.start(makeStartCtx(), collector.callbacks);
+            const ctrl = getLast();
+            const push = async (...messages: SDKMessage[]) => {
+                for (const message of messages) ctrl.pushMessage(message);
+                await flushMicrotasks();
+            };
+            await handle.sendPrompt("Build it");
+            await flushMicrotasks();
+            const promptUuid = ctrl.prompts[0]?.uuid ?? "";
+            if (opts.reportsReads !== false) await push(lifecycle(promptUuid, "started"));
+            const steer = async (readNow?: boolean) => {
+                await handle.steerPrompt?.("Use bun", [], { readNow });
+                await flushMicrotasks();
+                return ctrl.prompts.at(-1)?.uuid ?? "";
+            };
+            /** What the steer's row has shown, in order. */
+            const shown = () =>
+                collector.events.flatMap((e) =>
+                    e.type === "item.upsert" &&
+                    e.item.kind === "user_message" &&
+                    e.item.text === "Use bun"
+                        ? [e.item]
+                        : [],
+                );
+            const states = () => shown().map((item) => item.steer);
+            const completed = () =>
+                collector.events.filter((event) => event.type === "turn.completed");
+            const costs = () =>
+                collector.events.flatMap((event) =>
+                    event.type === "session.usage" ? [event.usage.totalCostUsd] : [],
+                );
+            return { handle, ctrl, push, steer, shown, states, promptUuid, completed, costs };
+        }
+
+        test("the message waits until Claude takes it, and keeps its row", async () => {
+            const { handle, push, steer, shown, states } = await startTurn();
+            const uuid = await steer();
+            await push(lifecycle(uuid, "queued"));
+            expect(states()).toEqual(["waiting"]);
+            await push(lifecycle(uuid, "started"), lifecycle(uuid, "completed"));
+            expect(states()).toEqual(["waiting", "sent"]);
+            expect(new Set(shown().map((item) => item.id)).size).toBe(1);
+            await handle.close();
+        });
+
+        test("a result that names the steer also says it was read", async () => {
+            const { handle, push, steer, states, promptUuid } = await startTurn();
+            const uuid = await steer();
+            await push(
+                frame({
+                    type: "result",
+                    subtype: "success",
+                    is_error: false,
+                    result: "done",
+                    user_message_uuids: [promptUuid, uuid],
+                    user_message_uuid: promptUuid,
+                    usage: {},
+                }),
+            );
+            expect(states()).toEqual(["waiting", "sent"]);
+            await handle.close();
+        });
+
+        const resultOf = (...uuids: string[]) =>
+            frame({
+                type: "result",
+                subtype: "success",
+                is_error: false,
+                result: "done",
+                user_message_uuids: uuids,
+                user_message_uuid: uuids[0],
+                usage: { input_tokens: 10, output_tokens: 5 },
+            });
+
+        test("a message sent before Claude's first report is followed from then on", async () => {
+            const { handle, ctrl, push, steer, states } = await startTurn({ reportsReads: false });
+            await push(taskStarted("bash-1"));
+            const uuid = await steer(true);
+            await push(lifecycle(uuid, "queued"));
+            expect(ctrl.backgroundTasksCalls).toEqual(["bash-1"]);
+            await push(lifecycle(uuid, "started"));
+            expect(states()).toEqual(["sent", "waiting", "sent"]);
+            await handle.close();
+        });
+
+        test("a turn held open for a steer ends when Claude drops it", async () => {
+            const { handle, push, steer, states, promptUuid, completed } = await startTurn();
+            const first = await steer();
+            const second = await steer();
+            await push(lifecycle(first, "queued"), lifecycle(second, "queued"));
+            await push(resultOf(promptUuid), lifecycle(first, "cancelled"));
+            expect(completed()).toEqual([]);
+            await push(lifecycle(second, "cancelled"));
+            expect(completed()).toMatchObject([
+                { status: "completed", usage: { inputTokens: 10, outputTokens: 5 } },
+            ]);
+            expect(states()).toEqual(["waiting", "waiting", "unread", "unread"]);
+            await handle.close();
+        });
+
+        test("a dropped steer doesn't take the session's cost back", async () => {
+            const { handle, push, steer, promptUuid, costs } = await startTurn();
+            const uuid = await steer();
+            const costing = (message: SDKMessage, total_cost_usd: number) =>
+                frame({ ...message, total_cost_usd });
+            await push(
+                costing(resultOf(promptUuid), 1),
+                costing(resultOf("00000000-0000-4000-8000-000000000099"), 2),
+                lifecycle(uuid, "cancelled"),
+            );
+            expect(costs().at(-1)).toBe(2);
+            await handle.close();
+        });
+
+        test("a steer dropped during the turn doesn't hold up its end", async () => {
+            const { handle, push, steer, promptUuid, completed } = await startTurn();
+            const uuid = await steer();
+            await push(lifecycle(uuid, "queued"), lifecycle(uuid, "cancelled"));
+            expect(completed()).toEqual([]);
+            await push(resultOf(promptUuid));
+            expect(completed()).toHaveLength(1);
+            await handle.close();
+        });
+
+        test("a steer that runs after the held result ends the turn with its own", async () => {
+            const { handle, push, steer, promptUuid, completed } = await startTurn();
+            const uuid = await steer();
+            await push(resultOf(promptUuid), lifecycle(uuid, "started"));
+            await push(lifecycle(uuid, "cancelled"));
+            expect(completed()).toEqual([]);
+            await push(resultOf(uuid));
+            expect(completed()).toMatchObject([{ usage: { inputTokens: 20 } }]);
+            await handle.close();
+        });
+
+        test("a Claude that doesn't report reads shows no waiting and moves nothing", async () => {
+            const { handle, ctrl, push, steer, states } = await startTurn({ reportsReads: false });
+            await push(taskStarted("bash-1"));
+            await steer(true);
+            expect(states()).toEqual(["sent"]);
+            expect(ctrl.backgroundTasksCalls).toEqual([]);
+            await handle.close();
+        });
+
+        test("running work moves once Claude has the message, and only once", async () => {
+            const { handle, ctrl, push, steer } = await startTurn();
+            await push(taskStarted("bash-1"), taskStarted("agent-1", { task_type: "local_agent" }));
+            const uuid = await steer(true);
+            expect(ctrl.backgroundTasksCalls).toEqual([]);
+            await push(lifecycle(uuid, "queued"));
+            expect(ctrl.backgroundTasksCalls).toEqual(["bash-1", "agent-1"]);
+            const second = await steer(true);
+            await push(lifecycle(second, "queued"));
+            expect(ctrl.backgroundTasksCalls).toHaveLength(2);
+            await handle.close();
+        });
+
+        test("a command that Claude registers after the message moves then", async () => {
+            const { handle, ctrl, push, steer } = await startTurn();
+            const uuid = await steer(true);
+            await push(lifecycle(uuid, "queued"), taskStarted("bash-1"));
+            expect(ctrl.backgroundTasksCalls).toEqual(["bash-1"]);
+            await push(lifecycle(uuid, "started"), taskStarted("bash-2"));
+            expect(ctrl.backgroundTasksCalls).toEqual(["bash-1"]);
+            await handle.close();
+        });
+
+        test("finished, background and a subagent's own work stays where it is", async () => {
+            const { handle, ctrl, push, steer } = await startTurn();
+            await push(
+                taskStarted("finished"),
+                toolResult("finished"),
+                taskStarted("background", { is_backgrounded: true }),
+                taskStarted("nested", { parent_task_id: "task-agent-1" }),
+            );
+            const uuid = await steer(true);
+            await push(lifecycle(uuid, "queued"));
+            expect(ctrl.backgroundTasksCalls).toEqual([]);
+            await handle.close();
+        });
+
+        test("another agent's message moves nothing", async () => {
+            const { handle, ctrl, push, steer } = await startTurn();
+            await push(taskStarted("bash-1"));
+            const uuid = await steer(false);
+            await push(lifecycle(uuid, "queued"));
+            expect(ctrl.backgroundTasksCalls).toEqual([]);
+            await handle.close();
+        });
+
+        test("a refused move leaves the message to be read later", async () => {
+            const { handle, ctrl, push, steer, states } = await startTurn();
+            ctrl.failBackgroundTasksError = new Error("background tasks are disabled");
+            await push(taskStarted("bash-1"));
+            const uuid = await steer(true);
+            await push(lifecycle(uuid, "queued"));
+            expect(states()).toEqual(["waiting"]);
+            await push(toolResult("bash-1"), lifecycle(uuid, "started"));
+            expect(states()).toEqual(["waiting", "sent"]);
+            await handle.close();
+        });
+    });
+
     test("keeps active turn open and retains unconsumed steer UUID when primary result has queued_turn_count > 0", async () => {
         const { queryFn, getLast } = createFakeQueryFn();
         const driver = new ClaudeSdkDriver({

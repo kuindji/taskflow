@@ -5,6 +5,7 @@ import {
     galleryAt,
     loneImageFrameSize,
     messageMediaItems,
+    steerLabel,
     useSdkSessionStore,
     useSessionMedia,
     type MediaItem,
@@ -120,6 +121,7 @@ export const UserTurn = memo(
             [images, openViewer],
         );
         const hasText = row.text.trim() !== "" || row.truncated;
+        const steer = steerLabel(row.steer);
         return (
             <View style={styles.wrap}>
                 {sender ? <MessageSender sender={sender} /> : null}
@@ -166,6 +168,11 @@ export const UserTurn = memo(
                         ) : null}
                     </View>
                 ) : null}
+                {steer ? (
+                    <AppText style={[styles.steer, { color: theme.mutedForeground }]}>
+                        {steer}
+                    </AppText>
+                ) : null}
             </View>
         );
     },
@@ -184,6 +191,7 @@ const styles = StyleSheet.create({
     // The border is inside the padding, so both bubbles are the same size.
     agentBubble: { borderWidth: 1, paddingHorizontal: 14, paddingVertical: 9 },
     text: { fontSize: TYPE.second, lineHeight: 22 },
+    steer: { paddingHorizontal: 4, fontSize: TYPE.caption, lineHeight: 18 },
     load: { minHeight: 44, justifyContent: "center" },
     loadLabel: { fontSize: TYPE.caption },
     collage: { borderRadius: 18, overflow: "hidden", gap: COLLAGE_GAP },

@@ -8,6 +8,8 @@ import {
     type SdkMessageSender,
     type SdkQueuedPrompt,
     type SdkSessionQueueChangedEvent,
+    type SdkStreamEvent,
+    type SdkUserMessageItem,
     type SessionOwnerRef,
     type SessionStatusEvent,
     type WsEvent,
@@ -262,6 +264,102 @@ describe("SdkSessionManager queued prompts and steering", () => {
         };
         await manager.resumeQueue("s-stop");
         expect(handle.prompts.map((p) => p.text)).toEqual(["first", "queued before stop"]);
+    });
+
+    describe("a steer the agent hasn't read", () => {
+        const STEER: SdkUserMessageItem = {
+            id: "u2",
+            turnId: "t1",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            kind: "user_message",
+            text: "Use bun",
+            steer: "waiting",
+        };
+        const steerStateOf = async (sessionId: string) => {
+            const snap = await manager.subscribe(`reader-${sessionId}`, sessionId);
+            if (snap.kind !== "snapshot") throw new Error("expected a snapshot");
+            const item = snap.snapshot.items.find((i) => i.id === STEER.id);
+            return item?.kind === "user_message" ? item.steer : null;
+        };
+        const startTurn = async (sessionId: string) => {
+            const { reg } = startSession(sessionId, { activeSteering: true });
+            await manager.sendPrompt(sessionId, "go");
+            reg.onEvent({ type: "turn.started", turnId: "t1", startedAt: STEER.createdAt });
+            reg.onEvent({ type: "item.upsert", item: STEER });
+            return reg;
+        };
+        const endTurn = (turnId: string): SdkStreamEvent => ({
+            type: "turn.completed",
+            turnId,
+            status: "interrupted",
+            finishedAt: STEER.createdAt,
+        });
+
+        test("is marked once its own turn ends", async () => {
+            const reg = await startTurn("st-end");
+            reg.onEvent(endTurn("another"));
+            expect(await steerStateOf("st-end")).toBe("waiting");
+            reg.onEvent(endTurn("t1"));
+            expect(await steerStateOf("st-end")).toBe("unread");
+        });
+
+        test("a read one stays as it is", async () => {
+            const reg = await startTurn("st-read");
+            reg.onEvent({ type: "item.upsert", item: { ...STEER, steer: "sent" } });
+            reg.onEvent(endTurn("t1"));
+            expect(await steerStateOf("st-read")).toBe("sent");
+        });
+
+        test("a shortened log keeps what became of it", () => {
+            const line = (event: SdkStreamEvent) =>
+                JSON.stringify({ v: 1, timestamp: STEER.createdAt, event });
+            const delta = (itemId: string, text: string): SdkStreamEvent => ({
+                type: "item.delta",
+                turnId: "t1",
+                itemId,
+                field: "text",
+                delta: text,
+            });
+            // The message itself is cut off; only the rest of its text is kept.
+            const log = [
+                line({ type: "item.upsert", item: { ...STEER, steer: "sent" } }),
+                ...Array.from({ length: 20 }, () => line(delta("other", "x".repeat(400)))),
+                line(delta(STEER.id, " please")),
+            ].join("\n");
+            const kept = TaskStore.compactSdkLogBuffer(Buffer.from(`${log}\n`), 2048).toString();
+            expect(kept).not.toContain(STEER.text);
+            expect(kept).toContain('"steer":"sent"');
+        });
+
+        test("is marked when the backend went away during the turn", async () => {
+            await startTurn("st-crash");
+            await queue.drain();
+            manager.registerLiveSession({
+                sessionId: "st-crash",
+                agentType: "claude",
+                handle: new QueueFakeHandle(),
+                initialRecords: await taskStore.readSdkSessionEvents("task-1", "st-crash"),
+            });
+            expect(await steerStateOf("st-crash")).toBe("unread");
+        });
+    });
+
+    test("only the owner's steers ask to be read now", async () => {
+        const { handle, reg } = startSession("st-now", { activeSteering: true });
+        await manager.sendPrompt("st-now", "go");
+        reg.onEvent({ type: "turn.started", turnId: "t1", startedAt: new Date().toISOString() });
+        await manager.sendPrompt("st-now", "mine", undefined, { mode: "steer" });
+        await manager.sendPrompt("st-now", "theirs", undefined, {
+            mode: "steer",
+            sender: { sessionId: "s2", label: "Astra", canReply: true },
+        });
+        const queued = await manager.sendPrompt("st-now", "later", undefined, { mode: "queue" });
+        await manager.promoteQueuedPrompt("st-now", queued.queuedPromptId ?? "");
+        expect(handle.steerOptions).toEqual([
+            { readNow: true },
+            { readNow: false },
+            { readNow: true },
+        ]);
     });
 
     test("persists queue checkpoints across compaction and resumes as held with disk attachment resolution", async () => {

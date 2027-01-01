@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import type { ReactNode } from "react";
 import { useMobileStore } from "@taskflow/mobile-core";
-import { bundledThemes, type SdkMessageSender } from "@taskflow/shared";
+import { bundledThemes, type SdkMessageSender, type SdkSteerState } from "@taskflow/shared";
 
 import type { FeedRow } from "../lib/feed-rows";
 import { act, createElement, createRoot } from "../lib/test-react";
@@ -50,7 +50,7 @@ afterEach(() => {
     useMobileStore.getState().reset();
 });
 
-const sent = (sender?: SdkMessageSender) => {
+const sent = (sender?: SdkMessageSender, steer?: SdkSteerState) => {
     const row: Extract<FeedRow, { kind: "user" }> = {
         kind: "user",
         id: "u1",
@@ -58,6 +58,7 @@ const sent = (sender?: SdkMessageSender) => {
         truncated: false,
         attachments: undefined,
         sender,
+        steer,
     };
     return <UserTurn row={row} />;
 };
@@ -145,6 +146,14 @@ test("the name follows its chat as it closes and opens again", () => {
     expect(button()).toBeNull();
     change(true);
     expect(button()).not.toBeNull();
+});
+
+test("a message sent into a turn says whether the agent has read it", () => {
+    const textOf = (steer?: SdkSteerState) =>
+        mount(sent(undefined, steer), () => null).container.textContent;
+    expect(textOf("waiting")).toBe("I need the iPadSteer · waiting to be read");
+    expect(textOf("sent")).toBe("I need the iPadSteer");
+    expect(textOf()).toBe("I need the iPad");
 });
 
 test("an agent's message has a neutral bubble instead of the owner's", () => {

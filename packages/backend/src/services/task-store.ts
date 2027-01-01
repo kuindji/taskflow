@@ -16,6 +16,7 @@ import {
     MEDIA_LIMITS,
     orderProjectsByIds,
     pickSdkContextUsage,
+    SDK_STEER_STATES,
     sortTasksByCreatedAtDesc,
 } from "@taskflow/shared";
 import type { SdkImageAttachment, SdkOutputImage } from "@taskflow/shared";
@@ -1338,6 +1339,8 @@ export class TaskStore {
                         if (attachments) base.attachments = attachments;
                         const sender = parseMessageSender(item.sender);
                         if (sender) base.sender = sender;
+                        const steer = SDK_STEER_STATES.find((state) => state === item.steer);
+                        if (steer) base.steer = steer;
                         break;
                     }
                     case "assistant_message": {

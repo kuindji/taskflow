@@ -127,6 +127,8 @@ export { useToday } from "./utils/use-today";
 
 export { isSessionRunning, sessionTurnKey } from "./timeline/turn-key";
 
+export { steerLabel } from "./timeline/steer-label";
+
 export {
     createMediaUrlCache,
     type MediaUrlCache,

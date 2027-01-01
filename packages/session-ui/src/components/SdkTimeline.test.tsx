@@ -7,6 +7,7 @@ import {
     type SdkAssistantMessageItem,
     type SdkSecretRequestItem,
     type SdkTurnItem,
+    type SdkSteerState,
 } from "@taskflow/shared";
 import { makeSdkSessionKey, useSdkSessionStore } from "../store/sdk-session-store";
 import type { SdkSessionMedia, SdkTransport } from "../types";
@@ -242,6 +243,31 @@ describe("SdkTimeline messages from other agents", () => {
             name?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
         });
         expect(openButton(container)).not.toBeNull();
+    });
+});
+
+describe("SdkTimeline steers", () => {
+    const labelOf = async (steer?: SdkSteerState) => {
+        const { container } = await mount([
+            {
+                ...BASE,
+                id: "u1",
+                kind: "user_message",
+                text: "Use bun",
+                ...(steer ? { steer } : {}),
+            },
+        ]);
+        return container.querySelector("[data-testid='sdk-message-steer']")?.textContent ?? null;
+    };
+
+    test("says whether the agent has read a message sent into its turn", async () => {
+        expect(await labelOf("waiting")).toBe("Steer · waiting to be read");
+        expect(await labelOf("sent")).toBe("Steer");
+        expect(await labelOf("unread")).toBe("Steer · not read");
+    });
+
+    test("says nothing under a message that started its turn", async () => {
+        expect(await labelOf()).toBeNull();
     });
 });
 

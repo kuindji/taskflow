@@ -5037,6 +5037,38 @@ describe("CodexAppServerDriver commands", () => {
             await handle.close();
         });
 
+        test("a steer waits until Codex repeats it", async () => {
+            const { cb, handle, h } = await startSession();
+            await handle.sendPrompt("fix this");
+            echo(h, "native-1", "fix this");
+            await handle.steerPrompt?.("and that");
+            const steers = () => userItems(cb.events).filter((i) => i.text === "and that");
+            expect(steers().map((i) => i.steer)).toEqual(["waiting"]);
+            echo(h, "native-2", "and that");
+            expect(steers().map((i) => i.steer)).toEqual(["waiting", "sent"]);
+            expect(new Set(steers().map((i) => i.id)).size).toBe(1);
+            expect(userItems(cb.events).find((i) => i.text === "fix this")?.steer).toBeUndefined();
+            await handle.close();
+        });
+
+        test("a steer whose turn ended before Codex answered was not read", async () => {
+            const reply = Promise.withResolvers<unknown>();
+            const { cb, handle, h } = await startSession({
+                onRequest: (method) => (method === "turn/steer" ? reply.promise : undefined),
+            });
+            await handle.sendPrompt("fix this");
+            const steered = handle.steerPrompt?.("and that");
+            reply.resolve({});
+            h.emitNotification("turn/completed", {
+                threadId: THREAD,
+                turn: { id: "turn-1", status: "interrupted", items: [] },
+            });
+            await steered;
+            const steers = userItems(cb.events).filter((i) => i.text === "and that");
+            expect(steers.map((i) => i.steer)).toEqual(["unread"]);
+            await handle.close();
+        });
+
         test("an unloaded list is asked for once more, and the skill runs", async () => {
             let calls = 0;
             const { handle, h } = await startSession({

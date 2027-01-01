@@ -148,6 +148,14 @@ export class SdkSteerUnsupportedError extends SdkDefinitivePreDeliveryError {
     }
 }
 
+export interface SdkSteerOptions {
+    /**
+     * The owner sent it: work that the agent waits for goes on in the background, so that the agent
+     * reads the message now. Only an agent that can do so does.
+     */
+    readNow?: boolean;
+}
+
 export interface SdkDriverHandle {
     /**
      * When true, `interrupt({ force: true })` and `close()` own full process-tree
@@ -169,7 +177,7 @@ export interface SdkDriverHandle {
      */
     sendPrompt(text: string, images?: SdkPromptImage[]): Promise<void>;
     /** Injects a user message into the currently active turn without starting a new turn. */
-    steerPrompt?(text: string, images?: SdkPromptImage[]): Promise<void>;
+    steerPrompt?(text: string, images?: SdkPromptImage[], opts?: SdkSteerOptions): Promise<void>;
     interrupt(opts?: { force?: boolean }): Promise<void>;
     respondRequest(payload: Omit<SdkSessionRespondRequestPayload, "sessionId">): Promise<void>;
     /** What the agent can run right now when a prompt starts with `/name`. Absent = nothing to offer. */

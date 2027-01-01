@@ -26,6 +26,9 @@ export interface FakeQueryController {
     setModelCalls: Array<string | undefined>;
     setPermissionModeCalls: PermissionMode[];
     applyFlagSettingsCalls: Array<Record<string, unknown>>;
+    /** The tool calls moved to the background, in order. */
+    backgroundTasksCalls: Array<string | undefined>;
+    failBackgroundTasksError?: Error;
     failPermissionModeError?: Error;
     permissionRules: SDKPermissionRuleEntry[];
     failPermissionRulesError?: Error;
@@ -64,6 +67,7 @@ export function createFakeQueryFn(
             setModelCalls: [],
             setPermissionModeCalls: [],
             applyFlagSettingsCalls: [],
+            backgroundTasksCalls: [],
             permissionRules: [],
             closed: false,
             hangInterrupt: false,
@@ -167,6 +171,11 @@ export function createFakeQueryFn(
             },
             async applyFlagSettings(settings: Record<string, unknown>) {
                 ctrl.applyFlagSettingsCalls.push(settings);
+            },
+            async backgroundTasks(toolUseId?: string) {
+                ctrl.backgroundTasksCalls.push(toolUseId);
+                if (ctrl.failBackgroundTasksError) throw ctrl.failBackgroundTasksError;
+                return true;
             },
             async listPermissionRules() {
                 if (ctrl.failPermissionRulesError) throw ctrl.failPermissionRulesError;

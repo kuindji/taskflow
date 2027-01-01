@@ -47,11 +47,13 @@ import type {
     SdkSessionSetConfigPayload,
     SdkStreamEvent,
     SdkTodoEntry,
+    SdkSteerState,
     SdkTurnItem,
     SdkContextUsage,
     SdkUsageTotals,
     SdkUserInputOption,
     SdkUserInputQuestion,
+    SdkUserMessageItem,
 } from "@taskflow/shared";
 import {
     isSdkSlashCommandPrompt,
@@ -71,6 +73,7 @@ import type {
     SdkDriverStartContext,
     SdkMediaSink,
     SdkPromptImage,
+    SdkSteerOptions,
     SdkSessionDriver,
 } from "./types";
 import { promptImageAttachment, SdkDefinitivePreDeliveryError } from "./types";
@@ -1546,6 +1549,17 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         const liveUnstampedTurnItems = new Map<string, SdkTurnItem>();
         const pendingPrompts: Array<{ turnId: UUID; text: string; images: SdkPromptImage[] }> = [];
         const activeSteerUuids = new Set<UUID>();
+        /** Claude says when it takes a message; older versions don't. */
+        let reportsReads = false;
+        /** Steers that Claude hasn't read yet. */
+        const unreadSteers = new Map<
+            string,
+            { item: SdkUserMessageItem; readNow: boolean; received: boolean }
+        >();
+        /** The result of a turn that stays open for a steer Claude still holds. */
+        let heldResult: SDKResultMessage | null = null;
+        /** Commands and subagents that Claude's own turn waits for and that can be moved. */
+        const blockingToolUseIds = new Set<string>();
         // Resumed sessions start with an unknown prior spend/token baseline, so wait
         // for the first authoritative `result` before adding live message token deltas.
         let lastKnownSessionCostUsd: number | null = resumesConversation ? null : 0;
@@ -1871,20 +1885,90 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             createdAt: string,
             text: string,
             images: readonly SdkPromptImage[],
-        ): void => {
-            callbacks.onEvent({
-                type: "item.upsert",
-                item: {
-                    id: randomUUID(),
-                    turnId,
-                    createdAt,
-                    kind: "user_message",
-                    text,
-                    ...(images.length > 0
-                        ? { attachments: images.map(promptImageAttachment) }
-                        : {}),
-                },
-            });
+            steer?: SdkSteerState,
+        ): SdkUserMessageItem => {
+            const item: SdkUserMessageItem = {
+                id: randomUUID(),
+                turnId,
+                createdAt,
+                kind: "user_message",
+                text,
+                ...(images.length > 0 ? { attachments: images.map(promptImageAttachment) } : {}),
+                ...(steer ? { steer } : {}),
+            };
+            callbacks.onEvent({ type: "item.upsert", item });
+            return item;
+        };
+
+        const showSteer = (steer: { item: SdkUserMessageItem }, state: SdkSteerState): void => {
+            if (steer.item.steer === state) return;
+            steer.item = { ...steer.item, steer: state };
+            callbacks.onEvent({ type: "item.upsert", item: steer.item });
+        };
+
+        const markSteerRead = (uuid: string): void => {
+            const steer = unreadSteers.get(uuid);
+            if (!steer) return;
+            unreadSteers.delete(uuid);
+            showSteer(steer, "sent");
+        };
+
+        /** Claude gave up a message: no result will name it, so its turn must not wait for one. */
+        const dropSteer = (uuid: string): void => {
+            const steer = unreadSteers.get(uuid);
+            if (steer) {
+                unreadSteers.delete(uuid);
+                showSteer(steer, "unread");
+            }
+            const held = [...activeSteerUuids].find((id) => id === uuid);
+            if (!held) return;
+            activeSteerUuids.delete(held);
+            if (!heldResult) return;
+            const [next] = activeSteerUuids;
+            if (next) {
+                if (activePromptUuid === held) activePromptUuid = next;
+                return;
+            }
+            // Background work may have added to the totals since.
+            const sessionUsage = cumulativeSessionUsage
+                ? { ...cumulativeSessionUsage, ...contextUsage }
+                : undefined;
+            settleForegroundTurn(heldResult, undefined, sessionUsage);
+        };
+
+        /**
+         * Claude reads a steer between its steps, so a long command would keep it waiting. Moved to
+         * the background, the command goes on and Claude hears when it ends.
+         */
+        const moveBlockingWork = (): void => {
+            if (closing || forceStopping || interruptedTurnId !== null) return;
+            if (![...unreadSteers.values()].some((steer) => steer.readNow && steer.received))
+                return;
+            for (const toolUseId of blockingToolUseIds) {
+                blockingToolUseIds.delete(toolUseId);
+                // Without the move the steer is read when the command ends, as before.
+                queryRuntime.backgroundTasks(toolUseId).catch((error: unknown) => {
+                    console.warn("[claude-driver] Couldn't move work to the background:", error);
+                });
+            }
+        };
+
+        const handleCommandLifecycle = (uuid: string, state: string): void => {
+            reportsReads = true;
+            if (state === "queued") {
+                const steer = unreadSteers.get(uuid);
+                if (!steer) return;
+                steer.received = true;
+                // It may have been sent before Claude showed that it reports this.
+                showSteer(steer, "waiting");
+                moveBlockingWork();
+            } else if (state === "started" || state === "completed") {
+                // A steer that runs after the held result brings a result of its own.
+                if (activeSteerUuids.has(uuid as UUID)) heldResult = null;
+                markSteerRead(uuid);
+            } else if (state === "cancelled") {
+                dropSteer(uuid);
+            }
         };
 
         // Image bytes are read here, at dispatch, so a queued prompt reads them when it runs.
@@ -1899,6 +1983,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             activeTurnId = turnId;
             activePromptUuid = turnId;
             activeSteerUuids.clear();
+            unreadSteers.clear();
+            heldResult = null;
             accumulatedForegroundTurnUsage = null;
             activePromptIsSlashCommand = text.trimStart().startsWith("/");
             interruptedTurnId = null;
@@ -3308,6 +3394,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 if (!isRecord(block) || block.type !== "tool_result") continue;
                 const toolUseId = asString(block.tool_use_id);
                 if (!toolUseId) continue;
+                blockingToolUseIds.delete(toolUseId);
 
                 const existing = toolItemsById.get(toolUseId);
                 if (!existing) continue;
@@ -3610,6 +3697,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             if (lastMatchedSteerIdx >= 0) {
                 for (let i = 0; i <= lastMatchedSteerIdx; i += 1) {
                     activeSteerUuids.delete(orderedSteers[i]);
+                    markSteerRead(orderedSteers[i]);
                 }
             }
             if ((hasQueuedTurns || resultUuids.length > 0) && activeSteerUuids.size > 0) {
@@ -3625,9 +3713,18 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 if (sessionUsage) {
                     callbacks.onEvent({ type: "session.usage", usage: sessionUsage });
                 }
+                heldResult = msg;
                 return;
             }
 
+            settleForegroundTurn(msg, turnUsage, sessionUsage);
+        };
+
+        const settleForegroundTurn = (
+            msg: SDKResultMessage,
+            turnUsage: SdkUsageTotals | undefined,
+            sessionUsage: SdkUsageTotals | undefined,
+        ): void => {
             // Settle only foreground-turn-owned backgroundEndsWithFinalResponse commands.
             // Subagent-owned commands remain pending until their owning tool_result or
             // task_notification finishes so long-lived background agents keep real outcomes.
@@ -3691,6 +3788,9 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             activeTurnId = null;
             activePromptUuid = null;
             activeSteerUuids.clear();
+            unreadSteers.clear();
+            heldResult = null;
+            blockingToolUseIds.clear();
             interruptedTurnId = null;
 
             if (turnId !== null && status !== "completed") {
@@ -3748,6 +3848,15 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         };
 
         const handleSdkMessage = (msg: SDKMessage) => {
+            // The SDK passes this frame on but has no type for it.
+            const frame: unknown = msg;
+            if (isRecord(frame) && frame.type === "command_lifecycle") {
+                const uuid = asString(frame.command_uuid);
+                const state = asString(frame.state);
+                if (uuid && state) handleCommandLifecycle(uuid, state);
+                return;
+            }
+
             if (msg.type === "conversation_reset") {
                 const nextConversationId =
                     (typeof msg.new_conversation_id === "string" &&
@@ -3906,9 +4015,23 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 return;
             }
 
+            if (msg.type === "system" && msg.subtype === "task_started") {
+                const toolUseId = msg.tool_use_id;
+                // What a subagent runs holds up only that subagent.
+                const isNested =
+                    msg.parent_task_id !== undefined ||
+                    (toolUseId !== undefined && Boolean(toolParentById.get(toolUseId)));
+                if (toolUseId && msg.is_backgrounded === false && !isNested) {
+                    blockingToolUseIds.add(toolUseId);
+                    moveBlockingWork();
+                }
+                return;
+            }
+
             if (msg.type === "system" && msg.subtype === "task_notification") {
                 hasPendingBackgroundWork = true;
                 const toolUseId = backgroundTaskToToolUseId.get(msg.task_id) ?? msg.tool_use_id;
+                if (toolUseId) blockingToolUseIds.delete(toolUseId);
                 backgroundTaskToToolUseId.delete(msg.task_id);
                 const existing = toolUseId ? toolItemsById.get(toolUseId) : undefined;
                 const isCompleted = msg.status === "completed";
@@ -4086,6 +4209,9 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 activeTurnId = null;
                 activePromptUuid = null;
                 activeSteerUuids.clear();
+                unreadSteers.clear();
+                heldResult = null;
+                blockingToolUseIds.clear();
                 accumulatedForegroundTurnUsage = null;
                 callbacks.onEvent({
                     type: "turn.completed",
@@ -4282,7 +4408,11 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 }
             },
 
-            steerPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
+            steerPrompt: async (
+                text: string,
+                images: SdkPromptImage[] = [],
+                opts?: SdkSteerOptions,
+            ): Promise<void> => {
                 if (closed || forceStopping || pendingStopOps.size > 0 || treeStopConfirmed) {
                     throw new SdkDefinitivePreDeliveryError(
                         closed || treeStopConfirmed
@@ -4309,7 +4439,18 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 const steerUuid = randomUUID();
                 const now = new Date().toISOString();
                 activeSteerUuids.add(steerUuid);
-                emitPromptUserItem(targetTurnId, now, text, images);
+                const item = emitPromptUserItem(
+                    targetTurnId,
+                    now,
+                    text,
+                    images,
+                    reportsReads ? "waiting" : "sent",
+                );
+                unreadSteers.set(steerUuid, {
+                    item,
+                    readNow: opts?.readNow === true,
+                    received: false,
+                });
                 promptQueue.push({
                     type: "user",
                     uuid: steerUuid,
