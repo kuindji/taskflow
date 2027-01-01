@@ -28,6 +28,7 @@ import { createPushNotifier, type PushNotifier } from "./services/push/push-noti
 import { createRelayClient } from "./services/push/relay-client";
 import { TailscaleServeService } from "./services/tailscale-serve";
 import { registerMobileHandlers } from "./handlers/mobile";
+import { repairTaskFolder } from "./services/task-folder-repair";
 import { TaskStore } from "./services/task-store";
 import { createMediaStore } from "./services/media/media-store";
 import { createClosedChatStore } from "./services/closed-chat-store";
@@ -216,6 +217,16 @@ async function main() {
             mediaStore,
         });
         await store.init();
+        for (const dir of [config.tasksDir, config.archiveDir]) {
+            // Not awaited: thousands of leftovers must not hold up the start.
+            void repairTaskFolder(dir)
+                .then((removed) => {
+                    if (removed > 0) console.log(`Deleted ${removed} leftover files in ${dir}`);
+                })
+                .catch((error: unknown) => {
+                    console.error(`Could not clean up ${dir}:`, error);
+                });
+        }
         const browserTabService = createBrowserTabService({
             store: new BrowserTabStore(config.browserTabsFile),
             hostClient: createBrowserHostClient(),
