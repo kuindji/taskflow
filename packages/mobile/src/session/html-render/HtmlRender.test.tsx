@@ -167,6 +167,11 @@ await mock.module("expo-glass-effect", () => ({
     isLiquidGlassAvailable: () => false,
 }));
 
+await mock.module("../../native/back-swipe-guard", () => ({
+    BackSwipeGuard: (props: { children?: ReactNode }) =>
+        createElement("div", { "data-testid": "back-swipe-guard" }, props.children),
+}));
+
 const { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } = await import("react");
 
 await mock.module("react-native-webview", () => {
@@ -449,6 +454,19 @@ describe("HtmlRenderRow and HtmlRenderScreen", () => {
 });
 
 describe("HtmlRenderView", () => {
+    test("keeps the page inside the back swipe guard", () => {
+        const url = "https://machine.ts.net/api/media/tok1";
+        const fake = makeFakeCache({ status: "ready", url, expiresAt: 10_000 }, () =>
+            Promise.resolve({ url, expiresAt: 10_000 }),
+        );
+        const { container } = mount(<HtmlRenderRow row={ROW} width={358} onExpand={() => {}} />, {
+            cache: fake.cache,
+        });
+        expect(
+            container.querySelector('[data-testid="back-swipe-guard"] [data-testid="webview"]'),
+        ).not.toBeNull();
+    });
+
     test("includes #theme= in source.uri and ignores background re-mints", () => {
         const fake = makeFakeCache(
             { status: "ready", url: "https://machine.ts.net/api/media/tok1", expiresAt: 60_000 },

@@ -32,6 +32,7 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { useConnection } from "../../connection/useConnection";
 import { mobileHtmlRenderTheme } from "../../lib/html-render-theme";
 import { webLinkUrl } from "../../lib/web-link";
+import { BackSwipeGuard } from "../../native/back-swipe-guard";
 import { useTheme } from "../../theme/useTheme";
 import { TYPE } from "../../ui/type";
 import { webViewScrollProps, type PageOverflow } from "./web-view-scroll";
@@ -323,95 +324,104 @@ function HtmlRenderViewBody(props: {
             onTouchEnd={handleTouchEnd}>
             {source !== null && renderKey !== null && !failed && !recovering ? (
                 <>
-                    <WebView<object>
-                        key={renderKey}
-                        ref={webViewRef}
-                        source={source}
-                        accessibilityLabel={title}
-                        style={styles.webView}
-                        allowsInlineMediaPlayback
-                        contentInsetAdjustmentBehavior={nested ? "never" : "automatic"}
-                        decelerationRate={webViewDecelerationRate}
-                        overScrollMode={nested ? "never" : "always"}
-                        {...scrollProps}
-                        originWhitelist={ORIGIN_WHITELIST}
-                        onShouldStartLoadWithRequest={(request) =>
-                            !request.isTopFrame
-                                ? ALLOWED_SUBFRAME_URL.test(request.url)
-                                : withoutFragment(request.url) === withoutFragment(source.uri)
-                        }
-                        onOpenWindow={(event) => {
-                            const safeUrl = webLinkUrl(event.nativeEvent.targetUrl);
-                            if (safeUrl) void Linking.openURL(safeUrl).catch(() => {});
-                        }}
-                        onLoadProgress={(event) => {
-                            const progress = event.nativeEvent.progress;
-                            if (
-                                loadingWebView &&
-                                !domReadyRef.current &&
-                                progress > lastProgressRef.current
-                            ) {
-                                lastProgressRef.current = progress;
-                                armLoadTimer();
+                    <BackSwipeGuard style={styles.webView}>
+                        <WebView<object>
+                            key={renderKey}
+                            ref={webViewRef}
+                            source={source}
+                            accessibilityLabel={title}
+                            style={styles.webView}
+                            allowsInlineMediaPlayback
+                            contentInsetAdjustmentBehavior={nested ? "never" : "automatic"}
+                            decelerationRate={webViewDecelerationRate}
+                            overScrollMode={nested ? "never" : "always"}
+                            {...scrollProps}
+                            originWhitelist={ORIGIN_WHITELIST}
+                            onShouldStartLoadWithRequest={(request) =>
+                                !request.isTopFrame
+                                    ? ALLOWED_SUBFRAME_URL.test(request.url)
+                                    : withoutFragment(request.url) === withoutFragment(source.uri)
                             }
-                        }}
-                        onLoadEnd={(event) => {
-                            // iOS ReactNativeHistoryShim fires onLoadingFinish for head
-                            // history.replaceState while WKWebView is still loading (loading: true).
-                            // Real Fabric didFinishNavigation emits loading: false (and maps absent
-                            // navigationType to "other").
-                            if (event?.nativeEvent?.loading) return;
-                            if (recoveringRef.current || erroredKeyRef.current === renderKey)
-                                return;
-                            autoRetriedRef.current = false;
-                            markPageReady();
-                        }}
-                        onError={handleWebViewFailure}
-                        onHttpError={handleWebViewFailure}
-                        onContentProcessDidTerminate={handleWebViewFailure}
-                        onRenderProcessGone={handleWebViewFailure}
-                        injectedJavaScriptBeforeContentLoaded={DOM_READY_SCRIPT}
-                        injectedJavaScript={
-                            nested
-                                ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-                                : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-                        }
-                        onMessage={(event: WebViewMessageEvent) => {
-                            const message = parseMessage(event.nativeEvent.data);
-                            if (isDomReadyMessage(message)) {
-                                domReadyRef.current = true;
+                            onOpenWindow={(event) => {
+                                const safeUrl = webLinkUrl(event.nativeEvent.targetUrl);
+                                if (safeUrl) void Linking.openURL(safeUrl).catch(() => {});
+                            }}
+                            onLoadProgress={(event) => {
+                                const progress = event.nativeEvent.progress;
+                                if (
+                                    loadingWebView &&
+                                    !domReadyRef.current &&
+                                    progress > lastProgressRef.current
+                                ) {
+                                    lastProgressRef.current = progress;
+                                    armLoadTimer();
+                                }
+                            }}
+                            onLoadEnd={(event) => {
+                                // iOS ReactNativeHistoryShim fires onLoadingFinish for head
+                                // history.replaceState while WKWebView is still loading (loading: true).
+                                // Real Fabric didFinishNavigation emits loading: false (and maps absent
+                                // navigationType to "other").
+                                if (event?.nativeEvent?.loading) return;
                                 if (recoveringRef.current || erroredKeyRef.current === renderKey)
                                     return;
-                                // Every document sends this once, a reload too. Only the first
-                                // document of a mount has the theme in its URL: the bootstrap strips
-                                // the fragment, so a reload starts from the baseline theme.
-                                const reloaded = firstDocumentKeyRef.current === renderKey;
-                                firstDocumentKeyRef.current = renderKey;
-                                shownThemeKeyRef.current = null;
-                                markPageReady(reloaded);
-                                return;
+                                autoRetriedRef.current = false;
+                                markPageReady();
+                            }}
+                            onError={handleWebViewFailure}
+                            onHttpError={handleWebViewFailure}
+                            onContentProcessDidTerminate={handleWebViewFailure}
+                            onRenderProcessGone={handleWebViewFailure}
+                            injectedJavaScriptBeforeContentLoaded={DOM_READY_SCRIPT}
+                            injectedJavaScript={
+                                nested
+                                    ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+                                    : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
                             }
-                            const image = readHtmlRenderImageRequest(message);
-                            if (image !== undefined) {
-                                const touchAt = lastTouchAtRef.current;
-                                const age = Date.now() - touchAt;
-                                if (touchAt === 0 || age < 0 || age > USER_ACTIVATION_WINDOW_MS) {
+                            onMessage={(event: WebViewMessageEvent) => {
+                                const message = parseMessage(event.nativeEvent.data);
+                                if (isDomReadyMessage(message)) {
+                                    domReadyRef.current = true;
+                                    if (
+                                        recoveringRef.current ||
+                                        erroredKeyRef.current === renderKey
+                                    )
+                                        return;
+                                    // Every document sends this once, a reload too. Only the first
+                                    // document of a mount has the theme in its URL: the bootstrap strips
+                                    // the fragment, so a reload starts from the baseline theme.
+                                    const reloaded = firstDocumentKeyRef.current === renderKey;
+                                    firstDocumentKeyRef.current = renderKey;
+                                    shownThemeKeyRef.current = null;
+                                    markPageReady(reloaded);
                                     return;
                                 }
-                                lastTouchAtRef.current = 0;
-                                const item = mediaItemFromDestination(image.src, {
-                                    name: image.name,
-                                    kind: "image",
-                                });
-                                if (item && item.kind === "image") {
-                                    media?.openViewer([item], 0);
+                                const image = readHtmlRenderImageRequest(message);
+                                if (image !== undefined) {
+                                    const touchAt = lastTouchAtRef.current;
+                                    const age = Date.now() - touchAt;
+                                    if (
+                                        touchAt === 0 ||
+                                        age < 0 ||
+                                        age > USER_ACTIVATION_WINDOW_MS
+                                    ) {
+                                        return;
+                                    }
+                                    lastTouchAtRef.current = 0;
+                                    const item = mediaItemFromDestination(image.src, {
+                                        name: image.name,
+                                        kind: "image",
+                                    });
+                                    if (item && item.kind === "image") {
+                                        media?.openViewer([item], 0);
+                                    }
+                                    return;
                                 }
-                                return;
-                            }
-                            const nextOverflow = nested ? readOverflowMessage(message) : null;
-                            if (nextOverflow !== null) setOverflow(nextOverflow);
-                        }}
-                    />
+                                const nextOverflow = nested ? readOverflowMessage(message) : null;
+                                if (nextOverflow !== null) setOverflow(nextOverflow);
+                            }}
+                        />
+                    </BackSwipeGuard>
                     {loaded ? null : (
                         <View pointerEvents="none" style={styles.spinnerOverlay}>
                             <ActivityIndicator color={uiTheme.mutedForeground} />

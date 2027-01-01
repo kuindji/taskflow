@@ -118,6 +118,7 @@ await mock.module("react-native-webview", () => ({
     WebView: () => null,
 }));
 
+await mock.module("../native/back-swipe-guard", () => ({ BackSwipeGuard: () => null }));
 await mock.module("./AssistantText", () => ({ AssistantText: () => null }));
 await mock.module("./PlanCard", () => ({ PlanCard: () => null }));
 await mock.module("./UserTurn", () => ({ UserTurn: () => null }));
