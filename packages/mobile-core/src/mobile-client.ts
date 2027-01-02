@@ -719,6 +719,8 @@ export class MobileClient implements SdkTransport {
         this.reconnectPolicy.setConnected(true);
     }
 
+    private networkChangedWhileBackgrounded = false;
+
     private readonly handleLifecycle = (signal: LifecycleSignal): void => {
         if (this.manualDisconnect) return;
         switch (signal) {
@@ -730,6 +732,11 @@ export class MobileClient implements SdkTransport {
                 return;
             case "foreground-long": {
                 this.backgrounded = false;
+                if (this.networkChangedWhileBackgrounded) {
+                    this.networkChangedWhileBackgrounded = false;
+                    this.redialNow();
+                    return;
+                }
                 const ws = this.ws;
                 if (ws && this.settleCurrentAttempt === null && ws.readyState === WS_OPEN) {
                     this.probeAfterLongWake(ws);
@@ -741,6 +748,11 @@ export class MobileClient implements SdkTransport {
             }
             case "foreground-probe": {
                 this.backgrounded = false;
+                if (this.networkChangedWhileBackgrounded) {
+                    this.networkChangedWhileBackgrounded = false;
+                    this.redialNow();
+                    return;
+                }
                 if (this.status === "connected") {
                     this.resetBackoff();
                     void this.runHeartbeat();
@@ -759,6 +771,10 @@ export class MobileClient implements SdkTransport {
                 return;
             }
             case "network-changed":
+                if (this.backgrounded) {
+                    this.networkChangedWhileBackgrounded = true;
+                    return;
+                }
                 this.redialNow();
                 return;
         }

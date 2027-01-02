@@ -3647,12 +3647,16 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 turnSteers.push(steerEntry);
 
                 try {
-                    await rpc.request("turn/steer", {
-                        threadId,
-                        expectedTurnId: targetTurnId,
-                        clientUserMessageId: steerId,
-                        input: buildTurnInput(text, images),
-                    });
+                    await rpc.request(
+                        "turn/steer",
+                        {
+                            threadId,
+                            expectedTurnId: targetTurnId,
+                            clientUserMessageId: steerId,
+                            input: buildTurnInput(text, images),
+                        },
+                        { timeoutMs: 30_000 },
+                    );
                 } catch (err) {
                     const idx = turnSteers.indexOf(steerEntry);
                     if (idx >= 0) turnSteers.splice(idx, 1);
@@ -3676,10 +3680,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
 
                 if (steerEntry.matchedRawId === undefined) {
                     const createdAt = new Date().toISOString();
-                    itemCreatedAt.set(fallbackId, createdAt);
-                    if (attachments.length > 0) {
-                        userAttachmentsById.set(fallbackId, attachments);
-                    }
+                    const alreadyCompleted = completedTurnIds.has(targetTurnId);
                     const item: SdkTurnItem = {
                         id: fallbackId,
                         turnId: targetTurnId,
@@ -3688,9 +3689,15 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         text,
                         ...(attachments.length > 0 ? { attachments } : {}),
                         // The turn may have ended while Codex answered.
-                        steer: completedTurnIds.has(targetTurnId) ? "unread" : "waiting",
+                        steer: alreadyCompleted ? "unread" : "waiting",
                     };
-                    activeItemsById.set(fallbackId, item);
+                    if (!alreadyCompleted) {
+                        itemCreatedAt.set(fallbackId, createdAt);
+                        if (attachments.length > 0) {
+                            userAttachmentsById.set(fallbackId, attachments);
+                        }
+                        activeItemsById.set(fallbackId, item);
+                    }
                     emitEvent({ type: "item.upsert", item });
                 }
             },

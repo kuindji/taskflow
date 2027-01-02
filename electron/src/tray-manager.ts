@@ -181,35 +181,46 @@ async function fetchTrayState(origin: string): Promise<void> {
     }
 }
 
+let trayRefreshInFlight = false;
+
 /** Polls every attached backend; the icon shows the most urgent state among them. */
 async function refreshBackgroundTrayState(): Promise<void> {
-    const origins = new Set(deps.getAttachedBackends().map((entry) => entry.origin));
-    for (const origin of originTrayStates.keys()) {
-        if (!origins.has(origin)) originTrayStates.delete(origin);
-    }
-    await Promise.all([...origins].map((origin) => fetchTrayState(origin)));
+    if (trayRefreshInFlight) return;
+    trayRefreshInFlight = true;
+    try {
+        const origins = new Set(deps.getAttachedBackends().map((entry) => entry.origin));
+        for (const origin of originTrayStates.keys()) {
+            if (!origins.has(origin)) originTrayStates.delete(origin);
+        }
+        await Promise.all([...origins].map((origin) => fetchTrayState(origin)));
 
-    const states = [...originTrayStates]
-        .filter(([origin]) => origins.has(origin))
-        .map(([, state]) => state);
-    const nextState: TrayState = states.includes("attention")
-        ? "attention"
-        : states.includes("working")
-          ? "working"
-          : null;
-    if (nextState === backgroundTrayState) return;
+        const states = [...originTrayStates]
+            .filter(([origin]) => origins.has(origin))
+            .map(([, state]) => state);
+        const nextState: TrayState = states.includes("attention")
+            ? "attention"
+            : states.includes("working")
+              ? "working"
+              : null;
+        if (nextState === backgroundTrayState) return;
 
-    backgroundTrayState = nextState;
-    const mainWindow = deps.getMainWindow();
-    if (!mainWindow || !rendererTrayStateSynced) {
-        updateTrayIcon();
+        backgroundTrayState = nextState;
+        const mainWindow = deps.getMainWindow();
+        if (!mainWindow || !rendererTrayStateSynced) {
+            updateTrayIcon();
+        }
+    } finally {
+        trayRefreshInFlight = false;
     }
 }
 
 function startTrayStatePolling(): void {
     if (trayStatePollTimer) return;
-    void refreshBackgroundTrayState();
+    if (!deps.getMainWindow() || !rendererTrayStateSynced) {
+        void refreshBackgroundTrayState();
+    }
     trayStatePollTimer = setInterval(() => {
+        if (deps.getMainWindow() && rendererTrayStateSynced) return;
         void refreshBackgroundTrayState();
     }, 1000);
 }
@@ -231,6 +242,9 @@ function resetRendererTraySync(): void {
 }
 
 function onWindowClosed(): void {
+    if (rendererTrayStateSynced) {
+        backgroundTrayState = rendererTrayState;
+    }
     rendererTrayStateSynced = false;
     void refreshBackgroundTrayState();
     updateTrayIcon();

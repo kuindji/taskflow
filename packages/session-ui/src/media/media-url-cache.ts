@@ -328,6 +328,17 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
         );
     };
 
+    const MAX_IDLE_ENTRIES = 256;
+    const evictIdleIfNeeded = () => {
+        if (entries.size <= MAX_IDLE_ENTRIES) return;
+        for (const [key, entry] of entries) {
+            if (entries.size <= MAX_IDLE_ENTRIES) break;
+            if (entry.retainCount > 0 || entry.minting || entry.waiters.length > 0) continue;
+            cancelTimer(entry);
+            entries.delete(key);
+        }
+    };
+
     const ensureEntry = (sessionId: string, resource: SdkMediaResource): Entry => {
         const key = mediaResourceKey(sessionId, resource);
         let entry = entries.get(key);
@@ -347,6 +358,7 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
                 waiters: [],
             };
             entries.set(key, entry);
+            evictIdleIfNeeded();
         }
         return entry;
     };

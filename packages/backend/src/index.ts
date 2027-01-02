@@ -802,6 +802,12 @@ async function main() {
                 const project = await store.getProject(projectId);
                 return project?.name ?? "";
             },
+            isOwnerAbsent: async (owner) =>
+                owner.master
+                    ? false
+                    : (await store.ownerRecordState(
+                          owner.taskId ? { taskId: owner.taskId } : { projectId: owner.projectId },
+                      )) === "absent",
         });
 
         const [recoveryTasks, recoveryProjects] = await Promise.all([
@@ -840,8 +846,10 @@ async function main() {
             },
             changeTracker,
             server.broadcast,
-            (projectId, work) => sessionLifecycle.withProjectRemoval(projectId, work),
+            (projectId, work, opts) => sessionLifecycle.withProjectRemoval(projectId, work, opts),
             simTabService,
+            flowStore,
+            flowRunner,
         );
         registerTaskHandlers({
             router,
@@ -1141,8 +1149,8 @@ async function main() {
             remoteAgentService,
             withTaskCascadeRemoval: (taskId, work, opts) =>
                 sessionLifecycle.withTaskCascadeRemoval(taskId, work, opts),
-            withProjectRemoval: (projectId, work) =>
-                sessionLifecycle.withProjectRemoval(projectId, work),
+            withProjectRemoval: (projectId, work, opts) =>
+                sessionLifecycle.withProjectRemoval(projectId, work, opts),
             isSendingHeld: () => sdkSessionManager.isSendingHeld(),
             restartResumer,
             restartCoordinator,

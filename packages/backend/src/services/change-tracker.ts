@@ -9,6 +9,8 @@ const POLL_INTERVAL_LARGE = 10_000;
 const FETCH_INTERVAL = 600_000;
 const LARGE_CHANGESET_THRESHOLD = 200;
 const MAX_UNTRACKED_FILE_SIZE = 1_048_576; // 1MB
+const MAX_UNTRACKED_FILES_TO_COUNT = 200;
+const MAX_UNTRACKED_TOTAL_BYTES = 16 * 1_048_576; // 16MB
 const FILE_CHANGE_DEBOUNCE = 300;
 // Targets whose stats keep coming back unchanged are polled less and less often;
 // any file change, git action, or fetched ref update snaps them back to the front
@@ -274,13 +276,26 @@ export class ChangeTracker {
         // Get status for branch, ahead count, and untracked file list
         const status = await this.git.status(repoPath);
 
-        // Count lines in untracked files from disk
+        // Count lines in untracked files from disk (capped so giant unignored
+        // build folders cannot stall polling; `fileCount` stays exact).
         let untrackedAdditions = 0;
+        let untrackedBytesScanned = 0;
+        let untrackedFilesCounted = 0;
         const untrackedFiles = status.unstagedFiles.filter((f) => f.status === "untracked");
         for (const file of untrackedFiles) {
-            untrackedAdditions += await this.countFileLines(
+            if (
+                untrackedFilesCounted >= MAX_UNTRACKED_FILES_TO_COUNT ||
+                untrackedBytesScanned >= MAX_UNTRACKED_TOTAL_BYTES
+            ) {
+                break;
+            }
+            const counted = await this.countFileLines(
                 file.absolutePath ?? join(repoPath, file.path),
+                MAX_UNTRACKED_TOTAL_BYTES - untrackedBytesScanned,
             );
+            untrackedAdditions += counted.lines;
+            untrackedBytesScanned += counted.bytes;
+            untrackedFilesCounted += 1;
         }
 
         const additions =
@@ -314,16 +329,29 @@ export class ChangeTracker {
         return { stats, layout };
     }
 
-    private async countFileLines(filePath: string): Promise<number> {
+    private async countFileLines(
+        filePath: string,
+        remainingBudget: number,
+    ): Promise<{ lines: number; bytes: number }> {
         try {
             const info = await stat(filePath);
-            if (!info.isFile() || info.size > MAX_UNTRACKED_FILE_SIZE) return 0;
-            const content = await readFile(filePath, "utf-8");
-            // Count newlines; a file with content but no newline still has 1 line
-            const newlines = content.split("\n").length;
-            return content.endsWith("\n") ? newlines - 1 : newlines;
+            if (
+                !info.isFile() ||
+                info.size === 0 ||
+                info.size > MAX_UNTRACKED_FILE_SIZE ||
+                info.size > remainingBudget
+            ) {
+                return { lines: 0, bytes: 0 };
+            }
+            const content = await readFile(filePath);
+            let newlines = 0;
+            for (let i = 0; i < content.length; i++) {
+                if (content[i] === 0x0a) newlines += 1;
+            }
+            const lines = content[content.length - 1] === 0x0a ? newlines : newlines + 1;
+            return { lines, bytes: content.length };
         } catch {
-            return 0;
+            return { lines: 0, bytes: 0 };
         }
     }
 

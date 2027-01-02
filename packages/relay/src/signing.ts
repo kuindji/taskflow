@@ -4,6 +4,13 @@ import { fromBase64, fromBase64Url, toBase64Url, utf8, type Bytes } from "./byte
 /** Apple wants a token reused for at least 20 minutes and refuses one older than an hour. */
 const STEP_SECONDS = 40 * 60;
 
+/** Milliseconds until the next quantized JWT step boundary. */
+export function msUntilNextTokenStep(now: number): number {
+    const stepMs = STEP_SECONDS * 1000;
+    const nextStepMs = (Math.floor(now / stepMs) + 1) * stepMs;
+    return Math.max(1000, nextStepMs - now);
+}
+
 interface ApnsKey {
     /** PEM */
     p8: string;

@@ -216,20 +216,37 @@ async function readRemoteToken(
     return { failure: classifyTunnelFailure(stderr, code) };
 }
 
+const TUNNEL_STDERR_HEAD_LIMIT = 16 * 1024;
+const TUNNEL_STDERR_TAIL_LIMIT = 48 * 1024;
+
 function spawnTunnel(record: BackendRecord, localPort: number, backendPort: number) {
     const child = spawn("ssh", buildTunnelArgs(record, localPort, backendPort), {
         stdio: ["ignore", "ignore", "pipe"],
     });
-    let stderr = "";
+    let stderrHead = "";
+    let stderrTail = "";
+    let truncated = false;
+    const appendStderr = (text: string) => {
+        if (!truncated) {
+            stderrHead += text;
+            if (stderrHead.length > TUNNEL_STDERR_HEAD_LIMIT + TUNNEL_STDERR_TAIL_LIMIT) {
+                stderrTail = stderrHead.slice(-TUNNEL_STDERR_TAIL_LIMIT);
+                stderrHead = stderrHead.slice(0, TUNNEL_STDERR_HEAD_LIMIT);
+                truncated = true;
+            }
+        } else {
+            stderrTail = (stderrTail + text).slice(-TUNNEL_STDERR_TAIL_LIMIT);
+        }
+    };
     child.stderr?.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString();
+        appendStderr(chunk.toString());
     });
     child.on("error", (error) => {
-        stderr += error.message;
+        appendStderr(error.message);
     });
     return {
         child,
-        readStderr: () => stderr,
+        readStderr: () => (truncated ? `${stderrHead}\n...\n${stderrTail}` : stderrHead),
     };
 }
 

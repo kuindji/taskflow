@@ -733,24 +733,46 @@ export const SdkSessionView = memo(function SdkSessionView({
                 : null,
         [queuedEdit],
     );
-    const timelineFooter = hasQueuedRows ? (
-        <SdkQueuedPrompts
-            queuedPrompts={queuedPrompts}
-            optimisticQueuedPrompts={optimisticQueuedPrompts}
-            queueHeld={queueHeld}
-            isRunning={isRunning}
-            activeSteering={activeSteering}
-            pendingRequestsCount={pendingRequests.length}
-            editingPromptId={queuedEdit?.promptId ?? null}
-            readOnly={readOnly}
-            isMac={isMac}
-            onEdit={handleBeginQueuedEdit}
-            onCancelEdit={handleCancelQueuedEdit}
-            onRemove={handleRemoveQueued}
-            onReorder={handleReorderQueued}
-            onSendNow={handlePromoteQueued}
-        />
-    ) : null;
+    const editingPromptId = queuedEdit?.promptId ?? null;
+    const pendingRequestsCount = pendingRequests.length;
+    const timelineFooter = useMemo(
+        () =>
+            hasQueuedRows ? (
+                <SdkQueuedPrompts
+                    queuedPrompts={queuedPrompts}
+                    optimisticQueuedPrompts={optimisticQueuedPrompts}
+                    queueHeld={queueHeld}
+                    isRunning={isRunning}
+                    activeSteering={activeSteering}
+                    pendingRequestsCount={pendingRequestsCount}
+                    editingPromptId={editingPromptId}
+                    readOnly={readOnly}
+                    isMac={isMac}
+                    onEdit={handleBeginQueuedEdit}
+                    onCancelEdit={handleCancelQueuedEdit}
+                    onRemove={handleRemoveQueued}
+                    onReorder={handleReorderQueued}
+                    onSendNow={handlePromoteQueued}
+                />
+            ) : null,
+        [
+            hasQueuedRows,
+            queuedPrompts,
+            optimisticQueuedPrompts,
+            queueHeld,
+            isRunning,
+            activeSteering,
+            pendingRequestsCount,
+            editingPromptId,
+            readOnly,
+            isMac,
+            handleBeginQueuedEdit,
+            handleCancelQueuedEdit,
+            handleRemoveQueued,
+            handleReorderQueued,
+            handlePromoteQueued,
+        ],
+    );
 
     const [pane, setPane] = useState<HTMLDivElement | null>(null);
     const [floating, setFloating] = useState<HTMLDivElement | null>(null);

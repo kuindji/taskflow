@@ -36,6 +36,8 @@ interface FlowRunnerDeps {
     track?: (work: Promise<void>) => void;
     broadcast: (msg: { type: string; payload: unknown }) => void;
     getOwnerDescription: (owner: FlowOwner) => Promise<string>;
+    /** Returns true only when the owner is confirmed absent (never when unreadable). */
+    isOwnerAbsent?: (owner: FlowOwner) => Promise<boolean>;
 }
 
 interface SessionFlowMapping {
@@ -455,6 +457,12 @@ class FlowRunner {
 
     async recoverInterruptedRuns(recoverableSessionIds?: ReadonlySet<string>): Promise<void> {
         for (const run of await this.deps.flowStore.getAllActiveRuns()) {
+            const owner = this.ownerFromRun(run);
+            if (this.deps.isOwnerAbsent && (await this.deps.isOwnerAbsent(owner))) {
+                const ownerId = this.getOwnerId(owner);
+                await this.failFlowByIds(ownerId, run.flowId);
+                continue;
+            }
             if (run.status !== "running") continue;
             run.status = "paused";
             const action = run.actions[run.currentActionIndex];

@@ -1,5 +1,5 @@
 // Ported from t3code (MIT): apps/web/src/components/chat/HtmlRenderFrame.tsx at 6e8a3394 (inline HTML render frame).
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
     HTML_RENDER_COLUMN_WIDTH,
     HTML_RENDER_FULLSCREEN_PARAM,
@@ -219,7 +219,7 @@ function HtmlRenderFrameBody({
     );
 }
 
-export function HtmlRenderFrame({
+export const HtmlRenderFrame = memo(function HtmlRenderFrame({
     itemId,
     render,
 }: {
@@ -229,4 +229,4 @@ export function HtmlRenderFrame({
     const media = useSessionMedia();
     if (!media?.htmlRenderSupported) return null;
     return <HtmlRenderFrameBody itemId={itemId} render={render} media={media} />;
-}
+});

@@ -1,9 +1,46 @@
 import type { SdkFileSearchMatch } from "../types/sdk";
 
-const SEARCH_GROUP_HEADER_RE = /^((?:[A-Za-z]:)?[^:\r\n]*?(?:[/\\][^:\r\n]+|\.[A-Za-z0-9]+)):$/;
 const SEARCH_EXTENSIONLESS_GROUP_HEADER_RE = /^([A-Za-z0-9._-]+):$/;
 const SEARCH_GROUP_LINE_RE = /^Line (\d+):(.*)$/;
 const SEARCH_FOUND_HEADER_RE = /^Found \d+ matches?$/;
+const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
+
+/**
+ * Matches a grouped search file header (`path:`) in linear time without overlapping quantifiers.
+ * Supports Windows drive prefixes like `C:\foo\bar.ts:` while rejecting extra colons.
+ */
+function matchSearchGroupHeader(line: string): string | null {
+    if (!line.endsWith(":") || line.length < 2 || line.includes("\r") || line.includes("\n")) {
+        return null;
+    }
+    const candidate = line.slice(0, -1);
+    const bodyStart = WINDOWS_DRIVE_PREFIX_RE.test(candidate) ? 2 : 0;
+    if (candidate.indexOf(":", bodyStart) !== -1) return null;
+    const body = candidate.slice(bodyStart);
+    const slashIdx = Math.max(body.lastIndexOf("/"), body.lastIndexOf("\\"));
+    if (slashIdx >= 0 && slashIdx < body.length - 1) return candidate;
+    if (/\.[A-Za-z0-9]+$/.test(body)) return candidate;
+    return null;
+}
+
+/**
+ * Matches an unnumbered `path:preview` line in linear time where `path` has no whitespace
+ * and looks like a file path (contains a path separator or extension).
+ */
+function matchUnnumberedSearchLine(line: string): { path: string; preview: string } | null {
+    const start = WINDOWS_DRIVE_PREFIX_RE.test(line) ? 2 : 0;
+    const colonIdx = line.indexOf(":", start);
+    if (colonIdx <= start || colonIdx >= line.length - 1) return null;
+    const pathPart = line.slice(0, colonIdx);
+    if (/\s/.test(pathPart)) return null;
+    const body = pathPart.slice(start);
+    const slashIdx = Math.max(body.lastIndexOf("/"), body.lastIndexOf("\\"));
+    const dotIdx = body.lastIndexOf(".");
+    const hasPathSegment = slashIdx >= 0 && slashIdx < body.length - 1;
+    const hasExtension = dotIdx >= 0 && dotIdx < body.length - 1;
+    if (!hasPathSegment && !hasExtension) return null;
+    return { path: pathPart, preview: line.slice(colonIdx + 1) };
+}
 
 export function isSearchGroupMatchLine(line: string): boolean {
     return SEARCH_GROUP_LINE_RE.test(line.trim());
@@ -60,9 +97,9 @@ export function advanceSearchGroupState(
             activeGroup = undefined;
             return;
         }
-        const headerMatch = SEARCH_GROUP_HEADER_RE.exec(line);
-        if (headerMatch) {
-            activeGroup = headerMatch[1].trim();
+        const headerPath = matchSearchGroupHeader(line);
+        if (headerPath !== null) {
+            activeGroup = headerPath.trim();
             return;
         }
         const extlessMatch = SEARCH_EXTENSIONLESS_GROUP_HEADER_RE.exec(line);
@@ -178,14 +215,14 @@ export function parseStructuredSearchOutputText(
                 continue;
             }
         }
-        const groupHeaderMatch =
-            SEARCH_GROUP_HEADER_RE.exec(line) ??
+        const groupHeaderPath =
+            matchSearchGroupHeader(line) ??
             (lineIdx + 1 < lines.length && SEARCH_GROUP_LINE_RE.test(lines[lineIdx + 1])
-                ? SEARCH_EXTENSIONLESS_GROUP_HEADER_RE.exec(line)
+                ? (SEARCH_EXTENSIONLESS_GROUP_HEADER_RE.exec(line)?.[1] ?? null)
                 : null);
-        if (groupHeaderMatch) {
+        if (groupHeaderPath !== null) {
             closePendingGroup();
-            currentGroupPath = groupHeaderMatch[1].trim();
+            currentGroupPath = groupHeaderPath.trim();
             currentGroupMatched = false;
             continue;
         }
@@ -210,12 +247,11 @@ export function parseStructuredSearchOutputText(
             continue;
         }
         // 2. Unnumbered `path:preview` where `path` looks like a file path.
-        const unnumberedMatch =
-            /^((?:[A-Za-z]:)?[^:\s][^:\s]*(?:[/\\][^:\s]+|\.[^:\s]+)):(.+)$/.exec(line);
+        const unnumberedMatch = matchUnnumberedSearchLine(line);
         if (unnumberedMatch) {
-            const preview = unnumberedMatch[2].trim();
+            const preview = unnumberedMatch.preview.trim();
             pushMatch({
-                path: unnumberedMatch[1],
+                path: unnumberedMatch.path,
                 ...(preview.length > 0 ? { preview } : {}),
             });
             continue;

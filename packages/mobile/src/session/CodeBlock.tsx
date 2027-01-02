@@ -9,6 +9,22 @@ import { TYPE } from "../ui/type";
 import { MarkdownMutedContext } from "./markdown-style";
 import { useCopy } from "./use-copy";
 
+const MAX_HIGHLIGHT_CHARS = 32_000;
+const MAX_HIGHLIGHT_LINE_CHARS = 1_000;
+
+function canHighlightCode(code: string): boolean {
+    if (code.length > MAX_HIGHLIGHT_CHARS) return false;
+    let lineStart = 0;
+    while (lineStart < code.length) {
+        const nl = code.indexOf("\n", lineStart);
+        const lineEnd = nl === -1 ? code.length : nl;
+        if (lineEnd - lineStart > MAX_HIGHLIGHT_LINE_CHARS) return false;
+        if (nl === -1) break;
+        lineStart = nl + 1;
+    }
+    return true;
+}
+
 /** A fenced code block: highlighted spans in theme colours, a horizontal scroll and a Copy button. */
 export const CodeBlock = memo(function CodeBlock(props: {
     code: string;
@@ -18,8 +34,11 @@ export const CodeBlock = memo(function CodeBlock(props: {
     const muted = useContext(MarkdownMutedContext);
     const { copied, copy } = useCopy(props.code);
     const lines = useMemo(
-        () => highlightCode(props.code, props.language || undefined),
-        [props.code, props.language],
+        () =>
+            muted || !canHighlightCode(props.code)
+                ? null
+                : highlightCode(props.code, props.language || undefined),
+        [muted, props.code, props.language],
     );
 
     return (
@@ -52,7 +71,7 @@ export const CodeBlock = memo(function CodeBlock(props: {
                         muted && styles.mutedCode,
                         { color: muted ? theme.mutedForeground : theme.foreground },
                     ]}>
-                    {muted
+                    {muted || lines === null
                         ? props.code
                         : lines.map((line, lineIndex) => (
                               <Text key={lineIndex}>

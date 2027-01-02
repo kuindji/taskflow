@@ -71,4 +71,9 @@ describe("joinRelative", () => {
             "/repo/release%20notes",
         );
     });
+
+    it("normalizes percent-encoded traversal and separators after decoding", () => {
+        expect(joinRelative("/w/docs/a", "..%2F..%2Fsecret.md")).toBe("/w/secret.md");
+        expect(joinRelative("/w/docs/a", "..%5Cb.md")).toBe("/w/docs/b.md");
+    });
 });

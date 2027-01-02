@@ -57,10 +57,28 @@ export async function receiveDownload(
         return { ok: false, reason: "too-large" };
     }
     let sink: DownloadSink | null = null;
+    let sinkClosed = false;
+    const closeSink = (): void => {
+        if (!sink || sinkClosed) return;
+        sinkClosed = true;
+        sink.close();
+    };
     const discard = (): void => {
-        source.cancel();
-        sink?.close();
-        sink?.remove();
+        try {
+            source.cancel();
+        } catch {
+            // Ignore cancel errors during cleanup.
+        }
+        try {
+            closeSink();
+        } catch {
+            // Ignore close errors so the partial file is still removed.
+        }
+        try {
+            sink?.remove();
+        } catch {
+            // Ignore remove errors during cleanup.
+        }
     };
     let received = 0;
     try {
@@ -73,7 +91,7 @@ export async function receiveDownload(
             }
             await sink.write(chunk);
         }
-        sink.close();
+        closeSink();
     } catch {
         discard();
         return { ok: false, reason: "failed" };

@@ -2147,10 +2147,12 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 if (removed.length > 0) revokeOptimisticPreviews(removed);
             };
 
+            let storedOptimistic = false;
             if (sessionKey && optimisticEntry) {
                 set((state) => {
                     const target = state.sessions[sessionKey];
                     if (!target) return state;
+                    storedOptimistic = true;
                     return {
                         sessions: {
                             ...state.sessions,
@@ -2164,6 +2166,16 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                         },
                     };
                 });
+            }
+            if (!storedOptimistic && options?.previewImages && options.previewImages.length > 0) {
+                revokeOptimisticPreviews([
+                    {
+                        clientMessageId: clientMessageId ?? "",
+                        text,
+                        previewImages: options.previewImages,
+                        createdAt: "",
+                    },
+                ]);
             }
 
             const isDraft =

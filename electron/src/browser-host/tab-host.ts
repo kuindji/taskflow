@@ -42,6 +42,7 @@ export class TabHost {
     private readonly pending = new Map<string, Promise<{ targetId: string }>>();
     private readonly generations = new Map<string, number>();
     private readonly popupNames = new Map<string, string>();
+    private nextGeneration = 1;
 
     constructor(
         private readonly factory: ViewFactory,
@@ -54,7 +55,8 @@ export class TabHost {
         const pending = this.pending.get(req.tabId);
         if (pending) return pending;
         // Keep a generation even for ensure-only tabs, so detach/close see pending work.
-        if (!this.generations.has(req.tabId)) this.generations.set(req.tabId, 0);
+        if (!this.generations.has(req.tabId))
+            this.generations.set(req.tabId, this.nextGeneration++);
         const creation = this.factory
             .create(req)
             .then((view) => {
@@ -69,7 +71,10 @@ export class TabHost {
                 return { targetId: view.targetId };
             })
             .finally(() => {
-                if (this.pending.get(req.tabId) === creation) this.pending.delete(req.tabId);
+                if (this.pending.get(req.tabId) === creation) {
+                    this.pending.delete(req.tabId);
+                    if (!this.views.has(req.tabId)) this.generations.delete(req.tabId);
+                }
             });
         this.pending.set(req.tabId, creation);
         return creation;
@@ -156,11 +161,23 @@ export class TabHost {
         return true;
     }
 
+    releasePopupName(parentId: string, frameName: string): void {
+        if (!frameName) return;
+        const root = this.familyRoot(parentId);
+        if (this.popupNames.get(frameName) !== root) return;
+        for (const [id, entry] of this.views) {
+            if (entry.frameName === frameName && this.familyRoot(id) === root) {
+                return;
+            }
+        }
+        this.popupNames.delete(frameName);
+    }
+
     reportChildOpened(parentId: string, view: HostedView, frameName: string): string {
         const tabId = randomUUID();
         this.claimPopupName(parentId, frameName);
         this.views.set(tabId, { view, parentId, frameName });
-        this.generations.set(tabId, 0);
+        this.generations.set(tabId, this.nextGeneration++);
         this.events.childOpened(tabId, parentId, view.url(), view.targetId);
         this.events.loadedChanged();
         return tabId;
@@ -177,7 +194,7 @@ export class TabHost {
     }
 
     private bump(tabId: string): number {
-        const generation = (this.generations.get(tabId) ?? 0) + 1;
+        const generation = this.nextGeneration++;
         this.generations.set(tabId, generation);
         return generation;
     }
@@ -213,5 +230,6 @@ export class TabHost {
             }
         }
         this.views.delete(tabId);
+        if (!this.pending.has(tabId)) this.generations.delete(tabId);
     }
 }

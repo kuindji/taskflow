@@ -6,25 +6,41 @@ interface OutlineEntry {
     id: string;
 }
 
-const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
-const FENCE = /^\s*(```|~~~)/;
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/;
 const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
 const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 /** A line that opens a list item or blockquote; lazy lines after it belong to that container. */
 const CONTAINER_START = /^ {0,3}(?:>|[-*+](?:\s|$)|\d{1,9}[.)](?:\s|$))/;
 const INDENTED_CODE = /^(?: {4}|\t)/;
 
+/** Strip optional CommonMark ATX closing hash sequence (`## title ##`, `## ##`, but keep `## C#`). */
+function stripClosingHashes(raw: string): string {
+    const trimmed = raw.trimEnd();
+    if (/^#+$/.test(trimmed)) return "";
+    return trimmed.replace(/[ \t]+#+$/, "").trimEnd();
+}
+
 /** Reduce inline markdown to the plain text rehype-slug would see. */
 function stripInline(text: string): string {
-    return text
-        .replace(/`([^`]*)`/g, "$1")
+    const codeSpans: string[] = [];
+    const protectedText = text.replace(/`([^`]*)`/g, (_match, inner: string) => {
+        const token = `\0CODE${codeSpans.length}\0`;
+        codeSpans.push(inner);
+        return token;
+    });
+    const stripped = protectedText
         .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
         .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
         .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
         .replace(/\[\[([^\]]+)\]\]/g, "$1")
-        .replace(/(\*\*|__)(.*?)\1/g, "$2")
-        .replace(/(\*|_)(.*?)\1/g, "$2")
-        .replace(/~~(.*?)~~/g, "$1")
+        .replace(/\*\*(.*?)\*\*/g, "$1")
+        .replace(/(?<![\p{L}\p{N}])__(?!\s)(.+?)(?<!\s)__(?![\p{L}\p{N}])/gu, "$1")
+        .replace(/\*(.*?)\*/g, "$1")
+        .replace(/(?<![\p{L}\p{N}])_(?!\s)(.+?)(?<!\s)_(?![\p{L}\p{N}])/gu, "$1")
+        .replace(/~~(.*?)~~/g, "$1");
+    return stripped
+        .replace(/\0CODE(\d+)\0/g, (_match, idx: string) => codeSpans[Number(idx)] ?? "")
         .trim();
 }
 
@@ -39,7 +55,7 @@ function extractOutline(source: string): OutlineEntry[] {
     const lines = source.split("\n");
     const slugger = new GithubSlugger();
     const out: OutlineEntry[] = [];
-    let fenceMarker: string | null = null;
+    let fence: { char: string; length: number } | null = null;
     let start = 0;
 
     if (lines[0]?.trimEnd() === "---") {
@@ -59,14 +75,29 @@ function extractOutline(source: string): OutlineEntry[] {
 
     for (let i = start; i < lines.length; i++) {
         const line = lines[i];
-        const fence = FENCE.exec(line);
-        if (fence) {
-            if (fenceMarker === null) fenceMarker = fence[1];
-            else if (fence[1] === fenceMarker) fenceMarker = null;
-            paragraph = [];
+        if (fence !== null) {
+            const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+            if (
+                closeMatch &&
+                closeMatch[1][0] === fence.char &&
+                closeMatch[1].length >= fence.length
+            ) {
+                fence = null;
+                paragraph = [];
+            }
             continue;
         }
-        if (fenceMarker !== null) continue;
+        const openMatch = FENCE_OPEN.exec(line);
+        if (openMatch) {
+            const marker = openMatch[1];
+            const info = openMatch[2];
+            // CommonMark: backtick fence info strings cannot contain backticks.
+            if (marker[0] !== "`" || !info.includes("`")) {
+                fence = { char: marker[0], length: marker.length };
+                paragraph = [];
+                continue;
+            }
+        }
 
         if (line.trim() === "") {
             paragraph = [];
@@ -75,7 +106,8 @@ function extractOutline(source: string): OutlineEntry[] {
 
         const heading = HEADING.exec(line);
         if (heading) {
-            pushHeading(heading[1].length, heading[2], heading[2]);
+            const body = stripClosingHashes(heading[2] ?? "");
+            pushHeading(heading[1].length, body, body);
             paragraph = [];
             continue;
         }

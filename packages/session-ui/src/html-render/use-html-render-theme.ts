@@ -41,12 +41,19 @@ const THEME_CSS_VARIABLES = [
 
 let cachedKey: string | null = null;
 let cachedTheme: HtmlRenderTheme | null = null;
+let cacheValid = false;
+const themeListeners = new Set<() => void>();
+let sharedObserver: MutationObserver | null = null;
 
 function readDocumentThemeSnapshot(): HtmlRenderTheme {
     if (typeof document === "undefined" || typeof getComputedStyle === "undefined") {
         if (cachedKey === "ssr" && cachedTheme) return cachedTheme;
         cachedKey = "ssr";
         cachedTheme = htmlRenderThemeFromCssVariables({}, "dark", HTML_RENDER_DEFAULT_FONTS);
+        return cachedTheme;
+    }
+
+    if (cacheValid && cachedTheme && sharedObserver !== null) {
         return cachedTheme;
     }
 
@@ -60,9 +67,13 @@ function readDocumentThemeSnapshot(): HtmlRenderTheme {
     }
 
     const key = `${appearance}|${THEME_CSS_VARIABLES.map((name) => vars[name] ?? "").join("|")}`;
-    if (key === cachedKey && cachedTheme) return cachedTheme;
+    if (key === cachedKey && cachedTheme) {
+        cacheValid = sharedObserver !== null;
+        return cachedTheme;
+    }
     cachedKey = key;
     cachedTheme = htmlRenderThemeFromCssVariables(vars, appearance, HTML_RENDER_DEFAULT_FONTS);
+    cacheValid = sharedObserver !== null;
     return cachedTheme;
 }
 
@@ -70,12 +81,26 @@ function subscribeDocumentTheme(onChange: () => void): () => void {
     if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
         return () => {};
     }
-    const observer = new MutationObserver(onChange);
-    observer.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["style", "class", "data-theme"],
-    });
-    return () => observer.disconnect();
+    themeListeners.add(onChange);
+    if (!sharedObserver) {
+        cacheValid = false;
+        sharedObserver = new MutationObserver(() => {
+            cacheValid = false;
+            for (const listener of [...themeListeners]) listener();
+        });
+        sharedObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["style", "class", "data-theme"],
+        });
+    }
+    return () => {
+        themeListeners.delete(onChange);
+        if (themeListeners.size === 0 && sharedObserver) {
+            sharedObserver.disconnect();
+            sharedObserver = null;
+            cacheValid = false;
+        }
+    };
 }
 
 export function useHtmlRenderTheme(): HtmlRenderTheme {

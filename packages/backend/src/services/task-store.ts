@@ -644,8 +644,7 @@ export class TaskStore {
         return projects.map(({ locationValid: _, ...rest }) => rest);
     }
 
-    /** `unreadable` collects the projects file when it can't be parsed. */
-    async listProjects(unreadable?: Set<string>): Promise<Project[]> {
+    private async readProjectsRaw(unreadable?: Set<string>): Promise<Project[]> {
         let data: string;
         try {
             data = await readFile(this.config.projectsFile, "utf-8");
@@ -656,10 +655,9 @@ export class TaskStore {
             throw error;
         }
 
-        let projects: Project[];
         try {
             const parsed = JSON.parse(data) as Array<Project & { sessions?: Project["sessions"] }>;
-            projects = parsed.map((project) => ({
+            return parsed.map((project) => ({
                 ...project,
                 sessions: project.sessions ?? [],
                 attributes: project.attributes ?? [],
@@ -671,6 +669,11 @@ export class TaskStore {
             }
             throw error;
         }
+    }
+
+    /** `unreadable` collects the projects file when it can't be parsed. */
+    async listProjects(unreadable?: Set<string>): Promise<Project[]> {
+        const projects = await this.readProjectsRaw(unreadable);
 
         await Promise.all(
             projects.map(async (project) => {
@@ -773,16 +776,21 @@ export class TaskStore {
             throw error;
         }
 
-        for (const file of files) {
-            if (!file.endsWith(".json")) {
-                continue;
-            }
-
-            const path = join(dirPath, file);
-            const task = await this.readTaskRecord(path);
-            if (task === "unreadable") unreadable?.add(path);
-            if (typeof task === "object" && (!projectId || task.projectId === projectId)) {
-                tasks.push(task);
+        const jsonFiles = files.filter((file) => file.endsWith(".json"));
+        const batchSize = 16;
+        for (let i = 0; i < jsonFiles.length; i += batchSize) {
+            const batch = jsonFiles.slice(i, i + batchSize);
+            const records = await Promise.all(
+                batch.map(async (file) => {
+                    const path = join(dirPath, file);
+                    return { path, task: await this.readTaskRecord(path) };
+                }),
+            );
+            for (const { path, task } of records) {
+                if (task === "unreadable") unreadable?.add(path);
+                if (typeof task === "object" && (!projectId || task.projectId === projectId)) {
+                    tasks.push(task);
+                }
             }
         }
 
@@ -832,8 +840,16 @@ export class TaskStore {
     }
 
     async getProject(id: string): Promise<Project | null> {
-        const projects = await this.listProjects();
-        return projects.find((project) => project.id === id) ?? null;
+        const projects = await this.readProjectsRaw();
+        const project = projects.find((entry) => entry.id === id) ?? null;
+        if (!project) return null;
+        try {
+            const info = await stat(project.path);
+            project.locationValid = info.isDirectory();
+        } catch {
+            project.locationValid = false;
+        }
+        return project;
     }
 
     async updateProject(
@@ -961,19 +977,35 @@ export class TaskStore {
 
     // --- Tasks ---
 
+    private isSafeId(id: string): boolean {
+        return /^[\w-]+$/.test(id);
+    }
+
+    private assertSafeId(id: string, label: string): void {
+        if (!this.isSafeId(id)) {
+            throw new Error(`Invalid ${label}: "${id}"`);
+        }
+    }
+
     private taskPath(id: string): string {
+        this.assertSafeId(id, "task id");
         return join(this.config.tasksDir, `${id}.json`);
     }
 
     private archivePath(id: string): string {
+        this.assertSafeId(id, "task id");
         return join(this.config.archiveDir, `${id}.json`);
     }
 
     private sessionLogPath(taskId: string, sessionId: string): string {
+        this.assertSafeId(taskId, "owner id");
+        this.assertSafeId(sessionId, "session id");
         return join(this.config.sessionLogsDir, `${taskId}--${sessionId}.jsonl`);
     }
 
     private sdkSessionLogPath(ownerId: string, sessionId: string): string {
+        this.assertSafeId(ownerId, "owner id");
+        this.assertSafeId(sessionId, "session id");
         return join(this.config.sessionLogsDir, `${ownerId}--${sessionId}.sdk.jsonl`);
     }
 
@@ -996,6 +1028,9 @@ export class TaskStore {
             return await mutation();
         } finally {
             release();
+            if (this.sessionLogMutations.get(key) === queued) {
+                this.sessionLogMutations.delete(key);
+            }
         }
     }
 
@@ -2693,6 +2728,7 @@ export class TaskStore {
     // --- Task Logs ---
 
     private taskLogPath(taskId: string): string {
+        this.assertSafeId(taskId, "task id");
         return join(this.config.taskLogsDir, `${taskId}.jsonl`);
     }
 
@@ -2713,6 +2749,9 @@ export class TaskStore {
             return await mutation();
         } finally {
             release();
+            if (this.taskLogMutations.get(key) === queued) {
+                this.taskLogMutations.delete(key);
+            }
         }
     }
 
@@ -2742,6 +2781,7 @@ export class TaskStore {
     }
 
     async getTaskLog(taskId: string): Promise<TaskLogEntry[]> {
+        if (!this.isSafeId(taskId)) return [];
         const logPath = this.taskLogPath(taskId);
         await this.taskLogMutations.get(logPath)?.catch(() => undefined);
 
@@ -2807,10 +2847,12 @@ export class TaskStore {
     }
 
     async getTask(id: string): Promise<Task | null> {
+        if (!this.isSafeId(id)) return null;
         return this.readTask(this.taskPath(id));
     }
 
     async getArchived(id: string): Promise<Task | null> {
+        if (!this.isSafeId(id)) return null;
         return this.readTask(this.archivePath(id));
     }
 
@@ -2820,6 +2862,7 @@ export class TaskStore {
      */
     async ownerRecordState(owner: SessionOwnerRef): Promise<"present" | "absent" | "unreadable"> {
         if (owner.taskId) {
+            if (!this.isSafeId(owner.taskId)) return "absent";
             // The active one twice: a task that is archived or unarchived meanwhile is
             // written to its new folder first, so one of the reads has it.
             const active = this.taskPath(owner.taskId);
@@ -2862,6 +2905,7 @@ export class TaskStore {
     }
 
     private async withTaskMutation<T>(id: string, mutation: () => Promise<T>): Promise<T> {
+        const lockTarget = this.taskPath(id);
         const previous = this.taskMutations.get(id) ?? Promise.resolve();
         let release!: () => void;
         const gate = new Promise<void>((resolve) => {
@@ -2873,7 +2917,7 @@ export class TaskStore {
         await previous.catch(() => undefined);
 
         try {
-            const releaseFileLock = await acquireFileMutationLock(this.taskPath(id));
+            const releaseFileLock = await acquireFileMutationLock(lockTarget);
             try {
                 return await mutation();
             } finally {

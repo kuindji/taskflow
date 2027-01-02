@@ -1,42 +1,83 @@
 import type { TaskStore } from "../services/task-store";
 import type { Project } from "@taskflow/shared";
-import { lstat, realpath } from "fs/promises";
+import { lstat, readlink, realpath } from "fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "path";
 import { config } from "../config";
+
+const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
+const MAX_SYMLINK_HOPS = 16;
+
+function normalizeForComparison(p: string): string {
+    return CASE_INSENSITIVE_FS ? p.toLowerCase() : p;
+}
 
 function isWithinRoot(candidatePath: string, rootPath: string): boolean {
     return candidatePath === rootPath || candidatePath.startsWith(`${rootPath}${sep}`);
 }
 
+function isWithinRootCaseAware(candidatePath: string, rootPath: string): boolean {
+    const candidate = normalizeForComparison(candidatePath);
+    const root = normalizeForComparison(rootPath);
+    return candidate === root || candidate.startsWith(`${root}${sep}`);
+}
+
 async function listWorkspaceRoots(taskStore: TaskStore): Promise<string[]> {
     const [projects, tasks] = await Promise.all([taskStore.listProjects(), taskStore.listTasks()]);
-    const roots = new Set<string>();
-
+    const rawPaths: string[] = [];
     for (const project of projects) {
-        roots.add(await realpath(project.path).catch(() => resolve(project.path)));
+        rawPaths.push(project.path);
     }
     for (const task of tasks) {
         if (task.worktree.enabled && task.worktree.path) {
-            const worktreePath = task.worktree.path;
-            roots.add(await realpath(worktreePath).catch(() => resolve(worktreePath)));
+            rawPaths.push(task.worktree.path);
         }
     }
-
-    return Array.from(roots);
+    const resolved = await Promise.all(rawPaths.map((p) => realpath(p).catch(() => resolve(p))));
+    return Array.from(new Set(resolved));
 }
 
-async function resolveWorkspacePath(path: string): Promise<string> {
-    return realpath(path).catch(async () => {
-        const parentPath = await realpath(dirname(path)).catch(() => resolve(dirname(path)));
-        return resolve(parentPath, basename(path));
-    });
+async function resolveWorkspacePath(path: string, depth = 0): Promise<string> {
+    if (depth > MAX_SYMLINK_HOPS) {
+        throw new Error(`Too many levels of symbolic links: ${path}`);
+    }
+    let current = resolve(path);
+    const tail: string[] = [];
+
+    while (true) {
+        try {
+            const real = await realpath(current);
+            return tail.length > 0 ? resolve(real, ...tail) : real;
+        } catch {
+            // `realpath` fails for missing paths, dangling symlinks, or non-directory ancestors.
+        }
+
+        try {
+            const info = await lstat(current);
+            if (info.isSymbolicLink()) {
+                const target = await readlink(current);
+                const parentReal = await resolveWorkspacePath(dirname(current), depth + 1);
+                const resolvedTarget = resolve(parentReal, target);
+                const next = tail.length > 0 ? resolve(resolvedTarget, ...tail) : resolvedTarget;
+                return await resolveWorkspacePath(next, depth + 1);
+            }
+        } catch {
+            // Entry does not exist yet; continue walking up to find the deepest existing ancestor.
+        }
+
+        const parent = dirname(current);
+        if (parent === current) {
+            return tail.length > 0 ? resolve(current, ...tail) : current;
+        }
+        tail.unshift(basename(current));
+        current = parent;
+    }
 }
 
 // The entry itself, not what it points to: a symlink resolves to its own
 // location (parent resolved), so deleting or renaming it touches only the link.
 async function resolveWorkspaceEntry(path: string): Promise<string> {
     const absolutePath = resolve(path);
-    const parentPath = await realpath(dirname(absolutePath)).catch(() => dirname(absolutePath));
+    const parentPath = await resolveWorkspacePath(dirname(absolutePath));
     return resolve(parentPath, basename(absolutePath));
 }
 
@@ -54,7 +95,7 @@ async function isInSecretsDir(resolvedPath: string): Promise<boolean> {
             () => resolvedPath,
         ),
     ]);
-    return isWithinRoot(spelledPath, secretsDir);
+    return isWithinRootCaseAware(spelledPath, secretsDir);
 }
 
 /** Where the folder with the owner's keys is below `path`, or null when `path` doesn't contain it. */

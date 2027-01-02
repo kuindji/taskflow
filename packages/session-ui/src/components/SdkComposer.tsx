@@ -471,9 +471,7 @@ export const SdkComposer = memo(function SdkComposer({
         uploadAttachment,
         beforeRevoke,
         { count: existingAttachments.length, bytes: editReservedBytes },
-        editingQueued
-            ? `${editingQueued.promptId}:${editingQueued.promptRevision ?? 0}`
-            : undefined,
+        editingQueued ? editingQueued.promptId : undefined,
         imageStore,
         editingQueued ? queuedEditImageScope(editingQueued.promptId) : DRAFT_IMAGE_SCOPE,
     );

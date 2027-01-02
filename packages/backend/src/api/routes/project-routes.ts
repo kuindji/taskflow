@@ -5,6 +5,9 @@ import type { TaskStore } from "../../services/task-store";
 import type { PtyManager } from "../../services/pty-manager";
 import type { GitService } from "../../services/git-service";
 import type { ChangeTracker } from "../../services/change-tracker";
+import type { FlowStore } from "../../services/flow-store";
+import type { FlowRunner } from "../../services/flow-runner";
+import type { OwnerRemovalOptions } from "../../services/session-lifecycle";
 import type { Project, WsEvent } from "@taskflow/shared";
 import { MSG } from "@taskflow/shared";
 import { filterProjectSessions } from "../../services/instance-filter";
@@ -26,7 +29,13 @@ interface ProjectRouteDeps {
     broadcast: (event: WsEvent) => void;
     gitService: GitService;
     changeTracker?: ChangeTracker;
-    withProjectRemoval?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>;
+    flowStore?: FlowStore;
+    flowRunner?: FlowRunner;
+    withProjectRemoval?: <T>(
+        projectId: string,
+        work: () => Promise<T>,
+        opts?: Pick<OwnerRemovalOptions, "beforeLocks">,
+    ) => Promise<T>;
 }
 
 function registerProjectRoutes(deps: ProjectRouteDeps): void {
@@ -38,14 +47,46 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
         gitService,
         changeTracker,
         browserTabService,
+        flowStore,
+        flowRunner,
         withProjectRemoval,
         simTabService,
     } = deps;
 
-    function runWithProjectRemoval<T>(projectId: string, work: () => Promise<T>): Promise<T> {
-        return withProjectRemoval
-            ? withProjectRemoval(projectId, work)
-            : taskStore.withProjectRemovalLock(projectId, work);
+    async function failActiveFlowsForOwner(ownerId: string): Promise<void> {
+        if (!flowStore || !flowRunner) return;
+        const runs = await flowStore.getFlowRunsForOwner(ownerId);
+        for (const run of runs) {
+            if (run.status === "running" || run.status === "paused") {
+                await flowRunner.failFlowByIds(ownerId, run.flowId);
+            }
+        }
+    }
+
+    async function failActiveFlowsForProject(projectId: string): Promise<void> {
+        if (!flowStore || !flowRunner) return;
+        const [activeTasks, archivedTasks] = await Promise.all([
+            taskStore.listTasks(projectId),
+            taskStore.listArchived(),
+        ]);
+        const ownerIds = new Set<string>([projectId]);
+        for (const task of activeTasks) ownerIds.add(task.id);
+        for (const task of archivedTasks) {
+            if (task.projectId === projectId) ownerIds.add(task.id);
+        }
+        for (const ownerId of ownerIds) {
+            await failActiveFlowsForOwner(ownerId);
+        }
+    }
+
+    async function runWithProjectRemoval<T>(
+        projectId: string,
+        work: () => Promise<T>,
+        opts?: Pick<OwnerRemovalOptions, "beforeLocks">,
+    ): Promise<T> {
+        if (withProjectRemoval) return withProjectRemoval(projectId, work, opts);
+        await opts?.beforeLocks?.();
+        return taskStore.withProjectRemovalLock(projectId, work);
     }
 
     async function applyProjectOrder(orderedIds: string[]): Promise<Response> {
@@ -101,31 +142,36 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
 
     apiRouter.register("DELETE", "/api/projects/:id", async (_req, params) => {
         try {
-            return await runWithProjectRemoval(params.id, async () => {
-                const project = await taskStore.getProject(params.id);
-                if (!project) return errorResponse("Project not found", 404);
+            return await runWithProjectRemoval(
+                params.id,
+                async () => {
+                    const project = await taskStore.getProject(params.id);
+                    if (!project) return errorResponse("Project not found", 404);
 
-                const tasks = await taskStore.listTasks(params.id);
-                for (const session of project.sessions) {
-                    ptyManager.close(session.id);
-                }
-                for (const task of tasks) {
-                    for (const session of task.sessions) {
+                    const tasks = await taskStore.listTasks(params.id);
+                    for (const session of project.sessions) {
                         ptyManager.close(session.id);
                     }
-                }
-                await taskStore.removeProject(params.id);
-                await browserTabService.closeForOwner({ projectId: params.id });
-                for (const task of tasks)
-                    await browserTabService.closeForOwner({ taskId: task.id });
-                await simTabService?.closeForOwner({
-                    projectId: params.id,
-                    taskIds: tasks.map((task) => task.id),
-                });
-                changeTracker?.untrack(params.id);
-                broadcast({ type: MSG.PROJECT_REMOVED, payload: { id: params.id } });
-                return jsonResponse({ success: true });
-            });
+                    for (const task of tasks) {
+                        for (const session of task.sessions) {
+                            ptyManager.close(session.id);
+                        }
+                    }
+                    await taskStore.removeProject(params.id);
+                    await browserTabService.closeForOwner({ projectId: params.id });
+                    for (const task of tasks)
+                        await browserTabService.closeForOwner({ taskId: task.id });
+                    await simTabService?.closeForOwner({
+                        projectId: params.id,
+                        taskIds: tasks.map((task) => task.id),
+                    });
+                    changeTracker?.untrack(params.id);
+                    for (const task of tasks) changeTracker?.untrack(task.id);
+                    broadcast({ type: MSG.PROJECT_REMOVED, payload: { id: params.id } });
+                    return jsonResponse({ success: true });
+                },
+                { beforeLocks: () => failActiveFlowsForProject(params.id) },
+            );
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";
             console.error("[api] DELETE /api/projects/:id failed:", err);
@@ -288,8 +334,8 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
             const project = await taskStore.getProject(params.id);
             if (!project) return errorResponse("Project not found", 404);
 
-            const { dirname, join } = await import("path");
-            const { stat, rm } = await import("fs/promises");
+            const { dirname, join, resolve } = await import("path");
+            const { mkdir, rm } = await import("fs/promises");
 
             const slugify = (b: string) =>
                 b
@@ -301,21 +347,36 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
                 typeof folderName === "string" && folderName.trim()
                     ? folderName.trim()
                     : slugify(branch);
-            if (!derivedFolder)
-                return errorResponse("Could not derive folder name from branch", 400);
+            if (
+                !derivedFolder ||
+                derivedFolder === "." ||
+                derivedFolder === ".." ||
+                derivedFolder.includes("/") ||
+                derivedFolder.includes("\\") ||
+                derivedFolder.includes("\0")
+            ) {
+                return errorResponse("Invalid folder name", 400);
+            }
 
-            const targetPath = join(dirname(project.path), derivedFolder);
-
-            const exists = await stat(targetPath).then(
-                () => true,
-                () => false,
-            );
-            if (exists) return errorResponse(`Folder already exists: ${targetPath}`, 409);
+            const parentDir = resolve(dirname(project.path));
+            const targetPath = join(parentDir, derivedFolder);
+            if (resolve(dirname(targetPath)) !== parentDir) {
+                return errorResponse("Invalid folder name", 400);
+            }
 
             const currentBranch = await gitService.getBranch(project.path);
             if (!currentBranch) return errorResponse("Could not determine current branch", 500);
 
             const remoteUrl = await gitService.getRemoteUrl(project.path);
+
+            try {
+                await mkdir(targetPath);
+            } catch (err) {
+                if (err instanceof Error && "code" in err && err.code === "EEXIST") {
+                    return errorResponse(`Folder already exists: ${targetPath}`, 409);
+                }
+                throw err;
+            }
 
             try {
                 await gitService.clone(project.path, targetPath, currentBranch);

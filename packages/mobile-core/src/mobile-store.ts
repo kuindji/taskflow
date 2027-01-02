@@ -389,6 +389,8 @@ let loadGeneration = 0;
 let archivedLoadGeneration = 0;
 let archivedTaskBuffer: WsEvent[] | null = null;
 let taskRefreshGeneration = 0;
+let taskListClock = 0;
+let taskListShown = 0;
 let actionsRequest = 0;
 /** The latest request whose answer is in the store, or was sent to an earlier machine. */
 let actionsAnswered = 0;
@@ -481,30 +483,43 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
                     }
                     set({ projects: nextProjects });
                 }),
-                transport.sendRequest<TaskListResponse>(MSG.TASK_LIST, {}).then((res) => {
-                    if (gen !== loadGeneration) return;
-                    const replayed = buffers.tasks ?? [];
-                    buffers.tasks = null;
-                    set((state) => {
-                        let nextTasks = res.tasks ?? [];
-                        const activeIds = new Set(nextTasks.map((t) => t.id));
-                        let nextArchived = state.archivedTasks.filter((t) => !activeIds.has(t.id));
-                        for (const ev of replayed) {
-                            const updated = applyTaskEventToLists(nextTasks, nextArchived, ev);
-                            nextTasks = updated.tasks;
-                            nextArchived = updated.archivedTasks;
-                        }
-                        return {
-                            tasks: nextTasks,
-                            archivedTasks: nextArchived,
-                            changeStats: pruneChangeStatsForTasks(
-                                state.changeStats,
-                                nextTasks,
-                                nextArchived,
-                            ),
-                        };
-                    });
-                }),
+                (() => {
+                    const taskAsked = ++taskListClock;
+                    return transport
+                        .sendRequest<TaskListResponse>(MSG.TASK_LIST, {})
+                        .then((res) => {
+                            if (gen !== loadGeneration) return;
+                            const replayed = buffers.tasks ?? [];
+                            buffers.tasks = null;
+                            if (taskAsked < taskListShown) return;
+                            taskListShown = taskAsked;
+                            set((state) => {
+                                let nextTasks = res.tasks ?? [];
+                                const activeIds = new Set(nextTasks.map((t) => t.id));
+                                let nextArchived = state.archivedTasks.filter(
+                                    (t) => !activeIds.has(t.id),
+                                );
+                                for (const ev of replayed) {
+                                    const updated = applyTaskEventToLists(
+                                        nextTasks,
+                                        nextArchived,
+                                        ev,
+                                    );
+                                    nextTasks = updated.tasks;
+                                    nextArchived = updated.archivedTasks;
+                                }
+                                return {
+                                    tasks: nextTasks,
+                                    archivedTasks: nextArchived,
+                                    changeStats: pruneChangeStatsForTasks(
+                                        state.changeStats,
+                                        nextTasks,
+                                        nextArchived,
+                                    ),
+                                };
+                            });
+                        });
+                })(),
                 loadMasterSessions(transport, (masterSessions) => set({ masterSessions })),
             ]).then(() => {
                 if (gen !== loadGeneration) return;
@@ -577,6 +592,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
 
     async refreshTasks(transport) {
         const gen = ++taskRefreshGeneration;
+        const asked = ++taskListClock;
         const buffer: WsEvent[] = [];
         taskRefreshBuffer = buffer;
         const masterRefresh = loadMasterSessions(transport, (masterSessions) =>
@@ -588,6 +604,8 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
             const res = await transport.sendRequest<TaskListResponse>(MSG.TASK_LIST, {});
             if (gen !== taskRefreshGeneration) return;
             if (taskRefreshBuffer === buffer) taskRefreshBuffer = null;
+            if (asked < taskListShown) return;
+            taskListShown = asked;
             set((state) => {
                 let nextTasks = res.tasks ?? [];
                 const activeIds = new Set(nextTasks.map((t) => t.id));
@@ -835,6 +853,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
         loadGeneration += 1;
         archivedLoadGeneration += 1;
         taskRefreshGeneration += 1;
+        taskListShown = ++taskListClock;
         actionsAnswered = actionsRequest;
         activeBuffers = null;
         archivedTaskBuffer = null;

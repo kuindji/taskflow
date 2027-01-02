@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 interface ResizeHandleProps {
@@ -20,11 +20,15 @@ function ResizeHandle({
 }: ResizeHandleProps) {
     const startPositionRef = useRef(0);
     const isDraggingRef = useRef(false);
+    const dragCleanupRef = useRef<(() => void) | null>(null);
     const [isDragging, setIsDragging] = useState(false);
+
+    useEffect(() => () => dragCleanupRef.current?.(), []);
 
     const handleMouseDown = useCallback(
         (e: React.MouseEvent) => {
             e.preventDefault();
+            dragCleanupRef.current?.();
             startPositionRef.current = orientation === "vertical" ? e.clientX : e.clientY;
             isDraggingRef.current = true;
             setIsDragging(true);
@@ -38,16 +42,22 @@ function ResizeHandle({
                 onResize(delta);
             };
 
-            const handleMouseUp = () => {
+            const teardown = () => {
                 isDraggingRef.current = false;
-                setIsDragging(false);
+                dragCleanupRef.current = null;
                 document.removeEventListener("mousemove", handleMouseMove);
                 document.removeEventListener("mouseup", handleMouseUp);
                 document.body.style.cursor = "";
                 document.body.style.userSelect = "";
+            };
+
+            const handleMouseUp = () => {
+                teardown();
+                setIsDragging(false);
                 onResizeEnd?.();
             };
 
+            dragCleanupRef.current = teardown;
             document.body.style.cursor = orientation === "vertical" ? "col-resize" : "row-resize";
             document.body.style.userSelect = "none";
             document.addEventListener("mousemove", handleMouseMove);

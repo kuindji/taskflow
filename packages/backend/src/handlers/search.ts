@@ -29,7 +29,16 @@ interface SearchHandlerDeps {
     taskStore: TaskStore;
 }
 
-const activeSearches = new Map<string, ChildProcess>();
+interface ActiveSearch {
+    cancelled: boolean;
+    child: ChildProcess | null;
+}
+
+const activeSearches = new Map<string, ActiveSearch>();
+
+function searchKey(clientId: string, searchId: string): string {
+    return `${clientId}:${searchId}`;
+}
 
 function toForwardSlash(p: string): string {
     return p.replace(/\\/g, "/");
@@ -356,28 +365,53 @@ async function replaceInFile(
 export function registerSearchHandlers(deps: SearchHandlerDeps): void {
     const { router, taskStore } = deps;
 
-    router.register(MSG.SEARCH_QUERY, async (payload) => {
+    router.register(MSG.SEARCH_QUERY, async (payload, ctx) => {
         const p = payload as SearchQueryPayload;
         if (!p.query) return { result: { files: [], totalMatches: 0, searchId: "" } };
 
-        const path = await checkSearchPath(taskStore, p.path);
+        const searchId =
+            typeof p.searchId === "string" && p.searchId.length > 0 ? p.searchId : randomUUID();
+        const key = searchKey(ctx.clientId, searchId);
+        const entry: ActiveSearch = { cancelled: false, child: null };
+        activeSearches.set(key, entry);
 
-        const searchId = randomUUID();
-        const args = await buildRgArgs({ ...p, path });
+        try {
+            const path = await checkSearchPath(taskStore, p.path);
+            if (entry.cancelled) {
+                return {
+                    result: { files: [], totalMatches: 0, searchId },
+                } satisfies SearchQueryResponse;
+            }
 
-        const result = await runRg(args, SEARCH_LIMITS, (child) => {
-            activeSearches.set(searchId, child);
-        });
-        activeSearches.delete(searchId);
-        return { result: { ...result, searchId } } satisfies SearchQueryResponse;
+            const args = await buildRgArgs({ ...p, path });
+            if (entry.cancelled) {
+                return {
+                    result: { files: [], totalMatches: 0, searchId },
+                } satisfies SearchQueryResponse;
+            }
+
+            const result = await runRg(args, SEARCH_LIMITS, (child) => {
+                entry.child = child;
+                if (entry.cancelled) {
+                    child.kill("SIGTERM");
+                }
+            });
+            return { result: { ...result, searchId } } satisfies SearchQueryResponse;
+        } finally {
+            if (activeSearches.get(key) === entry) {
+                activeSearches.delete(key);
+            }
+        }
     });
 
-    router.register(MSG.SEARCH_CANCEL, async (payload) => {
+    router.register(MSG.SEARCH_CANCEL, async (payload, ctx) => {
         const { searchId } = payload as SearchCancelPayload;
-        const child = activeSearches.get(searchId);
-        if (child) {
-            child.kill("SIGTERM");
-            activeSearches.delete(searchId);
+        const key = searchKey(ctx.clientId, searchId);
+        const entry = activeSearches.get(key);
+        if (entry) {
+            entry.cancelled = true;
+            entry.child?.kill("SIGTERM");
+            activeSearches.delete(key);
         }
         return {};
     });

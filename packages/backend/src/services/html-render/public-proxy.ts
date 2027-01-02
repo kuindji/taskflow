@@ -211,13 +211,15 @@ export async function startPublicProxy(
                                     : callback(null, addresses[0].address, addresses[0].family),
                         }),
                     );
+                    const onConnectError = () => refuse(client, 4);
                     upstream.once("connect", () => {
+                        upstream.off("error", onConnectError);
                         client.write(reply(0));
                         for (const chunk of early) upstream.write(chunk);
                         upstream.pipe(client);
                         client.pipe(upstream);
                     });
-                    upstream.once("error", () => refuse(client, 4));
+                    upstream.once("error", onConnectError);
                     upstream.on("close", () => client.destroy());
                     client.on("close", () => upstream.destroy());
                 },

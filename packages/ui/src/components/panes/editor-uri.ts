@@ -1,4 +1,5 @@
 import * as monaco from "monaco-editor";
+import { registerUnusedModelDisposer } from "./editor-dirty-state";
 import { registerBackendReset } from "@/stores/store-reset";
 
 /**
@@ -57,6 +58,13 @@ export function backendFromModelUri(uri: monaco.Uri): string | null {
     if (uri.scheme !== SCHEME) return null;
     return decodeId(uri.authority);
 }
+
+registerUnusedModelDisposer((backendId, filePath) => {
+    const model = monaco.editor.getModel(modelUriFor(backendId, filePath));
+    if (!model || model.isDisposed()) return;
+    const inUse = monaco.editor.getEditors().some((editor) => editor.getModel() === model);
+    if (!inUse) model.dispose();
+});
 
 // Every model of a detached machine goes, dirty or not: the placeholder models
 // import navigation creates are never disposed by a pane.

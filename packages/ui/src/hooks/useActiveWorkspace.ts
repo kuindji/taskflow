@@ -92,15 +92,20 @@ export function useActiveArchivedTask(): Scoped<Task> | null {
 }
 
 export function useActiveWorkspace() {
-    const tasks = useTaskStore((s) => s.tasks);
-    const archivedTasks = useTaskStore((s) => s.archivedTasks);
-    const projects = useProjectStore((s) => s.projects);
     const activeTaskId = useTaskStore((s) => s.activeTaskId);
     const activeProjectId = useUIStore((s) => s.activeProjectId);
     const masterWorkspaceActive = useUIStore((s) => s.masterWorkspaceActive);
+    const archivedSelected = useTaskStore((s) => selectedArchivedTask(s) !== null);
+    const activeTask = useTaskStore((s) =>
+        activeTaskId ? (s.tasks.find((entry) => entry.id === activeTaskId) ?? null) : null,
+    );
+    const targetProjectId = activeTask ? activeTask.projectId : activeProjectId;
+    const activeProject = useProjectStore((s) =>
+        targetProjectId ? (s.projects.find((entry) => entry.id === targetProjectId) ?? null) : null,
+    );
     // The master workspace is primary's, so its working directory is primary's home.
     const primaryId = useSyncExternalStore(onPrimaryChange, getPrimary);
-    const homedir = useHomedir(primaryId);
+    const homedir = useHomedir(masterWorkspaceActive ? primaryId : null);
 
     return useMemo(() => {
         if (masterWorkspaceActive) {
@@ -122,47 +127,32 @@ export function useActiveWorkspace() {
         };
 
         // An archived task has no workspace, not even its project's.
-        if (selectedArchivedTask({ activeTaskId, tasks, archivedTasks })) return empty;
+        if (archivedSelected) return empty;
 
-        const task = activeTaskId
-            ? (tasks.find((entry) => entry.id === activeTaskId) ?? null)
-            : null;
-        const project = task
-            ? (projects.find((entry) => entry.id === task.projectId) ?? null)
-            : activeProjectId
-              ? (projects.find((entry) => entry.id === activeProjectId) ?? null)
-              : null;
-
-        if (task && project) {
+        if (activeTask && activeProject) {
             const workingDir =
-                task.worktree.enabled && task.worktree.path ? task.worktree.path : project.path;
+                activeTask.worktree.enabled && activeTask.worktree.path
+                    ? activeTask.worktree.path
+                    : activeProject.path;
             return {
                 scope: "task" as const,
-                task,
-                project,
+                task: activeTask,
+                project: activeProject,
                 workingDir,
-                workspaceKey: getTaskWorkspaceKey(task.id),
+                workspaceKey: getTaskWorkspaceKey(activeTask.id),
             };
         }
 
-        if (project) {
+        if (activeProject) {
             return {
                 scope: "project" as const,
                 task: null,
-                project,
-                workingDir: project.path,
-                workspaceKey: getProjectWorkspaceKey(project.id),
+                project: activeProject,
+                workingDir: activeProject.path,
+                workspaceKey: getProjectWorkspaceKey(activeProject.id),
             };
         }
 
         return empty;
-    }, [
-        activeProjectId,
-        activeTaskId,
-        archivedTasks,
-        masterWorkspaceActive,
-        homedir,
-        projects,
-        tasks,
-    ]);
+    }, [activeProject, activeTask, archivedSelected, homedir, masterWorkspaceActive]);
 }

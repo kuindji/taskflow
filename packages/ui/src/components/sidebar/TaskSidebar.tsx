@@ -39,8 +39,9 @@ import { Toolbar } from "@/components/ui/toolbar";
 
 export function TaskSidebar() {
     const { connected } = useWsStatus();
-    const { addProject } = useProjectStore();
-    const { activeTaskId, setActiveTask } = useTaskStore();
+    const addProject = useProjectStore((s) => s.addProject);
+    const activeTaskId = useTaskStore((s) => s.activeTaskId);
+    const setActiveTask = useTaskStore((s) => s.setActiveTask);
     const setShowArchive = useTaskStore((s) => s.setShowArchive);
     const setShowArchivedProjects = useProjectStore((s) => s.setShowArchivedProjects);
     const activeProjectId = useUIStore((s) => s.activeProjectId);
@@ -88,10 +89,8 @@ export function TaskSidebar() {
 
     const unreadCount = notifications.filter((n) => !n.read).length;
 
-    const cmdHeld = useUIStore((s) => s.cmdHeld);
-    const focusedPanel = useUIStore((s) => s.focusedPanel);
+    const showBadges = useUIStore((s) => s.cmdHeld && s.focusedPanel === "sidebar");
     const sidebarFocusedItem = useUIStore((s) => s.sidebarFocusedItem);
-    const showBadges = cmdHeld && focusedPanel === "sidebar";
 
     const machines = useBackendStore((s) => s.machines);
     const [collapsedMachineIds, setCollapsedMachineIds] = useState<ReadonlySet<string>>(

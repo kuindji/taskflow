@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, mkdir, rm, realpath } from "fs/promises";
+import { mkdtemp, mkdir, rm, realpath, symlink } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
-import { findProjectForPath } from "../../src/utils/path-validation";
+import { assertMutableWorkspacePath, findProjectForPath } from "../../src/utils/path-validation";
 import { TaskStore } from "../../src/services/task-store";
 
 describe("findProjectForPath", () => {
@@ -89,5 +89,40 @@ describe("findProjectForPath", () => {
         const result = await findProjectForPath(store, join(outsideDir, "file.ts"));
 
         expect(result).toBeNull();
+    });
+
+    it("rejects multi-level non-existent paths beneath a symlink escaping the workspace", async () => {
+        const projectDir = join(tempDir, "project");
+        const outsideDir = join(tempDir, "outside");
+        await mkdir(projectDir, { recursive: true });
+        await mkdir(outsideDir, { recursive: true });
+        await store.addProject({ name: "proj", path: projectDir });
+
+        const escapeLink = join(projectDir, "escape");
+        await symlink(outsideDir, escapeLink);
+
+        const nestedTarget = join(escapeLink, "missing-a", "missing-b", "file.txt");
+        const error = await assertMutableWorkspacePath(store, nestedTarget).catch(
+            (e: unknown) => e,
+        );
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toMatch(/outside known workspaces/i);
+    });
+
+    it("rejects creating files through a dangling symlink pointing outside the workspace", async () => {
+        const projectDir = join(tempDir, "project");
+        const outsideMissing = join(tempDir, "outside-missing");
+        await mkdir(projectDir, { recursive: true });
+        await store.addProject({ name: "proj", path: projectDir });
+
+        const danglingLink = join(projectDir, "dangling");
+        await symlink(outsideMissing, danglingLink);
+
+        const error = await assertMutableWorkspacePath(
+            store,
+            join(danglingLink, "secret.txt"),
+        ).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toMatch(/outside known workspaces/i);
     });
 });

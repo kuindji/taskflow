@@ -1282,7 +1282,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             const planted = join(projectPath, "planted");
             const taskId = relative(join(tempDir, "tasks"), planted);
             await writeFile(`${planted}.json`, JSON.stringify({ ...parent.task, id: taskId }));
-            expect((await store.getTask(taskId))?.projectId).toBe(projectId);
+            expect(await store.getTask(taskId)).toBeNull();
             const started = driver.instances.length;
 
             const res = await api.call(parent.token, "POST", "/api/sessions", {

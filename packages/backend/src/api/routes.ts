@@ -89,7 +89,11 @@ interface ApiRouteDeps {
         work: () => Promise<T>,
         opts: OwnerRemovalOptions,
     ) => Promise<T>;
-    withProjectRemoval?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>;
+    withProjectRemoval?: <T>(
+        projectId: string,
+        work: () => Promise<T>,
+        opts?: Pick<OwnerRemovalOptions, "beforeLocks">,
+    ) => Promise<T>;
     /** Whether new chats and messages wait for a restart. */
     isSendingHeld?: () => boolean;
     restartResumer?: Pick<RestartResumer, "resumeNow">;

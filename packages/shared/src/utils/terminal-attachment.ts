@@ -13,6 +13,9 @@ interface Chunk {
     sequence: number;
 }
 const RECENT_LIMIT = 128 * 1024;
+const PENDING_LIMIT = 512 * 1024;
+const RETRY_BASE_MS = 250;
+const RETRY_MAX_MS = 4000;
 
 /** What a terminal shows once its process has ended. */
 export function terminalExitLine(exitCode: number): string {
@@ -56,6 +59,9 @@ export function createTerminalAttachment(deps: {
     let recentBytes = 0;
     const recent: Chunk[] = [];
     let pending: Chunk[] = [];
+    let pendingBytes = 0;
+    let consecutiveFailures = 0;
+    let retryTimer: (() => void) | null = null;
     const exits: string[] = [];
     const grids = createGridQueue((grid) => deps.writer.setGrid(grid));
     const snapshots = createSnapshotRequest({
@@ -65,6 +71,48 @@ export function createTerminalAttachment(deps: {
         isSuperseded: () => followUp,
         schedule: deps.schedule,
     });
+
+    function clearPending(): void {
+        pending = [];
+        pendingBytes = 0;
+    }
+
+    function pushPending(chunk: Chunk): void {
+        pending.push(chunk);
+        pendingBytes += chunk.data.length;
+        // Drop oldest pending chunks if memory exceeds PENDING_LIMIT while keeping
+        // `highestReceived` intact so gap detection forces history/snapshot recovery.
+        while (pendingBytes > PENDING_LIMIT && pending.length > 1) {
+            const removed = pending.shift();
+            if (removed) pendingBytes -= removed.data.length;
+        }
+    }
+
+    function cancelRetryTimer(): void {
+        retryTimer?.();
+        retryTimer = null;
+    }
+
+    function scheduleAutoRetry(): void {
+        if (disposed || active || retryTimer) return;
+        if (consecutiveFailures <= 1) {
+            void start().catch(() => undefined);
+            return;
+        }
+        const delayMs = Math.min(RETRY_BASE_MS * 2 ** (consecutiveFailures - 2), RETRY_MAX_MS);
+        const schedule =
+            deps.schedule ??
+            ((cb: () => void, ms: number) => {
+                const timer = setTimeout(cb, ms);
+                return () => clearTimeout(timer);
+            });
+        retryTimer = schedule(() => {
+            retryTimer = null;
+            if (!disposed && dirty && !active) {
+                void start().catch(() => undefined);
+            }
+        }, delayMs);
+    }
 
     function remember(chunk: Chunk): void {
         recent.push(chunk);
@@ -93,7 +141,7 @@ export function createTerminalAttachment(deps: {
         lastAccepted = null;
         highestReceived = 0;
         forgetRecent();
-        pending = [];
+        clearPending();
         exits.length = 0;
     }
 
@@ -106,9 +154,11 @@ export function createTerminalAttachment(deps: {
     async function replace(): Promise<void> {
         const shown = lastAccepted ?? 0;
         buffering = true;
-        pending = [
+        const merged = [
             ...new Map([...recent, ...pending].map((chunk) => [chunk.sequence, chunk])).values(),
         ];
+        clearPending();
+        for (const chunk of merged) pushPending(chunk);
         dirty = true;
         try {
             const response = await snapshots.run();
@@ -166,6 +216,18 @@ export function createTerminalAttachment(deps: {
                     grids.applyUpTo(chunk.sequence);
                 }
                 sequence = bridge.sequence;
+                if (pending.length > 0) {
+                    const remaining: Chunk[] = [];
+                    let remainingBytes = 0;
+                    for (const chunk of pending) {
+                        if (chunk.sequence > sequence) {
+                            remaining.push(chunk);
+                            remainingBytes += chunk.data.length;
+                        }
+                    }
+                    pending = remaining;
+                    pendingBytes = remainingBytes;
+                }
                 for (const marker of exits.slice(exitCount)) deps.writer.write(marker);
                 exitCount = exits.length;
                 await deps.writer.flush();
@@ -179,7 +241,9 @@ export function createTerminalAttachment(deps: {
                 break;
             }
             highestReceived = Math.max(highestReceived, sequence);
-            pending = [];
+            clearPending();
+            consecutiveFailures = 0;
+            cancelRetryTimer();
             dirty = false;
             buffering = false;
             deps.scrollToBottom();
@@ -190,6 +254,7 @@ export function createTerminalAttachment(deps: {
 
     function start(): Promise<void> {
         if (disposed) return Promise.resolve();
+        cancelRetryTimer();
         if (active) {
             followUp = true;
             snapshots.wake();
@@ -201,6 +266,7 @@ export function createTerminalAttachment(deps: {
                 try {
                     await replace();
                 } catch (error) {
+                    consecutiveFailures += 1;
                     // A recovery requested meanwhile still deserves its own attempt.
                     if (!followUp || disposed) throw error;
                 }
@@ -216,12 +282,16 @@ export function createTerminalAttachment(deps: {
         ensureLoaded() {
             return loaded ? Promise.resolve() : (active ?? start());
         },
-        resync: start,
+        resync() {
+            consecutiveFailures = 0;
+            return start();
+        },
         reconnect() {
             // The session may have been closed and restored since. Its new process uses
             // the same numbers, so what was received before must not fill any gap.
+            consecutiveFailures = 0;
             forgetRecent();
-            pending = [];
+            clearPending();
             highestReceived = lastAccepted ?? 0;
             grids.restart();
             return start();
@@ -233,13 +303,13 @@ export function createTerminalAttachment(deps: {
             const chunk = { data: event.data, sequence: event.sequence };
             remember(chunk);
             if (buffering) {
-                pending.push(chunk);
-                if (dirty && !active) void start().catch(() => undefined);
+                pushPending(chunk);
+                if (dirty && !active) scheduleAutoRetry();
                 return;
             }
             if (lastAccepted !== null && event.sequence !== lastAccepted + 1) {
-                pending.push(chunk);
-                void start().catch(() => undefined);
+                pushPending(chunk);
+                scheduleAutoRetry();
                 return;
             }
             deps.writer.write(event.data);
@@ -250,7 +320,7 @@ export function createTerminalAttachment(deps: {
             highestReceived = Math.max(highestReceived, event.sequence);
             const missed = lastAccepted !== null && event.sequence > lastAccepted;
             if (!buffering && !missed) grids.apply(event);
-            else if ((!buffering || dirty) && !active) void start().catch(() => undefined);
+            else if ((!buffering || dirty) && !active) scheduleAutoRetry();
         },
         receiveExit(exitCode) {
             if (disposed) return;
@@ -264,8 +334,9 @@ export function createTerminalAttachment(deps: {
         dispose() {
             disposed = true;
             replaying = false;
+            cancelRetryTimer();
             snapshots.wake();
-            pending = [];
+            clearPending();
             forgetRecent();
             exits.length = 0;
         },

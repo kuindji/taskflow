@@ -131,13 +131,13 @@ function useRunMenu({
         };
     }, [requestKey, backendId, projectPath]);
 
-    // Ensure flow/action definitions are loaded
+    // Refresh flow/action definitions lazily when the menu actually opens.
     useEffect(() => {
-        if (!backendId) return;
+        if (!enabled || !backendId) return;
         const store = useFlowStore.getState();
-        void store.fetchFlows(backendId);
-        void store.fetchActions(backendId);
-    }, [projectId, backendId]);
+        void store.fetchFlows(backendId).catch(() => undefined);
+        void store.fetchActions(backendId).catch(() => undefined);
+    }, [enabled, openEpoch, backendId]);
 
     const isFresh = requestKey !== null && resolved?.key === requestKey;
     const loading = requestKey !== null && !isFresh;

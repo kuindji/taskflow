@@ -167,6 +167,8 @@ interface Session {
     parsedGrid: RevisedGrid;
     /** Passes on output that is still waiting to be batched. */
     flush: () => void;
+    /** Flushes remaining output and stops the batcher permanently. */
+    disposeBatcher: () => void;
     queries: QueryResponder;
     scrollback: string[];
     lastSequence: number;
@@ -366,7 +368,9 @@ export class PtyManager {
             }
         };
 
+        let closedByClose = false;
         const batcher = new DataBatcher((batchedData) => {
+            if (closedByClose) return;
             // Not quiet, and what it says about pastes is only known once it is parsed.
             if (quietTimer) clearTimeout(quietTimer);
             lastSequence += 1;
@@ -440,6 +444,11 @@ export class PtyManager {
             grid,
             parsedGrid: grid,
             flush: () => batcher.flush(),
+            disposeBatcher: () => {
+                batcher.flush();
+                closedByClose = true;
+                batcher.dispose();
+            },
             queries,
             scrollback,
             lastSequence,
@@ -523,11 +532,16 @@ export class PtyManager {
         const session = this.sessions.get(id);
         if (session) {
             session.cancelInitialInput?.();
+            // Flush any buffered bytes before disposing so shutdown's
+            // drainSessionOutput() preserves the final output, then stop the
+            // batcher so no late timer writes into the disposed terminal.
+            session.disposeBatcher();
             session.serializer.dispose();
             session.headless.dispose();
             this.trackClosing(id, session.exited);
             session.pty.kill();
             this.sessions.delete(id);
+            for (const listener of [...session.parsedListeners]) listener();
         }
     }
 
@@ -577,6 +591,10 @@ export class PtyManager {
                     resolve(ready);
                 };
                 const check = () => {
+                    if (this.sessions.get(id) !== session) {
+                        finish(false);
+                        return;
+                    }
                     if (isCaughtUp()) finish(true);
                 };
                 session.parsedListeners.add(check);

@@ -67,6 +67,8 @@ interface HeldDrafts {
     drafts: ReturnType<typeof createAttachmentDrafts>;
     target: ComposerAttachmentTarget;
     upload: UploadFn;
+    scopeKey: string | undefined;
+    scope: string;
     /** Object URLs made for previews and not yet revoked. */
     urls: Set<string>;
     /** The stored images shown here, by stored id: the draft's `localId`, null until prepared. */
@@ -190,6 +192,8 @@ export function useComposerAttachments(
             drafts,
             target: { transport, sessionId, origin },
             upload,
+            scopeKey,
+            scope,
             urls: new Set(),
             stored: new Map(),
             waiting: new Set(),
@@ -241,7 +245,9 @@ export function useComposerAttachments(
         held.target.transport === transport &&
         held.target.sessionId === sessionId &&
         held.target.origin === origin &&
-        held.upload === upload
+        held.upload === upload &&
+        held.scopeKey === scopeKey &&
+        held.scope === scope
             ? held
             : null;
 

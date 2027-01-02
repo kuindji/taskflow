@@ -65,13 +65,15 @@ function joinRelative(baseDir: string, relative: string, options: JoinOptions = 
 
     for (const part of parts) {
         for (const raw of part.path.split("/")) {
-            const segment = part.decode ? decodeSegment(raw) : raw;
-            if (segment === "" || segment === ".") continue;
-            if (segment === "..") {
-                out.pop();
-                continue;
+            const segments = part.decode ? toPosix(decodeSegment(raw)).split("/") : [raw];
+            for (const segment of segments) {
+                if (segment === "" || segment === ".") continue;
+                if (segment === "..") {
+                    out.pop();
+                    continue;
+                }
+                out.push(segment);
             }
-            out.push(segment);
         }
     }
 

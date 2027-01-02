@@ -385,6 +385,42 @@ describe("flow runs", () => {
 
         expect(store.getFlowRun("task-1", "flow-1")).rejects.toThrow();
     });
+
+    test("rejects traversal characters in flow and owner ids", async () => {
+        expect(await store.getFlowRun("../escape", "flow-1")).toBeNull();
+        expect(await store.getFlowRun("task-1", "../escape")).toBeNull();
+        await expectRejects(store.deleteFlowRun("task-1", "a/b"), "Invalid");
+        await expectRejects(
+            store.saveFlowRun({
+                taskId: "task-1",
+                flowId: "../escape",
+                status: "running",
+                currentActionIndex: 0,
+                actions: [],
+                artifacts: [],
+                startedAt: new Date().toISOString(),
+            }),
+            "Invalid",
+        );
+    });
+
+    test("getAllActiveRuns skips corrupt JSON files while returning valid active runs", async () => {
+        const validRun = {
+            taskId: "task-1",
+            flowId: "flow-1",
+            status: "running" as const,
+            currentActionIndex: 0,
+            actions: [],
+            artifacts: [],
+            startedAt: new Date().toISOString(),
+        };
+        await store.saveFlowRun(validRun);
+        await writeFile(join(tempDir, "flow-runs", "main", "task-2--flow-2.json"), "{corrupt");
+
+        const active = await store.getAllActiveRuns();
+        expect(active).toHaveLength(1);
+        expect(active[0].taskId).toBe("task-1");
+    });
 });
 
 describe("assertValidFlowDefinition — loop", () => {

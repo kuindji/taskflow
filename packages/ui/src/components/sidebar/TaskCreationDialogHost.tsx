@@ -18,8 +18,12 @@ import { FlowInputDialog } from "@/components/flows/FlowInputDialog";
 import { takeReadyStarts, type PendingTaskStart } from "./pending-task-starts";
 
 export function TaskCreationDialogHost() {
-    const { projects, addProject } = useProjectStore();
-    const { tasks, activeTaskId, setActiveTask, createTask } = useTaskStore();
+    const projects = useProjectStore((s) => s.projects);
+    const addProject = useProjectStore((s) => s.addProject);
+    const tasks = useTaskStore((s) => s.tasks);
+    const activeTaskId = useTaskStore((s) => s.activeTaskId);
+    const setActiveTask = useTaskStore((s) => s.setActiveTask);
+    const createTask = useTaskStore((s) => s.createTask);
     const flowDefinitions = useFlowStore((s) => s.flows);
     const activeProjectId = useUIStore((s) => s.activeProjectId);
     const setActiveProject = useUIStore((s) => s.setActiveProject);

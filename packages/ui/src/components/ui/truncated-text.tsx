@@ -1,29 +1,6 @@
-import { useRef, useState, useEffect, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-
-function useIsTruncated(ref: React.RefObject<HTMLElement | null>, enabled: boolean) {
-    const [isTruncated, setIsTruncated] = useState(false);
-
-    useEffect(() => {
-        if (!enabled) return;
-        const el = ref.current;
-        if (!el) return;
-
-        const check = () => {
-            setIsTruncated(el.scrollWidth > el.clientWidth);
-        };
-
-        check();
-
-        const observer = new ResizeObserver(check);
-        observer.observe(el);
-
-        return () => observer.disconnect();
-    }, [ref, enabled]);
-
-    return enabled ? isTruncated : false;
-}
 
 interface TruncatedTextProps extends React.HTMLAttributes<HTMLElement> {
     as?: React.ElementType;
@@ -48,8 +25,16 @@ function TruncatedText({
     ...props
 }: TruncatedTextProps) {
     const ref = useRef<HTMLElement>(null);
-    const isTruncated = useIsTruncated(ref, tooltip);
     const [tooltipOpen, setTooltipOpen] = useState(false);
+
+    const handleOpenChange = useCallback((open: boolean) => {
+        if (!open) {
+            setTooltipOpen(false);
+            return;
+        }
+        const el = ref.current;
+        setTooltipOpen(el !== null && el.scrollWidth > el.clientWidth);
+    }, []);
 
     if (!truncate) {
         return (
@@ -74,10 +59,7 @@ function TruncatedText({
     }
 
     return (
-        <Tooltip
-            open={tooltipOpen}
-            onOpenChange={(open) => setTooltipOpen(open && isTruncated)}
-            delayDuration={tooltipDelay}>
+        <Tooltip open={tooltipOpen} onOpenChange={handleOpenChange} delayDuration={tooltipDelay}>
             <TooltipTrigger asChild>
                 <Component
                     ref={ref}

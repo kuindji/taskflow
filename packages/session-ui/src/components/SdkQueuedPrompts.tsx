@@ -1,4 +1,4 @@
-import { memo, useId, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
     isSdkSlashCommandPrompt,
     type SdkImageAttachment,
@@ -50,6 +50,22 @@ function QueuedThumbnails({
     optimisticPreviews?: SdkOptimisticQueuedPrompt["previewImages"];
 }) {
     const media = useSessionMedia();
+    const optimisticGallery = useMemo(
+        () =>
+            optimisticPreviews && optimisticPreviews.length > 0
+                ? optimisticPreviews.map((p) => localMediaItem(p.previewUrl, p.name, "image/png"))
+                : null,
+        [optimisticPreviews],
+    );
+    const openedGalleryRef = useRef<ReturnType<typeof localMediaItem>[] | null>(null);
+    useEffect(() => {
+        return () => {
+            if (openedGalleryRef.current) {
+                media?.closeViewer?.(openedGalleryRef.current);
+                openedGalleryRef.current = null;
+            }
+        };
+    }, [media, optimisticGallery]);
     if (attachments.length > 0) {
         const gallery = messageMediaItems({ attachments: [...attachments] });
         return (
@@ -76,10 +92,7 @@ function QueuedThumbnails({
             </div>
         );
     }
-    if (optimisticPreviews && optimisticPreviews.length > 0) {
-        const gallery = optimisticPreviews.map((p) =>
-            localMediaItem(p.previewUrl, p.name, "image/png"),
-        );
+    if (optimisticPreviews && optimisticPreviews.length > 0 && optimisticGallery) {
         return (
             <div className="flex flex-wrap items-center gap-1.5">
                 {optimisticPreviews.map((preview, idx) => (
@@ -87,7 +100,10 @@ function QueuedThumbnails({
                         key={preview.id}
                         type="button"
                         aria-label={`Preview ${preview.name}`}
-                        onClick={() => media?.openViewer?.(gallery, idx)}
+                        onClick={() => {
+                            openedGalleryRef.current = optimisticGallery;
+                            media?.openViewer?.(optimisticGallery, idx);
+                        }}
                         className="border-border/70 bg-background size-10 overflow-hidden rounded-md border">
                         <img
                             src={preview.previewUrl}

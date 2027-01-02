@@ -1,6 +1,7 @@
 import type { BackendFetch } from "./backend-fetch";
 import { app, BrowserWindow, screen } from "electron";
 import { join } from "path";
+import { pathToFileURL } from "url";
 import { backendOrigin } from "./backend-url";
 import * as browserHost from "./browser-host";
 import { openExternalUrl } from "./external-url";
@@ -184,13 +185,38 @@ async function buildWindow(): Promise<void> {
         void saveWindowState();
     });
 
-    // Prevent Electron from navigating to file:// URLs when files are
-    // dragged from Finder onto the window.
-    mainWindow.webContents.on("will-navigate", (event, url) => {
-        if (url.startsWith("file://")) {
-            event.preventDefault();
+    const devUrl = deps.getUIDevServerURL();
+    const allowedOrigin = devUrl ? new URL(devUrl).origin : null;
+    const allowedFileUrl = devUrl ? null : pathToFileURL(deps.getUIPath()).href;
+    const isAllowedMainNavigation = (url: string): boolean => {
+        try {
+            const parsed = new URL(url);
+            if (allowedOrigin !== null) {
+                return parsed.origin === allowedOrigin;
+            }
+            if (allowedFileUrl !== null) {
+                return `${parsed.origin}${parsed.pathname}` === allowedFileUrl;
+            }
+        } catch {
+            return false;
         }
-    });
+        return false;
+    };
+
+    const guardMainNavigation = (event: Electron.Event, url: string) => {
+        if (isAllowedMainNavigation(url)) return;
+        event.preventDefault();
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            openExternalUrl(url).catch((error: unknown) => {
+                console.error("Could not open a link in the system browser", error);
+            });
+        }
+    };
+
+    // Only allow the main window to navigate within the app UI itself so
+    // external pages never inherit the privileged preload IPC bridge.
+    mainWindow.webContents.on("will-navigate", guardMainNavigation);
+    mainWindow.webContents.on("will-redirect", guardMainNavigation);
 
     // Without this, a link with `target="_blank"` opens as a bare window of the app.
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -200,7 +226,6 @@ async function buildWindow(): Promise<void> {
         return { action: "deny" };
     });
 
-    const devUrl = deps.getUIDevServerURL();
     if (devUrl) {
         void mainWindow.loadURL(devUrl);
     } else {

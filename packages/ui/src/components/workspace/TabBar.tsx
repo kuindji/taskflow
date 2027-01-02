@@ -83,9 +83,7 @@ export function TabBar({
     className,
     externalDnd,
 }: TabBarProps) {
-    const cmdHeld = useUIStore((s) => s.cmdHeld);
-    const focusedPanel = useUIStore((s) => s.focusedPanel);
-    const showBadges = cmdHeld && focusedPanel === "workspace";
+    const showBadges = useUIStore((s) => s.cmdHeld && s.focusedPanel === "workspace");
 
     const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 

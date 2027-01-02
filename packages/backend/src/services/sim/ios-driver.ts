@@ -31,33 +31,72 @@ export interface TfsmPacket {
 }
 
 export class TfsmStreamParser {
-    private buffer = new Uint8Array(0);
+    private chunks: Uint8Array[] = [];
+    private headOffset = 0;
+    private totalBytes = 0;
+
+    private readByte(index: number): number {
+        let remaining = index + this.headOffset;
+        for (const chunk of this.chunks) {
+            if (remaining < chunk.byteLength) return chunk[remaining];
+            remaining -= chunk.byteLength;
+        }
+        throw new RangeError("TFSM buffer underflow");
+    }
+
+    private copyBytes(offset: number, length: number): Uint8Array {
+        const out = new Uint8Array(length);
+        let skip = offset + this.headOffset;
+        let written = 0;
+        for (const chunk of this.chunks) {
+            if (skip >= chunk.byteLength) {
+                skip -= chunk.byteLength;
+                continue;
+            }
+            const take = Math.min(chunk.byteLength - skip, length - written);
+            out.set(chunk.subarray(skip, skip + take), written);
+            written += take;
+            skip = 0;
+            if (written === length) break;
+        }
+        return out;
+    }
+
+    private consume(count: number): void {
+        let remaining = count;
+        this.totalBytes -= count;
+        while (remaining > 0 && this.chunks.length > 0) {
+            const first = this.chunks[0];
+            const available = first.byteLength - this.headOffset;
+            if (remaining < available) {
+                this.headOffset += remaining;
+                return;
+            }
+            remaining -= available;
+            this.chunks.shift();
+            this.headOffset = 0;
+        }
+    }
 
     push(chunk: Uint8Array): TfsmPacket[] {
         if (chunk.byteLength === 0) return [];
-        const combined = new Uint8Array(this.buffer.byteLength + chunk.byteLength);
-        combined.set(this.buffer, 0);
-        combined.set(chunk, this.buffer.byteLength);
-        this.buffer = combined;
+        this.chunks.push(chunk);
+        this.totalBytes += chunk.byteLength;
 
         const packets: TfsmPacket[] = [];
-        let offset = 0;
 
-        while (this.buffer.byteLength - offset >= TFSM_HEADER_BYTES) {
+        while (this.totalBytes >= TFSM_HEADER_BYTES) {
             if (
-                this.buffer[offset] !== TFSM_MAGIC[0] ||
-                this.buffer[offset + 1] !== TFSM_MAGIC[1] ||
-                this.buffer[offset + 2] !== TFSM_MAGIC[2] ||
-                this.buffer[offset + 3] !== TFSM_MAGIC[3]
+                this.readByte(0) !== TFSM_MAGIC[0] ||
+                this.readByte(1) !== TFSM_MAGIC[1] ||
+                this.readByte(2) !== TFSM_MAGIC[2] ||
+                this.readByte(3) !== TFSM_MAGIC[3]
             ) {
                 throw new Error("Invalid TFSM stream magic header");
             }
-            const view = new DataView(
-                this.buffer.buffer,
-                this.buffer.byteOffset + offset,
-                TFSM_HEADER_BYTES,
-            );
-            const kind = this.buffer[offset + 4];
+            const header = this.copyBytes(0, TFSM_HEADER_BYTES);
+            const view = new DataView(header.buffer, header.byteOffset, TFSM_HEADER_BYTES);
+            const kind = header[4];
             const width = view.getUint32(5, false);
             const height = view.getUint32(9, false);
             const payloadLen = view.getUint32(13, false);
@@ -65,18 +104,14 @@ export class TfsmStreamParser {
             if (payloadLen > MAX_PACKET_PAYLOAD_BYTES) {
                 throw new Error(`TFSM packet payload exceeds limit (${payloadLen} bytes)`);
             }
-            if (this.buffer.byteLength - offset < TFSM_HEADER_BYTES + payloadLen) {
+            if (this.totalBytes < TFSM_HEADER_BYTES + payloadLen) {
                 break;
             }
-            const payloadStart = offset + TFSM_HEADER_BYTES;
-            const payload = this.buffer.slice(payloadStart, payloadStart + payloadLen);
+            const payload = this.copyBytes(TFSM_HEADER_BYTES, payloadLen);
             packets.push({ kind, width, height, payload });
-            offset = payloadStart + payloadLen;
+            this.consume(TFSM_HEADER_BYTES + payloadLen);
         }
 
-        if (offset > 0) {
-            this.buffer = this.buffer.slice(offset);
-        }
         return packets;
     }
 }
@@ -136,7 +171,10 @@ export interface IosDriverDeps {
     run?: RunSubprocess;
     spawnHelper?: SpawnIosHelper;
     resolveHelper?: () => string;
-    acquireLock?: (udid: string, owner: { instanceId: string; tabId: string }) => Promise<IosLockHandle>;
+    acquireLock?: (
+        udid: string,
+        owner: { instanceId: string; tabId: string },
+    ) => Promise<IosLockHandle>;
     stopProcess?: StopProcess;
     platform?: NodeJS.Platform;
 }
@@ -153,6 +191,7 @@ export function createIosDriver(deps: IosDriverDeps): SimDriverHandle {
 
     let lockHandle: IosLockHandle | null = null;
     let ownedBoot = false;
+    let inFlightLock: Promise<void> | null = null;
     let inFlightBoot: Promise<void> | null = null;
     let helper: SpawnedIosHelper | null = null;
     let helperStartedAt = "";
@@ -224,6 +263,12 @@ export function createIosDriver(deps: IosDriverDeps): SimDriverHandle {
     async function doShutdown(): Promise<void> {
         inputQueue.cancel();
 
+        // Wait for an in-flight UDID lock acquisition so shutdown releases it
+        // rather than letting a concurrent close leak the lock until restart.
+        if (inFlightLock) {
+            await inFlightLock;
+        }
+
         // Wait for an in-flight `simctl boot` to settle before inspecting `ownedBoot`
         // and releasing the UDID lock, so a close during boot never leaves an orphan
         // booted simulator behind.
@@ -290,15 +335,24 @@ export function createIosDriver(deps: IosDriverDeps): SimDriverHandle {
         }
 
         const helperPath = resolveHelper();
-        lockHandle = await lockFn(deps.udid, {
-            instanceId: deps.instanceId,
-            tabId: deps.tabId,
-        });
+        const lockPromise = (async () => {
+            lockHandle = await lockFn(deps.udid, {
+                instanceId: deps.instanceId,
+                tabId: deps.tabId,
+            });
+        })();
+        inFlightLock = lockPromise.catch(() => {});
+        try {
+            await lockPromise;
+        } finally {
+            inFlightLock = null;
+        }
 
         try {
             if (shuttingDown) throw new Error("Simulator startup cancelled");
 
             const devices = await listIosDevices(run, platform);
+            if (shuttingDown) throw new Error("Simulator startup cancelled");
             const target = devices.find((d) => d.id.toLowerCase() === deps.udid.toLowerCase());
             if (!target) {
                 throw new Error(`iOS simulator ${deps.udid} is no longer available`);
@@ -309,6 +363,7 @@ export function createIosDriver(deps: IosDriverDeps): SimDriverHandle {
                 );
             }
 
+            if (shuttingDown) throw new Error("Simulator startup cancelled");
             let bootRes!: { exitCode: number; stdout: string; stderr: string };
             const bootPromise = (async () => {
                 bootRes = await run(["xcrun", "simctl", "boot", deps.udid], {
@@ -486,6 +541,11 @@ export function createIosDriver(deps: IosDriverDeps): SimDriverHandle {
             return result;
         } catch (error) {
             await shutdown();
+            // If shutdown had already settled before start() acquired a resource,
+            // run a clean teardown pass to release any remaining helper, boot, or lock.
+            if (helper || ownedBoot || lockHandle) {
+                await doShutdown();
+            }
             throw error;
         }
     }

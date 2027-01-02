@@ -8,6 +8,7 @@ import {
     MSG,
     supportsSdkMode,
     type SdkAgentType,
+    type SdkPendingRequest,
     type SessionResumePayload,
 } from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
@@ -17,7 +18,7 @@ import { useConnection } from "../connection/useConnection";
 import { useSocketStatus } from "../connection/useSocketStatus";
 import { useSessionContext } from "../lib/use-session-context";
 import { useIsRestoring } from "../chats/restore-chat";
-import { resolveSessionView, sessionErrorText, shouldReloadTranscript } from "../lib/session-view";
+import { resolveSessionView, sessionErrorText } from "../lib/session-view";
 import { isChatCurrent } from "../lib/session-visit";
 import { sessionHold } from "../lib/subscription-plan";
 import { ChatBackground } from "../native/chat-background";
@@ -72,6 +73,8 @@ function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
+
 /** The live chat or read-only transcript of one SDK session, with its banners and composer. */
 function SessionConversation(props: {
     sessionKey: string;
@@ -94,11 +97,16 @@ function SessionConversation(props: {
         transport,
         readOnly,
     );
-    const sdk = useSdkSessionStore((s) => s.sessions[sessionKey]);
-    const error = sessionErrorText(sdk);
+    const error = useSdkSessionStore((s) => sessionErrorText(s.sessions[sessionKey]));
+    const connectionError = useSdkSessionStore(
+        (s) => s.sessions[sessionKey]?.connectionState === "error",
+    );
+    const pendingRequests = useSdkSessionStore(
+        (s) => s.sessions[sessionKey]?.pendingRequests ?? EMPTY_PENDING_REQUESTS,
+    );
     const requestSubmit = useMemo(
-        () => ({ submit, pending: sdk?.pendingRequests ?? [] }),
-        [submit, sdk?.pendingRequests],
+        () => ({ submit, pending: pendingRequests }),
+        [submit, pendingRequests],
     );
 
     return (
@@ -124,11 +132,7 @@ function SessionConversation(props: {
                                     <Banner
                                         tone="error"
                                         text={error}
-                                        onRetry={
-                                            sdk?.connectionState === "error"
-                                                ? props.onRetry
-                                                : undefined
-                                        }
+                                        onRetry={connectionError ? props.onRetry : undefined}
                                     />
                                 ) : null}
                                 {actionError ? (
@@ -187,11 +191,15 @@ export function SessionScreen(props: {
     const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
     const sessionKey = backendId ? makeSdkSessionKey(backendId, sessionId) : null;
-    const sdk = useSdkSessionStore((s) => (sessionKey ? s.sessions[sessionKey] : undefined));
-
+    const sdkConnectionState = useSdkSessionStore((s) =>
+        sessionKey ? s.sessions[sessionKey]?.connectionState : undefined,
+    );
     const context = useSessionContext(sessionId);
     const ref = context?.ref;
-    const { view, run, onEnded } = useKeptTerminal(resolveSessionView(ref, status, sdk));
+    const resolvedView = useSdkSessionStore((s) =>
+        resolveSessionView(ref, status, sessionKey ? s.sessions[sessionKey] : undefined),
+    );
+    const { view, run, onEnded } = useKeptTerminal(resolvedView);
     const synced = useSessionUi(sessionKey ?? "", (ui) => ui.synced);
     // A terminal that is starting has no chat to subscribe to.
     const holdKind = ref?.mode === "sdk" ? sessionHold(view).kind : "none";
@@ -272,7 +280,7 @@ export function SessionScreen(props: {
         chatReady: isChatCurrent({
             initialLoaded,
             view,
-            connectionState: sdk?.connectionState,
+            connectionState: sdkConnectionState,
             synced,
         }),
         sessionKey,
@@ -280,7 +288,7 @@ export function SessionScreen(props: {
 
     useChatLeft(ref?.mode === "sdk" ? sessionKey : null);
 
-    const transcriptFailed = shouldReloadTranscript(view, sdk);
+    const transcriptFailed = view === "transcript" && sdkConnectionState === "error";
     useEffect(() => {
         if (!transcriptFailed || !transport?.onReconnect) return undefined;
         return transport.onReconnect(reloadTranscript);

@@ -40,4 +40,12 @@ describe("acquireFileMutationLock", () => {
 
         await releaseB();
     });
+
+    test("rethrows non-EEXIST mkdir errors immediately without waiting for timeout", async () => {
+        const missingTarget = join(dir, "does-not-exist", "nested", "record.json");
+        const started = Date.now();
+        const error = await acquireFileMutationLock(missingTarget).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(Error);
+        expect(Date.now() - started).toBeLessThan(1_000);
+    });
 });

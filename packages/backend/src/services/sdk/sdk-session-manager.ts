@@ -149,6 +149,7 @@ interface SdkSessionState {
     turns: SdkTurnSummary[];
     items: SdkTurnItem[];
     itemsById: Map<string, SdkTurnItem>;
+    itemIndexById: Map<string, number>;
     fileSearchFullOutputByItemId: Map<string, string>;
     fileSearchAwaitingAppendNewline: Set<string>;
     unpersistedDeltas: Map<string, PendingPersistDelta>;
@@ -518,6 +519,7 @@ function createSessionState(sessionId: string, agentType: SdkAgentType): SdkSess
         turns: [],
         items: [],
         itemsById: new Map(),
+        itemIndexById: new Map(),
         fileSearchFullOutputByItemId: new Map(),
         fileSearchAwaitingAppendNewline: new Set(),
         unpersistedDeltas: new Map(),
@@ -1936,6 +1938,7 @@ export class SdkSessionManager {
 
     private hydrateFromPersistedLines(session: SdkSessionState, lines: string[]): string[] {
         const appendedFileSearchIds = new Set<string>();
+        const replayedPendingRequests = new Map<string, SdkPendingRequest>();
         for (const line of lines) {
             try {
                 const parsed = JSON.parse(line) as Partial<PersistedSdkRecord> &
@@ -1955,6 +1958,14 @@ export class SdkSessionManager {
                     continue;
                 }
                 if (!parsed.event || typeof parsed.event.type !== "string") continue;
+                if (parsed.event.type === "request.opened") {
+                    replayedPendingRequests.set(
+                        parsed.event.request.requestId,
+                        parsed.event.request,
+                    );
+                } else if (parsed.event.type === "request.resolved") {
+                    replayedPendingRequests.delete(parsed.event.requestId);
+                }
                 const replaceFileSearchOutput = parsed.replaceFileSearchOutput === true;
                 if (
                     parsed.event.type === "item.upsert" &&
@@ -2016,12 +2027,16 @@ export class SdkSessionManager {
             }
             turnStatusById.set(turn.turnId, turn.status);
         }
+        const abandonedPlanRequestItemIds = new Set<string>();
         const abandonedPlanRequestTurnIds = new Set<string>();
-        for (const req of session.pendingRequests.values()) {
-            if (
-                (req.kind === "approval" && req.requestKind === "plan") ||
-                (session.agentType === "kimi" && req.kind === "user_input")
-            ) {
+        for (const req of replayedPendingRequests.values()) {
+            if (req.kind === "approval" && req.requestKind === "plan") {
+                if (req.planItemId) {
+                    abandonedPlanRequestItemIds.add(req.planItemId);
+                } else {
+                    abandonedPlanRequestTurnIds.add(req.turnId);
+                }
+            } else if (session.agentType === "kimi" && req.kind === "user_input") {
                 abandonedPlanRequestTurnIds.add(req.turnId);
             }
         }
@@ -2039,7 +2054,8 @@ export class SdkSessionManager {
                 isAcpSession &&
                 item.kind === "proposed_plan" &&
                 item.status === "proposed" &&
-                (abandonedPlanRequestTurnIds.has(item.turnId) ||
+                (abandonedPlanRequestItemIds.has(item.id) ||
+                    abandonedPlanRequestTurnIds.has(item.turnId) ||
                     (session.agentType === "kimi" &&
                         turnStatusById.get(item.turnId) !== "completed"))
             ) {
@@ -2302,6 +2318,7 @@ export class SdkSessionManager {
                 event.delta,
                 timestamp,
             );
+            session.itemIndexById.set(item.id, session.items.length);
             session.items.push(item);
             session.itemsById.set(item.id, item);
             return item;
@@ -2391,10 +2408,11 @@ export class SdkSessionManager {
                 const normalized = this.normalizeUpsertEvent(session, event);
                 if (!normalized || normalized.type !== "item.upsert") break;
                 const copy = cloneItem(normalized.item);
-                const existingIdx = session.items.findIndex((i) => i.id === copy.id);
-                if (existingIdx >= 0) {
+                const existingIdx = session.itemIndexById.get(copy.id);
+                if (existingIdx !== undefined) {
                     session.items[existingIdx] = copy;
                 } else {
+                    session.itemIndexById.set(copy.id, session.items.length);
                     session.items.push(copy);
                 }
                 session.itemsById.set(copy.id, copy);

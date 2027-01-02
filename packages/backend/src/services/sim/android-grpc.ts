@@ -221,7 +221,11 @@ export class GrpcError extends Error {
 
 export interface AndroidGrpcClient {
     getStatus(timeoutMs?: number): Promise<AndroidStatus>;
-    getScreenshot(width: number, height: number, timeoutMs?: number): Promise<AndroidScreenshotFrame>;
+    getScreenshot(
+        width: number,
+        height: number,
+        timeoutMs?: number,
+    ): Promise<AndroidScreenshotFrame>;
     streamScreenshot(
         width: number,
         height: number,
@@ -249,6 +253,21 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
         // Individual streams surface errors cleanly
     });
 
+    const MAX_GRPC_FRAME_BYTES = 32 * 1024 * 1024;
+    const activeAbort = new Set<(err: Error) => void>();
+    session.unref?.();
+    const failActive = (err: Error) => {
+        for (const abort of [...activeAbort]) {
+            abort(err);
+        }
+    };
+    session.on("close", () => {
+        failActive(new Error("Android gRPC HTTP/2 session closed"));
+    });
+    session.on("error", (err: unknown) => {
+        failActive(err instanceof Error ? err : new Error(String(err)));
+    });
+
     function headers(method: string): http2.OutgoingHttpHeaders {
         const hdrs: http2.OutgoingHttpHeaders = {
             ":method": "POST",
@@ -262,11 +281,7 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
         return hdrs;
     }
 
-    function callUnary(
-        method: string,
-        payload: Uint8Array,
-        timeoutMs = 5000,
-    ): Promise<Uint8Array> {
+    function callUnary(method: string, payload: Uint8Array, timeoutMs = 5000): Promise<Uint8Array> {
         if (closed || session.destroyed) {
             return Promise.reject(new Error("Android gRPC client is closed"));
         }
@@ -277,15 +292,27 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
             let grpcStatus = 0;
             let grpcMessage = "";
 
-            const timer = setTimeout(() => {
+            const settle = (fn: () => void) => {
                 if (settled) return;
                 settled = true;
-                try {
-                    req.close(http2.constants.NGHTTP2_CANCEL);
-                } catch {
-                    // Ignore
-                }
-                reject(new Error(`gRPC ${method} timed out after ${timeoutMs}ms`));
+                clearTimeout(timer);
+                activeAbort.delete(onSessionAbort);
+                fn();
+            };
+            const onSessionAbort = (err: Error) => {
+                settle(() => reject(err));
+            };
+            activeAbort.add(onSessionAbort);
+
+            const timer = setTimeout(() => {
+                settle(() => {
+                    try {
+                        req.close(http2.constants.NGHTTP2_CANCEL);
+                    } catch {
+                        // Ignore
+                    }
+                    reject(new Error(`gRPC ${method} timed out after ${timeoutMs}ms`));
+                });
             }, timeoutMs);
             timer.unref?.();
 
@@ -313,30 +340,35 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
             req.on("trailers", (hdrs: http2.IncomingHttpHeaders) => parseStatusHeaders(hdrs));
             req.on("data", (chunk: Buffer) => chunks.push(chunk));
             req.on("end", () => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timer);
-                if (grpcStatus !== 0) {
-                    reject(new GrpcError(grpcStatus, grpcMessage || `status ${grpcStatus}`));
-                    return;
-                }
-                const full = Buffer.concat(chunks);
-                if (full.byteLength < 5) {
-                    resolve(new Uint8Array(0));
-                    return;
-                }
-                const len = full.readUInt32BE(1);
-                if (full.byteLength < 5 + len) {
-                    reject(new Error(`Truncated gRPC response for ${method}`));
-                    return;
-                }
-                resolve(new Uint8Array(full.subarray(5, 5 + len)));
+                settle(() => {
+                    if (grpcStatus !== 0) {
+                        reject(new GrpcError(grpcStatus, grpcMessage || `status ${grpcStatus}`));
+                        return;
+                    }
+                    const full = Buffer.concat(chunks);
+                    if (full.byteLength < 5) {
+                        resolve(new Uint8Array(0));
+                        return;
+                    }
+                    const len = full.readUInt32BE(1);
+                    if (full.byteLength < 5 + len) {
+                        reject(new Error(`Truncated gRPC response for ${method}`));
+                        return;
+                    }
+                    resolve(new Uint8Array(full.subarray(5, 5 + len)));
+                });
             });
             req.on("error", (err: unknown) => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timer);
-                reject(err instanceof Error ? err : new Error(String(err)));
+                settle(() => reject(err instanceof Error ? err : new Error(String(err))));
+            });
+            req.on("close", () => {
+                settle(() =>
+                    reject(
+                        grpcStatus !== 0
+                            ? new GrpcError(grpcStatus, grpcMessage || `status ${grpcStatus}`)
+                            : new Error(`gRPC ${method} stream closed unexpectedly`),
+                    ),
+                );
             });
 
             req.end(wrapGrpcFrame(payload));
@@ -348,8 +380,16 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
             const bytes = await callUnary("getStatus", new Uint8Array(0), timeoutMs);
             return decodeEmulatorStatus(bytes);
         },
-        async getScreenshot(width: number, height: number, timeoutMs = 5000): Promise<AndroidScreenshotFrame> {
-            const bytes = await callUnary("getScreenshot", encodeImageFormat(width, height), timeoutMs);
+        async getScreenshot(
+            width: number,
+            height: number,
+            timeoutMs = 5000,
+        ): Promise<AndroidScreenshotFrame> {
+            const bytes = await callUnary(
+                "getScreenshot",
+                encodeImageFormat(width, height),
+                timeoutMs,
+            );
             return decodeScreenshotImage(bytes);
         },
         streamScreenshot(width, height, onFrame, onEnd) {
@@ -358,7 +398,9 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
                 return () => {};
             }
             const req = session.request(headers("streamScreenshot"));
-            let acc: Buffer = Buffer.alloc(0);
+            const chunks: Buffer[] = [];
+            let headOffset = 0;
+            let totalBytes = 0;
             let ended = false;
             let grpcStatus = 0;
             let grpcMessage = "";
@@ -366,7 +408,46 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
             const finish = (err?: Error) => {
                 if (ended) return;
                 ended = true;
+                activeAbort.delete(onSessionAbort);
                 onEnd(err);
+            };
+            const onSessionAbort = (err: Error) => {
+                finish(err);
+            };
+            activeAbort.add(onSessionAbort);
+
+            const copyRange = (offset: number, length: number): Buffer => {
+                const out = Buffer.allocUnsafe(length);
+                let skip = offset + headOffset;
+                let written = 0;
+                for (const c of chunks) {
+                    if (skip >= c.byteLength) {
+                        skip -= c.byteLength;
+                        continue;
+                    }
+                    const take = Math.min(c.byteLength - skip, length - written);
+                    c.copy(out, written, skip, skip + take);
+                    written += take;
+                    skip = 0;
+                    if (written === length) break;
+                }
+                return out;
+            };
+
+            const consume = (count: number): void => {
+                let remaining = count;
+                totalBytes -= count;
+                while (remaining > 0 && chunks.length > 0) {
+                    const first = chunks[0];
+                    const available = first.byteLength - headOffset;
+                    if (remaining < available) {
+                        headOffset += remaining;
+                        return;
+                    }
+                    remaining -= available;
+                    chunks.shift();
+                    headOffset = 0;
+                }
             };
 
             const parseStatusHeaders = (hdrs: http2.IncomingHttpHeaders) => {
@@ -392,13 +473,24 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
             req.on("response", (hdrs: http2.IncomingHttpHeaders) => parseStatusHeaders(hdrs));
             req.on("trailers", (hdrs: http2.IncomingHttpHeaders) => parseStatusHeaders(hdrs));
             req.on("data", (chunk: Buffer) => {
-                if (ended) return;
-                acc = acc.byteLength === 0 ? chunk : Buffer.concat([acc, chunk]);
-                while (acc.byteLength >= 5) {
-                    const len = acc.readUInt32BE(1);
-                    if (acc.byteLength < 5 + len) break;
-                    const msg = acc.subarray(5, 5 + len);
-                    acc = acc.subarray(5 + len);
+                if (ended || chunk.byteLength === 0) return;
+                chunks.push(chunk);
+                totalBytes += chunk.byteLength;
+                while (totalBytes >= 5) {
+                    const header = copyRange(0, 5);
+                    const len = header.readUInt32BE(1);
+                    if (len > MAX_GRPC_FRAME_BYTES) {
+                        try {
+                            req.close(http2.constants.NGHTTP2_CANCEL);
+                        } catch {
+                            // Ignore
+                        }
+                        finish(new Error(`gRPC screenshot frame exceeds limit (${len} bytes)`));
+                        return;
+                    }
+                    if (totalBytes < 5 + len) break;
+                    const msg = copyRange(5, len);
+                    consume(5 + len);
                     const frame = decodeScreenshotImage(msg);
                     if (frame.png.byteLength > 0) {
                         onFrame(frame);
@@ -413,10 +505,18 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
                 }
             });
             req.on("error", (err) => finish(err instanceof Error ? err : new Error(String(err))));
+            req.on("close", () => {
+                finish(
+                    grpcStatus !== 0
+                        ? new GrpcError(grpcStatus, grpcMessage || `status ${grpcStatus}`)
+                        : new Error("Android screenshot stream closed unexpectedly"),
+                );
+            });
             req.end(wrapGrpcFrame(encodeImageFormat(width, height)));
 
             return () => {
                 ended = true;
+                activeAbort.delete(onSessionAbort);
                 try {
                     req.close(http2.constants.NGHTTP2_CANCEL);
                 } catch {

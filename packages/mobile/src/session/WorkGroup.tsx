@@ -6,7 +6,8 @@ import {
     viewedImageItem,
     type MediaItem,
 } from "@taskflow/session-ui/core";
-import { memo, useMemo, useState, type ReactElement } from "react";
+import type { SdkTurnItem } from "@taskflow/shared";
+import { memo, useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import {
@@ -88,10 +89,32 @@ export const WorkGroup = memo(
         const { sessionKey } = useSessionActions();
         const manual = useSessionUi(sessionKey, (ui) => ui.workOpen[row.id]);
         const session = useSessionMedia();
-        // A string, so an unrelated item update keeps the same selection.
-        const mediaKey = useSdkSessionStore((state) =>
-            workGroupMediaKey(row.itemIds, state.sessions[sessionKey]?.itemsById ?? {}),
-        );
+        const mediaCacheRef = useRef<{
+            itemIds: readonly string[];
+            items: (SdkTurnItem | undefined)[];
+            key: string;
+        } | null>(null);
+        // A string, so an unrelated item update keeps the same selection without re-stringifying.
+        const mediaKey = useSdkSessionStore((state) => {
+            const itemsById = state.sessions[sessionKey]?.itemsById ?? {};
+            const cached = mediaCacheRef.current;
+            if (
+                cached &&
+                cached.itemIds.length === row.itemIds.length &&
+                row.itemIds.every(
+                    (id, idx) => id === cached.itemIds[idx] && itemsById[id] === cached.items[idx],
+                )
+            ) {
+                return cached.key;
+            }
+            const nextKey = workGroupMediaKey(row.itemIds, itemsById);
+            mediaCacheRef.current = {
+                itemIds: row.itemIds,
+                items: row.itemIds.map((id) => itemsById[id]),
+                key: nextKey,
+            };
+            return nextKey;
+        });
         const media = useMemo(() => parseWorkGroupMedia(mediaKey), [mediaKey]);
         const openViewer = session?.openViewer;
         // One gallery per work group: its viewed images, then its tool output.
@@ -150,36 +173,60 @@ export const WorkGroup = memo(
 
 const TOOL_IMAGE_FRAME = { width: VIEWED_MAX, height: VIEWED_MAX };
 
+function sameToolImagesRow(
+    a: Extract<FeedRow, { kind: "tool-images" }>,
+    b: Extract<FeedRow, { kind: "tool-images" }>,
+): boolean {
+    if (a.id !== b.id || a.outputImages.length !== b.outputImages.length) return false;
+    for (let i = 0; i < a.outputImages.length; i++) {
+        const x = a.outputImages[i];
+        const y = b.outputImages[i];
+        if (x.itemId !== y.itemId || x.images.length !== y.images.length) return false;
+        for (let j = 0; j < x.images.length; j++) {
+            if (
+                x.images[j].index !== y.images[j].index ||
+                x.images[j].mimeType !== y.images[j].mimeType
+            ) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 /** Standalone tool-output images shown when work details are hidden. */
-export const ToolImagesGroup = memo(function ToolImagesGroup(props: {
-    row: Extract<FeedRow, { kind: "tool-images" }>;
-}): ReactElement | null {
-    const session = useSessionMedia();
-    const openViewer = session?.openViewer;
-    const items = useMemo(
-        () => messageMediaItems({ outputImages: props.row.outputImages }),
-        [props.row.outputImages],
-    );
-    const groupMedia = useMemo(
-        () => ({
-            openItem: (item: MediaItem) => {
-                const gallery = galleryAt(items, item);
-                openViewer?.(gallery.items, gallery.index);
-            },
-        }),
-        [items, openViewer],
-    );
-    if (items.length === 0) return null;
-    return (
-        <MessageMediaContext.Provider value={groupMedia}>
-            <View style={styles.toolImages}>
-                {items.map((item) => (
-                    <ChatImage key={item.key} item={item} frame={TOOL_IMAGE_FRAME} />
-                ))}
-            </View>
-        </MessageMediaContext.Provider>
-    );
-});
+export const ToolImagesGroup = memo(
+    function ToolImagesGroup(props: {
+        row: Extract<FeedRow, { kind: "tool-images" }>;
+    }): ReactElement | null {
+        const session = useSessionMedia();
+        const openViewer = session?.openViewer;
+        const items = useMemo(
+            () => messageMediaItems({ outputImages: props.row.outputImages }),
+            [props.row.outputImages],
+        );
+        const groupMedia = useMemo(
+            () => ({
+                openItem: (item: MediaItem) => {
+                    const gallery = galleryAt(items, item);
+                    openViewer?.(gallery.items, gallery.index);
+                },
+            }),
+            [items, openViewer],
+        );
+        if (items.length === 0) return null;
+        return (
+            <MessageMediaContext.Provider value={groupMedia}>
+                <View style={styles.toolImages}>
+                    {items.map((item) => (
+                        <ChatImage key={item.key} item={item} frame={TOOL_IMAGE_FRAME} />
+                    ))}
+                </View>
+            </MessageMediaContext.Provider>
+        );
+    },
+    (a, b) => sameToolImagesRow(a.row, b.row),
+);
 
 const styles = StyleSheet.create({
     wrap: { marginLeft: 18, marginRight: 16 },

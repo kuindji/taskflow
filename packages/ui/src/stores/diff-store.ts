@@ -130,18 +130,57 @@ const _unsubChangeStats = onEvent(MSG.GIT_CHANGE_STATS, (payload, backendId) => 
                   deletions: stats.deletions,
               };
 
-    useDiffStore.setState((state) => ({
-        statsByProject: { ...state.statsByProject, [targetId]: diffStats },
-        diffDisabledByProject: { ...state.diffDisabledByProject, [targetId]: stats.diffDisabled },
-        commitDisabledByProject: {
-            ...state.commitDisabledByProject,
-            [targetId]: stats.commitDisabled,
-        },
-        hasChangesByProject: { ...state.hasChangesByProject, [targetId]: stats.hasChanges },
-        branchByProject: { ...state.branchByProject, [targetId]: stats.branch },
-        aheadByProject: { ...state.aheadByProject, [targetId]: stats.ahead },
-        behindByProject: { ...state.behindByProject, [targetId]: stats.behind },
-    }));
+    useDiffStore.setState((state) => {
+        const prevStats = state.statsByProject[targetId];
+        const statsChanged =
+            !(targetId in state.statsByProject) ||
+            prevStats?.additions !== diffStats?.additions ||
+            prevStats?.deletions !== diffStats?.deletions ||
+            (prevStats === null) !== (diffStats === null);
+        const diffDisabledChanged = state.diffDisabledByProject[targetId] !== stats.diffDisabled;
+        const commitDisabledChanged =
+            state.commitDisabledByProject[targetId] !== stats.commitDisabled;
+        const hasChangesChanged = state.hasChangesByProject[targetId] !== stats.hasChanges;
+        const branchChanged = state.branchByProject[targetId] !== stats.branch;
+        const aheadChanged = state.aheadByProject[targetId] !== stats.ahead;
+        const behindChanged = state.behindByProject[targetId] !== stats.behind;
+
+        if (
+            !statsChanged &&
+            !diffDisabledChanged &&
+            !commitDisabledChanged &&
+            !hasChangesChanged &&
+            !branchChanged &&
+            !aheadChanged &&
+            !behindChanged
+        ) {
+            return state;
+        }
+
+        return {
+            statsByProject: statsChanged
+                ? { ...state.statsByProject, [targetId]: diffStats }
+                : state.statsByProject,
+            diffDisabledByProject: diffDisabledChanged
+                ? { ...state.diffDisabledByProject, [targetId]: stats.diffDisabled }
+                : state.diffDisabledByProject,
+            commitDisabledByProject: commitDisabledChanged
+                ? { ...state.commitDisabledByProject, [targetId]: stats.commitDisabled }
+                : state.commitDisabledByProject,
+            hasChangesByProject: hasChangesChanged
+                ? { ...state.hasChangesByProject, [targetId]: stats.hasChanges }
+                : state.hasChangesByProject,
+            branchByProject: branchChanged
+                ? { ...state.branchByProject, [targetId]: stats.branch }
+                : state.branchByProject,
+            aheadByProject: aheadChanged
+                ? { ...state.aheadByProject, [targetId]: stats.ahead }
+                : state.aheadByProject,
+            behindByProject: behindChanged
+                ? { ...state.behindByProject, [targetId]: stats.behind }
+                : state.behindByProject,
+        };
+    });
 });
 
 registerBackendReset("diff-store", (backendId) => {

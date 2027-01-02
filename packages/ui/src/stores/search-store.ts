@@ -122,6 +122,9 @@ function settleBulkReplace(replacedCount: number, filePath?: string): void {
 let searchGeneration = 0;
 /** The machine the running search asked, until its answer lands. */
 let pendingSearchBackendId: string | null = null;
+/** The client-generated search id of the currently running search, for in-flight cancellation. */
+let inFlightSearchId: string | null = null;
+let inFlightSearchBackendId: string | null = null;
 
 export const useSearchStore = create<SearchStore>((set, get) => ({
     query: "",
@@ -180,12 +183,15 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
             return;
         }
 
-        if (state.searchId) {
+        if (state.searchId || inFlightSearchId) {
             await get().cancel();
         }
 
         const generation = ++searchGeneration;
+        const clientSearchId = crypto.randomUUID();
         pendingSearchBackendId = backendId;
+        inFlightSearchId = clientSearchId;
+        inFlightSearchBackendId = backendId;
         set({ searching: true, error: null });
         const searchedWith: SearchedWith = {
             query: state.query,
@@ -199,11 +205,16 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
         try {
             const response = await sendRequest<SearchQueryResponse>(backendId, MSG.SEARCH_QUERY, {
                 path: rootPath,
+                searchId: clientSearchId,
                 ...searchedWith,
             });
 
             if (generation !== searchGeneration) return;
             pendingSearchBackendId = null;
+            if (inFlightSearchId === clientSearchId) {
+                inFlightSearchId = null;
+                inFlightSearchBackendId = null;
+            }
             const expanded = new Set<string>();
             for (const file of response.result.files) {
                 expanded.add(file.path);
@@ -223,6 +234,10 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
         } catch (err) {
             if (generation !== searchGeneration) return;
             pendingSearchBackendId = null;
+            if (inFlightSearchId === clientSearchId) {
+                inFlightSearchId = null;
+                inFlightSearchBackendId = null;
+            }
             set({
                 searching: false,
                 error: err instanceof Error ? err.message : "Search failed",
@@ -231,12 +246,18 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
     },
 
     async cancel() {
+        const activeId = inFlightSearchId;
+        const activeBackendId = inFlightSearchBackendId;
+        inFlightSearchId = null;
+        inFlightSearchBackendId = null;
         const { searchId, searchBackendId } = get();
-        if (searchId) {
+        const cancelId = activeId ?? searchId;
+        const cancelBackendId = activeId ? activeBackendId : searchBackendId;
+        if (cancelId) {
             try {
                 // Only the machine that issued the id knows it: never the open workspace's.
-                if (searchBackendId) {
-                    await sendRequest(searchBackendId, MSG.SEARCH_CANCEL, { searchId });
+                if (cancelBackendId) {
+                    await sendRequest(cancelBackendId, MSG.SEARCH_CANCEL, { searchId: cancelId });
                 }
             } catch {
                 // Ignore cancel errors
@@ -370,6 +391,8 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
     },
 
     clear() {
+        inFlightSearchId = null;
+        inFlightSearchBackendId = null;
         set({
             query: "",
             replacement: "",
@@ -392,6 +415,8 @@ registerBackendReset("search-store", (backendId) => {
         // Its answer would be a dropped machine's; whatever results are shown stay.
         searchGeneration++;
         pendingSearchBackendId = null;
+        inFlightSearchId = null;
+        inFlightSearchBackendId = null;
         useSearchStore.setState({ searching: false });
     }
     if (useSearchStore.getState().searchBackendId !== backendId) return;

@@ -37,6 +37,17 @@ type DiskNotice =
 /** Per model, like the baseline, so split panes show one bar and resolving it in one clears it in all. */
 const diskNotices: PerMachine<DiskNotice> = new Map();
 const diskNoticeListeners = new Set<() => void>();
+let unusedModelDisposer: ((backendId: string, filePath: string) => void) | null = null;
+
+function registerUnusedModelDisposer(
+    disposer: (backendId: string, filePath: string) => void,
+): void {
+    unusedModelDisposer = disposer;
+}
+
+function disposeUnusedEditorModel(backendId: string, filePath: string): void {
+    unusedModelDisposer?.(backendId, filePath);
+}
 
 function notifyDiskNotices(): void {
     for (const listener of diskNoticeListeners) listener();
@@ -171,6 +182,8 @@ export {
     setDiskNotice,
     subscribeDiskNotices,
     clearDiskState,
+    registerUnusedModelDisposer,
+    disposeUnusedEditorModel,
     dirtyFilePaths,
     dirtyFilePathsOn,
     getViewState,

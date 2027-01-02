@@ -9,7 +9,7 @@ import {
     type PushSendFailure,
 } from "@taskflow/shared/push-relay";
 import type { Env, RelayDeps } from "./env";
-import { apnsToken } from "./signing";
+import { apnsToken, msUntilNextTokenStep } from "./signing";
 
 const APPLE: Record<PushAddress["environment"], string> = {
     development: "https://api.sandbox.push.apple.com",
@@ -111,6 +111,11 @@ export async function sendToApple(
     // Final for a computer with its own key. Here another copy's older token may cause it.
     if (reason === "TooManyProviderTokenUpdates") {
         return { ...result, retryAfterMs: TOKEN_UPDATES_RETRY_MS };
+    }
+    // The relay deterministically mints the same quantized JWT for the whole
+    // step, so an immediate retry (`retryAfterMs: 0`) would send the same token.
+    if (reason === "ExpiredProviderToken") {
+        return { ...result, retryAfterMs: msUntilNextTokenStep(deps.now()) };
     }
     return result;
 }

@@ -582,7 +582,15 @@ export function createDraftSync(deps: DraftSyncDeps): DraftSync {
             advance(chat);
         },
         left(key) {
-            const chat = chatOf(key);
+            const existing = chats.get(key);
+            if (!existing) {
+                const state = useSdkSessionStore.getState();
+                const hasText = (state.draftsBySession[key] ?? "").length > 0;
+                const hasSync = key in state.draftSyncBySession;
+                const hasOpenSend = state.submittedBySession[key]?.answer === "open";
+                if (!hasText && !hasSync && !hasOpenSend) return;
+            }
+            const chat = existing ?? chatOf(key);
             chat.left = true;
             chat.heldBase = null;
             pauseEnded(chat);

@@ -95,6 +95,9 @@ class CdpTargetFilter {
     private nextInternalId = -1;
     private nextRequestId = 1;
     private upstreamChain: Promise<void> = Promise.resolve();
+    private cookieWriteChain: Promise<void> = Promise.resolve();
+    private pendingCookieWrites = 0;
+    private tabPageCooldownUntil = new Map<string, number>();
 
     constructor(
         private readonly deps: CdpFilterDeps,
@@ -130,12 +133,30 @@ class CdpTargetFilter {
 
     private async pageId(targetId: string): Promise<string | null> {
         if (this.targetTypes.get(targetId) !== "tab") return targetId;
-        let page = this.tabPages.get(targetId);
-        if (!page) {
-            page = this.deps.pageOfTabTarget(targetId);
-            this.tabPages.set(targetId, page);
-        }
-        return page;
+        const existing = this.tabPages.get(targetId);
+        if (existing) return existing;
+        const cooldown = this.tabPageCooldownUntil.get(targetId);
+        if (cooldown !== undefined && Date.now() < cooldown) return null;
+        const lookup = this.deps.pageOfTabTarget(targetId).then(
+            (resolved) => {
+                if (resolved === null && this.tabPages.get(targetId) === lookup) {
+                    this.tabPages.delete(targetId);
+                    this.tabPageCooldownUntil.set(targetId, Date.now() + 500);
+                } else if (resolved !== null) {
+                    this.tabPageCooldownUntil.delete(targetId);
+                }
+                return resolved;
+            },
+            (err: unknown) => {
+                if (this.tabPages.get(targetId) === lookup) {
+                    this.tabPages.delete(targetId);
+                    this.tabPageCooldownUntil.set(targetId, Date.now() + 500);
+                }
+                throw err;
+            },
+        );
+        this.tabPages.set(targetId, lookup);
+        return lookup;
     }
 
     private async allowed(targetId: string): Promise<boolean> {
@@ -184,6 +205,12 @@ class CdpTargetFilter {
         const method = m.method ?? "";
         const params = m.params ?? {};
         const targetId = typeof params.targetId === "string" ? params.targetId : null;
+        // Wait for any in-flight cookie writes before dispatching later commands
+        // (e.g. Page.navigate pipelined right after Storage.setCookies), without
+        // blocking unrelated commands on Target.createTarget waits.
+        if (this.pendingCookieWrites > 0 && !COOKIE_METHODS[method]) {
+            await this.cookieWriteChain;
+        }
         try {
             if (method.startsWith("Target.")) {
                 switch (method) {
@@ -238,10 +265,30 @@ class CdpTargetFilter {
                 if (method === "Browser.setDownloadBehavior") return this.reply(m, { result: {} });
                 const cookieMethod = COOKIE_METHODS[method];
                 if (cookieMethod) {
-                    const response = await this.deps.runOnRootPage(
-                        cookieMethod,
-                        method === "Storage.setCookies" ? { cookies: params.cookies } : {},
-                    );
+                    const isWrite = method !== "Storage.getCookies";
+                    const runCookie = () =>
+                        this.deps.runOnRootPage(
+                            cookieMethod,
+                            method === "Storage.setCookies" ? { cookies: params.cookies } : {},
+                        );
+                    const prev = this.cookieWriteChain;
+                    let response: { result?: Record<string, unknown>; error?: CdpMessage["error"] };
+                    if (isWrite) {
+                        this.pendingCookieWrites += 1;
+                        const next = prev.then(runCookie, runCookie);
+                        this.cookieWriteChain = next.then(
+                            () => undefined,
+                            () => undefined,
+                        );
+                        try {
+                            response = await next;
+                        } finally {
+                            this.pendingCookieWrites -= 1;
+                        }
+                    } else {
+                        await prev;
+                        response = await runCookie();
+                    }
                     return this.reply(
                         m,
                         response.error
@@ -362,6 +409,13 @@ class CdpTargetFilter {
                 m.method === "Target.targetDestroyed"
                     ? this.decisions.get(targetId)
                     : await this.allowed(targetId);
+            if (m.method === "Target.targetDestroyed" && targetId) {
+                this.targetTypes.delete(targetId);
+                this.tabPages.delete(targetId);
+                this.tabPageCooldownUntil.delete(targetId);
+                this.decisions.delete(targetId);
+                this.announcedPages.delete(targetId);
+            }
             if (allowed) this.io.toClient(m);
             return;
         }

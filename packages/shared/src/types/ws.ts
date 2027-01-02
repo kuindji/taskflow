@@ -511,6 +511,7 @@ export interface SearchQueryPayload {
     useRegex: boolean;
     includePattern: string;
     excludePattern: string;
+    searchId?: string;
 }
 
 export interface SearchQueryResponse {

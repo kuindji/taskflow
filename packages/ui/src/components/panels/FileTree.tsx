@@ -60,14 +60,15 @@ function FileTree({
 }: FileTreeProps) {
     const open = useFileStore((s) => node.type === "directory" && s.expandedDirs.has(node.path));
     const toggleDir = useFileStore((s) => s.toggleDir);
-    const loadingDirs = useFileStore((s) => s.loadingDirs);
+    const isLoading = useFileStore(
+        (s) => node.type === "directory" && s.loadingDirs.has(node.path),
+    );
     const isFocused = useFileStore((s) => s.focusedPath === node.path);
     const isContextMenuActive = useFileStore((s) => s.contextMenuPath === node.path);
     const setFocusedPath = useFileStore((s) => s.setFocusedPath);
     const isDragOver = useFileStore((s) => s.dragOverPath === node.path);
     const setDragOverPath = useFileStore((s) => s.setDragOverPath);
     const setPendingMove = useFileStore((s) => s.setPendingMove);
-    const isLoading = node.type === "directory" && loadingDirs.has(node.path);
 
     const handleOpenChange = useCallback(() => {
         toggleDir(node.path);

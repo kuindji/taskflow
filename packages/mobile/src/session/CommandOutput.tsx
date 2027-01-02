@@ -18,6 +18,35 @@ function ansiColor(name: keyof MobileTheme["ansi"] | null, theme: MobileTheme): 
     return name === null ? theme.foreground : theme.ansi[name];
 }
 
+function sliceOutputLines(
+    output: string,
+    maxLines: number,
+): { visibleText: string; totalLines: number } {
+    let totalLines = 1;
+    let visibleEnd = -1;
+    let i = 0;
+    const len = output.length;
+    while (i < len) {
+        const ch = output.charCodeAt(i);
+        if (ch === 13 || ch === 10) {
+            if (totalLines === maxLines && visibleEnd === -1) {
+                visibleEnd = i;
+            }
+            if (ch === 13 && i + 1 < len && output.charCodeAt(i + 1) === 10) {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            totalLines += 1;
+            continue;
+        }
+        i += 1;
+    }
+    const rawSlice = visibleEnd === -1 ? output : output.slice(0, visibleEnd);
+    const visibleText = rawSlice.includes("\r") ? rawSlice.replace(/\r\n|\r/g, "\n") : rawSlice;
+    return { visibleText, totalLines };
+}
+
 /** A command's output as ANSI-coloured lines: the first 200, with Show all / Load full output. */
 export const CommandOutput = memo(function CommandOutput(props: {
     itemId: string;
@@ -31,11 +60,14 @@ export const CommandOutput = memo(function CommandOutput(props: {
     const loading = useSdkSessionStore(
         (state) => state.sessions[actions.sessionKey]?.itemDetailLoading[`${props.itemId}:output`],
     );
-    const rawLines = useMemo(() => props.output.split(/\r\n|\r|\n/), [props.output]);
-    const lines = useMemo(() => parseAnsi(rawLines.slice(0, shown).join("\n")), [rawLines, shown]);
+    const { visibleText, totalLines } = useMemo(
+        () => sliceOutputLines(props.output, shown),
+        [props.output, shown],
+    );
+    const lines = useMemo(() => parseAnsi(visibleText), [visibleText]);
     const offered = outputActions(
         { status: props.status, outputTruncated: props.outputTruncated },
-        rawLines.length,
+        totalLines,
         shown,
     );
 
@@ -72,7 +104,7 @@ export const CommandOutput = memo(function CommandOutput(props: {
                     <AppText
                         weight="semibold"
                         style={[styles.actionLabel, { color: theme.accent }]}>
-                        Show all {rawLines.length} lines
+                        Show all {totalLines} lines
                     </AppText>
                 </Pressable>
             ) : null}

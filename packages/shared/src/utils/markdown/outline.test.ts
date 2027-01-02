@@ -65,4 +65,17 @@ describe("extractOutline", () => {
     it("returns an empty list for a document with no headings", () => {
         expect(extractOutline("just prose\n")).toEqual([]);
     });
+
+    it("preserves trailing # in titles like C# and underscores in snake_case", () => {
+        expect(extractOutline("## C#\n## my_var_name\n## `foo_bar` and *baz*\n")).toEqual([
+            { depth: 2, text: "C#", id: "c" },
+            { depth: 2, text: "my_var_name", id: "my_var_name" },
+            { depth: 2, text: "foo_bar and baz", id: "foo_bar-and-baz" },
+        ]);
+    });
+
+    it("respects fence character and length for nested fenced blocks", () => {
+        const md = "````md\n```\n# inside fence\n```\n````\n# outside\n";
+        expect(extractOutline(md)).toEqual([{ depth: 1, text: "outside", id: "outside" }]);
+    });
 });

@@ -37,7 +37,12 @@ function isAppShortcut(e: React.KeyboardEvent<HTMLCanvasElement>): boolean {
     );
 }
 
-export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, visible }: SimPaneProps) {
+export function SimPane({
+    simTabId,
+    backendId: explicitBackendId,
+    workspaceKey,
+    visible,
+}: SimPaneProps) {
     const backendId = explicitBackendId ?? workspaceBackendId(workspaceKey);
     const tab = useSimTabStore((state) => {
         if (!simTabId || !backendId) return undefined;
@@ -51,7 +56,6 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
 
     const latestBitmapRef = useRef<ImageBitmap | null>(null);
     const pendingFrameRef = useRef<DecodedSimFrame | null>(null);
-    const decodingRef = useRef(false);
 
     const geometryEpochRef = useRef(0);
     const pointerDownRef = useRef(false);
@@ -189,41 +193,49 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
         let attempt = 0;
         const generationRef = socketGenerationRef;
 
-        const drainDecodeQueue = async (generation: number) => {
-            if (decodingRef.current) return;
-            decodingRef.current = true;
-            try {
-                while (!disposed && generation === socketGenerationRef.current && pendingFrameRef.current) {
-                    const frame = pendingFrameRef.current;
-                    pendingFrameRef.current = null;
-                    const mime = frame.format === SIM_FRAME_FORMAT_JPEG ? "image/jpeg" : "image/png";
-                    const copy = new Uint8Array(frame.payload.byteLength);
-                    copy.set(frame.payload);
-                    const blob = new Blob([copy], { type: mime });
-                    let bitmap: ImageBitmap;
-                    try {
-                        bitmap = await createImageBitmap(blob);
-                    } catch {
-                        continue;
+        const createDrainDecodeQueue = (generation: number) => {
+            let decoding = false;
+            return async () => {
+                if (decoding) return;
+                decoding = true;
+                try {
+                    while (
+                        !disposed &&
+                        generation === generationRef.current &&
+                        pendingFrameRef.current
+                    ) {
+                        const frame = pendingFrameRef.current;
+                        pendingFrameRef.current = null;
+                        const mime =
+                            frame.format === SIM_FRAME_FORMAT_JPEG ? "image/jpeg" : "image/png";
+                        const copy = new Uint8Array(frame.payload.byteLength);
+                        copy.set(frame.payload);
+                        const blob = new Blob([copy], { type: mime });
+                        let bitmap: ImageBitmap;
+                        try {
+                            bitmap = await createImageBitmap(blob);
+                        } catch {
+                            continue;
+                        }
+                        if (disposed || generation !== generationRef.current) {
+                            bitmap.close();
+                            return;
+                        }
+                        latestBitmapRef.current?.close();
+                        latestBitmapRef.current = bitmap;
+                        geometryEpochRef.current = frame.geometryEpoch;
+                        setFrameSize((prev) =>
+                            prev.width === frame.width && prev.height === frame.height
+                                ? prev
+                                : { width: frame.width, height: frame.height },
+                        );
+                        setHasFrame(true);
+                        paintBitmap(bitmap);
                     }
-                    if (disposed || generation !== socketGenerationRef.current) {
-                        bitmap.close();
-                        return;
-                    }
-                    latestBitmapRef.current?.close();
-                    latestBitmapRef.current = bitmap;
-                    geometryEpochRef.current = frame.geometryEpoch;
-                    setFrameSize((prev) =>
-                        prev.width === frame.width && prev.height === frame.height
-                            ? prev
-                            : { width: frame.width, height: frame.height },
-                    );
-                    setHasFrame(true);
-                    paintBitmap(bitmap);
+                } finally {
+                    decoding = false;
                 }
-            } finally {
-                decodingRef.current = false;
-            }
+            };
         };
 
         let activeWs: WebSocket | null = null;
@@ -241,6 +253,8 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
             const url = simStreamWsUrl(origin, simTabId);
             const protocols = token ? ["taskflow", `taskflow.auth.${token}`] : ["taskflow"];
             const generation = ++socketGenerationRef.current;
+            pendingFrameRef.current = null;
+            const drainDecodeQueue = createDrainDecodeQueue(generation);
             const ws = new WebSocket(url, protocols);
             ws.binaryType = "arraybuffer";
             activeWs = ws;
@@ -278,7 +292,7 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
                     const decoded = decodeSimFrame(new Uint8Array(event.data));
                     if (!decoded) return;
                     pendingFrameRef.current = decoded;
-                    void drainDecodeQueue(generation);
+                    void drainDecodeQueue();
                 }
             });
 

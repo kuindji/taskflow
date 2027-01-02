@@ -187,7 +187,11 @@ function TerminalPane({
         if (visible) {
             // Preserve viewport on tab restore; initial history restore owns
             // its bottom position instead of fit forcing it.
-            scheduleFit(true, focusedPanel === "workspace" && paneFocusedRef.current, false);
+            scheduleFit(
+                true,
+                useUIStore.getState().focusedPanel === "workspace" && paneFocusedRef.current,
+                false,
+            );
         }
 
         // Shift+Enter → send the same escape sequence as Alt+Enter (\x1b\r)
@@ -277,8 +281,8 @@ function TerminalPane({
             termRef.current = null;
             cachedRef.current = null;
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- terminal setup should not re-run on visibility change
-    }, [focusedPanel, projectId, scheduleFit, scheduleResizeObserverFit, sessionId, taskId]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- terminal setup should not re-run on visibility or panel focus change
+    }, [projectId, scheduleFit, scheduleResizeObserverFit, sessionId, taskId]);
 
     useEffect(() => {
         visibleRef.current = visible;
@@ -295,12 +299,11 @@ function TerminalPane({
         // current dimensions even if xterm's own size did not change.
         // Don't force scrollToBottom — preserve the user's scroll position.
         // Skip focus during navigation mode — usePanelActivation handles that.
+        const { focusedPanel: currentFocusedPanel, navigationMode } = useUIStore.getState();
         const shouldFocus =
-            focusedPanel === "workspace" &&
-            paneFocusedRef.current &&
-            !useUIStore.getState().navigationMode;
+            currentFocusedPanel === "workspace" && paneFocusedRef.current && !navigationMode;
         scheduleFit(true, shouldFocus, false);
-    }, [focusedPanel, interrupted, visible, sessionId, scheduleFit]);
+    }, [interrupted, visible, sessionId, scheduleFit]);
 
     // Dedicated focus effect — independent of fit/resize logic.
     // Uses rAF for fast path + bounded retry loop as fallback for cases

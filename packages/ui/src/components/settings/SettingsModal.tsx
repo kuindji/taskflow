@@ -102,32 +102,46 @@ function SettingsModal() {
     useEffect(() => {
         if (!open) return;
 
-        void fetchDataDir();
+        let cancelled = false;
+        void fetchDataDir().catch(() => {});
         if (!primaryId) return;
 
         sendRequest<ShellListResponse>(primaryId, MSG.SHELLS_LIST, {}).then(
             (response) => {
+                if (cancelled) return;
                 setShells(response.shells);
                 setSystemShellPath(response.systemShellPath);
             },
             () => {
+                if (cancelled) return;
                 setShells([]);
                 setSystemShellPath(null);
             },
         );
 
         sendRequest<RuntimeListResponse>(primaryId, MSG.RUNTIMES_LIST, {}).then(
-            (response) => setRuntimes(response.runtimes),
-            () => setRuntimes([]),
+            (response) => {
+                if (cancelled) return;
+                setRuntimes(response.runtimes);
+            },
+            () => {
+                if (cancelled) return;
+                setRuntimes([]);
+            },
         );
 
         sendRequest<SystemInfoResponse>(primaryId, MSG.SYSTEM_INFO, {}).then(
             (info) => {
+                if (cancelled) return;
                 setSystemEditors(info.editors);
                 setSystemHostname(info.hostname);
             },
             () => {},
         );
+
+        return () => {
+            cancelled = true;
+        };
     }, [open, fetchDataDir, primaryId]);
 
     const handleOpenChange = useCallback(

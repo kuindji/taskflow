@@ -3,7 +3,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electro
 import type { UpdateController } from "./update-controller";
 import { execFile } from "child_process";
 import { writeFile } from "fs/promises";
-import { join } from "path";
+import { isAbsolute, join } from "path";
 import type { ForceRestartOptions, TunnelFailure } from "@taskflow/shared";
 import { downloadArtifact, isArtifactUrl } from "./artifact-download";
 import { createLastPathTracker } from "./dialog-last-path";
@@ -18,6 +18,14 @@ import type { RestartWait } from "./restart-wait";
 import type { TrayState } from "./tray-manager";
 import type { UiCrash } from "./ui-crash";
 import { isUnsavedReport, type WindowFreeze } from "./window-freeze";
+
+function isSafeExternalFilePath(filePath: string): boolean {
+    if (!filePath || filePath.includes("\0")) return false;
+    // Refuse UNC paths so opening a link cannot trigger SMB auth to a remote host.
+    if (filePath.startsWith("\\\\") || filePath.startsWith("//")) return false;
+    if (!isAbsolute(filePath)) return false;
+    return !filePath.split(/[\\/]/).includes("..");
+}
 
 interface IpcHandlersDeps {
     backendFetch: BackendFetch;
@@ -74,7 +82,7 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
     });
 
     ipcMain.on("show-item-in-folder", (_event, filePath: string) => {
-        if (!filePath.startsWith("/") || filePath.includes("..")) return;
+        if (!isSafeExternalFilePath(filePath)) return;
         shell.showItemInFolder(filePath);
     });
 
@@ -133,7 +141,7 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
     ipcMain.handle(
         "open-external-file",
         (_event, filePath: string, opts?: { line?: number; col?: number; editor?: string }) => {
-            if (!filePath.startsWith("/") || filePath.includes("..")) return "";
+            if (!isSafeExternalFilePath(filePath)) return "";
             const editor = opts?.editor ?? "system";
             if (editor === "system") return shell.openPath(filePath);
 

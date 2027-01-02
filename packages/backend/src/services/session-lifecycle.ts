@@ -4215,7 +4215,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
-    async function withProjectRemoval<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+    async function withProjectRemoval<T>(
+        projectId: string,
+        work: () => Promise<T>,
+        opts?: Pick<OwnerRemovalOptions, "beforeLocks">,
+    ): Promise<T> {
         const projectKey = ownerKey({ projectId });
         // Install the project fence BEFORE listing tasks so no newly created task
         // can accept a launch or moved session between the snapshot and drain.
@@ -4226,7 +4230,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 ...(await listTaskKeys((task) => task.projectId === projectId)),
             ];
             const keys = await taskStore.withOwnerLocks([projectKey], listKeys);
-            return await withDrainedOwnersForRemoval(keys, listKeys, work, { chats: "delete" });
+            return await withDrainedOwnersForRemoval(keys, listKeys, work, {
+                chats: "delete",
+                ...(opts?.beforeLocks ? { beforeLocks: opts.beforeLocks } : {}),
+            });
         } finally {
             releaseOwnerFence([projectKey]);
         }

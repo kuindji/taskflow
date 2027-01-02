@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+    ChangeStatsEvent,
     FileNode,
     FileChangeEvent,
     FileListDirResponse,
@@ -13,7 +14,6 @@ import { MSG } from "@taskflow/shared";
 import { FilePreviewError } from "@/lib/file-preview-error";
 import { onEvent, sendRequest } from "@/lib/connection-registry";
 import { onBackendReady } from "@/lib/backend-ready";
-import { useDiffStore } from "./diff-store";
 import { registerBackendReset } from "./store-reset";
 
 function setChildrenAtPath(root: FileNode, targetPath: string, children: FileNode[]): FileNode {
@@ -82,6 +82,7 @@ function collectLoadedDirs(root: FileNode, prefix: string, out: Set<string>): vo
 interface WatchedPath {
     backendId: string;
     path: string;
+    targetId?: string;
 }
 
 interface PendingMove {
@@ -115,7 +116,7 @@ interface FileStore {
      */
     retainWatch(backendId: string, path: string): () => void;
     /** The explorer's watch: its tree and git status follow this path's changes. */
-    watchPath(backendId: string, path: string): void;
+    watchPath(backendId: string, path: string, targetId?: string): void;
     unwatchPath(backendId: string, path: string): void;
     clearExplorerState(): void;
     /** The file's text and the hash a write's `expected` names it by. */
@@ -266,6 +267,15 @@ onBackendReady((backendId) => {
 /** The explorer's hold on `watched`. */
 let releaseExplorerWatch: (() => void) | null = null;
 
+function clearPendingFileChangeRefresh(): void {
+    if (fileChangeRefreshTimer) {
+        clearTimeout(fileChangeRefreshTimer);
+        fileChangeRefreshTimer = null;
+    }
+    pendingChangedDirs.clear();
+    pendingRecursiveDirs.clear();
+}
+
 function stopFollowingDiffStats(): void {
     if (diffStoreUnsubscribe) {
         diffStoreUnsubscribe();
@@ -307,27 +317,34 @@ export const useFileStore = create<FileStore>((set, get) => ({
                 loadingDirs: emptyLoadingDirs,
             };
         });
-        const { entries, gitignorePatterns } = await sendRequest<FileListDirResponse>(
-            backendId,
-            MSG.FILE_LIST_DIR,
-            { path },
-        );
-        if (requestId !== treeRequestId) return;
-        const rootNode: FileNode = {
-            name: path.split("/").pop() ?? path,
-            path,
-            type: "directory",
-            children: entries,
-            loaded: true,
-        };
-        set({
-            tree: rootNode,
-            treePath: path,
-            treeBackendId: backendId,
-            gitignorePatterns,
-            loading: false,
-            expandedDirs: new Set([path]),
-        });
+        try {
+            const { entries, gitignorePatterns } = await sendRequest<FileListDirResponse>(
+                backendId,
+                MSG.FILE_LIST_DIR,
+                { path },
+            );
+            if (requestId !== treeRequestId) return;
+            const rootNode: FileNode = {
+                name: path.split("/").pop() ?? path,
+                path,
+                type: "directory",
+                children: entries,
+                loaded: true,
+            };
+            set({
+                tree: rootNode,
+                treePath: path,
+                treeBackendId: backendId,
+                gitignorePatterns,
+                loading: false,
+                expandedDirs: new Set([path]),
+            });
+        } catch (error) {
+            if (requestId === treeRequestId) {
+                set({ loading: false });
+            }
+            throw error;
+        }
     },
     async fetchDir(dirPath) {
         const backendId = get().treeBackendId;
@@ -389,8 +406,12 @@ export const useFileStore = create<FileStore>((set, get) => ({
         set({ gitStatus: status, gitStatusPath: path });
     },
     retainWatch,
-    watchPath(backendId, path) {
-        if (isWatchOf(get().watched, backendId, path)) return;
+    watchPath(backendId, path, targetId) {
+        const currentWatch = get().watched;
+        if (isWatchOf(currentWatch, backendId, path) && currentWatch?.targetId === targetId) {
+            return;
+        }
+        clearPendingFileChangeRefresh();
         if (!fileChangeSubscriptionReady) {
             fileChangeSubscriptionReady = true;
             onEvent(MSG.FILE_CHANGED, (payload, fromBackendId) => {
@@ -412,6 +433,12 @@ export const useFileStore = create<FileStore>((set, get) => ({
                 }
                 if (fileChangeRefreshTimer) clearTimeout(fileChangeRefreshTimer);
                 fileChangeRefreshTimer = setTimeout(() => {
+                    fileChangeRefreshTimer = null;
+                    if (!isWatchOf(get().watched, watchedBackendId, watchedPath)) {
+                        pendingChangedDirs.clear();
+                        pendingRecursiveDirs.clear();
+                        return;
+                    }
                     const tree = get().tree;
                     if (tree) {
                         const dirs = new Set<string>();
@@ -430,18 +457,21 @@ export const useFileStore = create<FileStore>((set, get) => ({
         // Released on the machine that holds it, which may not be the new one.
         releaseExplorerWatch?.();
         releaseExplorerWatch = retainWatch(backendId, path);
-        diffStoreUnsubscribe ??= useDiffStore.subscribe((state, prevState) => {
-            if (state.statsByProject !== prevState.statsByProject) {
-                const watched = get().watched;
-                if (watched) {
-                    get().fetchGitStatus(watched.backendId, watched.path).catch(console.error);
-                }
-            }
+        // Listen directly to GIT_CHANGE_STATS filtered by the watched workspace's
+        // targetId so staged-file layout updates still refresh gitStatus while
+        // unrelated projects/worktrees never trigger redundant GIT_STATUS RPCs.
+        diffStoreUnsubscribe ??= onEvent(MSG.GIT_CHANGE_STATS, (payload, fromBackendId) => {
+            const watched = get().watched;
+            if (!watched || fromBackendId !== watched.backendId) return;
+            const event = payload as ChangeStatsEvent;
+            if (watched.targetId && event.targetId !== watched.targetId) return;
+            get().fetchGitStatus(watched.backendId, watched.path).catch(console.error);
         });
-        set({ watched: { backendId, path } });
+        set({ watched: { backendId, path, ...(targetId ? { targetId } : {}) } });
     },
     unwatchPath(backendId, path) {
         if (!isWatchOf(get().watched, backendId, path)) return;
+        clearPendingFileChangeRefresh();
         releaseExplorerWatch?.();
         releaseExplorerWatch = null;
         stopFollowingDiffStats();
@@ -582,6 +612,7 @@ export const useFileStore = create<FileStore>((set, get) => ({
         set({ onOpenFile: callback });
     },
     setDragOverPath(path) {
+        if (get().dragOverPath === path) return;
         set({ dragOverPath: path });
     },
     setPendingMove(move) {

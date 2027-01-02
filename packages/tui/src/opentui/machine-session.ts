@@ -303,11 +303,14 @@ class MachineSession {
             view,
             overlay,
             unsubscribe: registry.onChanged(() => {
-                void registry.listBackends().then((next) => {
-                    if (this.picker !== picker) return;
-                    view.setEntries(next);
-                    overlay.refresh();
-                });
+                void registry
+                    .listBackends()
+                    .then((next) => {
+                        if (this.picker !== picker) return;
+                        view.setEntries(next);
+                        overlay.refresh();
+                    })
+                    .catch(() => undefined);
             }),
         };
         this.picker = picker;
@@ -442,7 +445,12 @@ class MachineSession {
 
     private async refreshToken(machine: CurrentMachine): Promise<void> {
         try {
-            await this.deps.machines.registry.refreshToken(machine.machineId);
+            try {
+                await this.deps.machines.registry.refreshToken(machine.machineId);
+            } catch {
+                // Even if persisting backends.json failed, the refreshed token
+                // may already be updated in memory; still retry the connection.
+            }
             if (this.current !== machine || this.shutdownPromise !== null) return;
             this.reattach?.policy.setConnected(false);
             this.reattach?.policy.start();

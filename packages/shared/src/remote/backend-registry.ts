@@ -269,9 +269,31 @@ function createRegistry(deps: RegistryDeps) {
         }).catch(() => {});
     }
 
+    function remoteDiscoveredSignature(entries: DiscoveredBackend[], now: number): string {
+        return entries
+            .filter((entry) => entry.backendUid !== localUid)
+            .map((entry) =>
+                [
+                    entry.backendUid,
+                    entry.address,
+                    entry.port,
+                    entry.displayName,
+                    entry.instanceId,
+                    entry.protocolVersion,
+                    entry.appVersion,
+                    entry.os,
+                    isStale(entry.lastSeenAt, now) ? "1" : "0",
+                ].join("\0"),
+            )
+            .sort()
+            .join("\n");
+    }
+
     /** The listener's current list. A machine whose listener row switched to
      *  a new address in place shows up here as a new (uid, address) sighting. */
     function applyDiscovered(entries: DiscoveredBackend[]): void {
+        const now = Date.now();
+        const prevSig = remoteDiscoveredSignature(discovered, now);
         const before = new Set(discovered.map((entry) => entry.backendUid));
         const sightings = new Set(discovered.map(sightingKey));
         discovered = entries;
@@ -281,7 +303,9 @@ function createRegistry(deps: RegistryDeps) {
             const record = records.find((r) => matchesDiscovered(r, entry));
             if (record) announceSeen(record.id);
         }
-        notifyChanged();
+        if (remoteDiscoveredSignature(entries, now) !== prevSig) {
+            notifyChanged();
+        }
     }
 
     async function startDiscovery(): Promise<void> {
@@ -526,41 +550,54 @@ function createRegistry(deps: RegistryDeps) {
             return serializeCanonical(requestedId, async (id) => {
                 const uid = info.backendUid;
                 if (!isSafeLabel(uid)) throw new Error(`"${uid}" is not a valid backend uid.`);
-                const record = findRecord(id);
-                if (!record) throw new Error("No such backend");
-                if (record.backendUid !== null && record.backendUid !== uid) {
+                const initialRecord = findRecord(id);
+                if (!initialRecord) throw new Error("No such backend");
+                if (initialRecord.backendUid !== null && initialRecord.backendUid !== uid) {
                     throw new Error(
-                        `${record.displayName} answered as a different backend than the one saved.`,
+                        `${initialRecord.displayName} answered as a different backend than the one saved.`,
                     );
                 }
                 if (id === uid) return { id, merged: false };
 
-                // Merge only when the canonical record is live. A saved but
-                // detached record under this uid has nothing worth keeping, so
-                // that case is a rename onto it: the records still merge
-                // (`adoptUid` handles both) and the renderer keeps its connection.
-                const merged = origins.has(uid);
+                // Acquire the target uid's queue too so concurrent attachBackend(uid)
+                // or refreshToken(uid) cannot race the merge, rekey, or persist.
+                // Provisional ids hold `:` and uids never do, giving strict lock ordering.
+                return serialize(uid, async () => {
+                    const record = findRecord(id);
+                    if (!record) throw new Error("No such backend");
+                    if (record.backendUid !== null && record.backendUid !== uid) {
+                        throw new Error(
+                            `${record.displayName} answered as a different backend than the one saved.`,
+                        );
+                    }
 
-                records = adoptUid(records, id, uid);
-                aliases.set(id, uid);
-                deps.forgetScannedHostKey(id);
+                    // Merge only when the canonical record is live. A saved but
+                    // detached record under this uid has nothing worth keeping, so
+                    // that case is a rename onto it: the records still merge
+                    // (`adoptUid` handles both) and the renderer keeps its connection.
+                    const merged = origins.has(uid);
 
-                const origin = origins.get(id);
-                origins.delete(id);
-                if (merged) {
-                    // The canonical record keeps what it had. This tunnel is
-                    // surplus, and nothing would ever close it by this id again.
-                    deps.closeTunnel(id);
-                } else {
-                    // Carry the live tunnel and origin across, or `closeTunnel(uid)`
-                    // on the next detach kills nothing and leaks an ssh child.
-                    deps.rekeyTunnel(id, uid);
-                    if (origin) origins.set(uid, origin);
-                }
+                    records = adoptUid(records, id, uid);
+                    aliases.set(id, uid);
+                    deps.forgetScannedHostKey(id);
 
-                await persist();
-                notifyChanged();
-                return { id: uid, merged };
+                    const origin = origins.get(id);
+                    origins.delete(id);
+                    if (merged) {
+                        // The canonical record keeps what it had. This tunnel is
+                        // surplus, and nothing would ever close it by this id again.
+                        deps.closeTunnel(id);
+                    } else {
+                        // Carry the live tunnel and origin across, or `closeTunnel(uid)`
+                        // on the next detach kills nothing and leaks an ssh child.
+                        deps.rekeyTunnel(id, uid);
+                        if (origin) origins.set(uid, origin);
+                    }
+
+                    await persist();
+                    notifyChanged();
+                    return { id: uid, merged };
+                });
             });
         },
 

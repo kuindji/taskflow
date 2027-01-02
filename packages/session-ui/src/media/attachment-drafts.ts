@@ -3,6 +3,7 @@
 import {
     MEDIA_LIMITS,
     MSG,
+    RequestRefusedError,
     isSendableImageMime,
     type AttachmentUploadCreatePayload,
     type AttachmentUploadCreateResponse,
@@ -106,7 +107,10 @@ function sendDiscard(transport: SdkTransport, sessionId: string, attachmentIds: 
     if (attachmentIds.length === 0) return;
     transport
         .sendRequest(MSG.ATTACHMENT_DISCARD, { sessionId, attachmentIds })
-        .catch(() => queueDiscardRetry(transport, sessionId, attachmentIds));
+        .catch((error: unknown) => {
+            if (error instanceof RequestRefusedError) return;
+            queueDiscardRetry(transport, sessionId, attachmentIds);
+        });
 }
 
 export interface AttachmentReservedBudget {

@@ -3,6 +3,7 @@ import { fileMediaMimeType, type FileNode } from "@taskflow/shared";
 import { galleryAt, localMediaItem, MediaLightbox } from "@taskflow/session-ui";
 import ignore from "ignore";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
+import { changeTargetId } from "@/stores/diff-store";
 import { useFileStore } from "@/stores/file-store";
 import { useUIStore } from "@/stores/ui-store";
 import { openFileInApp } from "@/lib/open-file";
@@ -28,22 +29,21 @@ function previewImage(backendId: string, path: string) {
 
 function FileExplorer() {
     useFileExplorerNavigation();
-    const {
-        tree,
-        treePath,
-        gitignorePatterns,
-        gitStatus,
-        gitStatusPath,
-        fetchTree,
-        fetchGitStatus,
-        watchPath,
-        unwatchPath,
-        clearExplorerState,
-    } = useFileStore();
+    const tree = useFileStore((s) => s.tree);
+    const treePath = useFileStore((s) => s.treePath);
+    const gitignorePatterns = useFileStore((s) => s.gitignorePatterns);
+    const gitStatus = useFileStore((s) => s.gitStatus);
+    const gitStatusPath = useFileStore((s) => s.gitStatusPath);
+    const fetchTree = useFileStore((s) => s.fetchTree);
+    const fetchGitStatus = useFileStore((s) => s.fetchGitStatus);
+    const watchPath = useFileStore((s) => s.watchPath);
+    const unwatchPath = useFileStore((s) => s.unwatchPath);
+    const clearExplorerState = useFileStore((s) => s.clearExplorerState);
     const workspace = useActiveWorkspace();
     const backendId = useWorkspaceBackend();
     const toggleFileExplorer = useUIStore((s) => s.toggleFileExplorer);
     const workingDir = workspace.workingDir;
+    const watchTargetId = changeTargetId(workspace.task, workspace.project);
     const isElectron = useIsElectron();
 
     useEffect(() => {
@@ -52,14 +52,15 @@ function FileExplorer() {
             return;
         }
 
-        void fetchTree(backendId, workingDir);
-        void fetchGitStatus(backendId, workingDir);
-        watchPath(backendId, workingDir);
+        void fetchTree(backendId, workingDir).catch(console.error);
+        void fetchGitStatus(backendId, workingDir).catch(console.error);
+        watchPath(backendId, workingDir, watchTargetId);
 
         return () => unwatchPath(backendId, workingDir);
     }, [
         workingDir,
         backendId,
+        watchTargetId,
         clearExplorerState,
         fetchTree,
         fetchGitStatus,

@@ -1967,6 +1967,7 @@ export class AcpDriver implements SdkSessionDriver {
         let dispatchingTurn = false;
         const pendingPrompts: PendingPrompt[] = [];
         const pendingRequests = new Map<string, PendingRequestEntry>();
+        const inFlightRpcRequestKeys = new Set<string>();
         const cancelledRpcRequestKeys = new Set<string>();
         type PublishedPlanEntry =
             | {
@@ -3704,6 +3705,21 @@ export class AcpDriver implements SdkSessionDriver {
         ): Promise<void> => {
             const requestTurn = activeTurn;
             const reqKey = rpcRequestKey(request.id);
+            inFlightRpcRequestKeys.add(reqKey);
+            try {
+                await handlePermissionServerRequestBody(request, responder, requestTurn, reqKey);
+            } finally {
+                inFlightRpcRequestKeys.delete(reqKey);
+                cancelledRpcRequestKeys.delete(reqKey);
+            }
+        };
+
+        const handlePermissionServerRequestBody = async (
+            request: JsonRpcServerRequest,
+            responder: JsonRpcServerRequestResponder,
+            requestTurn: ActiveTurnState | null,
+            reqKey: string,
+        ): Promise<void> => {
             const isRequestCancelled = (): boolean =>
                 closed ||
                 closing ||
@@ -4135,7 +4151,7 @@ export class AcpDriver implements SdkSessionDriver {
                                 });
                             }
                         }
-                        if (!matched) {
+                        if (!matched && inFlightRpcRequestKeys.has(key)) {
                             cancelledRpcRequestKeys.add(key);
                         }
                     }

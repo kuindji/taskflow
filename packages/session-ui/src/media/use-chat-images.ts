@@ -99,7 +99,7 @@ export function useChatImages(
     const items = useSdkSessionStore((s) =>
         sessionKey ? s.sessions[sessionKey]?.itemsById : undefined,
     );
-    return useMemo(() => {
+    const rawJson = useMemo(() => {
         const unique = new Map<string, MediaItem>();
         function add(image: MediaItem) {
             unique.set(chatImageKey(image, cwd, windows), image);
@@ -111,6 +111,11 @@ export function useChatImages(
                 if (item) chatImages(item).forEach(add);
             }
         }
-        return [...unique.values()];
+        if (unique.size === 0) return "";
+        return JSON.stringify([...unique.values()]);
     }, [earlier, order, items, cwd, windows]);
+    return useMemo<MediaItem[]>(
+        () => (rawJson ? (JSON.parse(rawJson) as MediaItem[]) : EMPTY),
+        [rawJson],
+    );
 }

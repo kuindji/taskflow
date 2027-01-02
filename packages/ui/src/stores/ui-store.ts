@@ -277,7 +277,7 @@ export const useUIStore = create<UIStore>((set, get) => ({
         set({ navigationMode: active });
     },
     setCmdHeld(held) {
-        set({ cmdHeld: held });
+        set((s) => (s.cmdHeld === held ? s : { cmdHeld: held }));
     },
     registerPanel(id) {
         set((s) => {

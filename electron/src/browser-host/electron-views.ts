@@ -186,13 +186,38 @@ export function createElectronViewFactory(deps: {
             const tabId = getTabId();
             if (tabId) deps.getTabHost().reportClosed(tabId);
         });
-        wc.on("render-process-gone", () => {
+        const CRASH_WINDOW_MS = 2 * 60_000;
+        const MAX_CRASH_RELOADS = 3;
+        const crashTimestamps: number[] = [];
+        wc.on("render-process-gone", (_event, details) => {
+            if (details.reason === "clean-exit") return;
             if (wc.isDestroyed()) {
                 const tabId = getTabId();
                 if (tabId) deps.getTabHost().reportClosed(tabId);
                 return;
             }
+            const now = Date.now();
+            while (crashTimestamps.length > 0 && now - crashTimestamps[0] > CRASH_WINDOW_MS) {
+                crashTimestamps.shift();
+            }
+            if (crashTimestamps.length >= MAX_CRASH_RELOADS) {
+                console.error(
+                    `Browser renderer crashed ${MAX_CRASH_RELOADS} times in ${CRASH_WINDOW_MS}ms; stopping reload`,
+                );
+                const tabId = getTabId();
+                if (tabId) deps.getTabHost().reportClosed(tabId);
+                hosted.destroy();
+                return;
+            }
+            crashTimestamps.push(now);
             void wc.loadURL(hosted.url() || "about:blank").catch((error: unknown) => {
+                if (
+                    error instanceof Error &&
+                    "code" in error &&
+                    (error as { code?: unknown }).code === "ERR_ABORTED"
+                ) {
+                    return;
+                }
                 console.error("Browser renderer could not reload", error);
                 const tabId = getTabId();
                 if (tabId) deps.getTabHost().reportClosed(tabId);
@@ -228,13 +253,17 @@ export function createElectronViewFactory(deps: {
                         });
                     void targetIdOf(childNative.webContents)
                         .then((targetId) => {
-                            if (childNative.webContents.isDestroyed()) return;
+                            if (childNative.webContents.isDestroyed()) {
+                                deps.getTabHost().releasePopupName(parentId, details.frameName);
+                                return;
+                            }
                             if (
                                 !deps
                                     .getTabHost()
                                     .loaded()
                                     .some((tab) => tab.tabId === parentId)
                             ) {
+                                deps.getTabHost().releasePopupName(parentId, details.frameName);
                                 child.destroy();
                                 return;
                             }
@@ -244,6 +273,7 @@ export function createElectronViewFactory(deps: {
                                 .reportChildOpened(parentId, child, details.frameName);
                         })
                         .catch((error: unknown) => {
+                            deps.getTabHost().releasePopupName(parentId, details.frameName);
                             console.error("Could not register browser popup", error);
                             child.destroy();
                         });

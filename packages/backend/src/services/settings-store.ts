@@ -1,5 +1,6 @@
-import { readFile } from "fs/promises";
-import { isAbsolute, resolve } from "path";
+import { mkdir, readFile, rename } from "fs/promises";
+import { dirname, isAbsolute, resolve } from "path";
+import { acquireFileMutationLock } from "./file-mutation-lock";
 import { KeyedQueue } from "./keyed-queue";
 import { writeJsonAtomic } from "./write-file-atomic";
 import {
@@ -515,30 +516,71 @@ export class SettingsStore {
     }
 
     async get(): Promise<AppSettings> {
-        const { settings, needsMigration } = await this.read();
+        const { settings, needsMigration } = await this.read(false);
         if (!needsMigration) return settings;
         // Persist the migration on the update queue and from a fresh read, so
         // an older snapshot can never land after (and erase) a saved update.
         return this.updates.run(this.filePath, async () => {
-            const fresh = await this.read();
-            if (fresh.needsMigration) {
-                try {
-                    await writeJsonAtomic(this.filePath, fresh.settings);
-                } catch (error) {
-                    console.error("Failed to persist settings migration:", error);
+            await mkdir(dirname(this.filePath), { recursive: true });
+            const releaseLock = await acquireFileMutationLock(this.filePath);
+            try {
+                const fresh = await this.read(true);
+                if (fresh.needsMigration) {
+                    try {
+                        await writeJsonAtomic(this.filePath, fresh.settings);
+                    } catch (error) {
+                        console.error("Failed to persist settings migration:", error);
+                    }
                 }
+                return fresh.settings;
+            } catch (error) {
+                console.error("Failed to read settings during migration:", error);
+                return settings;
+            } finally {
+                await releaseLock();
             }
-            return fresh.settings;
         });
     }
 
     /** Reads and normalizes the file; `needsMigration` says the file is stale. */
-    private async read(): Promise<{ settings: AppSettings; needsMigration: boolean }> {
+    private async read(
+        strict: boolean,
+    ): Promise<{ settings: AppSettings; needsMigration: boolean }> {
+        let raw: string;
         try {
-            const raw = await readFile(this.filePath, "utf-8");
-            const parsed = JSON.parse(raw) as Partial<AppSettings> & {
+            raw = await readFile(this.filePath, "utf-8");
+        } catch (error) {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+                return { settings: createDefaultSettings(), needsMigration: false };
+            }
+            if (strict) throw error;
+            console.error("Failed to read settings file, using defaults:", error);
+            return { settings: createDefaultSettings(), needsMigration: false };
+        }
+
+        let parsed: Partial<AppSettings> & {
+            general?: Partial<GeneralSettings> & { externalEditor?: string };
+        };
+        try {
+            parsed = JSON.parse(raw) as Partial<AppSettings> & {
                 general?: Partial<GeneralSettings> & { externalEditor?: string };
             };
+        } catch (error) {
+            if (strict) {
+                // Move a corrupt file aside so updates can succeed without silently losing it.
+                const backupPath = `${this.filePath}.corrupt-${Date.now()}`;
+                await rename(this.filePath, backupPath).catch(() => undefined);
+                console.error(
+                    `Corrupt settings file moved to ${backupPath}; falling back to defaults:`,
+                    error,
+                );
+            } else {
+                console.error("Failed to parse settings file, using defaults:", error);
+            }
+            return { settings: createDefaultSettings(), needsMigration: false };
+        }
+
+        try {
             const defaults = createDefaultSettings();
 
             // Migration: move externalEditor from general to editor
@@ -613,7 +655,9 @@ export class SettingsStore {
                 needsMigration;
 
             return { settings: result, needsMigration };
-        } catch {
+        } catch (error) {
+            if (strict) throw error;
+            console.error("Failed to normalize settings file, using defaults:", error);
             return { settings: createDefaultSettings(), needsMigration: false };
         }
     }
@@ -626,70 +670,77 @@ export class SettingsStore {
         // Runs on the update queue, so it must not call get(): a migration
         // would queue behind this step and wait forever. The write below
         // persists any migration anyway.
-        const { settings: current } = await this.read();
-        if (partial.general) {
-            applyNullable(current.general, partial.general);
-            if (!isSessionMode(current.general.defaultSessionMode)) {
-                current.general.defaultSessionMode = DEFAULTS.general.defaultSessionMode;
+        await mkdir(dirname(this.filePath), { recursive: true });
+        const releaseLock = await acquireFileMutationLock(this.filePath);
+        let settings: AppSettings;
+        try {
+            const { settings: current } = await this.read(true);
+            if (partial.general) {
+                applyNullable(current.general, partial.general);
+                if (!isSessionMode(current.general.defaultSessionMode)) {
+                    current.general.defaultSessionMode = DEFAULTS.general.defaultSessionMode;
+                }
             }
+            if (partial.terminal) {
+                applyNullable(current.terminal, partial.terminal);
+            }
+            if (partial.editor) {
+                applyNullable(current.editor, partial.editor);
+            }
+            if (partial.chat) {
+                applyNullable(current.chat, partial.chat);
+                normalizeChatSettings(current.chat, DEFAULTS.chat);
+            }
+            if (partial.layout?.window) {
+                applyNullable(current.layout.window, partial.layout.window);
+            }
+            if (partial.layout?.panels) {
+                applyNullable(current.layout.panels, partial.layout.panels);
+            }
+            if (partial.claude) {
+                applyNullable(current.claude, partial.claude);
+                normalizeClaudeSettings(current.claude, DEFAULTS.claude);
+                validateAndNormalizeAccountSettings(current.claude, "Claude");
+            }
+            if (partial.codex) {
+                applyNullable(current.codex, partial.codex);
+                normalizeCodexSettings(current.codex, DEFAULTS.codex);
+                validateAndNormalizeAccountSettings(current.codex, "Codex");
+            }
+            if (partial.opencode) {
+                applyNullable(current.opencode, partial.opencode);
+            }
+            if (partial.pi) {
+                applyNullable(current.pi, partial.pi);
+            }
+            if (partial.kimi) {
+                applyNullable(current.kimi, partial.kimi);
+            }
+            if (partial.antigravity) {
+                applyNullable(current.antigravity, partial.antigravity);
+                normalizeAntigravitySettings(current.antigravity, DEFAULTS.antigravity);
+            }
+            if (partial.appearance) {
+                applyNullable(current.appearance, partial.appearance);
+            }
+            if (partial.remoteAgent) {
+                applyNullable(current.remoteAgent, partial.remoteAgent);
+                normalizeRemoteAgentSettings(current.remoteAgent, DEFAULTS.remoteAgent);
+            }
+            if (partial.network) {
+                applyNullable(current.network, partial.network);
+            }
+            if (partial.mobileAccess) {
+                applyNullable(current.mobileAccess, partial.mobileAccess);
+                normalizeMobileAccessSettings(current.mobileAccess, DEFAULTS.mobileAccess);
+            }
+            // Persist without null keys so defaults fill in on next get()
+            await writeJsonAtomic(this.filePath, current);
+            // Re-read to apply defaults for any deleted keys
+            ({ settings } = await this.read(true));
+        } finally {
+            await releaseLock();
         }
-        if (partial.terminal) {
-            applyNullable(current.terminal, partial.terminal);
-        }
-        if (partial.editor) {
-            applyNullable(current.editor, partial.editor);
-        }
-        if (partial.chat) {
-            applyNullable(current.chat, partial.chat);
-            normalizeChatSettings(current.chat, DEFAULTS.chat);
-        }
-        if (partial.layout?.window) {
-            applyNullable(current.layout.window, partial.layout.window);
-        }
-        if (partial.layout?.panels) {
-            applyNullable(current.layout.panels, partial.layout.panels);
-        }
-        if (partial.claude) {
-            applyNullable(current.claude, partial.claude);
-            normalizeClaudeSettings(current.claude, DEFAULTS.claude);
-            validateAndNormalizeAccountSettings(current.claude, "Claude");
-        }
-        if (partial.codex) {
-            applyNullable(current.codex, partial.codex);
-            normalizeCodexSettings(current.codex, DEFAULTS.codex);
-            validateAndNormalizeAccountSettings(current.codex, "Codex");
-        }
-        if (partial.opencode) {
-            applyNullable(current.opencode, partial.opencode);
-        }
-        if (partial.pi) {
-            applyNullable(current.pi, partial.pi);
-        }
-        if (partial.kimi) {
-            applyNullable(current.kimi, partial.kimi);
-        }
-        if (partial.antigravity) {
-            applyNullable(current.antigravity, partial.antigravity);
-            normalizeAntigravitySettings(current.antigravity, DEFAULTS.antigravity);
-        }
-        if (partial.appearance) {
-            applyNullable(current.appearance, partial.appearance);
-        }
-        if (partial.remoteAgent) {
-            applyNullable(current.remoteAgent, partial.remoteAgent);
-            normalizeRemoteAgentSettings(current.remoteAgent, DEFAULTS.remoteAgent);
-        }
-        if (partial.network) {
-            applyNullable(current.network, partial.network);
-        }
-        if (partial.mobileAccess) {
-            applyNullable(current.mobileAccess, partial.mobileAccess);
-            normalizeMobileAccessSettings(current.mobileAccess, DEFAULTS.mobileAccess);
-        }
-        // Persist without null keys so defaults fill in on next get()
-        await writeJsonAtomic(this.filePath, current);
-        // Re-read to apply defaults for any deleted keys
-        const { settings } = await this.read();
         for (const listener of this.updateListeners) listener(settings);
         return settings;
     }

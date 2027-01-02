@@ -2,9 +2,36 @@ import { useSessionStore, isSessionExited } from "@/stores/session-store";
 import type { Tab } from "@/stores/session-store";
 import { destroyTerminal } from "@/components/panes/TerminalPane";
 import { terminalCache } from "@/components/panes/terminal/terminal-lifecycle";
-import { isEditorDirty, clearEditorDirty } from "@/components/panes/editor-dirty-state";
+import {
+    isEditorDirty,
+    clearEditorDirty,
+    clearDiskState,
+    disposeUnusedEditorModel,
+} from "@/components/panes/editor-dirty-state";
 import { workspaceBackendId } from "@/hooks/useActiveWorkspace";
 import { alert, confirm } from "@/stores/dialog-store";
+
+function hasOtherOpenFileTab(
+    backendId: string,
+    filePath: string,
+    closingWorkspaceKey: string,
+    closingTabId: string,
+): boolean {
+    const { tabsByWorkspace } = useSessionStore.getState();
+    for (const [wsKey, tabs] of Object.entries(tabsByWorkspace)) {
+        if (workspaceBackendId(wsKey) !== backendId) continue;
+        for (const candidate of tabs) {
+            if (wsKey === closingWorkspaceKey && candidate.id === closingTabId) continue;
+            if (
+                (candidate.type === "editor" || candidate.type === "markdown") &&
+                candidate.filePath === filePath
+            ) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 /**
  * Close a workspace tab the way its close button does: an editor or markdown
@@ -13,17 +40,35 @@ import { alert, confirm } from "@/stores/dialog-store";
  */
 function requestCloseTab(workspaceKey: string, tab: Tab): void {
     const backendId = workspaceBackendId(workspaceKey);
+    const isFileTab =
+        (tab.type === "editor" || tab.type === "markdown") &&
+        Boolean(tab.filePath) &&
+        backendId !== null;
+    const isLastTabForFile =
+        isFileTab &&
+        tab.filePath !== undefined &&
+        backendId !== null &&
+        !hasOtherOpenFileTab(backendId, tab.filePath, workspaceKey, tab.id);
 
     const doClose = () => {
-        if (tab.filePath && backendId !== null) clearEditorDirty(backendId, tab.filePath);
         const terminal = tab.sessionId ? terminalCache.get(tab.sessionId) : undefined;
         // A close the session's machine refuses keeps the tab, so the terminal
-        // goes only once the close went through.
+        // and editor buffer state go only once the close went through.
         void useSessionStore
             .getState()
             .closeTab(workspaceKey, tab.id)
             .then(
                 () => {
+                    if (
+                        isFileTab &&
+                        tab.filePath &&
+                        backendId !== null &&
+                        !hasOtherOpenFileTab(backendId, tab.filePath, workspaceKey, tab.id)
+                    ) {
+                        clearEditorDirty(backendId, tab.filePath);
+                        clearDiskState(backendId, tab.filePath);
+                        disposeUnusedEditorModel(backendId, tab.filePath);
+                    }
                     if (!tab.sessionId || tab.sessionMode === "sdk") return;
                     // Another one belongs to the chat restored by another client meanwhile.
                     if (terminalCache.get(tab.sessionId) === terminal)
@@ -38,7 +83,7 @@ function requestCloseTab(workspaceKey: string, tab: Tab): void {
     };
 
     if (
-        (tab.type === "editor" || tab.type === "markdown") &&
+        isLastTabForFile &&
         tab.filePath &&
         backendId !== null &&
         isEditorDirty(backendId, tab.filePath)

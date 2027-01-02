@@ -1,5 +1,5 @@
 // Ported from t3code (MIT): apps/server/src/htmlRender/HtmlRender.ts at 6e8a3394 (prepare and publish).
-import { mkdirSync, writeFileSync, renameSync, unlinkSync } from "fs";
+import { mkdir, rename, unlink, writeFile } from "fs/promises";
 import { createHash } from "crypto";
 import { dirname } from "path";
 import {
@@ -53,13 +53,6 @@ export interface HtmlRenderService {
     preview(sessionId: string, input: HtmlRenderPreviewInput): Promise<HtmlRenderPreviewResult>;
     readonly ledger: HtmlRenderLedger;
     readonly previewImages?: HtmlPreviewImages;
-}
-function remove(path: string): void {
-    try {
-        unlinkSync(path);
-    } catch {
-        /* Already absent. */
-    }
 }
 export function createHtmlRenderService(deps: {
     browser: PreviewBrowser;
@@ -196,16 +189,18 @@ export function createHtmlRenderService(deps: {
             }
             const part = deps.store.path(sessionId, "html", renderId + ".part");
             const final = deps.store.path(sessionId, "html", renderId + ".html");
+            const removeAsync = (p: string) => unlink(p).catch(() => undefined);
             try {
-                mkdirSync(dirname(final), { recursive: true, mode: 0o700 });
-                writeFileSync(part, bytes, { mode: 0o600 });
-                renameSync(part, final);
+                await mkdir(dirname(final), { recursive: true, mode: 0o700 });
+                await writeFile(part, bytes, { mode: 0o600 });
+                await rename(part, final);
                 if (!reservation.commit()) {
-                    remove(final);
+                    await removeAsync(final);
                     throw new HtmlRenderError("unavailable", "Media storage is unavailable");
                 }
             } catch (error) {
-                remove(part);
+                await removeAsync(part);
+                await removeAsync(final);
                 reservation.release();
                 throw error;
             } finally {

@@ -96,7 +96,15 @@ class WsClient implements NetLike {
         // cannot deliver events or linger open behind the new one.
         this.disconnect(new Error("Connection replaced"));
         return new Promise<void>((resolve, reject) => {
+            let handshakeTimer: ReturnType<typeof setTimeout> | null = null;
+            const clearHandshakeTimer = () => {
+                if (handshakeTimer !== null) {
+                    clearTimeout(handshakeTimer);
+                    handshakeTimer = null;
+                }
+            };
             const settle = (error?: Error): void => {
+                clearHandshakeTimer();
                 if (this.settleConnect !== settle) return;
                 this.settleConnect = null;
                 if (error) reject(error);
@@ -114,6 +122,20 @@ class WsClient implements NetLike {
                     : { headers: { Authorization: `Bearer ${this.token}` } },
             );
             this.ws = ws;
+            handshakeTimer = setTimeout(() => {
+                handshakeTimer = null;
+                if (this.ws !== ws) return;
+                // Detach handlers and clear this.ws before rejecting so the
+                // reconnect loop sees ws === null and arms the next retry.
+                this.ws = null;
+                ws.onopen = null;
+                ws.onerror = null;
+                ws.onclose = null;
+                ws.onmessage = null;
+                ws.close();
+                settle(new Error("WebSocket handshake timed out"));
+                this.scheduleReconnect();
+            }, 10_000);
             ws.onopen = () => {
                 if (this.ws !== ws) return;
                 // The backoff is per outage, not per process: a connection that
@@ -289,7 +311,15 @@ class WsClient implements NetLike {
                 timer,
             });
             // readyState may change before Bun delivers the close reason.
-            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+            if (ws.readyState === WebSocket.OPEN) {
+                try {
+                    ws.send(JSON.stringify(message));
+                } catch (error) {
+                    clearTimeout(timer);
+                    this.pending.delete(correlationId);
+                    reject(error instanceof Error ? error : new Error(String(error)));
+                }
+            }
         });
     }
 

@@ -15,6 +15,7 @@ import type {
     SdkItemDeltaField,
     SdkPendingApprovalRequest,
     SdkPendingRequest,
+    SdkTurnItem,
 } from "@taskflow/shared";
 import { useSdkSessionStore } from "../store/sdk-session-store";
 import { MessageSender } from "./MessageSender";
@@ -164,6 +165,22 @@ function ViewedImagesStrip({ viewed }: { viewed: WorkGroupMedia["viewed"] }) {
     );
 }
 
+const NO_MEDIA_ITEMS: MediaItem[] = [];
+const EMPTY_IDS: readonly string[] = [];
+
+function sameItemsForIds(
+    itemIds: readonly string[],
+    prevIds: readonly string[],
+    prevItems: readonly (SdkTurnItem | undefined)[],
+    itemsById: Record<string, SdkTurnItem>,
+): boolean {
+    if (itemIds.length !== prevIds.length) return false;
+    for (let i = 0; i < itemIds.length; i++) {
+        if (itemIds[i] !== prevIds[i] || itemsById[itemIds[i]] !== prevItems[i]) return false;
+    }
+    return true;
+}
+
 function AssistantMessage({
     item,
     muted,
@@ -179,9 +196,18 @@ function AssistantMessage({
     onLoadDetail?: (itemId: string, field: SdkItemDeltaField) => void;
 }) {
     // One gallery per message: its markdown and generated images open together.
-    const gallery = useMemo(
-        () => messageMediaItems({ markdown: item.text, generatedImages: item.generatedImages }),
-        [item],
+    // Serialize to a string key so streaming text deltas without media changes keep
+    // the exact same array reference and do not invalidate MarkdownMessageContext.
+    const galleryJson = useMemo(() => {
+        const items = messageMediaItems({
+            markdown: item.text,
+            generatedImages: item.generatedImages,
+        });
+        return items.length === 0 ? "" : JSON.stringify(items);
+    }, [item.text, item.generatedImages]);
+    const gallery = useMemo<MediaItem[]>(
+        () => (galleryJson ? (JSON.parse(galleryJson) as MediaItem[]) : NO_MEDIA_ITEMS),
+        [galleryJson],
     );
     const generated = (item.generatedImages ?? []).flatMap((image) => {
         const media = mediaItemFromFilePath(image.path);
@@ -293,27 +319,46 @@ const WorkLogLeafRow = memo(function WorkLogLeafRow({
 
 const WorkGroupOutputsOnly = memo(function WorkGroupOutputsOnly({
     sessionKey,
-    itemIds,
+    itemIdsKey,
 }: {
     sessionKey: string;
-    itemIds: readonly string[];
+    itemIdsKey: string;
 }) {
-    const outputImagesKey = useSdkSessionStore((state) =>
-        JSON.stringify(
-            collectWorkGroupMedia(itemIds, state.sessions[sessionKey]?.itemsById ?? {})
-                .outputImages,
-        ),
+    const itemIds = useMemo(() => (itemIdsKey ? itemIdsKey.split("\0") : EMPTY_IDS), [itemIdsKey]);
+    const cacheRef = useRef<{
+        itemIds: readonly string[];
+        items: (SdkTurnItem | undefined)[];
+        outputImagesKey: string;
+        rendersKey: string;
+    } | null>(null);
+
+    const { outputImagesKey, rendersKey } = useSdkSessionStore(
+        useShallow((state) => {
+            const itemsById = state.sessions[sessionKey]?.itemsById ?? {};
+            const cached = cacheRef.current;
+            if (cached && sameItemsForIds(itemIds, cached.itemIds, cached.items, itemsById)) {
+                return {
+                    outputImagesKey: cached.outputImagesKey,
+                    rendersKey: cached.rendersKey,
+                };
+            }
+            const nextOutputImagesKey = JSON.stringify(
+                collectWorkGroupMedia(itemIds, itemsById).outputImages,
+            );
+            const nextRendersKey = JSON.stringify(collectWorkGroupRenders(itemIds, itemsById));
+            cacheRef.current = {
+                itemIds,
+                items: itemIds.map((id) => itemsById[id]),
+                outputImagesKey: nextOutputImagesKey,
+                rendersKey: nextRendersKey,
+            };
+            return { outputImagesKey: nextOutputImagesKey, rendersKey: nextRendersKey };
+        }),
     );
     const outputImageItems = useMemo(() => {
         const outputImages = JSON.parse(outputImagesKey) as WorkGroupMedia["outputImages"];
         return messageMediaItems({ outputImages });
     }, [outputImagesKey]);
-
-    const rendersKey = useSdkSessionStore((state) =>
-        JSON.stringify(
-            collectWorkGroupRenders(itemIds, state.sessions[sessionKey]?.itemsById ?? {}),
-        ),
-    );
     const groupRenders = useMemo(() => JSON.parse(rendersKey) as WorkGroupRender[], [rendersKey]);
     if (outputImageItems.length === 0 && groupRenders.length === 0) return null;
     return (
@@ -342,7 +387,7 @@ const WorkGroupOutputsOnly = memo(function WorkGroupOutputsOnly({
 
 const WorkLogGroupRow = memo(function WorkLogGroupRow({
     sessionKey,
-    itemIds,
+    itemIdsKey,
     hasFollowingAssistant,
     isTrailing,
     isSessionWorking,
@@ -352,7 +397,7 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
     onLoadDetail,
 }: {
     sessionKey: string;
-    itemIds: readonly string[];
+    itemIdsKey: string;
     hasFollowingAssistant: boolean;
     isTrailing: boolean;
     isSessionWorking: boolean;
@@ -361,29 +406,59 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
     onOpenDiff?: (path: string) => void;
     onLoadDetail?: (itemId: string, field: SdkItemDeltaField) => void;
 }) {
+    const itemIds = useMemo(() => (itemIdsKey ? itemIdsKey.split("\0") : EMPTY_IDS), [itemIdsKey]);
     const [userExpanded, setUserExpanded] = useState(false);
+    const cacheRef = useRef<{
+        itemIds: readonly string[];
+        items: (SdkTurnItem | undefined)[];
+        summary: ReturnType<typeof summarizeWorkGroup>["counts"] & {
+            active: boolean;
+            preview: string;
+            stepCount: number;
+            noteCount: number;
+        };
+        mediaKey: string;
+        rendersKey: string;
+    } | null>(null);
 
-    // Scalars only: a fresh array or nested object from the selector would never compare equal.
-    const groupSummary = useSdkSessionStore(
+    const groupDerived = useSdkSessionStore(
         useShallow((state) => {
-            const summary = summarizeWorkGroup(
-                itemIds,
-                state.sessions[sessionKey]?.itemsById ?? {},
-            );
-            return {
+            const itemsById = state.sessions[sessionKey]?.itemsById ?? {};
+            const cached = cacheRef.current;
+            if (cached && sameItemsForIds(itemIds, cached.itemIds, cached.items, itemsById)) {
+                return {
+                    ...cached.summary,
+                    mediaKey: cached.mediaKey,
+                    rendersKey: cached.rendersKey,
+                };
+            }
+            const summary = summarizeWorkGroup(itemIds, itemsById);
+            const nextSummary = {
                 active: summary.active,
                 preview: summary.preview,
                 stepCount: summary.stepIds.length,
                 noteCount: summary.noteCount,
                 ...summary.counts,
             };
+            const nextMediaKey = JSON.stringify(collectWorkGroupMedia(itemIds, itemsById));
+            const nextRendersKey = JSON.stringify(collectWorkGroupRenders(itemIds, itemsById));
+            cacheRef.current = {
+                itemIds,
+                items: itemIds.map((id) => itemsById[id]),
+                summary: nextSummary,
+                mediaKey: nextMediaKey,
+                rendersKey: nextRendersKey,
+            };
+            return {
+                ...nextSummary,
+                mediaKey: nextMediaKey,
+                rendersKey: nextRendersKey,
+            };
         }),
     );
 
-    // A string, like the summary's scalars: equal media keeps the same selection.
-    const mediaKey = useSdkSessionStore((state) =>
-        JSON.stringify(collectWorkGroupMedia(itemIds, state.sessions[sessionKey]?.itemsById ?? {})),
-    );
+    const groupSummary = groupDerived;
+    const { mediaKey, rendersKey } = groupDerived;
     const groupMedia = useMemo(() => {
         const media = JSON.parse(mediaKey) as WorkGroupMedia;
         const gallery = messageMediaItems({
@@ -393,11 +468,6 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
         return { viewed: media.viewed, gallery };
     }, [mediaKey]);
 
-    const rendersKey = useSdkSessionStore((state) =>
-        JSON.stringify(
-            collectWorkGroupRenders(itemIds, state.sessions[sessionKey]?.itemsById ?? {}),
-        ),
-    );
     const groupRenders = useMemo(() => JSON.parse(rendersKey) as WorkGroupRender[], [rendersKey]);
 
     const isActivelyRunning =
@@ -849,12 +919,13 @@ export const SdkTimeline = memo(function SdkTimeline({
                     <div className="mx-auto flex w-full max-w-3xl flex-col gap-1">
                         {segments.map((segment) => {
                             if (segment.type === "work_group") {
+                                const itemIdsKey = segment.itemIds.join("\0");
                                 if (hideWorkDetails) {
                                     return (
                                         <WorkGroupOutputsOnly
                                             key={segment.groupKey}
                                             sessionKey={sessionKey}
-                                            itemIds={segment.itemIds}
+                                            itemIdsKey={itemIdsKey}
                                         />
                                     );
                                 }
@@ -862,7 +933,7 @@ export const SdkTimeline = memo(function SdkTimeline({
                                     <WorkLogGroupRow
                                         key={segment.groupKey}
                                         sessionKey={sessionKey}
-                                        itemIds={segment.itemIds}
+                                        itemIdsKey={itemIdsKey}
                                         hasFollowingAssistant={segment.hasFollowingAssistant}
                                         isTrailing={segment.isTrailing}
                                         isSessionWorking={isSessionWorking}

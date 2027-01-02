@@ -85,10 +85,19 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
 
     async function failActiveFlows(taskId: string): Promise<void> {
         if (!flowStore || !flowRunner) return;
-        const runs = await flowStore.getFlowRunsForOwner(taskId);
-        for (const run of runs) {
-            if (run.status === "running" || run.status === "paused") {
-                await flowRunner.failFlowByIds(taskId, run.flowId);
+        const [subtasks, archivedSubtasks] = await Promise.all([
+            store.getSubtasks(taskId),
+            store.getArchivedSubtasks(taskId),
+        ]);
+        const ownerIds = new Set<string>([taskId]);
+        for (const subtask of subtasks) ownerIds.add(subtask.id);
+        for (const subtask of archivedSubtasks) ownerIds.add(subtask.id);
+        for (const ownerId of ownerIds) {
+            const runs = await flowStore.getFlowRunsForOwner(ownerId);
+            for (const run of runs) {
+                if (run.status === "running" || run.status === "paused") {
+                    await flowRunner.failFlowByIds(ownerId, run.flowId);
+                }
             }
         }
     }

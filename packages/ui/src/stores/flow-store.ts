@@ -145,6 +145,9 @@ function applyRunUpdate(backendId: string, run: FlowRun): void {
     });
 }
 
+const inFlightFlowFetches = new Map<string, Promise<void>>();
+const inFlightActionFetches = new Map<string, Promise<void>>();
+
 const useFlowStore = create<FlowStore>((set) => ({
     flows: [],
     actions: [],
@@ -154,7 +157,9 @@ const useFlowStore = create<FlowStore>((set) => ({
     activeRuns: {},
 
     async fetchFlows(backendId) {
-        await trackDefinitionLoad(() =>
+        const existing = inFlightFlowFetches.get(backendId);
+        if (existing) return existing;
+        const request = trackDefinitionLoad(() =>
             slices.load(backendId, async () => {
                 const { flows } = await sendRequest<FlowDefinitionsListResponse>(
                     backendId,
@@ -162,11 +167,19 @@ const useFlowStore = create<FlowStore>((set) => ({
                 );
                 return flows;
             }),
-        );
+        ).finally(() => {
+            if (inFlightFlowFetches.get(backendId) === request) {
+                inFlightFlowFetches.delete(backendId);
+            }
+        });
+        inFlightFlowFetches.set(backendId, request);
+        return request;
     },
 
     async fetchActions(backendId) {
-        await trackDefinitionLoad(() =>
+        const existing = inFlightActionFetches.get(backendId);
+        if (existing) return existing;
+        const request = trackDefinitionLoad(() =>
             actionSlices.load(backendId, async () => {
                 const { actions } = await sendRequest<FlowActionsListResponse>(
                     backendId,
@@ -174,7 +187,13 @@ const useFlowStore = create<FlowStore>((set) => ({
                 );
                 return actions;
             }),
-        );
+        ).finally(() => {
+            if (inFlightActionFetches.get(backendId) === request) {
+                inFlightActionFetches.delete(backendId);
+            }
+        });
+        inFlightActionFetches.set(backendId, request);
+        return request;
     },
 
     async saveFlow(backendId, flow) {
@@ -278,6 +297,8 @@ const useFlowStore = create<FlowStore>((set) => ({
 }));
 
 registerBackendReset("flow-store", (backendId) => {
+    inFlightFlowFetches.delete(backendId);
+    inFlightActionFetches.delete(backendId);
     slices.drop(backendId);
     actionSlices.drop(backendId);
     builtinSlices.drop(backendId);

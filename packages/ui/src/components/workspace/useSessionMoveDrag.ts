@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import type { UniqueIdentifier } from "@dnd-kit/core";
 import { MSG } from "@taskflow/shared";
 import type { SessionMovePayload } from "@taskflow/shared";
@@ -40,11 +40,13 @@ const browserDeps: SessionMoveDragDeps = {
  */
 function createSessionMoveDrag(deps: SessionMoveDragDeps = browserDeps) {
     let pointer: { x: number; y: number } | null = null;
+    let disposed = false;
     const track = (event: Event) => {
         if (event instanceof MouseEvent) pointer = { x: event.clientX, y: event.clientY };
     };
 
     function stopTracking(): void {
+        pointer = null;
         deps.pointerEvents.removeEventListener("pointermove", track, true);
         useUIStore.getState().setSessionDropTarget(null);
     }
@@ -81,6 +83,10 @@ function createSessionMoveDrag(deps: SessionMoveDragDeps = browserDeps) {
     }
 
     function onDragEnd(event: TabDragEvent): boolean {
+        if (disposed) {
+            stopTracking();
+            return false;
+        }
         const hit = hitTest(event);
         stopTracking();
         if (!hit.inZone) return false;
@@ -99,11 +105,18 @@ function createSessionMoveDrag(deps: SessionMoveDragDeps = browserDeps) {
         stopTracking();
     }
 
-    return { onDragStart, onDragMove, onDragEnd, onDragCancel };
+    function dispose(): void {
+        disposed = true;
+        stopTracking();
+    }
+
+    return { onDragStart, onDragMove, onDragEnd, onDragCancel, dispose };
 }
 
 function useSessionMoveDrag() {
-    return useMemo(() => createSessionMoveDrag(), []);
+    const controller = useMemo(() => createSessionMoveDrag(), []);
+    useEffect(() => () => controller.dispose(), [controller]);
+    return controller;
 }
 
 export { useSessionMoveDrag, createSessionMoveDrag };

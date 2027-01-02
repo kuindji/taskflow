@@ -153,9 +153,12 @@ export function SidebarScreen(props: {
     }, [revealRequest, headerHeight, onRevealHandled, rows]);
 
     const isUnreachable = state.kind === "unreachable";
+    const { onToggleFold, onPressWorkspace, onOpenSession, onNewSession, onChats, onSetCollapsed } =
+        props;
+    const machineLabel = props.header.machine.label;
+    const keyExtractor = useCallback((item: SidebarItem) => item.key, []);
     const renderItem = useCallback(
         ({ item }: { item: SidebarItem }): ReactElement => {
-            const { onChats } = props;
             if (item.kind === "project") {
                 return (
                     <View style={isUnreachable ? styles.offline : undefined}>
@@ -164,12 +167,10 @@ export function SidebarScreen(props: {
                             folded={item.folded}
                             expanded={item.expanded}
                             selected={item.selected}
-                            onToggleFold={() => props.onToggleFold(item.section.projectId)}
-                            onPressWorkspace={() => props.onPressWorkspace(item.section.workspace)}
-                            onOpenSession={(pill) =>
-                                props.onOpenSession(item.section.workspace, pill)
-                            }
-                            onNewSession={() => props.onNewSession(item.section.workspace)}
+                            onToggleFold={() => onToggleFold(item.section.projectId)}
+                            onPressWorkspace={() => onPressWorkspace(item.section.workspace)}
+                            onOpenSession={(pill) => onOpenSession(item.section.workspace, pill)}
+                            onNewSession={() => onNewSession(item.section.workspace)}
                             onChats={onChats && (() => onChats(item.section.workspace))}
                         />
                     </View>
@@ -183,15 +184,15 @@ export function SidebarScreen(props: {
                             workspace={item.workspace}
                             expanded={item.expanded}
                             selected={item.selected}
-                            onPress={() => props.onPressWorkspace(item.workspace)}
-                            onOpenSession={(pill) => props.onOpenSession(item.workspace, pill)}
-                            onNewSession={() => props.onNewSession(item.workspace)}
+                            onPress={() => onPressWorkspace(item.workspace)}
+                            onOpenSession={(pill) => onOpenSession(item.workspace, pill)}
+                            onNewSession={() => onNewSession(item.workspace)}
                             onChats={
                                 onChats && hasChats ? () => onChats(item.workspace) : undefined
                             }
                             onSetCollapsed={
                                 item.workspace.kind === "task"
-                                    ? (collapsed) => props.onSetCollapsed(item.workspace, collapsed)
+                                    ? (collapsed) => onSetCollapsed(item.workspace, collapsed)
                                     : undefined
                             }
                         />
@@ -200,11 +201,21 @@ export function SidebarScreen(props: {
             }
             return (
                 <AppText style={[styles.empty, { color: theme.mutedForeground }]}>
-                    No projects on {props.header.machine.label} yet. Add one on the Mac.
+                    No projects on {machineLabel} yet. Add one on the Mac.
                 </AppText>
             );
         },
-        [isUnreachable, props, theme],
+        [
+            isUnreachable,
+            machineLabel,
+            onChats,
+            onNewSession,
+            onOpenSession,
+            onPressWorkspace,
+            onSetCollapsed,
+            onToggleFold,
+            theme.mutedForeground,
+        ],
     );
 
     return (
@@ -218,7 +229,7 @@ export function SidebarScreen(props: {
                             ref={listRef}
                             data={rows}
                             extraData={isUnreachable}
-                            keyExtractor={(item) => item.key}
+                            keyExtractor={keyExtractor}
                             renderItem={renderItem}
                             estimatedItemSize={64}
                             ListHeaderComponent={ConnectionNotices}

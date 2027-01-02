@@ -50,35 +50,69 @@ function receiveDataUri(url: string, destUri: string, maxBytes: number): Promise
     );
 }
 
+const DOWNLOAD_INACTIVITY_MS = 30_000;
+
 async function download(url: string, destUri: string, maxBytes: number): Promise<DownloadResult> {
     if (/^data:/i.test(url)) return receiveDataUri(url, destUri, maxBytes);
     const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const clearDeadline = () => {
+        if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+        }
+    };
+    const armDeadline = (onTimeout: () => void) => {
+        clearDeadline();
+        timer = setTimeout(() => {
+            timer = null;
+            onTimeout();
+        }, DOWNLOAD_INACTIVITY_MS);
+    };
+
     let response: Awaited<ReturnType<typeof fetch>>;
     try {
+        armDeadline(() => controller.abort());
         response = await fetch(url, { signal: controller.signal });
     } catch {
+        clearDeadline();
         return { ok: false, reason: "failed" };
     }
     const body = response.body;
     if (!response.ok || body === null) {
+        clearDeadline();
         controller.abort();
         return { ok: false, reason: "failed" };
     }
     const length = Number(response.headers.get("content-length") ?? Number.NaN);
     const reader = body.getReader();
-    return receiveDownload(
-        {
-            contentLength: Number.isFinite(length) ? length : null,
-            mimeType: mimeTypeOf(response.headers.get("content-type")),
-            read: async () => {
-                const chunk = await reader.read();
-                return chunk.done ? null : chunk.value;
+    const abortStream = () => {
+        clearDeadline();
+        controller.abort();
+        void reader.cancel().catch(() => undefined);
+    };
+    try {
+        return await receiveDownload(
+            {
+                contentLength: Number.isFinite(length) ? length : null,
+                mimeType: mimeTypeOf(response.headers.get("content-type")),
+                read: async () => {
+                    armDeadline(abortStream);
+                    try {
+                        const chunk = await reader.read();
+                        return chunk.done ? null : chunk.value;
+                    } finally {
+                        clearDeadline();
+                    }
+                },
+                cancel: abortStream,
             },
-            cancel: () => controller.abort(),
-        },
-        fileSink(destUri),
-        maxBytes,
-    );
+            fileSink(destUri),
+            maxBytes,
+        );
+    } finally {
+        clearDeadline();
+    }
 }
 
 function deleteDirectory(uri: string): void {

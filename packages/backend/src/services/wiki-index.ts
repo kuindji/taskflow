@@ -19,6 +19,9 @@ const IGNORED_NAMES = new Set([
 const MARKDOWN = /\.(md|markdown)$/i;
 
 const WIKI_MAX_PATHS_PER_FLUSH = 200;
+const WIKI_REWATCH_BASE_DELAY_MS = 500;
+const WIKI_REWATCH_MAX_DELAY_MS = 10_000;
+const WIKI_REWATCH_MAX_ATTEMPTS = 5;
 
 function normalizePath(p: string): string {
     return p.replace(/\\/g, "/");
@@ -40,6 +43,8 @@ interface RootState {
     /** The generation this state was built in; a stop invalidates it. */
     generation: number;
     watcher: RecursiveWatchHandle | null;
+    rewatchTimer: ReturnType<typeof setTimeout> | null;
+    rewatchAttempts: number;
     /** Serializes incremental updates and full rebuilds so they never interleave on `parsed`. */
     work: Promise<void>;
 }
@@ -82,7 +87,13 @@ class WikiIndexService {
         this.generation++;
         const states = [...this.roots.values()];
         this.roots.clear();
-        for (const state of states) state.watcher?.close();
+        for (const state of states) {
+            if (state.rewatchTimer) {
+                clearTimeout(state.rewatchTimer);
+                state.rewatchTimer = null;
+            }
+            state.watcher?.close();
+        }
         await Promise.all(states.map((state) => state.work));
     }
 
@@ -114,14 +125,18 @@ class WikiIndexService {
             parsed,
             generation,
             watcher: null,
+            rewatchTimer: null,
+            rewatchAttempts: 0,
             work: Promise.resolve(),
         };
-        this.roots.set(root, state);
+        // Attach the watcher before caching `state` so a watch failure cannot
+        // leave an unwatched stale entry cached in `this.roots`.
         state.watcher = this.watch(root, state);
         if (generation !== this.generation) {
-            if (this.roots.get(root) === state) this.roots.delete(root);
             state.watcher.close();
+            return data;
         }
+        this.roots.set(root, state);
         return data;
     }
 
@@ -164,12 +179,60 @@ class WikiIndexService {
             ignoredNames: IGNORED_NAMES,
             windowMs: this.debounceMs,
             maxPathsPerFlush: WIKI_MAX_PATHS_PER_FLUSH,
-            onFlush: (batch) => this.enqueue(state, () => this.applyBatch(root, state, batch)),
+            onFlush: (batch) => {
+                state.rewatchAttempts = 0;
+                this.enqueue(state, () => this.applyBatch(root, state, batch));
+            },
             onError: (error) => {
                 console.error(`Wiki watcher failed for ${root}:`, error);
-                this.enqueue(state, () => this.rebuild(root, state));
+                state.watcher = null;
+                this.scheduleRewatch(root, state);
             },
         });
+    }
+
+    private scheduleRewatch(root: string, state: RootState): void {
+        if (state.generation !== this.generation || this.roots.get(root) !== state) return;
+        if (state.rewatchTimer) return;
+        if (state.rewatchAttempts >= WIKI_REWATCH_MAX_ATTEMPTS) {
+            if (this.roots.get(root) === state) this.roots.delete(root);
+            return;
+        }
+        const delayMs = Math.min(
+            WIKI_REWATCH_BASE_DELAY_MS * 2 ** state.rewatchAttempts,
+            WIKI_REWATCH_MAX_DELAY_MS,
+        );
+        state.rewatchAttempts += 1;
+        state.rewatchTimer = setTimeout(() => {
+            state.rewatchTimer = null;
+            this.enqueue(state, () => this.recoverWatcherAndRebuild(root, state));
+        }, delayMs);
+    }
+
+    private async recoverWatcherAndRebuild(root: string, state: RootState): Promise<void> {
+        if (state.generation !== this.generation || this.roots.get(root) !== state) return;
+        const rootExists = await stat(root).then(
+            (stats) => stats.isDirectory(),
+            () => false,
+        );
+        if (!rootExists) {
+            await this.rebuild(root, state);
+            return;
+        }
+        // Re-attach the watcher before rebuilding so changes during the scan aren't missed.
+        try {
+            state.watcher = this.watch(root, state);
+        } catch (error) {
+            console.error(`Failed to re-attach wiki watcher for ${root}:`, error);
+            this.scheduleRewatch(root, state);
+            return;
+        }
+        if (state.generation !== this.generation || this.roots.get(root) !== state) {
+            state.watcher.close();
+            state.watcher = null;
+            return;
+        }
+        await this.rebuild(root, state);
     }
 
     private enqueue(state: RootState, job: () => Promise<void>): void {

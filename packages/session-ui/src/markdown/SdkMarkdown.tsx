@@ -184,7 +184,31 @@ function extractPlainText(node: ReactNode): string {
     return "";
 }
 
-function FencedCodeBlock({ code, language }: { code: string; language?: string }) {
+const HighlightedCode = memo(function HighlightedCode({
+    code,
+    language,
+}: {
+    code: string;
+    language?: string;
+}) {
+    return (
+        <SyntaxHighlighter
+            language={language?.toLowerCase()}
+            style={SDK_PRISM_THEME}
+            PreTag="div"
+            customStyle={CODE_BLOCK_CUSTOM_STYLE}>
+            {code}
+        </SyntaxHighlighter>
+    );
+});
+
+const FencedCodeBlock = memo(function FencedCodeBlock({
+    code,
+    language,
+}: {
+    code: string;
+    language?: string;
+}) {
     const { muted } = useContext(MarkdownMessageContext);
     const [copied, setCopied] = useState(false);
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -231,17 +255,11 @@ function FencedCodeBlock({ code, language }: { code: string; language?: string }
                 </button>
             </div>
             <div className="overflow-x-auto">
-                <SyntaxHighlighter
-                    language={language?.toLowerCase()}
-                    style={SDK_PRISM_THEME}
-                    PreTag="div"
-                    customStyle={CODE_BLOCK_CUSTOM_STYLE}>
-                    {code}
-                </SyntaxHighlighter>
+                <HighlightedCode code={code} language={language} />
             </div>
         </div>
     );
-}
+});
 
 const LINK_CLASS =
     "text-accent decoration-accent/50 hover:decoration-accent underline underline-offset-2";
@@ -659,6 +677,8 @@ export interface SdkMarkdownProps {
     mediaItems?: MediaItem[];
 }
 
+const NO_MEDIA_ITEMS: MediaItem[] = [];
+
 export const SdkMarkdown = memo(function SdkMarkdown({
     text,
     isStreaming = false,
@@ -667,16 +687,23 @@ export const SdkMarkdown = memo(function SdkMarkdown({
     onOpenFile,
     mediaItems,
 }: SdkMarkdownProps) {
-    const textMediaItems = useMemo(
-        () => (mediaItems ? null : messageMediaItems({ markdown: text })),
-        [mediaItems, text],
+    // Serialize inferred gallery to a string key so streaming text deltas without
+    // media changes keep the same array reference and do not invalidate context.
+    const textGalleryJson = useMemo(() => {
+        if (mediaItems) return "";
+        const items = messageMediaItems({ markdown: text });
+        return items.length === 0 ? "" : JSON.stringify(items);
+    }, [mediaItems, text]);
+    const textGallery = useMemo<MediaItem[]>(
+        () => (textGalleryJson ? (JSON.parse(textGalleryJson) as MediaItem[]) : NO_MEDIA_ITEMS),
+        [textGalleryJson],
     );
-    const gallery = mediaItems ?? textMediaItems;
+    const gallery = mediaItems ?? textGallery;
     // The same array until a folder is added: a streaming text changes with every word.
     const foldersKey = useMemo(() => namedFolders(text).join("\n"), [text]);
     const folders = useMemo(() => (foldersKey ? foldersKey.split("\n") : NO_FOLDERS), [foldersKey]);
     const context = useMemo<MarkdownMessageContextValue>(
-        () => ({ mediaItems: gallery ?? [], folders, onOpenFile, muted }),
+        () => ({ mediaItems: gallery, folders, onOpenFile, muted }),
         [gallery, folders, onOpenFile, muted],
     );
     const blocks = useMemo(

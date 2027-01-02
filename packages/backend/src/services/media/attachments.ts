@@ -253,6 +253,9 @@ async function writeAll(handle: FileHandle, chunk: Uint8Array): Promise<void> {
 export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStore {
     const { store } = deps;
     const uploads = new Map<string, PendingUpload>();
+    /** Claimed attachments created in this process (whose `.json` manifest was not committed to MediaStore). */
+    const inProcessClaimed = new Set<string>();
+    const claimedKey = (sessionId: string, attId: string) => `${sessionId}/${attId}`;
     /** One lock per pending id: publication, promotion, discard and sweep. */
     const locks = new KeyedQueue();
     const freeDiskBytes = deps.freeDiskBytes ?? defaultFreeDiskBytes;
@@ -558,6 +561,9 @@ export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStor
 
         requireLive();
         const upload = uploads.get(id);
+        if (upload?.sessionId === sessionId && !upload.recovered) {
+            inProcessClaimed.add(claimedKey(sessionId, attId));
+        }
         if (upload?.sessionId === sessionId && upload.state === "ready") abandon(upload);
         await ignoreMissing(unlink(pendingJson));
         return {
@@ -840,6 +846,7 @@ export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStor
             if (validIds.length === 0) return;
             await deps.inSessionQueue(sessionId, async () => {
                 for (const attId of validIds) {
+                    const createdInProcess = inProcessClaimed.delete(claimedKey(sessionId, attId));
                     let released = 0;
                     for (const ext of ["json", ...Object.values(IMAGE_EXTENSIONS)]) {
                         let file: string;
@@ -851,7 +858,12 @@ export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStor
                         const info = await lstat(file).catch(() => null);
                         if (!info?.isFile()) continue;
                         await ignoreMissing(unlink(file));
-                        released += info.size;
+                        // Uploads created in this process only committed image bytes;
+                        // recovered attachments from a prior process also had `.json`
+                        // counted during store.init().
+                        if (!createdInProcess || ext !== "json") {
+                            released += info.size;
+                        }
                     }
                     if (released > 0) store.releaseCommitted(sessionId, released);
                 }
@@ -884,6 +896,9 @@ export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStor
                         await mkdir(dirname(pendingJson), { recursive: true, mode: 0o700 });
                         await rename(attBody, pendingBody);
                         await rename(attJson, pendingJson);
+                        const createdInProcess = inProcessClaimed.delete(
+                            claimedKey(sessionId, attId),
+                        );
                         uploads.set(pendingId, {
                             id: pendingId,
                             sessionId,
@@ -896,7 +911,7 @@ export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStor
                             reservation: null,
                             attempt: null,
                             readyAt: deps.now(),
-                            recovered: false,
+                            recovered: !createdInProcess,
                         });
                     });
                 }

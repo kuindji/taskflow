@@ -2,7 +2,8 @@
 import { githubHeadingSlug } from "./headingSlug";
 
 // Footnotes, raw HTML, container directives and display math can tie blocks together.
-const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$|\\\[)|\[\^/m;
+const DOCUMENT_WIDE_LINE_START = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$|\\\[)/;
+const FOOTNOTE_SYNTAX = /\[\^/;
 // Link definitions apply document-wide, even inside quotes or list items and with multiline labels.
 const REFERENCE_DEFINITION_PATTERN =
     /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
@@ -46,6 +47,12 @@ function stripCodeSpans(line: string): string {
     return kept + line.slice(from);
 }
 
+function lineHasDocumentWideSyntax(line: string): boolean {
+    if (DOCUMENT_WIDE_LINE_START.test(line)) return true;
+    if (FOOTNOTE_SYNTAX.test(line) && FOOTNOTE_SYNTAX.test(stripCodeSpans(line))) return true;
+    return false;
+}
+
 /**
  * Cuts Markdown at blank lines that close every open block, so each piece renders exactly as it
  * would inside the whole text. Returns null when the text uses syntax that spans blocks, such as
@@ -53,15 +60,11 @@ function stripCodeSpans(line: string): string {
  */
 export function splitMarkdownBlocks(text: string): string[] | null {
     // remark-parse strips a leading BOM before recognizing the first heading.
-    if (
-        text.startsWith("\ufeff") ||
-        text.includes("\r") ||
-        DOCUMENT_WIDE_SYNTAX.test(text) ||
-        REFERENCE_DEFINITION_PATTERN.test(text)
-    ) {
+    if (text.startsWith("\ufeff") || text.includes("\r")) {
         return null;
     }
     const blocks: string[] = [];
+    const nonFencedLines: string[] = [];
     let blockStart = 0;
     let lineStart = 0;
     let fence: string | null = null;
@@ -93,7 +96,13 @@ export function splitMarkdownBlocks(text: string): string[] | null {
             if (/\S/.test(line.slice(0, fenceIndent))) {
                 const rest = text.slice(lineStart).split("\n");
                 for (const restLine of rest) {
-                    if (headingNeedsWholeDocument(restLine)) return null;
+                    if (
+                        headingNeedsWholeDocument(restLine) ||
+                        lineHasDocumentWideSyntax(restLine)
+                    ) {
+                        return null;
+                    }
+                    nonFencedLines.push(restLine);
                 }
                 break;
             }
@@ -109,11 +118,17 @@ export function splitMarkdownBlocks(text: string): string[] | null {
             insightIndent !== null &&
             INSIGHT_CLOSE_PATTERN.exec(line)?.[1] === insightIndent
         ) {
+            nonFencedLines.push(line);
             insightIndent = null;
             afterBlankLine = false;
         } else if (BLANK_LINE_PATTERN.test(line)) {
+            nonFencedLines.push(line);
             afterBlankLine = true;
         } else {
+            if (opener === undefined) {
+                if (lineHasDocumentWideSyntax(line)) return null;
+                nonFencedLines.push(line);
+            }
             if (headingNeedsWholeDocument(line, mayUnderline)) return null;
             if (
                 UNCLOSED_HTML_PATTERN.test(line) &&
@@ -141,6 +156,9 @@ export function splitMarkdownBlocks(text: string): string[] | null {
             if (opener) fenceIndent = line.indexOf(opener);
         }
         lineStart += line.length + 1;
+    }
+    if (nonFencedLines.length > 0 && REFERENCE_DEFINITION_PATTERN.test(nonFencedLines.join("\n"))) {
+        return null;
     }
     blocks.push(text.slice(blockStart));
     return blocks;

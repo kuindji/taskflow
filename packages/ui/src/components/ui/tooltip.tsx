@@ -106,6 +106,16 @@ function TooltipTrigger({
         }
     }, []);
 
+    useEffect(() => clearDelay, [clearDelay]);
+
+    const asChildRef = useCallback(
+        (el: HTMLSpanElement | null) => {
+            const child = el?.firstElementChild as HTMLElement | null;
+            setTriggerEl(child ?? el);
+        },
+        [setTriggerEl],
+    );
+
     const eventHandlers = {
         onMouseEnter: (e: React.MouseEvent) => {
             props.onMouseEnter?.(e as React.MouseEvent<HTMLElement>);
@@ -135,13 +145,7 @@ function TooltipTrigger({
 
     if (asChild) {
         return (
-            <span
-                ref={(el) => {
-                    const child = el?.firstElementChild as HTMLElement | null;
-                    setTriggerEl(child ?? el);
-                }}
-                style={{ display: "contents" }}
-                {...eventHandlers}>
+            <span ref={asChildRef} style={{ display: "contents" }} {...eventHandlers}>
                 {children}
             </span>
         );

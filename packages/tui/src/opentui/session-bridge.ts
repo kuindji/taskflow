@@ -55,6 +55,9 @@ interface PendingChunk {
 }
 
 const RECENT_LIMIT = 128 * 1024;
+const PENDING_LIMIT = 512 * 1024;
+const RETRY_BASE_MS = 250;
+const RETRY_MAX_MS = 4000;
 // OpenTUI accounts the native cell storage, not just the input bytes. A
 // 200-column ASCII fixture needs about 11 MiB to retain 5,000 complete rows.
 const MAX_SCROLLBACK_BYTES = 16 * 1024 * 1024;
@@ -204,13 +207,13 @@ class SessionBridge {
         if (this.lastAccepted !== null && chunk.sequence <= this.lastAccepted) return;
         this.highestReceived = Math.max(this.highestReceived, chunk.sequence);
         if (this.buffering) {
-            this.pending.push(chunk);
-            if (this.dirty && !this.attachOperation) void this.attach().catch(() => undefined);
+            this.pushPending(chunk);
+            if (this.dirty && !this.attachOperation) this.scheduleAutoRetry();
             return;
         }
         if (this.lastAccepted !== null && chunk.sequence !== this.lastAccepted + 1) {
-            this.pending.push(chunk);
-            void this.attach().catch(() => undefined);
+            this.pushPending(chunk);
+            this.scheduleAutoRetry();
             return;
         }
         this.remember(chunk);
@@ -227,8 +230,7 @@ class SessionBridge {
         this.highestReceived = Math.max(this.highestReceived, event.sequence);
         const missed = this.lastAccepted !== null && event.sequence > this.lastAccepted;
         if (!this.buffering && !missed) this.grids.apply(event);
-        else if ((!this.buffering || this.dirty) && !this.attachOperation)
-            void this.attach().catch(() => undefined);
+        else if ((!this.buffering || this.dirty) && !this.attachOperation) this.scheduleAutoRetry();
     }
 
     private setShared(grid: TerminalGrid | null): void {
@@ -268,6 +270,55 @@ class SessionBridge {
         }
     }
 
+    private pendingBytes = 0;
+    private consecutiveFailures = 0;
+    private retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    private clearPending(): void {
+        this.pending = [];
+        this.pendingBytes = 0;
+    }
+
+    private pushPending(chunk: PendingChunk): void {
+        this.pending.push(chunk);
+        this.pendingBytes += chunk.data.length;
+        while (this.pendingBytes > PENDING_LIMIT && this.pending.length > 1) {
+            const dropped = this.pending.shift();
+            if (dropped) this.pendingBytes -= dropped.data.length;
+        }
+    }
+
+    private cancelRetryTimer(): void {
+        if (this.retryTimer !== null) {
+            clearTimeout(this.retryTimer);
+            this.retryTimer = null;
+        }
+    }
+
+    private scheduleAutoRetry(): void {
+        if (this.destroyed || this.attachOperation || this.retryTimer !== null) return;
+        if (this.consecutiveFailures <= 1) {
+            void this.attach().catch(() => undefined);
+            return;
+        }
+        const delayMs = Math.min(RETRY_BASE_MS * 2 ** (this.consecutiveFailures - 2), RETRY_MAX_MS);
+        this.retryTimer = setTimeout(() => {
+            this.retryTimer = null;
+            if (!this.destroyed && this.dirty && !this.attachOperation) {
+                void this.attach().catch(() => undefined);
+            }
+        }, delayMs);
+    }
+
+    private forgetProcess(): void {
+        this.lastAccepted = null;
+        this.highestReceived = 0;
+        this.grids.forget();
+        this.takeRecent();
+        this.clearPending();
+        this.exitMarkers.length = 0;
+    }
+
     private takeRecent(): PendingChunk[] {
         const recent = this.recent;
         this.recent = [];
@@ -278,6 +329,7 @@ class SessionBridge {
     /** Loads the screen. */
     attach(): Promise<void> {
         if (this.destroyed) return Promise.resolve();
+        this.cancelRetryTimer();
         if (this.attachOperation) {
             this.followUp = true;
             this.snapshots.wake();
@@ -314,15 +366,19 @@ class SessionBridge {
     }
 
     private async attachOnce(): Promise<void> {
+        const shown = this.lastAccepted ?? 0;
         // Buffer from before the request, preserving the visible screen until
         // either response can establish a complete replacement.
         this.buffering = true;
         this.dirty = true;
-        this.pending = [...this.takeRecent(), ...this.pending];
+        const merged = [...this.takeRecent(), ...this.pending];
+        this.clearPending();
+        for (const chunk of merged) this.pushPending(chunk);
         let snapshot: SessionSnapshotResponse | null;
         try {
             snapshot = await this.snapshots.run();
         } catch {
+            this.consecutiveFailures += 1;
             // Asked to load again meanwhile, which starts over.
             return;
         }
@@ -345,11 +401,22 @@ class SessionBridge {
                 sessionId: this.deps.sessionId,
             });
         } catch {
+            this.consecutiveFailures += 1;
             // Leave the last good screen and the dirty buffer for a later trigger.
             return;
         }
         if (this.destroyed) return;
-        if (!this.catchUp(history.lastSequence).complete) return;
+        if (!this.catchUp(history.lastSequence).complete) {
+            // The history of one process never ends before what was shown of it;
+            // a lower sequence means the backend restarted with reset numbering.
+            if (history.lastSequence < shown) {
+                this.forgetProcess();
+                await this.attachOnce();
+                return;
+            }
+            this.consecutiveFailures += 1;
+            return;
+        }
         this.beginReplacement();
         // The history doesn't say its sizes. The latest one is the best guess.
         this.grids.applyUpTo(history.lastSequence);
@@ -377,8 +444,12 @@ class SessionBridge {
         this.highestReceived = Math.max(this.highestReceived, bridge.sequence);
         this.dirty = !this.catchUp(bridge.sequence).complete;
         if (!this.dirty) {
-            this.pending = [];
+            this.clearPending();
+            this.consecutiveFailures = 0;
+            this.cancelRetryTimer();
             this.buffering = false;
+        } else {
+            this.consecutiveFailures += 1;
         }
     }
 
@@ -416,7 +487,13 @@ class SessionBridge {
     /** After a lost connection: says again how the terminal is shown here, then loads its screen. */
     reconnect(): Promise<void> {
         if (this.destroyed) return Promise.resolve();
-        // Another backend counts the sizes from the start.
+        // Another backend or restored process may restart numbering, so cached
+        // chunks from before the drop must not fill any gap.
+        this.consecutiveFailures = 0;
+        this.cancelRetryTimer();
+        this.takeRecent();
+        this.clearPending();
+        this.highestReceived = this.lastAccepted ?? 0;
         this.grids.restart();
         this.report();
         return this.attach();
@@ -437,11 +514,12 @@ class SessionBridge {
     destroy(): void {
         if (this.destroyed) return;
         this.destroyed = true;
+        this.cancelRetryTimer();
         this.presence.leave();
         this.snapshots.wake();
         this.grids.forget();
         this.followUp = false;
-        this.pending = [];
+        this.clearPending();
         this.recent = [];
         this.exitMarkers.length = 0;
         for (const dispose of this.disposers) dispose();

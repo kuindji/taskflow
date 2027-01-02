@@ -116,7 +116,8 @@ function EditorPaneImpl({ filePath }: EditorPaneImplProps) {
     const editorFontFamilyRef = useRef(editorFontFamily);
     const editorFontSizeRef = useRef(editorFontSize);
     const editorWordWrapRef = useRef(editorWordWrap);
-    const { readFile, writeFile } = useFileStore();
+    const readFile = useFileStore((s) => s.readFile);
+    const writeFile = useFileStore((s) => s.writeFile);
     const backendId = useWorkspaceBackend();
     // Keeps FILE_CHANGED coming for this file while the explorer is closed.
     useWorkspaceFileWatch(backendId, filePath);

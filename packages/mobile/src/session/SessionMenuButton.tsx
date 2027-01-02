@@ -63,7 +63,6 @@ export function SessionMenuButton(props: {
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
 
     const sessionKey = backendId ? makeSdkSessionKey(backendId, sessionId) : null;
-    const sdk = useSdkSessionStore((s) => (sessionKey ? s.sessions[sessionKey] : undefined));
     const synced = useSessionUi(sessionKey ?? "", (ui) => ui.synced);
 
     const [optionsOpen, setOptionsOpen] = useState(false);
@@ -85,7 +84,16 @@ export function SessionMenuButton(props: {
     // An older machine refuses everything about its terminals.
     const canControlTerminal = ref !== undefined && ref.mode !== "sdk" && terminalsSupported;
     const textSize = useTerminalFontSize();
-    const view = resolveSessionView(ref, status, sdk);
+    const view = useSdkSessionStore((s) =>
+        resolveSessionView(ref, status, sessionKey ? s.sessions[sessionKey] : undefined),
+    );
+    const meta = useSdkSessionStore((s) =>
+        sessionKey ? s.sessions[sessionKey]?.snapshotMeta : undefined,
+    );
+    const connectionReady = useSdkSessionStore((s) =>
+        sessionKey ? s.sessions[sessionKey]?.connectionState === "ready" : false,
+    );
+    const closed = meta?.state === "closed";
     const galleryKey = view === "chat" || view === "transcript" ? sessionKey : null;
     const images = useChatImages(
         galleryKey,
@@ -95,8 +103,6 @@ export function SessionMenuButton(props: {
         platform === "win32",
     );
     const openGallery = useGalleryOpener(galleryKey, sessionId, transport, props.dismissKey);
-    const meta = sdk?.snapshotMeta;
-    const closed = meta?.state === "closed";
     const canControlLive = view === "chat" && !closed && sessionKey !== null;
 
     useEffect(() => {
@@ -106,7 +112,6 @@ export function SessionMenuButton(props: {
     }, [canControlLive, optionsOpen]);
 
     const turnKey = canControlLive ? sessionTurnKey(meta) : null;
-    const connectionReady = sdk?.connectionState === "ready";
     const subscriptionCurrent = connectionReady && synced;
     const mode = useSessionStopMode(sessionKey, turnKey);
     const isStopping = mode === "interrupting" || mode === "stopping";

@@ -204,7 +204,7 @@ export function registerFileHandlers(deps: FileHandlerDeps): void {
 
     router.register(MSG.FILE_MKDIR, async (payload) => {
         const { path } = payload as FileMkdirPayload;
-        const resolvedPath = await assertWorkspacePath(taskStore, path);
+        const resolvedPath = await assertMutableWorkspacePath(taskStore, path);
         try {
             await fsStat(resolvedPath);
             throw new Error(NAME_TAKEN);

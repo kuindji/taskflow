@@ -29,4 +29,14 @@ describe("EmbeddedTerminalOutputFilter", () => {
         filter.reset();
         expect(filter.feed("after")).toBe("after");
     });
+
+    it("recovers from an unterminated OSC 1 via CAN/SUB or max length cap", () => {
+        const filter = new EmbeddedTerminalOutputFilter();
+        expect(filter.feed("a\x1b]1;bad\x18b")).toBe("ab");
+
+        const oversized = "x".repeat(9000);
+        const out = filter.feed(`start\x1b]1;${oversized}tail`);
+        expect(out.startsWith("start")).toBe(true);
+        expect(out.endsWith("tail")).toBe(true);
+    });
 });
