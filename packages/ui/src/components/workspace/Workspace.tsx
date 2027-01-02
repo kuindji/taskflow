@@ -6,8 +6,10 @@ import type {
     SessionMode,
     FileStatResponse,
     FlowInputDefinition,
+    Task,
 } from "@taskflow/shared";
 import { DEFAULT_TERMINAL_SHELL, MSG } from "@taskflow/shared";
+import type { Scoped } from "@/lib/backend-scope";
 import { useSessionStore } from "@/stores/session-store";
 import { useActiveArchivedTask, useActiveWorkspace } from "@/hooks/useActiveWorkspace";
 import { useTaskStore } from "@/stores/task-store";
@@ -62,7 +64,7 @@ function WorkspaceContent() {
     const deleteTask = useTaskStore((s) => s.deleteTask);
     const setFocusedPanel = useUIStore((s) => s.setFocusedPanel);
     const toggleFlowManagement = useUIStore((s) => s.toggleFlowManagement);
-    const [worktreeMissingDialogOpen, setWorktreeMissingDialogOpen] = useState(false);
+    const [missingWorktreeTask, setMissingWorktreeTask] = useState<Scoped<Task> | null>(null);
     const [flowInputState, setFlowInputState] = useState<{
         flowId: string;
         flowName: string;
@@ -135,25 +137,31 @@ function WorkspaceContent() {
         });
     }, [workspace.task, backendId]);
 
+    const checkedTaskId = workspace.scope === "task" ? workspace.task?.id : undefined;
+    const checkedWorktreeEnabled =
+        workspace.scope === "task" ? workspace.task?.worktree.enabled : undefined;
+    const checkedWorktreePath =
+        workspace.scope === "task" ? workspace.task?.worktree.path : undefined;
+
     // Validate worktree existence when task is activated
     useEffect(() => {
-        if (
-            workspace.scope !== "task" ||
-            !workspace.task?.worktree.enabled ||
-            !workspace.task.worktree.path ||
-            !backendId
-        ) {
+        if (!checkedTaskId || !checkedWorktreeEnabled || !checkedWorktreePath || !backendId) {
+            setMissingWorktreeTask(null);
             return;
         }
 
         let cancelled = false;
         // The worktree path is the task's machine's.
         sendRequest<FileStatResponse>(backendId, MSG.FILE_STAT, {
-            path: workspace.task.worktree.path,
+            path: checkedWorktreePath,
         })
             .then(({ exists }) => {
-                if (!cancelled && !exists) {
-                    setWorktreeMissingDialogOpen(true);
+                if (cancelled || exists) return;
+                const affected = useTaskStore
+                    .getState()
+                    .tasks.find((t) => t.id === checkedTaskId && t.backendId === backendId);
+                if (affected) {
+                    setMissingWorktreeTask(affected);
                 }
             })
             .catch(() => {
@@ -162,28 +170,23 @@ function WorkspaceContent() {
 
         return () => {
             cancelled = true;
+            setMissingWorktreeTask(null);
         };
-    }, [
-        workspace.scope,
-        workspace.task?.id,
-        workspace.task?.worktree.enabled,
-        workspace.task?.worktree.path,
-        backendId,
-    ]);
+    }, [checkedTaskId, checkedWorktreeEnabled, checkedWorktreePath, backendId]);
 
     const handleWorktreeReset = useCallback(() => {
-        if (!workspace.task) return;
-        void updateTask(workspace.task, {
+        if (!missingWorktreeTask) return;
+        void updateTask(missingWorktreeTask, {
             worktree: { enabled: false, path: null, branch: null, pr: null },
         });
-        setWorktreeMissingDialogOpen(false);
-    }, [workspace.task, updateTask]);
+        setMissingWorktreeTask(null);
+    }, [missingWorktreeTask, updateTask]);
 
     const handleWorktreeDeleteTask = useCallback(() => {
-        if (!workspace.task) return;
-        void deleteTask(workspace.task);
-        setWorktreeMissingDialogOpen(false);
-    }, [workspace.task, deleteTask]);
+        if (!missingWorktreeTask) return;
+        void deleteTask(missingWorktreeTask);
+        setMissingWorktreeTask(null);
+    }, [missingWorktreeTask, deleteTask]);
 
     const canShowGitControls =
         !!workspace.project &&
@@ -487,15 +490,17 @@ function WorkspaceContent() {
             )}
             {flowInputDialog}
             <AlertDialog
-                open={worktreeMissingDialogOpen}
-                onOpenChange={setWorktreeMissingDialogOpen}>
+                open={missingWorktreeTask !== null && workspace.task?.id === missingWorktreeTask.id}
+                onOpenChange={(open) => {
+                    if (!open) setMissingWorktreeTask(null);
+                }}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
                         <AlertDialogTitle>Worktree not found</AlertDialogTitle>
                         <AlertDialogDescription>
                             The worktree directory for this task no longer exists
-                            {workspace.task?.worktree.branch && (
-                                <> (branch: {workspace.task.worktree.branch})</>
+                            {missingWorktreeTask?.worktree.branch && (
+                                <> (branch: {missingWorktreeTask.worktree.branch})</>
                             )}
                             . It may have been removed externally.
                         </AlertDialogDescription>

@@ -53,12 +53,17 @@ interface MessageMediaWiring {
 
 const noSubscription = () => () => {};
 const NO_NATIVE_SOURCE: MarkdownImageSource = { uri: "" };
+const EMPTY_ITEMS: MediaItem[] = [];
 
 function resourceKeys(items: readonly MediaItem[]): string {
-    return items
-        .filter((item) => item.source.kind === "resource")
-        .map((item) => item.key)
-        .join("\n");
+    if (items.length === 0) return "";
+    let result = "";
+    for (const item of items) {
+        if (item.source.kind === "resource") {
+            result = result ? `${result}\n${item.key}` : item.key;
+        }
+    }
+    return result;
 }
 
 /**
@@ -75,36 +80,39 @@ export function useMessageMarkdownMedia(
     const { generation } = useMobileMedia();
     const sessionId = media?.sessionId ?? "";
     const cache = media?.cache ?? null;
+    const mayHaveMedia =
+        (generatedImages !== undefined && generatedImages.length > 0) || markdown.includes("![");
     const items = useMemo(
-        () => messageMediaItems({ markdown, generatedImages }),
-        [markdown, generatedImages],
+        () => (mayHaveMedia ? messageMediaItems({ markdown, generatedImages }) : EMPTY_ITEMS),
+        [mayHaveMedia, markdown, generatedImages],
     );
 
     // Keyed by the resource keys, not the array: streaming chunks don't re-retain.
     const keys = resourceKeys(items);
     const [resources, setResources] = useState({ keys, items });
     if (resources.keys !== keys) setResources({ keys, items });
+    const hasResources = resources.keys.length > 0;
 
     useEffect(() => {
-        if (!cache) return undefined;
+        if (!cache || !hasResources) return undefined;
         const releases = resources.items.flatMap((item) =>
             item.source.kind === "resource" ? [cache.retain(sessionId, item.source.resource)] : [],
         );
         return () => releases.forEach((release) => release());
-    }, [cache, sessionId, resources]);
+    }, [cache, hasResources, sessionId, resources]);
 
     // The snapshot is a string, so a re-signed URL of the same revision renders nothing.
     const readDigest = useCallback(
         () =>
-            cache
+            cache && hasResources
                 ? JSON.stringify(
                       readyRevisions(resources.items, (resource) => cache.get(sessionId, resource)),
                   )
                 : "[]",
-        [cache, sessionId, resources],
+        [cache, hasResources, sessionId, resources],
     );
     const digest = useSyncExternalStore(
-        cache ? cache.subscribe : noSubscription,
+        cache && hasResources ? cache.subscribe : noSubscription,
         readDigest,
         readDigest,
     );

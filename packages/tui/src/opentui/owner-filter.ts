@@ -83,7 +83,7 @@ class OwnerFilter {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

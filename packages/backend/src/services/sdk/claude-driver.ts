@@ -10,7 +10,8 @@ import { resolveToolHtmlRender } from "../html-render/tool-render";
 import { MCP_CALL_LIMIT_MS } from "../mcp/json-rpc";
 import { spawn as nodeSpawn, type ChildProcess } from "child_process";
 import { randomUUID, type UUID } from "crypto";
-import { closeSync, fstatSync, openSync, readFileSync, readSync } from "fs";
+import { closeSync, fstatSync, openSync, readSync } from "fs";
+import { readFile } from "fs/promises";
 import {
     query,
     type CanUseTool,
@@ -91,34 +92,73 @@ const TASK_OUTPUT_FILE_MAX_BYTES = 128 * 1024;
  * Messages API user content blocks the driver sends. Typed here because the SDK's
  * `MessageParam` comes from the optional `@anthropic-ai/sdk` peer, which is not installed.
  */
-type ClaudePromptBlock =
-    | { type: "text"; text: string }
-    | {
-          type: "image";
-          source: {
-              type: "base64";
-              media_type: (typeof SENDABLE_IMAGE_MIME_TYPES)[number];
-              data: string;
-          };
-      };
+type ClaudePromptImageBlock = {
+    type: "image";
+    source: {
+        type: "base64";
+        media_type: (typeof SENDABLE_IMAGE_MIME_TYPES)[number];
+        data: string;
+    };
+};
+
+type ClaudePromptBlock = { type: "text"; text: string } | ClaudePromptImageBlock;
+
+async function readPromptImageBlocks(
+    images: readonly SdkPromptImage[],
+): Promise<ClaudePromptImageBlock[]> {
+    return Promise.all(
+        images.map(async (image): Promise<ClaudePromptImageBlock> => {
+            if (!isSendableImageMime(image.mimeType)) {
+                throw new Error(`Claude can't take ${image.mimeType} images`);
+            }
+            return {
+                type: "image",
+                source: {
+                    type: "base64",
+                    media_type: image.mimeType,
+                    data: (await readFile(image.file)).toString("base64"),
+                },
+            };
+        }),
+    );
+}
 
 /** The prompt's content: the text block (omitted when empty with images), then one base64 block per image. */
-function buildPromptContent(text: string, images: readonly SdkPromptImage[]): ClaudePromptBlock[] {
-    const imageBlocks = images.map((image): ClaudePromptBlock => {
-        if (!isSendableImageMime(image.mimeType)) {
-            throw new Error(`Claude can't take ${image.mimeType} images`);
-        }
-        return {
-            type: "image",
-            source: {
-                type: "base64",
-                media_type: image.mimeType,
-                data: readFileSync(image.file).toString("base64"),
-            },
-        };
-    });
-    if (text.length === 0 && imageBlocks.length > 0) return imageBlocks;
+function buildPromptContent(
+    text: string,
+    imageBlocks: readonly ClaudePromptImageBlock[],
+): ClaudePromptBlock[] {
+    if (text.length === 0 && imageBlocks.length > 0) return [...imageBlocks];
     return [{ type: "text", text }, ...imageBlocks];
+}
+
+/**
+ * Replaces a completed non-background tool's bulky payload with a compact stub
+ * in `toolItemsById` while keeping metadata needed if a late `task_notification` arrives.
+ */
+function compactCompletedToolItem(item: SdkTurnItem): SdkTurnItem {
+    switch (item.kind) {
+        case "command_execution":
+            return { ...item, output: "" };
+        case "file_change": {
+            const { diff: _diff, ...rest } = item;
+            return rest;
+        }
+        case "file_read": {
+            const { content: _content, ...rest } = item;
+            return rest;
+        }
+        case "file_search": {
+            const { matches: _matches, ...rest } = item;
+            return rest;
+        }
+        case "tool_call": {
+            const { output: _output, inputJson: _inputJson, ...rest } = item;
+            return rest;
+        }
+        default:
+            return item;
+    }
 }
 
 const SCRUBBED_INHERITED_ENV_KEYS = new Set([
@@ -1547,7 +1587,14 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         // Track live-emitted unstamped items on a legacy/unknown producer so a surprise
         // background result can still re-attribute them out of `activeTurnId`.
         const liveUnstampedTurnItems = new Map<string, SdkTurnItem>();
-        const pendingPrompts: Array<{ turnId: UUID; text: string; images: SdkPromptImage[] }> = [];
+        const pendingPrompts: Array<{
+            turnId: UUID;
+            text: string;
+            images: SdkPromptImage[];
+            preparedImageBlocks?: ClaudePromptImageBlock[];
+        }> = [];
+        let dispatchingPendingPrompt = false;
+        let interruptGeneration = 0;
         const activeSteerUuids = new Set<UUID>();
         /** Claude says when it takes a message; older versions don't. */
         let reportsReads = false;
@@ -1971,14 +2018,15 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             }
         };
 
-        // Image bytes are read here, at dispatch, so a queued prompt reads them when it runs.
-        // Throws before any state change or event when an image can't be read.
+        // Image bytes are pre-read asynchronously before calling this helper so dispatch
+        // never blocks the event loop or mutates state when an image can't be read.
         const dispatchPromptTurn = (
             turnId: UUID,
             text: string,
             images: readonly SdkPromptImage[] = [],
+            imageBlocks: readonly ClaudePromptImageBlock[] = [],
         ): void => {
-            const content = buildPromptContent(text, images);
+            const content = buildPromptContent(text, imageBlocks);
             const now = new Date().toISOString();
             activeTurnId = turnId;
             activePromptUuid = turnId;
@@ -2011,27 +2059,71 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         // A queued prompt whose images can no longer be read gets its own failed turn
         // (with its user item) and the queue moves on to the next prompt.
         const dispatchNextPendingPrompt = (): void => {
-            for (let next = pendingPrompts.shift(); next; next = pendingPrompts.shift()) {
-                try {
-                    dispatchPromptTurn(next.turnId, next.text, next.images);
-                    return;
-                } catch (err) {
-                    const now = new Date().toISOString();
-                    callbacks.onEvent({
-                        type: "turn.started",
-                        turnId: next.turnId,
-                        startedAt: now,
-                    });
-                    emitPromptUserItem(next.turnId, now, next.text, next.images);
-                    callbacks.onEvent({
-                        type: "turn.completed",
-                        turnId: next.turnId,
-                        status: "failed",
-                        finishedAt: now,
-                        error: `Couldn't send the prompt: ${err instanceof Error ? err.message : String(err)}`,
-                    });
-                }
+            if (dispatchingPendingPrompt || activeTurnId !== null || pendingPrompts.length === 0) {
+                return;
             }
+            dispatchingPendingPrompt = true;
+            void (async () => {
+                try {
+                    while (
+                        !closed &&
+                        !closing &&
+                        !forceStopping &&
+                        !treeStopConfirmed &&
+                        activeTurnId === null
+                    ) {
+                        const next = pendingPrompts.shift();
+                        if (!next) break;
+                        const gen = interruptGeneration;
+                        let imageBlocks: ClaudePromptImageBlock[] = [];
+                        if (next.images.length > 0) {
+                            try {
+                                imageBlocks =
+                                    next.preparedImageBlocks ??
+                                    (await readPromptImageBlocks(next.images));
+                            } catch (err) {
+                                if (
+                                    closed ||
+                                    closing ||
+                                    forceStopping ||
+                                    treeStopConfirmed ||
+                                    interruptGeneration !== gen
+                                ) {
+                                    return;
+                                }
+                                const now = new Date().toISOString();
+                                callbacks.onEvent({
+                                    type: "turn.started",
+                                    turnId: next.turnId,
+                                    startedAt: now,
+                                });
+                                emitPromptUserItem(next.turnId, now, next.text, next.images);
+                                callbacks.onEvent({
+                                    type: "turn.completed",
+                                    turnId: next.turnId,
+                                    status: "failed",
+                                    finishedAt: now,
+                                    error: `Couldn't send the prompt: ${err instanceof Error ? err.message : String(err)}`,
+                                });
+                                continue;
+                            }
+                            if (
+                                closed ||
+                                closing ||
+                                forceStopping ||
+                                treeStopConfirmed ||
+                                interruptGeneration !== gen
+                            ) {
+                                return;
+                            }
+                        }
+                        dispatchPromptTurn(next.turnId, next.text, next.images, imageBlocks);
+                        return;
+                    }
+                } finally {
+                    dispatchingPendingPrompt = false;
+                }
+            })();
         };
 
         const emitStreamedText = (entry: StreamedTextEntry) => {
@@ -3448,6 +3540,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     };
                 } else if (existing.kind === "file_search") {
                     const grepOpts = grepOptionsByToolUseId.get(toolUseId);
+                    grepOptionsByToolUseId.delete(toolUseId);
                     const parsed = parseSearchMatches(
                         outputText,
                         msg.tool_use_result,
@@ -3540,7 +3633,15 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     continue;
                 }
 
-                toolItemsById.set(toolUseId, updated);
+                grepOptionsByToolUseId.delete(toolUseId);
+                const isNonBackgroundComplete =
+                    "status" in updated &&
+                    updated.status !== "running" &&
+                    !backgroundToolUseIds.has(toolUseId);
+                toolItemsById.set(
+                    toolUseId,
+                    isNonBackgroundComplete ? compactCompletedToolItem(updated) : updated,
+                );
                 emitEvent({ type: "item.upsert", item: updated });
 
                 // If a subagent finished (not merely async-launched), settle any
@@ -4386,25 +4487,39 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             activeSteering: true,
             listCommands: async () => agentCommands ?? [],
             sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
-                if (closed || forceStopping || pendingStopOps.size > 0 || treeStopConfirmed) {
-                    throw new SdkDefinitivePreDeliveryError(
-                        closed || treeStopConfirmed
-                            ? "Claude SDK session is closed"
-                            : "Claude SDK session is force-stopping",
-                    );
-                }
-                const turnId = randomUUID();
-                if (activeTurnId === null) {
+                const assertCanSend = () => {
+                    if (closed || forceStopping || pendingStopOps.size > 0 || treeStopConfirmed) {
+                        throw new SdkDefinitivePreDeliveryError(
+                            closed || treeStopConfirmed
+                                ? "Claude SDK session is closed"
+                                : "Claude SDK session is force-stopping",
+                        );
+                    }
+                };
+                assertCanSend();
+                const entryInterruptGen = interruptGeneration;
+                let preparedImageBlocks: ClaudePromptImageBlock[] | undefined;
+                if (images.length > 0 && activeTurnId === null && !dispatchingPendingPrompt) {
                     try {
-                        dispatchPromptTurn(turnId, text, images);
+                        preparedImageBlocks = await readPromptImageBlocks(images);
                     } catch (err) {
                         throw new SdkDefinitivePreDeliveryError(
                             err instanceof Error ? err.message : String(err),
                             { cause: err },
                         );
                     }
+                    assertCanSend();
+                    if (interruptGeneration !== entryInterruptGen) {
+                        throw new SdkDefinitivePreDeliveryError(
+                            "Claude SDK prompt cancelled by interrupt",
+                        );
+                    }
+                }
+                const turnId = randomUUID();
+                if (activeTurnId === null && !dispatchingPendingPrompt) {
+                    dispatchPromptTurn(turnId, text, images, preparedImageBlocks ?? []);
                 } else {
-                    pendingPrompts.push({ turnId, text, images });
+                    pendingPrompts.push({ turnId, text, images, preparedImageBlocks });
                 }
             },
 
@@ -4413,29 +4528,43 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 images: SdkPromptImage[] = [],
                 opts?: SdkSteerOptions,
             ): Promise<void> => {
-                if (closed || forceStopping || pendingStopOps.size > 0 || treeStopConfirmed) {
-                    throw new SdkDefinitivePreDeliveryError(
-                        closed || treeStopConfirmed
-                            ? "Claude SDK session is closed"
-                            : "Claude SDK session is force-stopping",
-                    );
+                const assertCanSteer = (): string => {
+                    if (closed || forceStopping || pendingStopOps.size > 0 || treeStopConfirmed) {
+                        throw new SdkDefinitivePreDeliveryError(
+                            closed || treeStopConfirmed
+                                ? "Claude SDK session is closed"
+                                : "Claude SDK session is force-stopping",
+                        );
+                    }
+                    const currentTurnId = activeTurnId;
+                    if (currentTurnId === null) {
+                        throw new SdkDefinitivePreDeliveryError("No active turn to steer");
+                    }
+                    if (isSdkSlashCommandPrompt(text)) {
+                        throw new SdkDefinitivePreDeliveryError(
+                            "Slash commands must start a new turn",
+                        );
+                    }
+                    return currentTurnId;
+                };
+                const initialTurnId = assertCanSteer();
+                const entryInterruptGen = interruptGeneration;
+                let imageBlocks: ClaudePromptImageBlock[] = [];
+                if (images.length > 0) {
+                    try {
+                        imageBlocks = await readPromptImageBlocks(images);
+                    } catch (err) {
+                        throw new SdkDefinitivePreDeliveryError(
+                            err instanceof Error ? err.message : String(err),
+                            { cause: err },
+                        );
+                    }
                 }
-                const targetTurnId = activeTurnId;
-                if (targetTurnId === null) {
+                const targetTurnId = assertCanSteer();
+                if (interruptGeneration !== entryInterruptGen || targetTurnId !== initialTurnId) {
                     throw new SdkDefinitivePreDeliveryError("No active turn to steer");
                 }
-                if (isSdkSlashCommandPrompt(text)) {
-                    throw new SdkDefinitivePreDeliveryError("Slash commands must start a new turn");
-                }
-                let content: ReturnType<typeof buildPromptContent>;
-                try {
-                    content = buildPromptContent(text, images);
-                } catch (err) {
-                    throw new SdkDefinitivePreDeliveryError(
-                        err instanceof Error ? err.message : String(err),
-                        { cause: err },
-                    );
-                }
+                const content = buildPromptContent(text, imageBlocks);
                 const steerUuid = randomUUID();
                 const now = new Date().toISOString();
                 activeSteerUuids.add(steerUuid);
@@ -4465,6 +4594,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             },
 
             interrupt: async (opts?: { force?: boolean }): Promise<void> => {
+                interruptGeneration += 1;
                 pendingPrompts.length = 0;
                 if (opts?.force) {
                     const previousForceInterrupted = forceInterrupted;

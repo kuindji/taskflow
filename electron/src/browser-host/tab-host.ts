@@ -104,6 +104,7 @@ export class TabHost {
     }
 
     hide(tabId: string): void {
+        if (!this.views.has(tabId) && !this.pending.has(tabId)) return;
         this.bump(tabId);
         this.views.get(tabId)?.view.hide();
     }
@@ -126,6 +127,7 @@ export class TabHost {
     }
 
     async freeze(tabId: string): Promise<string> {
+        if (!this.views.has(tabId) && !this.pending.has(tabId)) return "";
         const generation = this.bump(tabId);
         const view = this.views.get(tabId)?.view;
         if (!view) return "";

@@ -49,4 +49,14 @@ describe("Osc52Scanner", () => {
         test.scanner.feed("bG8=\x07");
         expect(test.copies).toEqual([]);
     });
+
+    it("handles chunked oversize sequences and split ST boundaries cleanly", () => {
+        const test = fixture();
+        test.scanner.feed("\x1b]52;c;");
+        const block = "a".repeat(64 * 1024);
+        for (let i = 0; i < 17; i += 1) test.scanner.feed(block);
+        test.scanner.feed("\x07\x1b]52;c;b2s=\x1b");
+        test.scanner.feed("\\");
+        expect(test.copies).toEqual([{ text: "ok", target: "clipboard" }]);
+    });
 });

@@ -409,6 +409,30 @@ interface SnapshotDiffBudget {
 }
 
 const formattedSnapshotDiffCache = new WeakMap<AcpNormalizedToolCall["diffs"][number], string>();
+const serializedRawInputCache = new WeakMap<object, string | null>();
+
+function serializeToolRawInput(rawInput: unknown): string | undefined {
+    if (rawInput === undefined) return undefined;
+    if (typeof rawInput === "object" && rawInput !== null) {
+        const cached = serializedRawInputCache.get(rawInput);
+        if (cached !== undefined) {
+            return cached ?? undefined;
+        }
+        try {
+            const serialized = JSON.stringify(rawInput);
+            serializedRawInputCache.set(rawInput, serialized ?? null);
+            return serialized;
+        } catch {
+            serializedRawInputCache.set(rawInput, null);
+            return undefined;
+        }
+    }
+    try {
+        return JSON.stringify(rawInput);
+    } catch {
+        return undefined;
+    }
+}
 
 function createSnapshotDiffBudget(): SnapshotDiffBudget {
     return { remainingWork: MAX_MYERS_WORK_BUDGET_PER_UPDATE };
@@ -1455,10 +1479,9 @@ function buildCanonicalToolItem(
     const prevTool = previous?.kind === "tool_call" ? previous : undefined;
     let inputJson = prevTool?.inputJson;
     if (toolCall.rawInput !== undefined) {
-        try {
-            inputJson = JSON.stringify(toolCall.rawInput);
-        } catch {
-            // Keep prior inputJson if rawInput is non-serializable.
+        const serialized = serializeToolRawInput(toolCall.rawInput);
+        if (serialized !== undefined) {
+            inputJson = serialized;
         }
     }
     const output = toolCall.outputText ?? prevTool?.output;

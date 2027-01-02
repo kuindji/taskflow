@@ -78,4 +78,36 @@ describe("extractOutline", () => {
         const md = "````md\n```\n# inside fence\n```\n````\n# outside\n";
         expect(extractOutline(md)).toEqual([{ depth: 1, text: "outside", id: "outside" }]);
     });
+
+    it("handles CRLF line endings for ATX, setext, thematic breaks, frontmatter, and fences", () => {
+        const md = [
+            "---",
+            "title: crlf",
+            "---",
+            "",
+            "# Top Heading ##",
+            "",
+            "Setext One",
+            "==========",
+            "",
+            "Setext Two",
+            "----------",
+            "",
+            "- list item",
+            "---",
+            "",
+            "```md",
+            "# Inside Fence",
+            "```",
+            "",
+            "## Final Heading",
+            "",
+        ].join("\r\n");
+        expect(extractOutline(md)).toEqual([
+            { depth: 1, text: "Top Heading", id: "top-heading" },
+            { depth: 1, text: "Setext One", id: "setext-one" },
+            { depth: 2, text: "Setext Two", id: "setext-two" },
+            { depth: 2, text: "Final Heading", id: "final-heading" },
+        ]);
+    });
 });

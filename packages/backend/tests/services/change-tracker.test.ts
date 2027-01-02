@@ -1,4 +1,7 @@
 import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
 import { ChangeTracker } from "../../src/services/change-tracker";
 import { MSG } from "@taskflow/shared";
 import type { ChangeStats, GitFileStatus, GitStatusResult, WsEvent } from "@taskflow/shared";
@@ -308,5 +311,30 @@ describe("ChangeTracker", () => {
         await Bun.sleep(25);
         expect(updates).toHaveLength(2);
         tracker.dispose();
+    });
+
+    it("matches paths across trailing slashes, backslashes, and symlinked project roots", async () => {
+        const tempDir = await realpath(await mkdtemp(join(tmpdir(), "taskflow-ct-sym-")));
+        try {
+            const realRepo = join(tempDir, "real-repo");
+            const linkRepo = join(tempDir, "link-repo");
+            await mkdir(join(realRepo, "src"), { recursive: true });
+            await symlink(realRepo, linkRepo);
+
+            const git = new FakeGitService();
+            const tracker = new ChangeTracker(git as unknown as GitService, () => {});
+            stubStartPolling(tracker);
+            tracker.track("sym-id", `${linkRepo}/`);
+            tracker.track("win-id", "C:\\Work\\Repo\\");
+
+            tracker.invalidate(join(realRepo, "src", "app.ts"));
+            tracker.invalidate("C:/Work/Repo/src/main.ts");
+
+            await waitFor(() => git.statusCalls.length === 2);
+            expect(git.statusCalls).toEqual([`${linkRepo}/`, "C:\\Work\\Repo\\"]);
+            tracker.dispose();
+        } finally {
+            await rm(tempDir, { recursive: true, force: true });
+        }
     });
 });

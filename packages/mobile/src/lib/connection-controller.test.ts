@@ -334,6 +334,37 @@ describe("connection controller: start", () => {
         expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "a" } });
         expect(h.log.includes("reset")).toBe(false);
     });
+
+    test("dispose() while init() is awaiting load() does not start an orphaned client", async () => {
+        const h = harness(two);
+        const gate = deferred<MachineList>();
+        h.deps.load = () => gate.promise;
+        const c = createConnectionController(h.deps);
+        const initializing = c.init();
+        c.dispose();
+        gate.resolve(two);
+        await initializing;
+        expect(h.clients).toHaveLength(0);
+        expect(c.getState().kind).toBe("starting");
+    });
+
+    test("dispose() runs detach() while scope.isCurrent() is still true", async () => {
+        const h = harness(two);
+        const currentDuringDetach: boolean[] = [];
+        const origAttach = h.deps.attach;
+        h.deps.attach = (scope) => {
+            const detach = origAttach(scope);
+            return () => {
+                currentDuringDetach.push(scope.isCurrent());
+                detach();
+            };
+        };
+        const c = createConnectionController(h.deps);
+        await c.init();
+        c.dispose();
+        expect(currentDuringDetach).toEqual([true]);
+        expect(h.scopes[0]?.isCurrent()).toBe(false);
+    });
 });
 
 describe("connection controller: protocol", () => {

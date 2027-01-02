@@ -3,7 +3,11 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
-import { captureHtmlScreenshot, measureHtmlHeights } from "../headless-chrome";
+import {
+    captureHtmlScreenshot,
+    createNulFrameDecoder,
+    measureHtmlHeights,
+} from "../headless-chrome";
 import { htmlRenderBaselineTheme } from "../baseline-theme";
 async function expectNoChrome(profileRoot: string) {
     const ps = Bun.spawn(["ps", "-axo", "pid=,command="], { stdout: "pipe" });
@@ -242,3 +246,13 @@ browserTest(
     },
     10000,
 );
+
+test("createNulFrameDecoder reassembles split frames and multiple frames per chunk", () => {
+    const messages: string[] = [];
+    const push = createNulFrameDecoder((raw) => messages.push(raw));
+    push('{"id":1');
+    push(',"ok":true}\0{"id":2}\0{"id":');
+    push("");
+    push("3}\0");
+    expect(messages).toEqual(['{"id":1,"ok":true}', '{"id":2}', '{"id":3}']);
+});

@@ -7,6 +7,7 @@ import type { Dirent } from "fs";
 import type { AgentType } from "@taskflow/shared";
 import { realFolder } from "../utils/real-folder";
 import { inheritedAgentHome } from "./agent-accounts";
+import { captureCliOutput } from "./cli-probe";
 import { buildShellPath } from "./shell-path";
 import { readFirstLine } from "./read-lines";
 import { queryReadOnly } from "./read-only-db";
@@ -20,6 +21,7 @@ interface NativeSessionCandidate {
 }
 
 const DISCOVERY_TIMEOUT_MS = 15_000;
+const OPENCODE_LIST_TIMEOUT_MS = 5_000;
 const LAUNCH_LOCK_TIMEOUT_MS = 35_000;
 const LOCK_STALE_MS = 30_000;
 
@@ -108,21 +110,23 @@ async function codexCandidates(
 
 async function openCodeCandidates(since: number, cwd: string): Promise<NativeSessionCandidate[]> {
     try {
-        const proc = Bun.spawn(["opencode", "session", "list", "--format", "json", "-n", "50"], {
-            stdout: "pipe",
-            stderr: "ignore",
-            // It lists the sessions of the project it runs in.
-            cwd,
-            // The PATH sessions launch with: a desktop-launched backend inherits a minimal one.
-            env: { ...process.env, PATH: buildShellPath() },
-        });
-        const output = await new Response(proc.stdout).text();
-        if ((await proc.exited) !== 0) return [];
-        const rows = JSON.parse(output) as Array<{
+        const result = await captureCliOutput(
+            ["opencode", "session", "list", "--format", "json", "-n", "50"],
+            {
+                // It lists the sessions of the project it runs in.
+                cwd,
+                // The PATH sessions launch with: a desktop-launched backend inherits a minimal one.
+                env: { ...process.env, PATH: buildShellPath() },
+                timeoutMs: OPENCODE_LIST_TIMEOUT_MS,
+            },
+        );
+        if (!result || result.exitCode !== 0) return [];
+        const rows = JSON.parse(result.stdout) as Array<{
             id?: string;
             directory?: string;
             created?: number;
         }>;
+        if (!Array.isArray(rows)) return [];
         return rows.flatMap((row) =>
             row.id && typeof row.created === "number" && row.created >= since
                 ? [{ id: row.id, cwd: row.directory, createdAt: row.created }]

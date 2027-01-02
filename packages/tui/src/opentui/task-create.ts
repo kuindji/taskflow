@@ -146,7 +146,9 @@ class TaskCreate {
     }
 
     private rebuild(): void {
-        for (const child of [...this.dialog.getChildren()]) child.destroy();
+        if (this.renderable.isDestroyed) return;
+        if (this.input && !this.input.isDestroyed) this.input.destroyRecursively();
+        for (const child of [...this.dialog.getChildren()]) child.destroyRecursively();
         for (const [index, field] of FIELDS.entries()) {
             const unavailable =
                 this.deps.parentId && (field === "worktree" || field === "initCommand");
@@ -190,7 +192,8 @@ class TaskCreate {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        if (this.input && !this.input.isDestroyed) this.input.destroyRecursively();
+        this.renderable.destroyRecursively();
     }
 }
 

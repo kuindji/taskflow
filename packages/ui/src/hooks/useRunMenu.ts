@@ -36,6 +36,8 @@ interface UseRunMenuOptions {
     enabled: boolean;
     /** Incremented by the caller each time a context menu opens to gate stale entries while refreshing. */
     openEpoch?: number;
+    /** Called instead of internal state when a flow requires inputs (for menus that unmount on close). */
+    onRequestFlowInput?: (state: FlowInputState) => void;
 }
 
 interface FlowInputState {
@@ -67,6 +69,7 @@ function useRunMenu({
     taskId,
     enabled,
     openEpoch = 0,
+    onRequestFlowInput,
 }: UseRunMenuOptions): UseRunMenuResult {
     const [resolved, setResolved] = useState<ResolvedSources | null>(null);
     const [flowInputState, setFlowInputState] = useState<FlowInputState | null>(null);
@@ -268,19 +271,24 @@ function useRunMenu({
             const flowOwner = taskId ? { taskId, flowId } : { projectId, flowId };
 
             if (flow?.inputs && flow.inputs.length > 0) {
-                setFlowInputState({
+                const nextState: FlowInputState = {
                     flowId,
                     flowName: flow.name,
                     inputs: flow.inputs,
                     owner: flowOwner,
-                });
+                };
+                if (onRequestFlowInput) {
+                    onRequestFlowInput(nextState);
+                } else {
+                    setFlowInputState(nextState);
+                }
                 return;
             }
 
             navigate(true);
             void useFlowStore.getState().startFlow(backendId, flowOwner);
         },
-        [navigate, taskId, projectId, backendId],
+        [navigate, taskId, projectId, backendId, onRequestFlowInput],
     );
 
     const onFlowInputSubmit = useCallback(

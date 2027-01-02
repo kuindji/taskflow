@@ -184,13 +184,50 @@ function extractPlainText(node: ReactNode): string {
     return "";
 }
 
+const MAX_HIGHLIGHT_CHARS = 25_000;
+const MAX_HIGHLIGHT_LINES = 500;
+
+function exceedsHighlightLimit(code: string): boolean {
+    if (code.length > MAX_HIGHLIGHT_CHARS) return true;
+    let lines = 1;
+    for (let i = 0; i < code.length; i++) {
+        if (code.charCodeAt(i) === 10) {
+            lines++;
+            if (lines > MAX_HIGHLIGHT_LINES) return true;
+        }
+    }
+    return false;
+}
+
+const PLAIN_CODE_PRE_STYLE: CSSProperties = {
+    ...CODE_BLOCK_CUSTOM_STYLE,
+    color: "var(--foreground)",
+    fontFamily: "var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
+    textAlign: "left",
+    whiteSpace: "pre",
+    wordSpacing: "normal",
+    wordBreak: "normal",
+    tabSize: 2,
+};
+
 const HighlightedCode = memo(function HighlightedCode({
     code,
     language,
+    plain = false,
 }: {
     code: string;
     language?: string;
+    plain?: boolean;
 }) {
+    if (plain || exceedsHighlightLimit(code)) {
+        return (
+            <pre style={PLAIN_CODE_PRE_STYLE}>
+                <code className={language ? `language-${language.toLowerCase()}` : undefined}>
+                    {code}
+                </code>
+            </pre>
+        );
+    }
     return (
         <SyntaxHighlighter
             language={language?.toLowerCase()}
@@ -210,6 +247,7 @@ const FencedCodeBlock = memo(function FencedCodeBlock({
     language?: string;
 }) {
     const { muted } = useContext(MarkdownMessageContext);
+    const streamingTail = useContext(StreamingTailContext);
     const [copied, setCopied] = useState(false);
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -255,7 +293,7 @@ const FencedCodeBlock = memo(function FencedCodeBlock({
                 </button>
             </div>
             <div className="overflow-x-auto">
-                <HighlightedCode code={code} language={language} />
+                <HighlightedCode code={code} language={language} plain={streamingTail} />
             </div>
         </div>
     );
@@ -284,6 +322,8 @@ const MarkdownMessageContext = createContext<MarkdownMessageContextValue>({
     mediaItems: [],
     folders: NO_FOLDERS,
 });
+/** True inside the actively streaming tail block so fenced code defers Prism highlighting. */
+const StreamingTailContext = createContext(false);
 /** True under a link: an image there is part of the link, which decides what a click opens. */
 const InsideLinkContext = createContext(false);
 
@@ -726,13 +766,17 @@ export const SdkMarkdown = memo(function SdkMarkdown({
                         {blocks.slice(0, -1).map((block, index) => (
                             <MemoizedMarkdownBlock key={`completed-${index}`} text={block} />
                         ))}
-                        <MemoizedMarkdownBlock
-                            key="streaming-tail"
-                            text={blocks[blocks.length - 1] ?? ""}
-                        />
+                        <StreamingTailContext.Provider value={true}>
+                            <MemoizedMarkdownBlock
+                                key="streaming-tail"
+                                text={blocks[blocks.length - 1] ?? ""}
+                            />
+                        </StreamingTailContext.Provider>
                     </>
                 ) : (
-                    <MemoizedMarkdownBlock text={text} />
+                    <StreamingTailContext.Provider value={isStreaming}>
+                        <MemoizedMarkdownBlock text={text} />
+                    </StreamingTailContext.Provider>
                 )}
             </div>
         </MarkdownMessageContext.Provider>

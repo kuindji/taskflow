@@ -19,7 +19,7 @@ import {
 } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 
-import { buildFeedRows, planRowIndexForRequest, type FeedRow } from "../lib/feed-rows";
+import { buildFeedRows, planRowIndexForRequest, sameFeedRow, type FeedRow } from "../lib/feed-rows";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { TextButton } from "../ui/Button";
@@ -128,6 +128,8 @@ export function ChatFeed(props: {
     );
     const focusedRef = useRef<string | null>(null);
 
+    const extraData = useMemo(() => ({ contentWidth, theme }), [contentWidth, theme]);
+
     const rows = useMemo(
         () =>
             state
@@ -188,7 +190,8 @@ export function ChatFeed(props: {
             <LegendList
                 ref={listRef}
                 data={rows}
-                extraData={contentWidth}
+                extraData={extraData}
+                itemsAreEqual={sameFeedRow}
                 keyExtractor={(row) => row.id}
                 getItemType={(row) => row.kind}
                 getFixedItemSize={(row) =>

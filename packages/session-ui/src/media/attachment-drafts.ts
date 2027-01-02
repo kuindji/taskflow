@@ -76,7 +76,7 @@ interface DiscardRetries {
  * Discards that failed, per transport, retried when it reconnects. Module-level so a disposed
  * drafts controller still releases its reservations; discarding is idempotent on the backend.
  */
-const discardRetries = new Map<SdkTransport, DiscardRetries>();
+const discardRetries = new WeakMap<SdkTransport, DiscardRetries>();
 
 function retryDiscards(transport: SdkTransport): void {
     const retries = discardRetries.get(transport);

@@ -314,3 +314,97 @@ describe("search-store bulk replace", () => {
         expect(useSearchStore.getState().error).toBeNull();
     });
 });
+
+describe("search-store async races", () => {
+    test("empty query cancels an in-flight search and drops its late answer", async () => {
+        let release = () => {};
+        const hold = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const server = await attach("a", hold);
+        useSearchStore.getState().setQuery("needle");
+
+        const pending = useSearchStore.getState().search("a", "/repo");
+        while (requests(server, MSG.SEARCH_QUERY).length === 0) await Bun.sleep(5);
+
+        useSearchStore.getState().setQuery("");
+        await useSearchStore.getState().search("a", "/repo");
+        expect(useSearchStore.getState().searching).toBe(false);
+        while (requests(server, MSG.SEARCH_CANCEL).length === 0) await Bun.sleep(5);
+
+        release();
+        await pending;
+
+        expect(useSearchStore.getState().results).toEqual([]);
+        expect(useSearchStore.getState().searching).toBe(false);
+    });
+
+    test("clear cancels an in-flight search and ignores its late answer", async () => {
+        let release = () => {};
+        const hold = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const server = await attach("a", hold);
+        useSearchStore.getState().setQuery("needle");
+
+        const pending = useSearchStore.getState().search("a", "/repo");
+        while (requests(server, MSG.SEARCH_QUERY).length === 0) await Bun.sleep(5);
+
+        useSearchStore.getState().clear();
+        while (requests(server, MSG.SEARCH_CANCEL).length === 0) await Bun.sleep(5);
+
+        release();
+        await pending;
+
+        expect(useSearchStore.getState().results).toEqual([]);
+        expect(useSearchStore.getState().searching).toBe(false);
+    });
+
+    test("a slow cancel does not clear searching for a newer search", async () => {
+        let releaseCancel = () => {};
+        const holdCancel = new Promise<void>((resolve) => {
+            releaseCancel = resolve;
+        });
+        let releaseSecond = () => {};
+        const holdSecond = new Promise<void>((resolve) => {
+            releaseSecond = resolve;
+        });
+        let queryCount = 0;
+        const server = startTestServer("a", (type) => {
+            if (type === MSG.SEARCH_CANCEL) return holdCancel.then(() => ({}));
+            if (type === MSG.SEARCH_QUERY) {
+                queryCount++;
+                const answer = {
+                    result: {
+                        searchId: `search-${queryCount}`,
+                        totalMatches: 1,
+                        files: [{ path: `/repo/${queryCount}.ts`, matches: [] }],
+                    },
+                };
+                return queryCount === 2 ? holdSecond.then(() => answer) : answer;
+            }
+            return {};
+        });
+        servers.push(server);
+        await openConnection("a", server.origin);
+
+        useSearchStore.getState().setQuery("first");
+        await useSearchStore.getState().search("a", "/repo");
+
+        const cancelling = useSearchStore.getState().cancel();
+        while (requests(server, MSG.SEARCH_CANCEL).length === 0) await Bun.sleep(5);
+
+        useSearchStore.getState().setQuery("second");
+        const secondSearch = useSearchStore.getState().search("a", "/repo");
+        while (requests(server, MSG.SEARCH_QUERY).length < 2) await Bun.sleep(5);
+
+        releaseCancel();
+        await cancelling;
+        expect(useSearchStore.getState().searching).toBe(true);
+
+        releaseSecond();
+        await secondSearch;
+        expect(useSearchStore.getState().searching).toBe(false);
+        expect(useSearchStore.getState().searchId).toBe("search-2");
+    });
+});

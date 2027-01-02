@@ -731,4 +731,37 @@ describe("GitService", () => {
             await rm(remote, { recursive: true, force: true });
         }
     });
+
+    it("revertFile ignores spoofed untracked status for tracked or ignored files", async () => {
+        await writeFile(join(repoDir, ".gitignore"), "secret.env\n");
+        await run(["git", "add", ".gitignore"], repoDir);
+        await run(["git", "commit", "-m", "ignore secret"], repoDir);
+        await writeFile(join(repoDir, "secret.env"), "TOKEN=keep");
+
+        // Spoofed untracked status on clean tracked file does not delete it
+        await git.revertFile(repoDir, { path: "initial.txt", status: "untracked" });
+        expect(await readFile(join(repoDir, "initial.txt"), "utf8")).toBe("initial content");
+
+        // Spoofed untracked status on ignored file does not delete it
+        await git.revertFile(repoDir, { path: "secret.env", status: "untracked" });
+        expect(await readFile(join(repoDir, "secret.env"), "utf8")).toBe("TOKEN=keep");
+
+        // Spoofed untracked status on modified tracked file restores it via git instead of rm -rf
+        await writeFile(join(repoDir, "initial.txt"), "dirty");
+        await git.revertFile(repoDir, { path: "initial.txt", status: "untracked" });
+        expect(await readFile(join(repoDir, "initial.txt"), "utf8")).toBe("initial content");
+    });
+
+    it("revertFile removes an untracked nested git repository reported with a trailing slash", async () => {
+        const nested = join(repoDir, "nested");
+        await mkdir(nested);
+        await run(["git", "init"], nested);
+        await writeFile(join(nested, "a.txt"), "a");
+        await run(["git", "add", "."], nested);
+        await run(["git", "commit", "-m", "nested"], nested);
+
+        await git.revertFile(repoDir, { path: "nested/", status: "untracked" });
+        const status = await git.status(repoDir);
+        expect(status.unstagedFiles).toHaveLength(0);
+    });
 });

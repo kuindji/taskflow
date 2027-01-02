@@ -104,7 +104,7 @@ class Schedules {
     }
 
     private async confirmAndRun(message: string, operation: () => Promise<void>): Promise<void> {
-        if (!(await this.deps.confirm(message))) return;
+        if (!(await this.deps.confirm(message)) || this.renderable.isDestroyed) return;
         await this.run(operation);
     }
 
@@ -115,10 +115,13 @@ class Schedules {
         try {
             await operation();
         } catch (error) {
+            if (this.renderable.isDestroyed) return;
             this.error = error instanceof Error ? error.message : String(error);
         } finally {
-            this.pending = false;
-            this.rebuild();
+            if (!this.renderable.isDestroyed) {
+                this.pending = false;
+                this.rebuild();
+            }
         }
     }
 
@@ -129,7 +132,8 @@ class Schedules {
     }
 
     private rebuild(): void {
-        for (const child of [...this.renderable.getChildren()]) child.destroy();
+        if (this.renderable.isDestroyed) return;
+        for (const child of [...this.renderable.getChildren()]) child.destroyRecursively();
         this.renderable.add(
             new TextRenderable(this.deps.renderer, { content: " Schedules", height: 1 }),
         );
@@ -186,7 +190,7 @@ class Schedules {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

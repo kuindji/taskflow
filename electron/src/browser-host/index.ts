@@ -29,6 +29,9 @@ export async function initBrowserHost(deps: {
         getMainWindow: deps.getMainWindow,
         getTabHost: () => tabHost,
     });
+    // Install persist:browser permission policy eagerly so legacy <webview> tabs
+    // are also covered even before any WebContentsView tab is created.
+    viewFactory.installPolicy();
     let link: ReturnType<typeof createBackendLink> | undefined = undefined;
     const tabHost: TabHost = new TabHost(viewFactory, {
         navigated: (tabId, url, title) => {

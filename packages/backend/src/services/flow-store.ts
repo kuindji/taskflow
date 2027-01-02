@@ -1,6 +1,6 @@
 import { readFile, readdir, unlink, mkdir } from "fs/promises";
 import type { Dirent } from "fs";
-import { dirname, join, resolve } from "path";
+import { basename, dirname, join, resolve } from "path";
 import type {
     ActionDefinition,
     BuiltinActionId,
@@ -407,22 +407,43 @@ class FlowStore {
         return [...files, ...legacy];
     }
 
-    private async getOwnRuns(lenient = false): Promise<FlowRun[]> {
+    private async getOwnRuns(lenient = false, ownerIdPrefix?: string): Promise<FlowRun[]> {
         const byKey = new Map<string, FlowRun>();
+        const prefix =
+            ownerIdPrefix !== undefined ? `${ownerIdPrefix}${FLOW_RUN_SEPARATOR}` : undefined;
         for (const file of await this.getOwnRunFiles()) {
             if (!file.endsWith(".json")) continue;
+            if (prefix !== undefined && !basename(file).startsWith(prefix)) continue;
             const run = lenient
                 ? await this.readRunFileLenient(file)
                 : await this.readJsonFile<FlowRun>(file);
             if (!run) continue;
-            const key = `${getFlowRunOwnerId(run)}${FLOW_RUN_SEPARATOR}${run.flowId}`;
+            let ownerId: string;
+            try {
+                ownerId = getFlowRunOwnerId(run);
+            } catch (error) {
+                if (lenient) {
+                    console.warn(
+                        `Skipping invalid flow run file ${file}:`,
+                        error instanceof Error ? error.message : String(error),
+                    );
+                    continue;
+                }
+                throw error;
+            }
+            const key = `${ownerId}${FLOW_RUN_SEPARATOR}${run.flowId}`;
             if (!byKey.has(key)) byKey.set(key, run);
         }
         return [...byKey.values()];
     }
 
     async getFlowRunsForOwner(ownerId: string): Promise<FlowRun[]> {
-        return (await this.getOwnRuns(false)).filter((run) => getFlowRunOwnerId(run) === ownerId);
+        if (!isSafeFlowIdSegment(ownerId)) {
+            return [];
+        }
+        return (await this.getOwnRuns(false, ownerId)).filter(
+            (run) => getFlowRunOwnerId(run) === ownerId,
+        );
     }
 
     async getAllActiveRuns(): Promise<FlowRun[]> {

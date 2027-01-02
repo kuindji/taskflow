@@ -386,6 +386,9 @@ function EditorPaneImpl({ filePath }: EditorPaneImplProps) {
             ).detail;
             const editor = editorRef.current;
             if (targetPath === filePath && editor && previewAccess.current.canEdit()) {
+                if (backendId !== null) {
+                    consumePendingLine(backendId, filePath);
+                }
                 editor.revealLineInCenter(line);
                 editor.setPosition({ lineNumber: line, column: 1 });
                 editor.focus();
@@ -393,7 +396,7 @@ function EditorPaneImpl({ filePath }: EditorPaneImplProps) {
         }
         window.addEventListener("editor-navigate", handleNavigate);
         return () => window.removeEventListener("editor-navigate", handleNavigate);
-    }, [filePath]);
+    }, [backendId, filePath]);
 
     useEffect(() => {
         const editor = editorRef.current;

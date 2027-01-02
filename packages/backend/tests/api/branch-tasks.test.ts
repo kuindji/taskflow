@@ -87,7 +87,10 @@ for (const via of ["WebSocket", "HTTP"] as const) {
                 taskStore: store,
                 createWorktree,
                 ptyManager: {} as never,
-                flowStore: { getFlowRunsForOwner: async () => [] } as never,
+                flowStore: {
+                    getFlowRunsForOwner: async () => [],
+                    getAllActiveRuns: async () => [],
+                } as never,
                 flowRunner: {} as never,
             });
         });

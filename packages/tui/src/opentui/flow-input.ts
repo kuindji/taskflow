@@ -91,8 +91,9 @@ class FlowInput {
     }
 
     private rebuild(): void {
+        if (this.renderable.isDestroyed) return;
         const currentValue = this.valueInput?.value ?? "";
-        for (const child of [...this.dialog.getChildren()]) child.destroy();
+        for (const child of [...this.dialog.getChildren()]) child.destroyRecursively();
         const input = this.deps.inputs[this.index];
         this.dialog.add(
             new TextRenderable(this.deps.renderer, {
@@ -121,7 +122,7 @@ class FlowInput {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

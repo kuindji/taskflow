@@ -145,12 +145,119 @@ export function localMediaItem(uri: string, name: string, mimeType: string): Med
     };
 }
 
+const FULL_SOURCES_CACHE_LIMIT = 64;
+const BLOCK_SOURCES_CACHE_LIMIT = 256;
+const BLOCK_SPLIT_MIN_LENGTH = 1024;
+
+const MEDIA_FENCE_PATTERN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
+const MEDIA_BLANK_LINE_PATTERN = /^[ \t]*$/;
+const MEDIA_CONTINUATION_PATTERN = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
+const MEDIA_HTML_BLOCK_START = /^ {0,3}<[A-Za-z!?/]/;
+const MEDIA_REF_DEF_PATTERN =
+    /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
+
+const fullImageSourcesCache = new Map<string, readonly string[]>();
+const fullImageAndLinkSourcesCache = new Map<string, readonly string[]>();
+const blockImageSourcesCache = new Map<string, readonly string[]>();
+const blockImageAndLinkSourcesCache = new Map<string, readonly string[]>();
+
+function lruGet<V>(cache: Map<string, V>, key: string): V | undefined {
+    const value = cache.get(key);
+    if (value === undefined) return undefined;
+    cache.delete(key);
+    cache.set(key, value);
+    return value;
+}
+
+function lruSet<V>(cache: Map<string, V>, key: string, value: V, limit: number): void {
+    if (cache.has(key)) {
+        cache.delete(key);
+    } else if (cache.size >= limit) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(key, value);
+}
+
 /**
- * Image destinations in document order, raw as authored, including reference-style images
- * resolved through their definitions. Images in code are not images.
+ * Splits markdown at blank lines outside fences and continuation containers so completed blocks
+ * can be cached individually during streaming. Returns null when cross-block syntax (reference
+ * definitions or raw HTML blocks) requires whole-document parsing.
  */
-export function markdownImageSources(markdown: string, includeFileLinks = false): string[] {
-    if (!markdown.includes(includeFileLinks ? "[" : "![")) return [];
+function splitBlocksForMedia(text: string): string[] | null {
+    const hasRefDefCandidate = text.includes("]:");
+    const nonFencedLines: string[] = [];
+    const blocks: string[] = [];
+    let blockStart = 0;
+    let lineStart = 0;
+    let fence: string | null = null;
+    let fenceIndent = 0;
+    let afterBlankLine = false;
+    const len = text.length;
+
+    while (lineStart <= len) {
+        let lineEnd = text.indexOf("\n", lineStart);
+        let nextLineStart: number;
+        if (lineEnd === -1) {
+            lineEnd = len;
+            nextLineStart = len + 1;
+        } else {
+            nextLineStart = lineEnd + 1;
+        }
+        const rawLineEnd =
+            lineEnd > lineStart && text.charCodeAt(lineEnd - 1) === 13 ? lineEnd - 1 : lineEnd;
+        const line = text.slice(lineStart, rawLineEnd);
+        const opener = MEDIA_FENCE_PATTERN.exec(line)?.[1];
+
+        if (fence !== null) {
+            if (/\S/.test(line.slice(0, fenceIndent))) {
+                // Indented fence may have ended with its enclosing container; keep the rest intact.
+                if (hasRefDefCandidate && MEDIA_REF_DEF_PATTERN.test(text.slice(lineStart))) {
+                    return null;
+                }
+                break;
+            }
+            if (
+                opener &&
+                opener[0] === fence[0] &&
+                opener.length >= fence.length &&
+                MEDIA_BLANK_LINE_PATTERN.test(line.slice(line.indexOf(opener) + opener.length))
+            ) {
+                fence = null;
+            }
+        } else if (MEDIA_BLANK_LINE_PATTERN.test(line)) {
+            if (hasRefDefCandidate) nonFencedLines.push(line);
+            afterBlankLine = true;
+        } else {
+            if (opener === undefined) {
+                if (MEDIA_HTML_BLOCK_START.test(line)) return null;
+                if (hasRefDefCandidate) nonFencedLines.push(line);
+            }
+            if (
+                afterBlankLine &&
+                lineStart > blockStart &&
+                !MEDIA_CONTINUATION_PATTERN.test(line)
+            ) {
+                blocks.push(text.slice(blockStart, lineStart));
+                blockStart = lineStart;
+            }
+            afterBlankLine = false;
+            fence = opener ?? null;
+            if (opener) fenceIndent = line.indexOf(opener);
+        }
+        lineStart = nextLineStart;
+    }
+
+    if (hasRefDefCandidate && nonFencedLines.length > 0) {
+        if (MEDIA_REF_DEF_PATTERN.test(nonFencedLines.join("\n"))) {
+            return null;
+        }
+    }
+    blocks.push(text.slice(blockStart));
+    return blocks;
+}
+
+function parseMarkdownImageSources(markdown: string, includeFileLinks: boolean): string[] {
     const root: MarkdownNode = markdownParser.parse(markdown);
     const definitions = new Map<string, string>();
     const collectDefinitions = (node: MarkdownNode) => {
@@ -178,6 +285,57 @@ export function markdownImageSources(markdown: string, includeFileLinks = false)
     };
     visit(root);
     return [...sources];
+}
+
+/**
+ * Image destinations in document order, raw as authored, including reference-style images
+ * resolved through their definitions. Images in code are not images.
+ */
+export function markdownImageSources(markdown: string, includeFileLinks = false): string[] {
+    const trigger = includeFileLinks ? "[" : "![";
+    if (!markdown.includes(trigger)) return [];
+
+    const fullCache = includeFileLinks ? fullImageAndLinkSourcesCache : fullImageSourcesCache;
+    const fullHit = lruGet(fullCache, markdown);
+    if (fullHit !== undefined) return [...fullHit];
+
+    let result: string[];
+    if (markdown.length >= BLOCK_SPLIT_MIN_LENGTH) {
+        const blocks = splitBlocksForMedia(markdown);
+        if (blocks && blocks.length > 1) {
+            const blockCache = includeFileLinks
+                ? blockImageAndLinkSourcesCache
+                : blockImageSourcesCache;
+            const sources = new Set<string>();
+            const lastIndex = blocks.length - 1;
+            for (let i = 0; i < blocks.length; i++) {
+                const block = blocks[i];
+                if (!block || !block.includes(trigger)) continue;
+                let blockSources: readonly string[];
+                if (i < lastIndex) {
+                    const cached = lruGet(blockCache, block);
+                    if (cached !== undefined) {
+                        blockSources = cached;
+                    } else {
+                        blockSources = parseMarkdownImageSources(block, includeFileLinks);
+                        lruSet(blockCache, block, blockSources, BLOCK_SOURCES_CACHE_LIMIT);
+                    }
+                } else {
+                    // Leave the active tail uncached in the block LRU so streaming chunks do not evict completed blocks.
+                    blockSources = parseMarkdownImageSources(block, includeFileLinks);
+                }
+                for (const src of blockSources) sources.add(src);
+            }
+            result = [...sources];
+        } else {
+            result = parseMarkdownImageSources(markdown, includeFileLinks);
+        }
+    } else {
+        result = parseMarkdownImageSources(markdown, includeFileLinks);
+    }
+
+    lruSet(fullCache, markdown, result, FULL_SOURCES_CACHE_LIMIT);
+    return [...result];
 }
 
 function outputImageName(image: SdkOutputImage): string {

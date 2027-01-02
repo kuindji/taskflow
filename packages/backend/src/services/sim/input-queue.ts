@@ -55,16 +55,10 @@ export function createInputQueue(dispatch: (msg: SimInputMessage) => Promise<voi
                 // Replace queued move with the fresher position and settle the superseded promise.
                 const prevResolve = tail.resolve;
                 tail.msg = msg;
+                prevResolve();
                 return new Promise<void>((resolve, reject) => {
-                    const prevReject = tail.reject;
-                    tail.resolve = () => {
-                        prevResolve();
-                        resolve();
-                    };
-                    tail.reject = (err) => {
-                        prevReject(err);
-                        reject(err);
-                    };
+                    tail.resolve = resolve;
+                    tail.reject = reject;
                 });
             }
             return new Promise<void>((resolve, reject) => {

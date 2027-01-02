@@ -9,6 +9,7 @@ import { Modal, ScrollView, StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
+import { workspaceTarget } from "../navigation/workspace-target";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
@@ -25,6 +26,14 @@ export function BroadcastSheet(props: {
 }): ReactElement {
     const theme = useTheme();
     const [sending, setSending] = useState(false);
+    const [formBusy, setFormBusy] = useState(false);
+
+    // A broadcast in flight, or a failed one awaiting retry, isn't dropped by an alert tap.
+    const busy = props.open && (sending || formBusy);
+    useEffect(() => {
+        workspaceTarget.setSheetBusy("broadcast", busy);
+        return () => workspaceTarget.setSheetBusy("broadcast", false);
+    }, [busy]);
 
     return (
         <Modal
@@ -39,6 +48,7 @@ export function BroadcastSheet(props: {
                 <BroadcastForm
                     machineLabel={props.machineLabel}
                     onSendingChange={setSending}
+                    onBusyChange={setFormBusy}
                     onClose={props.onClose}
                 />
             </SafeAreaView>
@@ -50,10 +60,12 @@ export function BroadcastSheet(props: {
 function BroadcastForm({
     machineLabel,
     onSendingChange,
+    onBusyChange,
     onClose,
 }: {
     machineLabel: string;
     onSendingChange: (sending: boolean) => void;
+    onBusyChange: (busy: boolean) => void;
     onClose: () => void;
 }): ReactElement {
     const theme = useTheme();
@@ -65,6 +77,12 @@ function BroadcastForm({
         onSendingChange(sending);
         return () => onSendingChange(false);
     }, [sending, onSendingChange]);
+
+    const busy = sending || error !== null;
+    useEffect(() => {
+        onBusyChange(busy);
+        return () => onBusyChange(false);
+    }, [busy, onBusyChange]);
 
     let target = `Loading the chats on ${machineLabel}…`;
     if (!transport) target = `Not connected to ${machineLabel}`;

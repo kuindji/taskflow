@@ -1,4 +1,4 @@
-import { useEffect, type ReactElement } from "react";
+import { useEffect, useRef, type ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { useTheme } from "../theme/useTheme";
@@ -12,11 +12,16 @@ export function SessionGone(props: { onGone?: () => void; topInset?: number }): 
     const theme = useTheme();
     const { onGone } = props;
     const topInset = props.topInset ?? 0;
+    const onGoneRef = useRef(onGone);
     useEffect(() => {
-        if (!onGone) return undefined;
-        const timer = setTimeout(onGone, POP_AFTER_MS);
-        return () => clearTimeout(timer);
+        onGoneRef.current = onGone;
     }, [onGone]);
+    const hasOnGone = Boolean(onGone);
+    useEffect(() => {
+        if (!hasOnGone) return undefined;
+        const timer = setTimeout(() => onGoneRef.current?.(), POP_AFTER_MS);
+        return () => clearTimeout(timer);
+    }, [hasOnGone]);
     return (
         <View style={[styles.center, topInset > 0 && { paddingTop: topInset + 24 }]}>
             <AppText style={[styles.text, { color: theme.mutedForeground }]}>

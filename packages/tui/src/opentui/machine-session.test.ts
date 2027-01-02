@@ -698,6 +698,23 @@ describe("MachineSession", () => {
         ).toBeInstanceOf(MachineOfflineError);
     });
 
+    it("disposes and releases a workspace that finishes opening after shutdown begins", async () => {
+        const h = await harness();
+        const release = holdOpen(h);
+        const switching = h.session.switchTo(machineRow("alpha"));
+        await waitFor(() => h.nets.length === 1);
+
+        const shuttingDown = h.session.shutdown();
+        release();
+        expect(await switching).toEqual({ ok: false, message: "Taskflow is quitting." });
+        await shuttingDown;
+
+        expect(h.log).toContain("dispose(alpha)");
+        expect(h.log).toContain("close(alpha)");
+        expect(h.log).toContain("detach(alpha)");
+        expect(armed(h)).toEqual([]);
+    });
+
     it("applies a client that is already disconnected when the workspace opens", async () => {
         const h = await harness();
         const release = holdOpen(h);

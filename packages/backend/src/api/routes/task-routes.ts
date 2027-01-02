@@ -16,7 +16,7 @@ import type {
     TaskWorktree,
     WsEvent,
 } from "@taskflow/shared";
-import { branchTaskTitle, MSG, resolveAttributes } from "@taskflow/shared";
+import { branchTaskTitle, getFlowRunOwnerId, MSG, resolveAttributes } from "@taskflow/shared";
 import { filterTaskSessions } from "../../services/instance-filter";
 import { config } from "../../config";
 import type { OwnerRemovalOptions } from "../../services/session-lifecycle";
@@ -102,19 +102,18 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
     } = deps;
 
     async function failActiveFlows(taskId: string): Promise<void> {
-        const [subtasks, archivedSubtasks] = await Promise.all([
+        const [subtasks, archivedSubtasks, activeRuns] = await Promise.all([
             taskStore.getSubtasks(taskId),
             taskStore.getArchivedSubtasks(taskId),
+            flowStore.getAllActiveRuns(),
         ]);
         const ownerIds = new Set<string>([taskId]);
         for (const subtask of subtasks) ownerIds.add(subtask.id);
         for (const subtask of archivedSubtasks) ownerIds.add(subtask.id);
-        for (const ownerId of ownerIds) {
-            const runs = await flowStore.getFlowRunsForOwner(ownerId);
-            for (const run of runs) {
-                if (run.status === "running" || run.status === "paused") {
-                    await flowRunner.failFlowByIds(ownerId, run.flowId);
-                }
+        for (const run of activeRuns) {
+            const ownerId = getFlowRunOwnerId(run);
+            if (ownerIds.has(ownerId)) {
+                await flowRunner.failFlowByIds(ownerId, run.flowId);
             }
         }
     }
@@ -223,54 +222,117 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                     return errorResponse(`Project not found: ${task.projectId}`, 404);
                 }
 
-                if (task.worktree.branch) {
-                    const merged = await gitService.isBranchMerged(
-                        project.path,
-                        task.worktree.branch,
-                    );
-                    if (!merged) {
-                        return errorResponse(
-                            `Branch "${task.worktree.branch}" has not been merged`,
-                            409,
-                        );
+                const disableResult = await branches.exclusive(project.id, async () => {
+                    const current = await taskStore.getTask(params.taskId);
+                    if (!current) {
+                        return { error: errorResponse(`Task not found: ${params.taskId}`, 404) };
                     }
-                }
+                    if (!current.worktree.enabled) {
+                        return { error: errorResponse("Worktree is already disabled", 400) };
+                    }
 
-                if (task.worktree.path && existsSync(task.worktree.path)) {
-                    const { stagedFiles, unstagedFiles } = await gitService.status(
-                        task.worktree.path,
-                    );
-                    if (stagedFiles.length + unstagedFiles.length > 0) {
-                        return errorResponse(
-                            `The worktree has uncommitted changes. Commit or discard them first: ${task.worktree.path}`,
-                            409,
-                        );
-                    }
-                }
+                    const { path: wtPath, branch: wtBranch, existingBranch } = current.worktree;
 
-                if (task.worktree.path && task.worktree.branch) {
-                    try {
-                        await gitService.removeWorktree(project.path, task.worktree.path);
-                    } catch {
-                        // Worktree may already be removed
+                    if (wtBranch) {
+                        const merged = await gitService.isBranchMerged(project.path, wtBranch);
+                        if (!merged) {
+                            return {
+                                error: errorResponse(
+                                    `Branch "${wtBranch}" has not been merged`,
+                                    409,
+                                ),
+                            };
+                        }
                     }
-                    try {
-                        await gitService.deleteBranch(project.path, task.worktree.branch);
-                    } catch {
-                        // Branch may already be deleted
+
+                    if (wtPath && existsSync(wtPath)) {
+                        const { stagedFiles, unstagedFiles } = await gitService.status(wtPath);
+                        if (stagedFiles.length + unstagedFiles.length > 0) {
+                            return {
+                                error: errorResponse(
+                                    `The worktree has uncommitted changes. Commit or discard them first: ${wtPath}`,
+                                    409,
+                                ),
+                            };
+                        }
                     }
-                }
+
+                    const isBranchUsedElsewhere = wtBranch
+                        ? await branches.isUsedByTask(project.id, wtBranch, current.id)
+                        : false;
+                    const isFolderUsedElsewhere = wtPath
+                        ? await branches.isFolderUsedByTask(project.id, wtPath, current.id)
+                        : false;
+
+                    if (wtPath) {
+                        if (isFolderUsedElsewhere) {
+                            return {
+                                error: errorResponse(
+                                    `Another task uses worktree folder ${wtPath}`,
+                                    409,
+                                ),
+                            };
+                        }
+                        await gitService.removeWorktree(project.path, wtPath);
+                    }
+                    if (wtBranch && !existingBranch && !isBranchUsedElsewhere) {
+                        await gitService.deleteBranch(project.path, wtBranch);
+                    }
+
+                    return { error: null, removedRefs: Boolean(wtPath || wtBranch) };
+                });
+                if (disableResult.error) return disableResult.error;
+
                 changeTracker?.untrack(params.taskId);
-            } else {
-                // Enabling — if a worktree path already exists, start tracking
-                if (task.worktree.path) {
-                    changeTracker?.track(params.taskId, task.worktree.path);
+                const disabledWorktree: TaskWorktree = {
+                    enabled: false,
+                    path: null,
+                    branch: null,
+                    pr: null,
+                };
+                const updated = await taskStore.updateTask(params.taskId, () => ({
+                    worktree: disabledWorktree,
+                }));
+                for (const subtask of await taskStore.syncSubtaskWorktrees(
+                    params.taskId,
+                    disabledWorktree,
+                )) {
+                    broadcast({
+                        type: MSG.TASK_UPDATED,
+                        payload: filterTaskSessions(subtask, config.instanceId),
+                    });
                 }
+                if (disableResult.removedRefs) {
+                    broadcast({
+                        type: MSG.GIT_REPO_REFS_CHANGED,
+                        payload: { projectId: task.projectId },
+                    });
+                }
+                const filtered = filterTaskSessions(updated, config.instanceId);
+                broadcast({ type: MSG.TASK_UPDATED, payload: filtered });
+                return jsonResponse(filtered);
             }
 
-            const worktree = { ...task.worktree, enabled: body.enabled };
-            const updated = await taskStore.updateTask(params.taskId, { worktree });
-            for (const subtask of await taskStore.syncSubtaskWorktrees(params.taskId, worktree)) {
+            if (task.worktree.enabled) {
+                return errorResponse("Worktree is already enabled", 400);
+            }
+            if (!task.worktree.path || !existsSync(task.worktree.path)) {
+                return errorResponse(
+                    "Cannot re-enable worktree because its directory no longer exists",
+                    409,
+                );
+            }
+
+            const updated = await taskStore.updateTask(params.taskId, (current) => ({
+                worktree: { ...current.worktree, enabled: true },
+            }));
+            if (updated.worktree.path) {
+                changeTracker?.track(params.taskId, updated.worktree.path);
+            }
+            for (const subtask of await taskStore.syncSubtaskWorktrees(
+                params.taskId,
+                updated.worktree,
+            )) {
                 broadcast({
                     type: MSG.TASK_UPDATED,
                     payload: filterTaskSessions(subtask, config.instanceId),
@@ -422,12 +484,14 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                     const task = await taskStore.getTask(params.taskId);
                     if (!task) return errorResponse(`Task not found: ${params.taskId}`, 404);
 
+                    const archivedSubtasks: Task[] = [];
                     // Cascade: stop sessions and archive subtasks before parent
                     if (!task.parentId) {
                         const subtasks = await taskStore.getSubtasks(task.id);
                         for (const subtask of subtasks) {
                             await clearTaskSessions(subtask);
-                            await taskStore.archiveTask(subtask.id);
+                            const archivedSubtask = await taskStore.archiveTask(subtask.id);
+                            archivedSubtasks.push(archivedSubtask);
                             await browserTabService.closeForOwner({ taskId: subtask.id });
                             await simTabService?.closeForOwner({ taskId: subtask.id });
                         }
@@ -439,7 +503,15 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                     await browserTabService.closeForOwner({ taskId: params.taskId });
                     await simTabService?.closeForOwner({ taskId: params.taskId });
                     const filtered = filterTaskSessions(archived, config.instanceId);
+                    // Broadcast parent first so desktop's live-list cascade removes subtasks
+                    // before individual subtask archive updates arrive.
                     broadcast({ type: MSG.TASK_UPDATED, payload: filtered });
+                    for (const archivedSubtask of archivedSubtasks) {
+                        broadcast({
+                            type: MSG.TASK_UPDATED,
+                            payload: filterTaskSessions(archivedSubtask, config.instanceId),
+                        });
+                    }
                     return jsonResponse(filtered);
                 },
                 { chats: "keep", beforeLocks: () => failActiveFlows(params.taskId) },

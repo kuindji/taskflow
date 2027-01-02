@@ -155,8 +155,8 @@ class ProjectAdd {
     }
 
     private rebuild(): void {
-        if (this.destroyed) return;
-        for (const child of [...this.dialog.getChildren()]) child.destroy();
+        if (this.destroyed || this.renderable.isDestroyed) return;
+        for (const child of [...this.dialog.getChildren()]) child.destroyRecursively();
         for (const [index, field] of FIELDS.entries()) {
             this.dialog.add(
                 new TextRenderable(this.deps.renderer, {
@@ -202,7 +202,7 @@ class ProjectAdd {
 
     destroy(): void {
         this.destroyed = true;
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

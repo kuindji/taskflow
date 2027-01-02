@@ -30,6 +30,10 @@ if (!args.includes("-L")) {
 const localPort = Number(args[args.indexOf("-L") + 1].split(":")[1]);
 const log = (entry) => appendFileSync(process.env.FAKE_SSH_LOG, JSON.stringify(entry) + "\\n");
 log({ event: "spawn", pid: process.pid, localPort });
+if (process.env.FAKE_SSH_EXIT_CODE !== undefined) {
+    if (process.env.FAKE_SSH_STDERR) process.stderr.write(process.env.FAKE_SSH_STDERR);
+    process.exit(Number(process.env.FAKE_SSH_EXIT_CODE));
+}
 setTimeout(() => {
     Bun.serve({ hostname: "127.0.0.1", port: localPort, fetch: () => new Response(process.env.FAKE_SSH_BANNER ?? "Taskflow backend") });
     log({ event: "ready", pid: process.pid, at: Date.now() });
@@ -105,6 +109,8 @@ function useLog(name: string): void {
 describe("openTunnel", () => {
     const manager = createTunnelManager();
     afterEach(() => {
+        delete process.env.FAKE_SSH_EXIT_CODE;
+        delete process.env.FAKE_SSH_STDERR;
         for (const id of [record.id, "abc123"]) manager.closeTunnel(id);
     });
 
@@ -127,6 +133,33 @@ describe("openTunnel", () => {
         expect(results[0]).toEqual(results[1]);
         expect(results[0].ok).toBe(true);
         for (const at of settledAt) expect(at).toBeGreaterThanOrEqual(readyAt);
+    });
+
+    test("stops probing immediately when ssh exits before readiness", async () => {
+        useLog("exit-early.log");
+        process.env.FAKE_SSH_EXIT_CODE = "255";
+        process.env.FAKE_SSH_STDERR = "Permission denied (publickey).\n";
+
+        const result = await manager.openTunnel(record, 54892);
+        expect(result.ok).toBe(false);
+        const localPort = readLog().find((entry) => entry.event === "spawn")?.localPort;
+        if (localPort === undefined) throw new Error("expected spawn log with localPort");
+
+        let hits = 0;
+        const server = Bun.serve({
+            hostname: "127.0.0.1",
+            port: localPort,
+            fetch: () => {
+                hits += 1;
+                return new Response("Taskflow backend");
+            },
+        });
+        try {
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            expect(hits).toBe(0);
+        } finally {
+            await server.stop(true);
+        }
     });
 });
 

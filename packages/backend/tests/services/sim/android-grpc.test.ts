@@ -15,7 +15,11 @@ import {
 } from "../../../src/services/sim/android-grpc";
 
 function fieldBytes(field: number, payload: Uint8Array): Uint8Array {
-    return new Uint8Array([...encodeVarint((field << 3) | 2), ...encodeVarint(payload.byteLength), ...payload]);
+    return new Uint8Array([
+        ...encodeVarint((field << 3) | 2),
+        ...encodeVarint(payload.byteLength),
+        ...payload,
+    ]);
 }
 
 function fieldString(field: number, value: string): Uint8Array {
@@ -41,7 +45,9 @@ describe("android protobuf wire encoding fixtures", () => {
     test("encodes ImageFormat matching emulator_controller.proto field numbers (3=width, 4=height)", () => {
         // field 3 varint 540 -> tag (3<<3)|0 = 0x18, varint(540) = [0x9c, 0x04]
         // field 4 varint 960 -> tag (4<<3)|0 = 0x20, varint(960) = [0xc0, 0x07]
-        expect(Array.from(encodeImageFormat(540, 960))).toEqual([0x18, 0x9c, 0x04, 0x20, 0xc0, 0x07]);
+        expect(Array.from(encodeImageFormat(540, 960))).toEqual([
+            0x18, 0x9c, 0x04, 0x20, 0xc0, 0x07,
+        ]);
     });
 
     test("encodes MouseEvent for press and release", () => {
@@ -57,7 +63,11 @@ describe("android protobuf wire encoding fixtures", () => {
         // KeyboardEvent { eventType=2 (keypress), key="GoHome" }
         const kb = encodeKeyboardEvent({ eventType: 2, key: "GoHome" });
         expect(Array.from(kb)).toEqual([
-            0x10, 0x02, 0x22, 0x06, ...Array.from(new TextEncoder().encode("GoHome")),
+            0x10,
+            0x02,
+            0x22,
+            0x06,
+            ...Array.from(new TextEncoder().encode("GoHome")),
         ]);
 
         // VmRunState { state=5 (SHUTDOWN) } -> field 1 varint 5 -> [0x08, 0x05]
@@ -90,7 +100,10 @@ describe("android protobuf wire encoding fixtures", () => {
 
         const rotMsg = fieldVarint(1, 3); // REVERSE_LANDSCAPE
         const fmtMsg = concatBytes(fieldBytes(2, rotMsg), fieldVarint(3, 960), fieldVarint(4, 432));
-        const imgMsg = concatBytes(fieldBytes(1, fmtMsg), fieldBytes(4, new Uint8Array([137, 80, 78, 71])));
+        const imgMsg = concatBytes(
+            fieldBytes(1, fmtMsg),
+            fieldBytes(4, new Uint8Array([137, 80, 78, 71])),
+        );
         const decoded = decodeScreenshotImage(imgMsg);
         expect(decoded.width).toBe(960);
         expect(decoded.height).toBe(432);
@@ -117,7 +130,8 @@ describe("createAndroidGrpcClient over HTTP/2", () => {
         server = http2.createServer();
         server.on("stream", (stream, headers) => {
             const path = headers[":path"] ?? "";
-            const auth = typeof headers.authorization === "string" ? headers.authorization : undefined;
+            const auth =
+                typeof headers.authorization === "string" ? headers.authorization : undefined;
             receivedAuth.push(auth);
             receivedPaths.push(path);
 
@@ -151,8 +165,14 @@ describe("createAndroidGrpcClient over HTTP/2", () => {
                 }
                 if (path.endsWith("/streamScreenshot")) {
                     const fmt = concatBytes(fieldVarint(3, 400), fieldVarint(4, 800));
-                    const msg1 = concatBytes(fieldBytes(1, fmt), fieldBytes(4, new Uint8Array([1, 2, 3, 4])));
-                    const msg2 = concatBytes(fieldBytes(1, fmt), fieldBytes(4, new Uint8Array([5, 6])));
+                    const msg1 = concatBytes(
+                        fieldBytes(1, fmt),
+                        fieldBytes(4, new Uint8Array([1, 2, 3, 4])),
+                    );
+                    const msg2 = concatBytes(
+                        fieldBytes(1, fmt),
+                        fieldBytes(4, new Uint8Array([5, 6])),
+                    );
                     const frame1 = wrapGrpcFrame(msg1);
                     const frame2 = wrapGrpcFrame(msg2);
                     respondWithTrailers({ "grpc-status": "0" }, () => {
@@ -211,5 +231,44 @@ describe("createAndroidGrpcClient over HTTP/2", () => {
 
         expect(receivedAuth[0]).toBe("Bearer wrong");
         expect(receivedPaths).toContain("/android.emulation.control.EmulatorController/setVmState");
+    });
+
+    test("close rejects active RPCs and ends active screenshot streams immediately", async () => {
+        server = http2.createServer();
+        server.on("stream", (stream) => {
+            stream.on("data", () => {});
+            // Intentionally hang without responding
+        });
+
+        const port = await new Promise<number>((resolve) => {
+            server!.listen(0, "127.0.0.1", () => {
+                const addr = server!.address();
+                resolve(typeof addr === "object" && addr ? addr.port : 0);
+            });
+        });
+
+        const client = createAndroidGrpcClient(port, "secret-token");
+        const unaryPromise = client.getStatus(10_000).catch((err: unknown) => err);
+        let streamEndErr: Error | undefined;
+        const streamEnded = new Promise<void>((resolve) => {
+            client.streamScreenshot(
+                400,
+                800,
+                () => {},
+                (err) => {
+                    streamEndErr = err;
+                    resolve();
+                },
+            );
+        });
+
+        client.close();
+
+        const unaryErr = await unaryPromise;
+        await streamEnded;
+        expect(unaryErr).toBeInstanceOf(Error);
+        expect((unaryErr as Error).message).toContain("closed");
+        expect(streamEndErr).toBeInstanceOf(Error);
+        expect(streamEndErr?.message).toContain("closed");
     });
 });

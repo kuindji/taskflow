@@ -331,7 +331,8 @@ class MachinePicker {
     }
 
     private rebuild(): void {
-        for (const child of [...this.dialog.getChildren()]) child.destroy();
+        if (this.renderable.isDestroyed) return;
+        for (const child of [...this.dialog.getChildren()]) child.destroyRecursively();
         this.input = null;
         if (this.form) this.buildForm(this.form);
         else this.buildRows();
@@ -402,7 +403,7 @@ class MachinePicker {
     destroy(): void {
         this.forget?.destroy();
         this.forget = null;
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

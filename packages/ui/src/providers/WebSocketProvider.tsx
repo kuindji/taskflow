@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { initConnectivity } from "../hooks/useConnectivity";
 import { MSG, type SystemInfoResponse } from "@taskflow/shared";
 import {
@@ -117,5 +117,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
         };
     }, []);
 
-    return <WsContext.Provider value={{ connected, error }}>{children}</WsContext.Provider>;
+    const value = useMemo(() => ({ connected, error }), [connected, error]);
+
+    return <WsContext.Provider value={value}>{children}</WsContext.Provider>;
 }

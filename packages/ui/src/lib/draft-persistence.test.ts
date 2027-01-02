@@ -587,3 +587,12 @@ test("detaching a machine leaves a message that another one is sending as it is"
     chats().endSubmit(KEY, id, "taken");
     expect(chats().draftsBySession[KEY]).toBe("/a.txt ");
 });
+
+test("forgetting all draft images prunes the cached composer, while scoped forgetting keeps it", () => {
+    const first = composerImages(KEY);
+    expect(composerImages(KEY)).toBe(first);
+    forgetDraftImages(KEY, "draft");
+    expect(composerImages(KEY)).toBe(first);
+    forgetDraftImages(KEY);
+    expect(composerImages(KEY)).not.toBe(first);
+});

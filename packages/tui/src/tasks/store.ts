@@ -12,25 +12,45 @@ import type {
 } from "@taskflow/shared";
 import type { NetLike } from "../net/client";
 
+const MAX_RETAINED_LOGS = 500;
+const MAX_RETAINED_TASKS = 50;
+
+function compareLogEntries(left: TaskLogEntry, right: TaskLogEntry): number {
+    return left.timestamp.localeCompare(right.timestamp) || left.id.localeCompare(right.id);
+}
+
+function capLogs(entries: TaskLogEntry[]): TaskLogEntry[] {
+    return entries.length > MAX_RETAINED_LOGS ? entries.slice(-MAX_RETAINED_LOGS) : entries;
+}
+
 function chronological(entries: readonly TaskLogEntry[]): TaskLogEntry[] {
-    return [...entries].sort(
-        (left, right) =>
-            left.timestamp.localeCompare(right.timestamp) || left.id.localeCompare(right.id),
-    );
+    return [...entries].sort(compareLogEntries);
 }
 
 function upsertLog(entries: readonly TaskLogEntry[], entry: TaskLogEntry): TaskLogEntry[] {
-    return chronological([...entries.filter((candidate) => candidate.id !== entry.id), entry]);
+    const existingIndex = entries.findIndex((candidate) => candidate.id === entry.id);
+    if (existingIndex === -1) {
+        const last = entries[entries.length - 1];
+        if (!last || compareLogEntries(last, entry) <= 0) {
+            const next = [...entries, entry];
+            return next.length > MAX_RETAINED_LOGS ? next.slice(-MAX_RETAINED_LOGS) : next;
+        }
+    }
+    const next =
+        existingIndex === -1
+            ? [...entries, entry]
+            : entries.map((candidate, index) => (index === existingIndex ? entry : candidate));
+    return capLogs(chronological(next));
 }
 
 function mergeLogs(
     snapshot: readonly TaskLogEntry[],
     liveEntries: readonly TaskLogEntry[],
 ): TaskLogEntry[] {
-    return liveEntries.reduce<TaskLogEntry[]>(
-        (entries, entry) => upsertLog(entries, entry),
-        chronological(snapshot),
-    );
+    const byId = new Map<string, TaskLogEntry>();
+    for (const entry of snapshot) byId.set(entry.id, entry);
+    for (const entry of liveEntries) byId.set(entry.id, entry);
+    return capLogs(chronological([...byId.values()]));
 }
 
 class TaskDetailStore {
@@ -46,13 +66,28 @@ class TaskDetailStore {
             net.on(MSG.TASK_LOG_ADDED, (payload) => {
                 const event = payload as Partial<TaskLogAddedEvent>;
                 if (!event.taskId || !event.entry) return;
-                this.logSnapshots.set(
+                this.storeLogs(
                     event.taskId,
                     upsertLog(this.logSnapshots.get(event.taskId) ?? [], event.entry),
                 );
-                this.notify();
+                if (this.selectedTaskId === event.taskId) {
+                    this.notify();
+                }
             }),
         );
+    }
+
+    private storeLogs(taskId: string, entries: TaskLogEntry[]): void {
+        if (this.logSnapshots.has(taskId)) this.logSnapshots.delete(taskId);
+        this.logSnapshots.set(taskId, entries);
+        if (this.logSnapshots.size > MAX_RETAINED_TASKS) {
+            for (const key of this.logSnapshots.keys()) {
+                if (key !== this.selectedTaskId) {
+                    this.logSnapshots.delete(key);
+                    break;
+                }
+            }
+        }
     }
 
     logsFor(taskId: string): readonly TaskLogEntry[] {
@@ -76,10 +111,7 @@ class TaskDetailStore {
         if (this.disposed || token !== this.loadToken || this.selectedTaskId !== taskId) {
             return;
         }
-        this.logSnapshots.set(
-            taskId,
-            mergeLogs(response.entries, this.logSnapshots.get(taskId) ?? []),
-        );
+        this.storeLogs(taskId, mergeLogs(response.entries, this.logSnapshots.get(taskId) ?? []));
         this.notify();
     }
 

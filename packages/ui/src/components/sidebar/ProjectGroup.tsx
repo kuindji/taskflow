@@ -24,6 +24,8 @@ import { cn } from "@/lib/utils";
 import { useSessionStore } from "@/stores/session-store";
 import { useUIStore } from "@/stores/ui-store";
 import { useDiffStore } from "@/stores/diff-store";
+import { useFlowStore } from "@/stores/flow-store";
+import { useTaskStore } from "@/stores/task-store";
 import { useTaskCreationStore } from "@/stores/task-creation-store";
 import { useProjectStore } from "@/stores/project-store";
 import {
@@ -41,7 +43,7 @@ import { RemoveProjectDialog } from "@/components/workspace/RemoveProjectDialog"
 import { FlowInputDialog } from "@/components/flows/FlowInputDialog";
 import { RunMenuItems } from "@/components/shared/RunMenuItems";
 import type { MenuComponents } from "@/components/shared/RunMenuItems";
-import { useRunMenu } from "@/hooks/useRunMenu";
+import { useRunMenu, type FlowInputState } from "@/hooks/useRunMenu";
 
 const contextMenuComponents: MenuComponents = {
     Sub: ContextMenuSub,
@@ -51,15 +53,59 @@ const contextMenuComponents: MenuComponents = {
     Separator: ContextMenuSeparator,
 };
 
+interface ProjectRunSubmenuProps {
+    backendId: string;
+    projectId: string;
+    projectPath: string;
+    openEpoch: number;
+    onRequestFlowInput: (state: FlowInputState) => void;
+}
+
+function ProjectRunSubmenu({
+    backendId,
+    projectId,
+    projectPath,
+    openEpoch,
+    onRequestFlowInput,
+}: ProjectRunSubmenuProps) {
+    const runMenu = useRunMenu({
+        backendId,
+        projectId,
+        projectPath,
+        enabled: true,
+        openEpoch,
+        onRequestFlowInput,
+    });
+    // Keep Run mounted for the duration of an open menu once it appeared on open
+    // so keyboard focus never drops to document.body if async sources return empty.
+    const showRunSubmenu = runMenu.hasItems || runMenu.data.loading || !!projectPath;
+    if (!showRunSubmenu) return null;
+
+    return (
+        <>
+            <ContextMenuSeparator />
+            <ContextMenuSub>
+                <ContextMenuSubTrigger>
+                    <PenIcon name="play" className="h-4 w-4" />
+                    Run
+                </ContextMenuSubTrigger>
+                <ContextMenuSubContent>
+                    <RunMenuItems
+                        data={runMenu.data}
+                        callbacks={runMenu.callbacks}
+                        components={contextMenuComponents}
+                    />
+                </ContextMenuSubContent>
+            </ContextMenuSub>
+        </>
+    );
+}
+
 interface ProjectGroupProps {
     project: Scoped<Project>;
     tasks: Scoped<Task>[];
     activeTaskId: string | null;
     isActive: boolean;
-    diffStats?: { additions: number; deletions: number } | null;
-    diffStatsByTask?: Record<string, { additions: number; deletions: number } | null>;
-    behind?: number;
-    behindByTask?: Record<string, number>;
     keyBadgeNumber?: number;
     taskKeyBadges?: Record<string, number>;
     onProjectClick: (projectId: string) => void;
@@ -75,10 +121,6 @@ export function ProjectGroup({
     tasks,
     activeTaskId,
     isActive,
-    diffStats,
-    diffStatsByTask,
-    behind = 0,
-    behindByTask,
     keyBadgeNumber,
     taskKeyBadges,
     onProjectClick,
@@ -93,6 +135,7 @@ export function ProjectGroup({
     const [removeOpen, setRemoveOpen] = useState(false);
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
     const [menuOpenEpoch, setMenuOpenEpoch] = useState(0);
+    const [flowInputState, setFlowInputState] = useState<FlowInputState | null>(null);
     const requestNewTask = useTaskCreationStore((s) => s.requestNewTask);
     const archiveProject = useProjectStore((s) => s.archiveProject);
     const unarchiveProject = useProjectStore((s) => s.unarchiveProject);
@@ -101,17 +144,25 @@ export function ProjectGroup({
         setContextMenuOpen(next);
         if (next) setMenuOpenEpoch((n) => n + 1);
     }, []);
-    const runMenu = useRunMenu({
-        backendId: project.backendId,
-        projectId: project.id,
-        projectPath: project.path,
-        enabled: contextMenuOpen,
-        openEpoch: menuOpenEpoch,
-    });
-    // Keep Run mounted for the duration of an open menu once it appeared on open
-    // so keyboard focus never drops to document.body if async sources return empty.
-    const showRunSubmenu =
-        runMenu.hasItems || runMenu.data.loading || (contextMenuOpen && !!project.path);
+
+    const handleFlowInputSubmit = useCallback(
+        (values: Record<string, string>) => {
+            if (!flowInputState) return;
+            useTaskStore.getState().setActiveTask(null);
+            useUIStore.getState().setActiveProject(project.id);
+            useUIStore.getState().setFocusedPanel("workspace");
+            void useFlowStore.getState().startFlow(project.backendId, {
+                ...flowInputState.owner,
+                inputValues: values,
+            });
+            setFlowInputState(null);
+        },
+        [flowInputState, project.id, project.backendId],
+    );
+
+    const handleFlowInputCancel = useCallback(() => {
+        setFlowInputState(null);
+    }, []);
 
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
         id: project.id,
@@ -135,8 +186,10 @@ export function ProjectGroup({
         return ids;
     }, [activeTaskId, subtaskMap]);
 
+    const locationInvalid = project.locationValid === false;
     const projectToggleLabel = open ? "Collapse project" : "Expand project";
     const projectStatus = useSessionStore((state) => {
+        if (open || locationInvalid) return undefined;
         const statusOf = (session: { id: string; mode?: SessionMode }) =>
             displaySessionStatus(
                 state.sessionStatus[session.id],
@@ -150,10 +203,10 @@ export function ProjectGroup({
     });
 
     const branch = useDiffStore((s) => s.branchByProject[project.id] ?? null);
+    const diffStats = useDiffStore((s) => s.statsByProject[project.id]);
+    const behind = useDiffStore((s) => s.behindByProject[project.id] ?? 0);
 
     const hasAgents = project.sessions.length > 0 || tasks.some((t) => t.sessions.length > 0);
-
-    const locationInvalid = project.locationValid === false;
 
     const handleProjectClick = () => {
         if (locationInvalid) {
@@ -314,23 +367,14 @@ export function ProjectGroup({
                             <PenIcon name="git-fork" className="h-4 w-4" />
                             Fork project
                         </ContextMenuItem>
-                        {showRunSubmenu && (
-                            <>
-                                <ContextMenuSeparator />
-                                <ContextMenuSub>
-                                    <ContextMenuSubTrigger>
-                                        <PenIcon name="play" className="h-4 w-4" />
-                                        Run
-                                    </ContextMenuSubTrigger>
-                                    <ContextMenuSubContent>
-                                        <RunMenuItems
-                                            data={runMenu.data}
-                                            callbacks={runMenu.callbacks}
-                                            components={contextMenuComponents}
-                                        />
-                                    </ContextMenuSubContent>
-                                </ContextMenuSub>
-                            </>
+                        {contextMenuOpen && (
+                            <ProjectRunSubmenu
+                                backendId={project.backendId}
+                                projectId={project.id}
+                                projectPath={project.path}
+                                openEpoch={menuOpenEpoch}
+                                onRequestFlowInput={setFlowInputState}
+                            />
                         )}
                         <ContextMenuSeparator />
                         <ContextMenuItem onSelect={handleToggleProjectArchive}>
@@ -382,8 +426,6 @@ export function ProjectGroup({
                                         archived={archived}
                                         collapsed={isCollapsed}
                                         compact={compact}
-                                        diffStats={diffStatsByTask?.[task.id]}
-                                        behind={behindByTask?.[task.id] ?? 0}
                                         isSubtask={false}
                                         isExpanded={hasSubtasks && isExpanded}
                                         keyBadgeNumber={taskKeyBadges?.[task.id]}
@@ -401,8 +443,6 @@ export function ProjectGroup({
                                                         onClick={() => onTaskClick(subtask.id)}
                                                         archived={archived}
                                                         compact={compact}
-                                                        diffStats={diffStatsByTask?.[subtask.id]}
-                                                        behind={behindByTask?.[subtask.id] ?? 0}
                                                         isSubtask={true}
                                                     />
                                                 </Fragment>
@@ -429,14 +469,14 @@ export function ProjectGroup({
                 onRemove={removeProject}
                 onArchive={archiveProject}
             />
-            {runMenu.flowInputState && (
+            {flowInputState && (
                 <FlowInputDialog
                     open
                     backendId={project.backendId}
-                    flowName={runMenu.flowInputState.flowName}
-                    inputs={runMenu.flowInputState.inputs}
-                    onSubmit={runMenu.onFlowInputSubmit}
-                    onCancel={runMenu.onFlowInputCancel}
+                    flowName={flowInputState.flowName}
+                    inputs={flowInputState.inputs}
+                    onSubmit={handleFlowInputSubmit}
+                    onCancel={handleFlowInputCancel}
                 />
             )}
         </>

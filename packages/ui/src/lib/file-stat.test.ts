@@ -32,3 +32,17 @@ test("a machine that can't be reached is asked again", async () => {
     closeConnection("late", "detach");
     late.stop();
 });
+
+test("evicts oldest entries once the per-backend cache cap is exceeded", async () => {
+    const before = server.received.filter((r) => r.type === MSG.FILE_STAT).length;
+    await cachedFileStat("stats", "/repo/evict-first.ts");
+    for (let i = 0; i < 1_000; i++) {
+        await cachedFileStat("stats", `/repo/fill-${i}.ts`);
+    }
+    const afterFill = server.received.filter((r) => r.type === MSG.FILE_STAT).length;
+    expect(afterFill - before).toBe(1_001);
+
+    // /repo/evict-first.ts was evicted so requesting it again hits the backend.
+    await cachedFileStat("stats", "/repo/evict-first.ts");
+    expect(server.received.filter((r) => r.type === MSG.FILE_STAT).length).toBe(afterFill + 1);
+});

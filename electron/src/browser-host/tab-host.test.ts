@@ -248,6 +248,15 @@ test("freeze of a tab with no view returns an empty string", async () => {
     expect(await setup().host.freeze("missing")).toBe("");
 });
 
+test("hide and freeze of an unknown tab do not interfere with subsequent detachAll or show", async () => {
+    const { host, calls } = setup();
+    host.hide("ghost");
+    expect(await host.freeze("ghost")).toBe("");
+    await host.show("a", request.url, bounds);
+    host.detachAll();
+    expect(calls).toEqual([["show", bounds], ["hide"]]);
+});
+
 test("freeze returns an empty string when capture resolves empty, and still hides", async () => {
     const { host, view, calls } = setup();
     await host.ensure(request);

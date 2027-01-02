@@ -14,6 +14,7 @@ import type {
 } from "@taskflow/shared";
 import { lstat, readlink, rm } from "fs/promises";
 import { dirname, join } from "path";
+import { assertRepoFilePath } from "../utils/path-validation";
 import { git, gitCapture } from "./git-helpers";
 import { readFilePreview, readGitPreview, readGitPatch, previewPair } from "./file-preview";
 import { getNullDevice } from "./platform";
@@ -429,18 +430,41 @@ export class GitService {
     }
 
     async revertFile(repoPath: string, file: FileStatusEntry): Promise<void> {
-        if (file.status === "untracked") {
-            await rm(join(repoPath, file.path), { recursive: true, force: true });
+        const canonicalTarget = await assertRepoFilePath(repoPath, file.path);
+        if (file.previousPath) {
+            await assertRepoFilePath(repoPath, file.previousPath);
+        }
+
+        // Re-read actual status on the server rather than trusting client-supplied
+        // status so a crafted request cannot turn a tracked/ignored path into `rm -rf`.
+        const normalizedPath = file.path.replace(/\\/g, "/").replace(/\/+$/, "");
+        const status = await this.status(repoPath);
+        const matchesPath = (entry: FileStatusEntry) =>
+            entry.path === file.path ||
+            entry.path.replace(/\\/g, "/").replace(/\/+$/, "") === normalizedPath;
+        const staged = status.stagedFiles.find(matchesPath) ?? null;
+        const unstaged = status.unstagedFiles.find(matchesPath) ?? null;
+
+        if (!staged && unstaged?.status === "untracked") {
+            await rm(canonicalTarget, { recursive: true, force: true });
             return;
         }
-        if (file.status === "new") {
-            await git(["rm", "-f", "--", file.path], repoPath, { literalPathspecs: true });
+        if (!staged && !unstaged) {
+            return;
+        }
+        if (staged?.status === "new") {
+            await git(["rm", "-f", "--", staged.path], repoPath, { literalPathspecs: true });
             return;
         }
 
         // Either row of a rename (the unstaged side of an edited rename shows as
         // "modified") must restore the old path too, or its deletion stays staged.
-        const paths = file.previousPath ? [file.previousPath, file.path] : [file.path];
+        const targetPath = staged?.path ?? unstaged?.path ?? file.path;
+        const previousPath = staged?.previousPath ?? unstaged?.previousPath ?? file.previousPath;
+        if (previousPath) {
+            await assertRepoFilePath(repoPath, previousPath);
+        }
+        const paths = previousPath ? [previousPath, targetPath] : [targetPath];
 
         await git(
             ["restore", "--source=HEAD", "--staged", "--worktree", "--", ...paths],
@@ -515,10 +539,20 @@ export class GitService {
         try {
             // git fetch reports ref updates on stderr and prints nothing when
             // everything is up to date, so non-empty stderr means refs changed
-            const { stderr } = await gitCapture(["fetch"], repoPath);
+            const env: Record<string, string | undefined> = {
+                GIT_TERMINAL_PROMPT: "0",
+                GCM_INTERACTIVE: "never",
+            };
+            if (!process.env.GIT_SSH_COMMAND) {
+                env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes";
+            }
+            const { stderr } = await gitCapture(["fetch"], repoPath, {
+                timeoutMs: 30_000,
+                env,
+            });
             return stderr.trim().length > 0;
         } catch {
-            // Network failure or no remote — silently skip
+            // Network failure, timeout, or no remote — silently skip
             return false;
         }
     }

@@ -1,4 +1,4 @@
-import { parsePortHandshake, type PortHandshake } from "@taskflow/shared";
+import { backendHttpOrigin, parsePortHandshake, type PortHandshake } from "@taskflow/shared";
 import { spawn, type ChildProcess } from "child_process";
 import { readFile } from "fs/promises";
 import { rmSync } from "fs";
@@ -239,15 +239,15 @@ async function startBackend(opts: StartBackendOptions): Promise<BackendHandle> {
                 }
                 let acknowledged = false;
                 try {
-                    const resp = await fetch(`http://127.0.0.1:${handshake.port}/api/system/shutdown`, {
-                        method: "POST",
-                        headers: { Authorization: `Bearer ${handshake.token}` },
-                        signal: AbortSignal.timeout(1500),
-                    });
-                    if (resp.ok) {
-                        const body = (await resp.json().catch(() => null)) as { ok?: unknown } | null;
-                        acknowledged = body?.ok === true;
-                    }
+                    const resp = await fetch(
+                        `${backendHttpOrigin(handshake.port)}/api/system/shutdown`,
+                        {
+                            method: "POST",
+                            headers: { Authorization: `Bearer ${handshake.token}` },
+                            signal: AbortSignal.timeout(1500),
+                        },
+                    );
+                    acknowledged = resp.ok;
                 } catch {
                     acknowledged = false;
                 }

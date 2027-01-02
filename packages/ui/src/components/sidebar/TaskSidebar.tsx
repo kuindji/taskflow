@@ -82,8 +82,6 @@ export function TaskSidebar() {
         showArchivedProjects,
         tasksByProject,
         visibleProjects,
-        diffStatsByProject,
-        behindByProject,
         notifications,
     } = useSidebarData(connected);
 
@@ -371,10 +369,6 @@ export function TaskSidebar() {
                                     tasks={projectTasks}
                                     activeTaskId={activeTaskId}
                                     isActive={!activeTaskId && activeProjectId === project.id}
-                                    diffStats={diffStatsByProject[project.id]}
-                                    diffStatsByTask={diffStatsByProject}
-                                    behind={behindByProject[project.id] ?? 0}
-                                    behindByTask={behindByProject}
                                     keyBadgeNumber={projectBadgeNumber}
                                     taskKeyBadges={taskKeyBadges}
                                     onProjectClick={handleProjectClick}

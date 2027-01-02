@@ -390,13 +390,14 @@ describe("SessionMenuButton", () => {
             sessions: { [key]: sdkState([], [], { hasMoreHistory: true, historyCursor: "12" }) },
         });
         const { container } = await mountMenu("s1");
+        expect(cursors).toEqual([]);
+        await openMenu(container);
         expect(cursors).toEqual(["12", "5"]);
         await act(async () => {
             jest.advanceTimersByTime(500);
         });
         expect(cursors).toEqual(["12", "5", "5"]);
         jest.useRealTimers();
-        await openMenu(container);
         const tap = async (name: string) =>
             act(async () =>
                 container.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)?.click(),
@@ -431,7 +432,9 @@ describe("SessionMenuButton", () => {
         const key = seedLiveSdkSession("s1", null);
         const older = sdkState([], [], { hasMoreHistory: true, historyCursor: "12" });
         useSdkSessionStore.setState({ sessions: { [key]: older } });
-        await mountMenu("s1");
+        const { container } = await mountMenu("s1");
+        expect(attempts).toBe(0);
+        await openMenu(container);
         const wait = async () =>
             act(async () => {
                 jest.advanceTimersByTime(5000);

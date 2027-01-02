@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import type { SearchFileResult, SearchMatch } from "@taskflow/shared";
 import { useSearchStore } from "@/stores/search-store";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
@@ -48,7 +48,7 @@ function useRevealOnHover() {
     return { revealed, revealProps: { onMouseEnter: reveal, onFocus: reveal } };
 }
 
-function MatchLine({
+const MatchLine = memo(function MatchLine({
     match,
     filePath,
     onFileClick,
@@ -115,9 +115,9 @@ function MatchLine({
             </div>
         </div>
     );
-}
+});
 
-function FileGroup({
+const FileGroup = memo(function FileGroup({
     file,
     rootPath,
     onFileClick,
@@ -216,9 +216,9 @@ function FileGroup({
                 ))}
         </div>
     );
-}
+});
 
-function SearchResults({
+const SearchResults = memo(function SearchResults({
     rootPath,
     results,
     totalMatches,
@@ -246,6 +246,6 @@ function SearchResults({
             </div>
         </div>
     );
-}
+});
 
 export { SearchResults };

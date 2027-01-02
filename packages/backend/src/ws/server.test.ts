@@ -302,6 +302,31 @@ describe("createServer", () => {
 
         expect(message).toMatch(/loopback/);
     });
+
+    test("returns an error frame for non-object JSON frames without crashing", async () => {
+        const { port } = await startTestServer();
+        const ws = await connect(port);
+        const received: unknown[] = [];
+        ws.onmessage = (event: MessageEvent) => {
+            const parsed = JSON.parse(String(event.data)) as Record<string, unknown>;
+            if (parsed.type !== MSG.SYSTEM_CLIENTS) received.push(parsed);
+        };
+        await Bun.sleep(30);
+
+        ws.send("null");
+        ws.send("123");
+        ws.send("[]");
+        ws.send(JSON.stringify({ type: "ping", payload: {}, correlationId: "ok-1" }));
+        await Bun.sleep(50);
+
+        expect(received).toEqual([
+            { error: "Invalid request frame" },
+            { error: "Invalid request frame" },
+            { error: "Invalid request frame" },
+            { correlationId: "ok-1", type: "ping", payload: { ok: true } },
+        ]);
+        ws.close();
+    });
 });
 
 async function rejectedSocket(

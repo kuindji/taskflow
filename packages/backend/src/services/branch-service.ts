@@ -92,7 +92,7 @@ function createBranchService({
     }
 
     /** Tasks with a worktree of their own, active ones first. */
-    async function listWorktreeTasks(): Promise<Task[]> {
+    async function listWorktreeTasks(excludeTaskId?: string): Promise<Task[]> {
         // The active ones twice: a task that moves to or from the archive meanwhile is
         // written to its new folder first, so one of the reads has it.
         const tasks = new Map<string, Task>();
@@ -104,13 +104,13 @@ function createBranchService({
             tasks.set(task.id, task);
         }
         return [...tasks.values()]
-            .filter((task) => task.worktree.enabled && !task.parentId)
+            .filter((task) => task.worktree.enabled && !task.parentId && task.id !== excludeTaskId)
             .sort((a, b) => Number(a.status === "archived") - Number(b.status === "archived"));
     }
 
     /** Finds the task that has a branch: as its own, or because its worktree was switched to it. */
-    async function createTaskFinder(project: Project, repo: Repo) {
-        const tasks = await listWorktreeTasks();
+    async function createTaskFinder(project: Project, repo: Repo, excludeTaskId?: string) {
+        const tasks = await listWorktreeTasks(excludeTaskId);
         const names = new Set(repo.branches.map((branch) => branch.name));
         const identity = await repoIdentity(project.path);
         const inThisRepo = new Map([[project.id, true]]);
@@ -170,6 +170,7 @@ function createBranchService({
         project: Project,
         repo: Repo | null,
         originReached: boolean | null,
+        excludeTaskId?: string,
     ): Promise<GitBranchesResult> {
         if (!repo) {
             return {
@@ -180,7 +181,7 @@ function createBranchService({
                 detachedWorktrees: [],
             };
         }
-        const findTask = await createTaskFinder(project, repo);
+        const findTask = await createTaskFinder(project, repo, excludeTaskId);
         const worktreesFolder = realFolder(join(project.path, ".worktrees"));
         return {
             isGitRepo: true,
@@ -211,9 +212,18 @@ function createBranchService({
         return repoQueue.run((await repoIdentity(path)) ?? realFolder(path), work);
     }
 
-    async function findBranch(projectId: string, name: string): Promise<GitBranch | undefined> {
+    async function findBranch(
+        projectId: string,
+        name: string,
+        excludeTaskId?: string,
+    ): Promise<GitBranch | undefined> {
         const project = await getProject(projectId);
-        const { branches } = await describe(project, await readBranches(project.path), null);
+        const { branches } = await describe(
+            project,
+            await readBranches(project.path),
+            null,
+            excludeTaskId,
+        );
         return branches.find((branch) => branch.name === name);
     }
 
@@ -300,18 +310,26 @@ function createBranchService({
     return {
         exclusive,
 
-        async isUsedByTask(projectId: string, branch: string): Promise<boolean> {
-            return (await findBranch(projectId, branch))?.hold?.kind === "task";
+        async isUsedByTask(
+            projectId: string,
+            branch: string,
+            excludeTaskId?: string,
+        ): Promise<boolean> {
+            return (await findBranch(projectId, branch, excludeTaskId))?.hold?.kind === "task";
         },
 
         /** Whether a task has the worktree in this folder, whatever other records say. */
-        async isFolderUsedByTask(projectId: string, path: string): Promise<boolean> {
+        async isFolderUsedByTask(
+            projectId: string,
+            path: string,
+            excludeTaskId?: string,
+        ): Promise<boolean> {
             const project = await getProject(projectId);
             const repo = await readBranches(project.path);
             const folder = realFolder(path);
             const worktree = repo?.worktrees.find((entry) => realFolder(entry.path) === folder);
             if (!repo || !worktree) return false;
-            const findTask = await createTaskFinder(project, repo);
+            const findTask = await createTaskFinder(project, repo, excludeTaskId);
             return findTask(worktree.branch ?? "", worktree.path) !== null;
         },
 

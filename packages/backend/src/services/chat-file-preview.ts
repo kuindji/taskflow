@@ -25,7 +25,7 @@ export async function readChatFile(
     try {
         const root = await realpath(cwd);
         const canonical = await assertWorkspacePath(store, resolve(root, path));
-        assertRepoFilePath(root, canonical);
+        await assertRepoFilePath(root, canonical);
         const result = await readFilePreview(canonical, {
             maxBytes: 512 * 1024,
             async open(file) {

@@ -1,6 +1,6 @@
 import type { BrowserTabService } from "../services/browser-tab-service";
 import type { SimTabService } from "../services/sim/sim-tab-service";
-import { branchTaskTitle, MSG } from "@taskflow/shared";
+import { branchTaskTitle, getFlowRunOwnerId, MSG } from "@taskflow/shared";
 import type {
     TaskListPayload,
     TaskCreatePayload,
@@ -85,19 +85,18 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
 
     async function failActiveFlows(taskId: string): Promise<void> {
         if (!flowStore || !flowRunner) return;
-        const [subtasks, archivedSubtasks] = await Promise.all([
+        const [subtasks, archivedSubtasks, activeRuns] = await Promise.all([
             store.getSubtasks(taskId),
             store.getArchivedSubtasks(taskId),
+            flowStore.getAllActiveRuns(),
         ]);
         const ownerIds = new Set<string>([taskId]);
         for (const subtask of subtasks) ownerIds.add(subtask.id);
         for (const subtask of archivedSubtasks) ownerIds.add(subtask.id);
-        for (const ownerId of ownerIds) {
-            const runs = await flowStore.getFlowRunsForOwner(ownerId);
-            for (const run of runs) {
-                if (run.status === "running" || run.status === "paused") {
-                    await flowRunner.failFlowByIds(ownerId, run.flowId);
-                }
+        for (const run of activeRuns) {
+            const ownerId = getFlowRunOwnerId(run);
+            if (ownerIds.has(ownerId)) {
+                await flowRunner.failFlowByIds(ownerId, run.flowId);
             }
         }
     }

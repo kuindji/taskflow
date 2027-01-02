@@ -9,7 +9,7 @@ import type { FlowStore } from "../../services/flow-store";
 import type { FlowRunner } from "../../services/flow-runner";
 import type { OwnerRemovalOptions } from "../../services/session-lifecycle";
 import type { Project, WsEvent } from "@taskflow/shared";
-import { MSG } from "@taskflow/shared";
+import { getFlowRunOwnerId, MSG } from "@taskflow/shared";
 import { filterProjectSessions } from "../../services/instance-filter";
 import { computeMovedOrder } from "../../services/project-move";
 import { config } from "../../config";
@@ -53,29 +53,23 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
         simTabService,
     } = deps;
 
-    async function failActiveFlowsForOwner(ownerId: string): Promise<void> {
-        if (!flowStore || !flowRunner) return;
-        const runs = await flowStore.getFlowRunsForOwner(ownerId);
-        for (const run of runs) {
-            if (run.status === "running" || run.status === "paused") {
-                await flowRunner.failFlowByIds(ownerId, run.flowId);
-            }
-        }
-    }
-
     async function failActiveFlowsForProject(projectId: string): Promise<void> {
         if (!flowStore || !flowRunner) return;
-        const [activeTasks, archivedTasks] = await Promise.all([
+        const [activeTasks, archivedTasks, activeRuns] = await Promise.all([
             taskStore.listTasks(projectId),
             taskStore.listArchived(),
+            flowStore.getAllActiveRuns(),
         ]);
         const ownerIds = new Set<string>([projectId]);
         for (const task of activeTasks) ownerIds.add(task.id);
         for (const task of archivedTasks) {
             if (task.projectId === projectId) ownerIds.add(task.id);
         }
-        for (const ownerId of ownerIds) {
-            await failActiveFlowsForOwner(ownerId);
+        for (const run of activeRuns) {
+            const ownerId = getFlowRunOwnerId(run);
+            if (ownerIds.has(ownerId)) {
+                await flowRunner.failFlowByIds(ownerId, run.flowId);
+            }
         }
     }
 

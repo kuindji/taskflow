@@ -18,7 +18,11 @@ import { registerBackendReset } from "./store-reset";
 import { useSessionStore } from "./session-store";
 import { useTaskStore } from "./task-store";
 import { useUIStore } from "./ui-store";
-import { getTaskWorkspaceKey, getProjectWorkspaceKey } from "@/hooks/useActiveWorkspace";
+import {
+    getTaskWorkspaceKey,
+    getProjectWorkspaceKey,
+    MASTER_WORKSPACE_KEY,
+} from "@/hooks/useActiveWorkspace";
 
 /**
  * Global definitions (no projectId) belong to a machine like any other. A
@@ -319,6 +323,7 @@ registerBackendReset("flow-store", (backendId) => {
 const _unsubFlowRunUpdated = onEvent(MSG.FLOW_RUN_UPDATED, (payload, backendId) => {
     if (payload && typeof payload === "object" && "flowId" in payload) {
         const run = payload as FlowRun;
+        if (run.master && backendId !== getPrimary()) return;
         applyRunUpdate(backendId, run);
         focusRunningActionTab(run);
     }
@@ -334,15 +339,19 @@ function focusRunningActionTab(run: FlowRun): void {
         ? getTaskWorkspaceKey(run.taskId)
         : run.projectId
           ? getProjectWorkspaceKey(run.projectId)
-          : null;
+          : run.master
+            ? MASTER_WORKSPACE_KEY
+            : null;
     if (!workspaceKey) return;
 
     // Only focus if the workspace owning this flow is currently active
     const activeTaskId = useTaskStore.getState().activeTaskId;
-    const activeProjectId = useUIStore.getState().activeProjectId;
-    const isActive = run.taskId
-        ? activeTaskId === run.taskId
-        : activeProjectId === run.projectId && !activeTaskId;
+    const { activeProjectId, masterWorkspaceActive } = useUIStore.getState();
+    const isActive = run.master
+        ? masterWorkspaceActive
+        : run.taskId
+          ? !masterWorkspaceActive && activeTaskId === run.taskId
+          : !masterWorkspaceActive && activeProjectId === run.projectId && !activeTaskId;
     if (!isActive) return;
 
     const sessionStore = useSessionStore.getState();

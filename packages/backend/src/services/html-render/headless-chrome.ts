@@ -30,6 +30,35 @@ function clip(value: string): string {
     const end = value.charCodeAt(498);
     return value.slice(0, end >= 0xd800 && end <= 0xdbff ? 498 : 499) + "…";
 }
+
+export function createNulFrameDecoder(onMessage: (raw: string) => void): (chunk: string) => void {
+    const parts: string[] = [];
+    return (chunk: string) => {
+        let start = 0;
+        let end = chunk.indexOf("\0", start);
+        if (end === -1) {
+            if (chunk.length > 0) parts.push(chunk);
+            return;
+        }
+        while (end !== -1) {
+            const slice = chunk.slice(start, end);
+            let raw: string;
+            if (parts.length > 0) {
+                if (slice.length > 0) parts.push(slice);
+                raw = parts.join("");
+                parts.length = 0;
+            } else {
+                raw = slice;
+            }
+            onMessage(raw);
+            start = end + 1;
+            end = chunk.indexOf("\0", start);
+        }
+        if (start < chunk.length) {
+            parts.push(chunk.slice(start));
+        }
+    };
+}
 interface Options {
     theme: HtmlRenderTheme;
     signal: AbortSignal;
@@ -136,18 +165,14 @@ async function withBrowser<T>(
                 }
             });
         output.setEncoding("utf8");
-        let partial = "";
-        output.on("data", (chunk: string) => {
-            partial += chunk;
-            let end: number;
-            while ((end = partial.indexOf("\0")) !== -1) {
-                const raw = partial.slice(0, end);
-                partial = partial.slice(end + 1);
+        output.on(
+            "data",
+            createNulFrameDecoder((raw) => {
                 let msg: Json;
                 try {
                     msg = object(JSON.parse(raw));
                 } catch {
-                    continue;
+                    return;
                 }
                 if (typeof msg.id === "number") {
                     const p = pending.get(msg.id);
@@ -157,11 +182,11 @@ async function withBrowser<T>(
                             new HtmlRenderError("unavailable", String(object(msg.error).message)),
                         );
                     else p?.resolve(object(msg.result));
-                    continue;
+                    return;
                 }
                 const sid = String(msg.sessionId),
                     page = pages.get(sid);
-                if (!page) continue;
+                if (!page) return;
                 const params = object(msg.params);
                 if (msg.method === "Page.loadEventFired") page.loaded?.();
                 if (msg.method === "Fetch.requestPaused") {
@@ -250,8 +275,8 @@ async function withBrowser<T>(
                         ...message,
                         text: clip(message.text.replaceAll(PAGE_URL, "page.html")),
                     });
-            }
-        });
+            }),
+        );
         output.on("end", () => fail(new HtmlRenderError("unavailable", "Chrome pipe closed")));
         opts.signal.addEventListener("abort", abort, { once: true });
         opts.signal.throwIfAborted();

@@ -8,7 +8,9 @@ import {
     CODEX_REASONING_EFFORTS,
 } from "@taskflow/shared";
 import type { AgentLaunchOptions, AgentType } from "@taskflow/shared";
+import { stopProbeTree } from "./cli-probe";
 import { normalizePiLaunchOptions } from "./pi-options";
+import { isWindows } from "./platform";
 import type { fetchPiModels } from "./runtime-detector";
 import { escapeTomlBasicString } from "./internal-agent-skill";
 
@@ -188,6 +190,22 @@ async function feedStdin(sink: Bun.FileSink, input: string | undefined): Promise
     }
 }
 
+async function readStreamText(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
+    const decoder = new TextDecoder();
+    const chunks: string[] = [];
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(decoder.decode(value, { stream: true }));
+        }
+        chunks.push(decoder.decode());
+        return chunks.join("");
+    } finally {
+        reader.releaseLock();
+    }
+}
+
 /** Run an agent one-shot and return its trimmed answer. Throws on failure, timeout or empty output. */
 async function runHeadlessAgent(
     request: HeadlessRunRequest,
@@ -221,15 +239,18 @@ async function runHeadlessAgent(
             stdin: "pipe",
             stdout: "pipe",
             stderr: "pipe",
+            detached: !isWindows(),
         });
         void feedStdin(proc.stdin, stdin);
 
         // Race the run against the timer, as captureCliOutput in runtime-detector.ts
         // does. Killing the CLI is not enough to end the wait: a child process that
         // inherited its pipes keeps them open, so the reads would never settle.
+        const stdoutReader = proc.stdout.getReader();
+        const stderrReader = proc.stderr.getReader();
         const run = Promise.all([
-            new Response(proc.stdout).text(),
-            new Response(proc.stderr).text(),
+            readStreamText(stdoutReader),
+            readStreamText(stderrReader),
             proc.exited,
         ]);
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -243,9 +264,13 @@ async function runHeadlessAgent(
             clearTimeout(timer);
         }
         if (!result) {
-            proc.kill();
             // Abandoned, not awaited; keep a late stream error from going unhandled.
             run.catch(() => {});
+            await Promise.allSettled([
+                stopProbeTree(proc),
+                stdoutReader.cancel(),
+                stderrReader.cancel(),
+            ]);
             throw new Error(`${command} timed out`);
         }
 

@@ -237,14 +237,18 @@ describe("SdkMediaProvider", () => {
         expect(dialog()).toBeNull();
     });
 
-    test("viewerOpen tracks the built-in lightbox and stays false with openViewerOverride", async () => {
+    test("isViewerOpen tracks the built-in lightbox, keeps context referentially stable, and stays false with openViewerOverride", async () => {
         const { transport } = fakeTransport();
         const { render } = mount();
-        const captured: { media: SessionMedia | null } = { media: null };
+        const captured: { media: SessionMedia | null; renders: number } = {
+            media: null,
+            renders: 0,
+        };
         function Capture() {
             const media = useSessionMedia();
             useLayoutEffect(() => {
                 captured.media = media;
+                captured.renders += 1;
             });
             return null;
         }
@@ -253,16 +257,22 @@ describe("SdkMediaProvider", () => {
                 <Capture />
             </SdkMediaProvider>,
         );
-        expect(captured.media?.viewerOpen).toBe(false);
+        const stableMedia = captured.media;
+        const rendersBeforeOpen = captured.renders;
+        expect(captured.media?.isViewerOpen?.()).toBe(false);
 
         const shown = [localMediaItem("blob:a", "a.png", "image/png")];
         await act(async () => captured.media?.openViewer(shown, 0));
-        expect(captured.media?.viewerOpen).toBe(true);
+        expect(captured.media?.isViewerOpen?.()).toBe(true);
+        expect(captured.media).toBe(stableMedia);
+        expect(captured.renders).toBe(rendersBeforeOpen);
 
         await act(async () => captured.media?.closeViewer(shown));
-        expect(captured.media?.viewerOpen).toBe(false);
+        expect(captured.media?.isViewerOpen?.()).toBe(false);
+        expect(captured.media).toBe(stableMedia);
+        expect(captured.renders).toBe(rendersBeforeOpen);
 
-        // With an openViewerOverride, viewerOpen stays false.
+        // With an openViewerOverride, isViewerOpen stays false.
         let overrideCalls = 0;
         await render(
             <SdkMediaProvider
@@ -277,7 +287,7 @@ describe("SdkMediaProvider", () => {
         );
         await act(async () => captured.media?.openViewer(shown, 0));
         expect(overrideCalls).toBe(1);
-        expect(captured.media?.viewerOpen).toBe(false);
+        expect(captured.media?.isViewerOpen?.()).toBe(false);
     });
 
     test("HtmlRenderDialog ignores Escape from its iframe while the image lightbox is open", async () => {
@@ -344,10 +354,10 @@ describe("SdkMediaProvider", () => {
             configurable: true,
         });
 
-        // Open lightbox over the dialog -> viewerOpen becomes true.
+        // Open lightbox over the dialog -> isViewerOpen becomes true.
         const imgItem = [localMediaItem("data:image/png;base64,AAAA", "chart.png", "image/png")];
         await act(async () => captured.media?.openViewer(imgItem, 0));
-        expect(captured.media?.viewerOpen).toBe(true);
+        expect(captured.media?.isViewerOpen?.()).toBe(true);
 
         // Focus iframe and send Escape message from iframe while lightbox is open.
         iframe.focus();
@@ -365,9 +375,9 @@ describe("SdkMediaProvider", () => {
         });
         expect(dialogOpen).toBe(true);
 
-        // Close lightbox -> viewerOpen becomes false, then Escape closes the dialog.
+        // Close lightbox -> isViewerOpen becomes false, then Escape closes the dialog.
         await act(async () => captured.media?.closeViewer(imgItem));
-        expect(captured.media?.viewerOpen).toBe(false);
+        expect(captured.media?.isViewerOpen?.()).toBe(false);
         iframe.focus();
         await act(async () => {
             window.dispatchEvent(

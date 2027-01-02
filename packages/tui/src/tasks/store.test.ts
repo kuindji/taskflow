@@ -99,6 +99,30 @@ describe("TaskDetailStore", () => {
         store.dispose();
     });
 
+    test("only notifies listeners for the selected task and lets live entries win over snapshots", async () => {
+        const net = controlledNet();
+        const store = new TaskDetailStore(net);
+        let notifications = 0;
+        store.onChange(() => {
+            notifications += 1;
+        });
+        store.selectTask("t1");
+        net.emit(MSG.TASK_LOG_ADDED, { taskId: "t2", entry: entry("other", "2026-01-01") });
+        expect(notifications).toBe(0);
+        net.emit(MSG.TASK_LOG_ADDED, { taskId: "t1", entry: entry("same", "2026-01-02") });
+        expect(notifications).toBe(1);
+
+        const loading = store.loadLogs("t1");
+        net.emit(MSG.TASK_LOG_ADDED, {
+            taskId: "t1",
+            entry: { ...entry("same", "2026-01-02"), message: "live-version" },
+        });
+        net.resolve("t1", [{ ...entry("same", "2026-01-02"), message: "snapshot-version" }]);
+        await loading;
+        expect(store.logsFor("t1")[0]?.message).toBe("live-version");
+        store.dispose();
+    });
+
     test("returns backend records for task and attribute mutations", async () => {
         const net = controlledNet();
         const store = new TaskDetailStore(net);

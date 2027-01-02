@@ -31,7 +31,7 @@ function isWebContents(value: unknown): value is WebContents {
 export function createElectronViewFactory(deps: {
     getMainWindow(): BrowserWindow | null;
     getTabHost(): TabHost;
-}): ViewFactory & { isParkWindow(window: BrowserWindow): boolean } {
+}): ViewFactory & { installPolicy(): void; isParkWindow(window: BrowserWindow): boolean } {
     let parkWindow: BrowserWindow | null = null;
     let policyInstalled = false;
     const targets = new Map<number, Promise<string>>();
@@ -324,6 +324,7 @@ export function createElectronViewFactory(deps: {
             );
             return ids.filter((id): id is string => id !== null);
         },
+        installPolicy,
         isParkWindow: (window) => window === parkWindow,
     };
 }

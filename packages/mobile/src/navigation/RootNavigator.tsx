@@ -1,7 +1,7 @@
 import { useIsFocused } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { closedChatOwner, useMobileStore } from "@taskflow/mobile-core";
-import { type ReactElement, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { type ReactElement, useEffect, useState, useSyncExternalStore } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -10,7 +10,6 @@ import { IncompatibleScreen } from "../connection/IncompatibleScreen";
 import { PairScreen } from "../connection/PairScreen";
 import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
-import { buildAttentionList } from "../lib/attention-list";
 import { homeChrome, startsConnection, type HomeTab } from "../lib/home-tabs";
 import { chatsEntry, isRegularWidth } from "../lib/layout";
 import { useSessionContext, useSessionPlace } from "../lib/use-session-context";
@@ -23,7 +22,6 @@ import { LicenseScreen, LicensesScreen } from "../settings/LicensesScreen";
 import { SettingsScreen } from "../settings/SettingsScreen";
 import { ArchivedScreen } from "../sidebar/ArchivedScreen";
 import { StatusDot } from "../sidebar/StatusDot";
-import { useMasterWorkspace, useSidebarSections } from "../sidebar/useSidebarSections";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { DropdownHost } from "../ui/Dropdown";
@@ -46,9 +44,6 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
     const openSettings = () => setSelected("settings");
     const openLicenses = () => navigation.navigate("Licenses");
     const regular = isRegularWidth(useWindowDimensions().width);
-    const sections = useSidebarSections();
-    const master = useMasterWorkspace();
-    const waiting = useMemo(() => buildAttentionList(sections, master), [sections, master]);
 
     const view = useSyncExternalStore(homeView.subscribe, homeView.get);
 
@@ -106,7 +101,7 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
             view={view}
             onViewChange={homeView.set}
             problem={problem}
-            renderSide={(projects) => (
+            renderSide={(projects, waiting) => (
                 <HomeTabs
                     selected={selected}
                     onSelect={setSelected}

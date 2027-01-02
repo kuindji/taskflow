@@ -114,7 +114,8 @@ class Notifications {
     }
 
     private rebuild(): void {
-        for (const child of [...this.renderable.getChildren()]) child.destroy();
+        if (this.renderable.isDestroyed) return;
+        for (const child of [...this.renderable.getChildren()]) child.destroyRecursively();
         this.renderable.add(
             new TextRenderable(this.deps.renderer, { content: " Notifications", height: 1 }),
         );
@@ -159,7 +160,7 @@ class Notifications {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

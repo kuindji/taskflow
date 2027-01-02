@@ -543,4 +543,35 @@ describe("fenced code blocks", () => {
         );
         expect(tokens.find((el) => el.textContent === "Int")).toBeTruthy();
     });
+
+    test("defers Prism highlighting inside the active streaming tail until completed or finished", async () => {
+        const h = await mount("```ts\nconst answer = 42;\n```", { isStreaming: true });
+        expect(h.container.querySelector("code.language-ts")).not.toBeNull();
+        expect(h.container.querySelectorAll("span.token")).toHaveLength(0);
+
+        // Once another block starts after a blank line, the completed first block highlights
+        // while a new code block in the streaming tail stays plain.
+        await h.render("```ts\nconst answer = 42;\n```\n\n```ts\nconst pending = 99;\n```", {
+            isStreaming: true,
+        });
+        const codeBlocks = Array.from(h.container.querySelectorAll("code.language-ts"));
+        expect(codeBlocks).toHaveLength(2);
+        expect(codeBlocks[0]?.querySelectorAll("span.token").length).toBeGreaterThan(0);
+        expect(codeBlocks[1]?.querySelectorAll("span.token")).toHaveLength(0);
+
+        // Once streaming finishes, the tail block highlights too.
+        await h.render("```ts\nconst answer = 42;\n```\n\n```ts\nconst pending = 99;\n```", {
+            isStreaming: false,
+        });
+        const finalBlocks = Array.from(h.container.querySelectorAll("code.language-ts"));
+        expect(finalBlocks[1]?.querySelectorAll("span.token").length).toBeGreaterThan(0);
+    });
+
+    test("falls back to plain code when a fenced block exceeds the char or line cap", async () => {
+        const manyLines = Array.from({ length: 501 }, (_, i) => `const x${i} = ${i};`).join("\n");
+        const { container } = await mount(`\`\`\`ts\n${manyLines}\n\`\`\``);
+        const code = container.querySelector("code.language-ts");
+        expect(code).not.toBeNull();
+        expect(code?.querySelectorAll("span.token")).toHaveLength(0);
+    });
 });

@@ -489,7 +489,16 @@ export function createServer(
                     }
                     let request: WsRequest;
                     try {
-                        request = JSON.parse(raw) as WsRequest;
+                        const parsed: unknown = JSON.parse(raw);
+                        if (
+                            typeof parsed !== "object" ||
+                            parsed === null ||
+                            Array.isArray(parsed)
+                        ) {
+                            ws.send(JSON.stringify({ error: "Invalid request frame" }));
+                            return;
+                        }
+                        request = parsed as WsRequest;
                     } catch {
                         ws.send(JSON.stringify({ error: "Invalid JSON" }));
                         return;
@@ -519,7 +528,7 @@ export function createServer(
                                 return;
                             }
                         }
-                        if (!request.correlationId) return;
+                        if (!request?.correlationId) return;
                         const response: WsResponse = {
                             correlationId: request.correlationId,
                             type: request.type,

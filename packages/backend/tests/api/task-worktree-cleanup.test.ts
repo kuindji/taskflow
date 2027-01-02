@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
-import type { Task } from "@taskflow/shared";
+import type { Task, WsEvent } from "@taskflow/shared";
+import { MSG } from "@taskflow/shared";
 import { createBranchService } from "../../src/services/branch-service";
 import type { GitService } from "../../src/services/git-service";
 import { ApiRouter } from "../../src/api/router";
@@ -21,6 +22,7 @@ describe("HTTP task worktree cleanup", () => {
     let removeError: Error | undefined;
     let branchError: Error | undefined;
     let changedFiles: string[];
+    let broadcasted: WsEvent[];
     beforeEach(async () => {
         root = await realpath(await mkdtemp(join(tmpdir(), "taskflow-http-cleanup-")));
         store = new TaskStore({
@@ -40,6 +42,7 @@ describe("HTTP task worktree cleanup", () => {
         removeError = undefined;
         branchError = undefined;
         changedFiles = [];
+        broadcasted = [];
         const gitService = {
             async isBranchMerged() {
                 return true;
@@ -72,8 +75,13 @@ describe("HTTP task worktree cleanup", () => {
             },
             gitService: gitService as unknown as GitService,
             ptyManager: {} as never,
-            broadcast: () => {},
-            flowStore: { getFlowRunsForOwner: async () => [] } as never,
+            broadcast: (event) => {
+                broadcasted.push(event);
+            },
+            flowStore: {
+                getFlowRunsForOwner: async () => [],
+                getAllActiveRuns: async () => [],
+            } as never,
             flowRunner: {} as never,
         });
     });
@@ -245,5 +253,65 @@ describe("HTTP task worktree cleanup", () => {
         expect((await create({ description: "x", parentId: "missing" })).status).toBe(400);
         expect((await create({ description: "x", parentId: child.id })).status).toBe(400);
         expect(await store.getSubtasks(child.id)).toEqual([]);
+    });
+    it("disabling a worktree preserves existingBranch, clears metadata on success, and rejects re-enable when missing", async () => {
+        const record = await store.createTask({
+            projectId,
+            title: "Existing",
+            description: "",
+            worktree: {
+                enabled: true,
+                path: join(root, "linked"),
+                branch: "feature/existing",
+                pr: { number: 1, url: "https://example.com/1" },
+                existingBranch: true,
+            },
+        });
+        const disableRes = await router.handle(
+            new Request(`http://localhost/api/tasks/${record.id}/worktree`, {
+                method: "PATCH",
+                body: JSON.stringify({ enabled: false }),
+            }),
+        );
+        expect(disableRes?.status).toBe(200);
+        expect(removed).toEqual([join(root, "linked")]);
+        expect(branches).toEqual([]);
+        const updated = await store.getTask(record.id);
+        expect(updated?.worktree).toEqual({ enabled: false, path: null, branch: null, pr: null });
+
+        const reenableRes = await router.handle(
+            new Request(`http://localhost/api/tasks/${record.id}/worktree`, {
+                method: "PATCH",
+                body: JSON.stringify({ enabled: true }),
+            }),
+        );
+        expect(reenableRes?.status).toBe(409);
+    });
+    it("disabling a worktree propagates removal failures without clearing metadata", async () => {
+        const record = await task();
+        removeError = new Error("worktree locked");
+        const res = await router.handle(
+            new Request(`http://localhost/api/tasks/${record.id}/worktree`, {
+                method: "PATCH",
+                body: JSON.stringify({ enabled: false }),
+            }),
+        );
+        expect(res?.status).toBe(500);
+        const still = await store.getTask(record.id);
+        expect(still?.worktree.enabled).toBe(true);
+        expect(still?.worktree.path).toBe(join(root, "linked"));
+    });
+    it("archiving a parent task over HTTP broadcasts TASK_UPDATED for archived subtasks too", async () => {
+        const parent = await task();
+        const child = await task(parent.id);
+        broadcasted = [];
+        const res = await router.handle(
+            new Request(`http://localhost/api/tasks/${parent.id}/archive`, { method: "POST" }),
+        );
+        expect(res?.status).toBe(200);
+        const updatedIds = broadcasted
+            .filter((e) => e.type === MSG.TASK_UPDATED)
+            .map((e) => (e.payload as Task).id);
+        expect(updatedIds).toEqual([parent.id, child.id]);
     });
 });

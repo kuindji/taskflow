@@ -126,8 +126,11 @@ export function SimPane({
         ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     }, []);
 
+    const tabId = simTabId ? tab?.id : undefined;
+
     // Track stage container size for aspect-ratio fitting
     useEffect(() => {
+        if (!tabId) return;
         const stage = stageRef.current;
         if (!stage) return;
         const measure = () => {
@@ -146,11 +149,12 @@ export function SimPane({
             observer.disconnect();
             window.removeEventListener("resize", measure);
         };
-    }, []);
+    }, [tabId]);
 
     // Size canvas backing store with DPR and repaint the retained latest frame immediately
     // so resizing a split divider never blanks a static simulator screen.
     useEffect(() => {
+        if (!tabId) return;
         const canvas = canvasRef.current;
         if (!canvas || fitted.width <= 0 || fitted.height <= 0) return;
         const dpr = Math.max(1, window.devicePixelRatio || 1);
@@ -161,7 +165,7 @@ export function SimPane({
             canvas.height = backingH;
         }
         paintBitmap(latestBitmapRef.current);
-    }, [fitted.width, fitted.height, paintBitmap]);
+    }, [tabId, fitted.width, fitted.height, paintBitmap]);
 
     // Dispose retained bitmap and wheel timer on unmount
     useEffect(() => {
@@ -177,7 +181,6 @@ export function SimPane({
     }, []);
 
     // Connect stream WebSocket while visible and tab exists
-    const tabId = tab?.id;
     useEffect(() => {
         if (!visible || !simTabId || !backendId || !tabId) {
             releaseLocalHeldInputs();

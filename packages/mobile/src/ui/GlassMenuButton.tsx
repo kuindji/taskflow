@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { useEffect, useRef, type ReactElement } from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 
 import { GlassIconButton } from "./GlassSurface";
@@ -14,6 +14,8 @@ interface GlassMenuButtonProps<T extends string = string> extends ActionMenuSett
     bare?: boolean;
     /** Called right before toggling the menu open so callers can refresh timestamps or state. */
     onBeforeOpen?: () => void;
+    /** Called when the popover's open state transitions. */
+    onOpenChange?: (open: boolean) => void;
     style?: StyleProp<ViewStyle>;
 }
 
@@ -28,10 +30,19 @@ export function GlassMenuButton<T extends string = string>({
     iconSize,
     bare,
     onBeforeOpen,
+    onOpenChange,
     style,
     ...settings
 }: GlassMenuButtonProps<T>): ReactElement {
     const { anchorRef, focusRef, isOpen, unavailable, toggle } = useActionMenu(settings);
+    const wasOpenRef = useRef(false);
+
+    useEffect(() => {
+        if (wasOpenRef.current !== isOpen) {
+            wasOpenRef.current = isOpen;
+            onOpenChange?.(isOpen);
+        }
+    }, [isOpen, onOpenChange]);
 
     const handlePress = () => {
         if (unavailable) return;

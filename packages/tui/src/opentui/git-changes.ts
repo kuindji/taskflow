@@ -143,10 +143,11 @@ class GitChanges {
     }
 
     private clear(parent: BoxRenderable): void {
-        for (const child of [...parent.getChildren()]) child.destroy();
+        for (const child of [...parent.getChildren()]) child.destroyRecursively();
     }
 
     private rebuild(): void {
+        if (this.renderable.isDestroyed) return;
         this.clear(this.filesPane);
         this.clear(this.diffPane);
         const branch = this.status?.branch ?? "no branch";
@@ -224,7 +225,7 @@ class GitChanges {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

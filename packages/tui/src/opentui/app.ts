@@ -604,6 +604,7 @@ class OpenTuiApp {
 
     private async loadSystemInfo(): Promise<void> {
         const info = await this.deps.net.request<SystemInfo>(MSG.SYSTEM_INFO);
+        if (this.destroyed) return;
         this.schedulerEnabled = info.schedulerEnabled;
         if (this.mainView === "schedules") this.openSchedules();
     }
@@ -738,7 +739,7 @@ class OpenTuiApp {
     }
 
     private clearChildren(parent: BoxRenderable): void {
-        for (const child of [...parent.getChildren()]) child.destroy();
+        for (const child of [...parent.getChildren()]) child.destroyRecursively();
     }
 
     private rebuildSidebar(): void {
@@ -1024,12 +1025,14 @@ class OpenTuiApp {
         }
         if (this.sidebarMode === "archive" && !ARCHIVE_COMMANDS.has(command.kind)) return;
         switch (command.kind) {
-            case "move":
+            case "move": {
                 if (this.rows.length === 0) return;
-                this.selected = Math.max(
+                const next = Math.max(
                     0,
                     Math.min(this.rows.length - 1, this.selected + command.delta),
                 );
+                if (next === this.selected) return;
+                this.selected = next;
                 this.selectedOwnerState = this.rows[this.selected].owner;
                 this.rebuildSidebar();
                 this.deps.onOwnerChange?.(
@@ -1042,6 +1045,7 @@ class OpenTuiApp {
                     .catch(() => undefined)
                     .then(() => this.syncProductView());
                 break;
+            }
             case "select-tab":
                 if (command.index >= this.sessions.length) return;
                 this.activeSession = command.index;
@@ -1344,27 +1348,31 @@ class OpenTuiApp {
         taskId: string,
         field: "description" | "notes",
     ): Promise<void> {
-        if (this.productView !== view || !this.deps.onEditTaskText) return;
+        if (this.destroyed || this.productView !== view || !this.deps.onEditTaskText) return;
         const task = this.deps.store.taskById(taskId);
         if (!task) return;
         if (!(await this.confirmTerminalEditor(`${field}.txt`))) return;
+        if (this.destroyed || this.productView !== view) return;
         view.setPending(true);
         try {
             const updated = await this.deps.onEditTaskText(task, field);
+            if (this.destroyed) return;
             if (updated) this.deps.store.applyServerTask(updated);
-            else view.setPending(false);
+            else if (this.productView === view) view.setPending(false);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not edit task: ${this.errorMessage(error)}`);
         }
     }
 
     private async updateTaskTitle(view: TaskDetail, taskId: string, title: string): Promise<void> {
-        if (this.productView !== view || !this.deps.taskStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.taskStore) return;
         try {
-            this.deps.store.applyServerTask(
-                await this.deps.taskStore.update({ id: taskId, title }),
-            );
+            const updated = await this.deps.taskStore.update({ id: taskId, title });
+            if (this.destroyed) return;
+            this.deps.store.applyServerTask(updated);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not update task: ${this.errorMessage(error)}`);
         }
     }
@@ -1375,12 +1383,13 @@ class OpenTuiApp {
         name: string,
         value: string,
     ): Promise<void> {
-        if (this.productView !== view || !this.deps.taskStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.taskStore) return;
         try {
-            this.deps.store.applyServerTask(
-                await this.deps.taskStore.createAttribute({ taskId, name, value }),
-            );
+            const updated = await this.deps.taskStore.createAttribute({ taskId, name, value });
+            if (this.destroyed) return;
+            this.deps.store.applyServerTask(updated);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not create attribute: ${this.errorMessage(error)}`);
         }
     }
@@ -1391,12 +1400,13 @@ class OpenTuiApp {
         attrId: string,
         value: string,
     ): Promise<void> {
-        if (this.productView !== view || !this.deps.taskStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.taskStore) return;
         try {
-            this.deps.store.applyServerTask(
-                await this.deps.taskStore.updateAttribute({ taskId, attrId, value }),
-            );
+            const updated = await this.deps.taskStore.updateAttribute({ taskId, attrId, value });
+            if (this.destroyed) return;
+            this.deps.store.applyServerTask(updated);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not update attribute: ${this.errorMessage(error)}`);
         }
     }
@@ -1406,46 +1416,55 @@ class OpenTuiApp {
         taskId: string,
         attrId: string,
     ): Promise<void> {
-        if (this.productView !== view || !this.deps.taskStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.taskStore) return;
         try {
-            this.deps.store.applyServerTask(
-                await this.deps.taskStore.deleteAttribute({ taskId, attrId }),
-            );
+            const updated = await this.deps.taskStore.deleteAttribute({ taskId, attrId });
+            if (this.destroyed) return;
+            this.deps.store.applyServerTask(updated);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not delete attribute: ${this.errorMessage(error)}`);
         }
     }
 
     private async toggleTaskPin(view: TaskDetail, taskId: string): Promise<void> {
-        if (this.productView !== view || !this.deps.taskStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.taskStore) return;
         const task = this.deps.store.taskById(taskId);
         if (!task) return;
         view.setPending(true);
         try {
-            this.deps.store.applyServerTask(
-                await this.deps.taskStore.update({ id: task.id, pinned: !task.pinned }),
-            );
+            const updated = await this.deps.taskStore.update({
+                id: task.id,
+                pinned: !task.pinned,
+            });
+            if (this.destroyed) return;
+            this.deps.store.applyServerTask(updated);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not update task: ${this.errorMessage(error)}`);
         }
     }
 
     private async archiveTask(view: TaskDetail, taskId: string): Promise<void> {
-        if (this.productView !== view || !this.deps.taskStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.taskStore) return;
         const task = this.deps.store.taskById(taskId);
         if (!task) return;
         const confirmed = await this.askProductConfirm(
             "Archive task",
             `Archive ${task.title}? This closes its sessions and active flows.`,
         );
-        if (!confirmed || this.productView !== view) return;
+        if (!confirmed || this.destroyed || this.productView !== view) return;
         view.setPending(true);
         try {
             const archived = await this.deps.taskStore.archive(task.id);
-            this.selectedOwnerState = { kind: "project", projectId: task.projectId };
-            this.showSessions();
+            if (this.destroyed) return;
+            if (this.productView === view) {
+                this.selectedOwnerState = { kind: "project", projectId: task.projectId };
+                this.showSessions();
+            }
             this.deps.store.applyServerTask(archived);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not archive task: ${this.errorMessage(error)}`);
         }
     }
@@ -1482,7 +1501,7 @@ class OpenTuiApp {
     }
 
     private async useMainCheckout(view: TaskDetail, taskId: string): Promise<void> {
-        if (this.productView !== view || !this.deps.taskStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.taskStore) return;
         const recovery = this.failedWorktreeRecovery(taskId);
         const root = recovery ? this.deps.store.taskById(recovery.rootTaskId) : null;
         if (!recovery || !root) return;
@@ -1493,13 +1512,14 @@ class OpenTuiApp {
             "Use main checkout",
             `Stop using the failed worktree for ${scope}? New sessions run in the project's main checkout; the failed checkout stays on disk.`,
         );
-        if (!confirmed || this.productView !== view) return;
+        if (!confirmed || this.destroyed || this.productView !== view) return;
         view.setPending(true);
         try {
-            this.deps.store.applyServerTask(
-                await this.deps.taskStore.disableFailedWorktree(recovery.rootTaskId),
-            );
+            const updated = await this.deps.taskStore.disableFailedWorktree(recovery.rootTaskId);
+            if (this.destroyed) return;
+            this.deps.store.applyServerTask(updated);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not switch to the main checkout: ${this.errorMessage(error)}`);
         }
     }
@@ -1540,18 +1560,24 @@ class OpenTuiApp {
         view: TaskCreate,
         payload: import("@taskflow/shared").TaskCreatePayload,
     ): Promise<void> {
-        if (this.taskCreate !== view || !this.deps.taskStore) return;
+        if (this.destroyed || this.taskCreate !== view || !this.deps.taskStore) return;
         try {
             const created = await this.deps.taskStore.create(payload);
-            this.selectedOwnerState = {
-                kind: "task",
-                taskId: created.id,
-                projectId: created.projectId,
-            };
-            this.closeTaskCreate(view);
-            this.deps.store.applyServerTask(created);
-            this.openTaskDetail();
+            if (this.destroyed) return;
+            if (this.taskCreate === view) {
+                this.selectedOwnerState = {
+                    kind: "task",
+                    taskId: created.id,
+                    projectId: created.projectId,
+                };
+                this.closeTaskCreate(view);
+                this.deps.store.applyServerTask(created);
+                this.openTaskDetail();
+            } else {
+                this.deps.store.applyServerTask(created);
+            }
         } catch (error) {
+            if (this.destroyed || this.taskCreate !== view) return;
             view.setError(`Could not create task: ${this.errorMessage(error)}`);
         }
     }
@@ -1848,10 +1874,11 @@ class OpenTuiApp {
         view: Settings,
         payload: import("@taskflow/shared").SettingsUpdatePayload,
     ): Promise<void> {
-        if (this.productView !== view || !this.deps.settingsStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.settingsStore) return;
         try {
             await this.deps.settingsStore.update(payload);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not save setting: ${this.errorMessage(error)}`);
         }
     }
@@ -1876,34 +1903,39 @@ class OpenTuiApp {
         view: Notifications,
         notification: Notification,
     ): Promise<void> {
-        if (this.productView !== view || !this.deps.notificationStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.notificationStore) return;
         if (notification.read) return;
         view.setPending(true);
         try {
             await this.deps.notificationStore.markRead(notification.id);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not mark notification read: ${this.errorMessage(error)}`);
         }
     }
 
     private async markAllNotificationsRead(view: Notifications): Promise<void> {
-        if (this.productView !== view || !this.deps.notificationStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.notificationStore) return;
         view.setPending(true);
         try {
             await this.deps.notificationStore.markAllRead();
+            if (this.destroyed || this.productView !== view) return;
             if (this.deps.notificationStore.unreadCount === 0) view.setPending(false);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not mark notifications read: ${this.errorMessage(error)}`);
         }
     }
 
     private async clearReadNotifications(view: Notifications): Promise<void> {
-        if (this.productView !== view || !this.deps.notificationStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.notificationStore) return;
         view.setPending(true);
         try {
             await this.deps.notificationStore.clearRead();
+            if (this.destroyed || this.productView !== view) return;
             view.setPending(false);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not clear notifications: ${this.errorMessage(error)}`);
         }
     }
@@ -1963,10 +1995,11 @@ class OpenTuiApp {
     }
 
     private async loadGitDiff(view: GitChanges, change: GitChange): Promise<void> {
-        if (this.productView !== view || !this.deps.gitStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.gitStore) return;
         try {
             await this.deps.gitStore.loadDiff(change);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not load diff: ${this.errorMessage(error)}`);
         }
     }
@@ -1976,28 +2009,30 @@ class OpenTuiApp {
         operation: "stage" | "unstage",
         change: GitChange,
     ): Promise<void> {
-        if (this.productView !== view || !this.deps.gitStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.gitStore) return;
         view.setPending(true);
         try {
             if (operation === "stage") await this.deps.gitStore.stage(change);
             else await this.deps.gitStore.unstage(change);
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not ${operation} file: ${this.errorMessage(error)}`);
         }
     }
 
     private async mutateAllGit(view: GitChanges, operation: "stage" | "unstage"): Promise<void> {
-        if (this.productView !== view || !this.deps.gitStore) return;
+        if (this.destroyed || this.productView !== view || !this.deps.gitStore) return;
         const confirmed = await this.askProductConfirm(
             operation === "stage" ? "Stage all files" : "Unstage all files",
             `${operation === "stage" ? "Stage" : "Unstage"} every changed file?`,
         );
-        if (!confirmed || this.productView !== view) return;
+        if (!confirmed || this.destroyed || this.productView !== view) return;
         view.setPending(true);
         try {
             if (operation === "stage") await this.deps.gitStore.stage();
             else await this.deps.gitStore.unstage();
         } catch (error) {
+            if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not ${operation} files: ${this.errorMessage(error)}`);
         }
     }
@@ -2022,20 +2057,25 @@ class OpenTuiApp {
     }
 
     private async generateGitCommitMessage(view: GitCommit): Promise<void> {
-        if (this.gitCommit !== view || !this.deps.gitStore) return;
+        if (this.destroyed || this.gitCommit !== view || !this.deps.gitStore) return;
         try {
-            view.setGenerated(await this.deps.gitStore.generateMessage());
+            const generated = await this.deps.gitStore.generateMessage();
+            if (this.destroyed || this.gitCommit !== view) return;
+            view.setGenerated(generated);
         } catch (error) {
+            if (this.destroyed || this.gitCommit !== view) return;
             view.setError(`Could not generate message: ${this.errorMessage(error)}`);
         }
     }
 
     private async submitGitCommit(view: GitCommit, message: string): Promise<void> {
-        if (this.gitCommit !== view || !this.deps.gitStore) return;
+        if (this.destroyed || this.gitCommit !== view || !this.deps.gitStore) return;
         try {
             await this.deps.gitStore.commit(message);
+            if (this.destroyed || this.gitCommit !== view) return;
             this.closeGitCommit(view);
         } catch (error) {
+            if (this.destroyed || this.gitCommit !== view) return;
             view.setError(`Could not commit: ${this.errorMessage(error)}`);
         }
     }
@@ -2110,15 +2150,20 @@ class OpenTuiApp {
     ): Promise<void> {
         const library = this.productView instanceof FlowLibrary ? this.productView : null;
         library?.setPending(true);
+        const owner = this.selectedOwnerState;
         try {
             await this.deps.flowStore?.startFlow({
-                ...ownerRequest(this.selectedOwnerState),
+                ...ownerRequest(owner),
                 flowId: flow.id,
                 inputValues,
             });
-            this.pendingFlowOwnerKey = ownerKey(this.selectedOwnerState);
-            this.showSessions();
+            if (this.destroyed) return;
+            this.pendingFlowOwnerKey = ownerKey(owner);
+            if (library === null || this.productView === library) {
+                this.showSessions();
+            }
         } catch (error) {
+            if (this.destroyed || (library !== null && this.productView !== library)) return;
             library?.setError(`Could not start flow: ${this.errorMessage(error)}`);
         }
     }
@@ -2130,9 +2175,14 @@ class OpenTuiApp {
             ? this.deps.onRunAction(this.selectedOwnerState, action)
             : Promise.reject(new Error("Action runner unavailable"));
         void run.then(
-            () => this.showSessions(),
-            (error: unknown) =>
-                library?.setError(`Could not run action: ${this.errorMessage(error)}`),
+            () => {
+                if (this.destroyed || (library !== null && this.productView !== library)) return;
+                this.showSessions();
+            },
+            (error: unknown) => {
+                if (this.destroyed || (library !== null && this.productView !== library)) return;
+                library?.setError(`Could not run action: ${this.errorMessage(error)}`);
+            },
         );
     }
 
@@ -2141,14 +2191,17 @@ class OpenTuiApp {
         record: FlowDefinition | ActionDefinition | null,
     ): Promise<void> {
         if (!this.deps.onEditRecord) return;
+        const library = this.productView instanceof FlowLibrary ? this.productView : null;
         const kind = tab === "flows" ? "flow" : "action";
         if (!(await this.confirmTerminalEditor(`${kind}.yaml`))) return;
-        const library = this.productView instanceof FlowLibrary ? this.productView : null;
+        if (this.destroyed || (library !== null && this.productView !== library)) return;
         library?.setPending(true);
         try {
             await this.deps.onEditRecord(kind, record, this.selectedOwnerState);
+            if (this.destroyed || (library !== null && this.productView !== library)) return;
             library?.setPending(false);
         } catch (error) {
+            if (this.destroyed || (library !== null && this.productView !== library)) return;
             library?.setError(this.errorMessage(error));
         }
     }
@@ -2157,15 +2210,18 @@ class OpenTuiApp {
         tab: LibraryTab,
         record: FlowDefinition | ActionDefinition,
     ): Promise<void> {
+        const library = this.productView instanceof FlowLibrary ? this.productView : null;
         const confirmed = await this.askProductConfirm("Delete record", `Delete ${record.name}?`);
         if (!confirmed || !this.deps.flowStore) return;
-        const library = this.productView instanceof FlowLibrary ? this.productView : null;
+        if (this.destroyed || (library !== null && this.productView !== library)) return;
         library?.setPending(true);
         try {
             if (tab === "flows") await this.deps.flowStore.deleteFlow(record.id);
             else await this.deps.flowStore.deleteAction(record.id);
+            if (this.destroyed || (library !== null && this.productView !== library)) return;
             library?.setPending(false);
         } catch (error) {
+            if (this.destroyed || (library !== null && this.productView !== library)) return;
             library?.setError(this.errorMessage(error));
         }
     }
@@ -2235,7 +2291,9 @@ class OpenTuiApp {
 
     private async editSchedule(schedule: Schedule | null): Promise<void> {
         if (!this.deps.onEditRecord) return;
+        const view = this.productView;
         if (!(await this.confirmTerminalEditor("schedule.yaml"))) return;
+        if (this.destroyed || this.productView !== view) return;
         await this.deps.onEditRecord("schedule", schedule, this.selectedOwnerState);
     }
 
@@ -2280,6 +2338,7 @@ class OpenTuiApp {
     }
 
     private syncProductView(): void {
+        if (this.destroyed) return;
         const flowStore = this.deps.flowStore;
         if (this.productView instanceof TaskDetail) {
             if (this.selectedOwnerState.kind !== "task") {
@@ -2505,6 +2564,7 @@ class OpenTuiApp {
                   })
                   .then(() => undefined);
         void resume.catch((error: unknown) => {
+            if (this.destroyed) return;
             this.resumePending.delete(session.id);
             this.resumeErrors.set(session.id, this.errorMessage(error));
             this.updateStatusNotice();
@@ -2847,7 +2907,7 @@ class OpenTuiApp {
         if (!this.emptyState.isDestroyed) this.emptyState.destroy();
         if (!this.sdkState.isDestroyed) this.sdkState.destroy();
         if (!this.statusNotice.isDestroyed) this.statusNotice.destroy();
-        this.root.destroy();
+        this.root.destroyRecursively();
     }
 }
 

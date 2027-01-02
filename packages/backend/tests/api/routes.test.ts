@@ -673,7 +673,10 @@ describe("task creation and cleanup routes", () => {
                 events.push(event);
             },
             settingsStore: new SettingsStore(join(tempDir, "settings.json")),
-            flowStore: { getFlowRunsForOwner: async () => [] } as never,
+            flowStore: {
+                getFlowRunsForOwner: async () => [],
+                getAllActiveRuns: async () => [],
+            } as never,
             flowRunner: {} as never,
             gitService: {} as never,
             agents: [],

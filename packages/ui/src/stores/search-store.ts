@@ -118,13 +118,46 @@ function settleBulkReplace(replacedCount: number, filePath?: string): void {
     }
 }
 
-/** Bumped by every search and by a detach of the searched machine: a late answer is dropped. */
+/** Bumped by every search, cancel, clear, and detach of the searched machine: a late answer is dropped. */
 let searchGeneration = 0;
 /** The machine the running search asked, until its answer lands. */
 let pendingSearchBackendId: string | null = null;
 /** The client-generated search id of the currently running search, for in-flight cancellation. */
 let inFlightSearchId: string | null = null;
 let inFlightSearchBackendId: string | null = null;
+
+function takeCancelTarget(): { cancelId: string; cancelBackendId: string } | null {
+    const activeId = inFlightSearchId;
+    const activeBackendId = inFlightSearchBackendId;
+    inFlightSearchId = null;
+    inFlightSearchBackendId = null;
+    pendingSearchBackendId = null;
+    const { searchId, searchBackendId } = useSearchStore.getState();
+    const cancelId = activeId ?? searchId;
+    const cancelBackendId = activeId ? activeBackendId : searchBackendId;
+    if (searchId !== null) {
+        useSearchStore.setState({ searchId: null });
+    }
+    if (!cancelId || !cancelBackendId) return null;
+    return { cancelId, cancelBackendId };
+}
+
+async function cancelActiveSearch(generation: number, clearSearching: boolean): Promise<void> {
+    const target = takeCancelTarget();
+    if (target) {
+        try {
+            // Only the machine that issued the id knows it: never the open workspace's.
+            await sendRequest(target.cancelBackendId, MSG.SEARCH_CANCEL, {
+                searchId: target.cancelId,
+            });
+        } catch {
+            // Ignore cancel errors
+        }
+    }
+    if (clearSearching && generation === searchGeneration) {
+        useSearchStore.setState({ searching: false });
+    }
+}
 
 export const useSearchStore = create<SearchStore>((set, get) => ({
     query: "",
@@ -168,6 +201,34 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
     },
 
     async search(backendId, rootPath) {
+        const generation = ++searchGeneration;
+        const initialState = get();
+        if (!initialState.query) {
+            const target = takeCancelTarget();
+            if (target) {
+                void sendRequest(target.cancelBackendId, MSG.SEARCH_CANCEL, {
+                    searchId: target.cancelId,
+                }).catch(() => {});
+            }
+            set({
+                results: [],
+                totalMatches: 0,
+                truncated: false,
+                searchId: null,
+                searchBackendId: null,
+                searchRoot: null,
+                searchedWith: null,
+                searching: false,
+                error: null,
+            });
+            return;
+        }
+
+        if (initialState.searchId || inFlightSearchId) {
+            await cancelActiveSearch(generation, false);
+        }
+
+        if (generation !== searchGeneration) return;
         const state = get();
         if (!state.query) {
             set({
@@ -178,16 +239,12 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
                 searchBackendId: null,
                 searchRoot: null,
                 searchedWith: null,
+                searching: false,
                 error: null,
             });
             return;
         }
 
-        if (state.searchId || inFlightSearchId) {
-            await get().cancel();
-        }
-
-        const generation = ++searchGeneration;
         const clientSearchId = crypto.randomUUID();
         pendingSearchBackendId = backendId;
         inFlightSearchId = clientSearchId;
@@ -246,24 +303,8 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
     },
 
     async cancel() {
-        const activeId = inFlightSearchId;
-        const activeBackendId = inFlightSearchBackendId;
-        inFlightSearchId = null;
-        inFlightSearchBackendId = null;
-        const { searchId, searchBackendId } = get();
-        const cancelId = activeId ?? searchId;
-        const cancelBackendId = activeId ? activeBackendId : searchBackendId;
-        if (cancelId) {
-            try {
-                // Only the machine that issued the id knows it: never the open workspace's.
-                if (cancelBackendId) {
-                    await sendRequest(cancelBackendId, MSG.SEARCH_CANCEL, { searchId: cancelId });
-                }
-            } catch {
-                // Ignore cancel errors
-            }
-            set({ searchId: null, searching: false });
-        }
+        const generation = ++searchGeneration;
+        await cancelActiveSearch(generation, true);
     },
 
     async replaceMatch(filePath, match) {
@@ -391,8 +432,13 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
     },
 
     clear() {
-        inFlightSearchId = null;
-        inFlightSearchBackendId = null;
+        ++searchGeneration;
+        const target = takeCancelTarget();
+        if (target) {
+            void sendRequest(target.cancelBackendId, MSG.SEARCH_CANCEL, {
+                searchId: target.cancelId,
+            }).catch(() => {});
+        }
         set({
             query: "",
             replacement: "",

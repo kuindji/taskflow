@@ -30,53 +30,118 @@ function decodeBase64(value: string): string | null {
     }
 }
 
-function partialPrefixAtEnd(value: string): string {
-    const limit = Math.min(value.length, OSC52_PREFIX.length - 1);
+function partialPrefixAtEnd(value: string, start = 0): string {
+    const limit = Math.min(value.length - start, OSC52_PREFIX.length - 1);
     for (let length = limit; length > 0; length -= 1) {
-        const suffix = value.slice(-length);
+        const suffix = value.slice(value.length - length);
         if (OSC52_PREFIX.startsWith(suffix)) return suffix;
     }
     return "";
 }
 
 class Osc52Scanner {
-    private partial = "";
+    private prefixTail = "";
+    private inSequence = false;
+    private bodyChunks: string[] = [];
+    private bodyLength = 0;
+    private pendingEsc = false;
 
     constructor(private readonly sink: Osc52Sink) {}
 
     feed(chunk: string): void {
-        const data = this.partial + chunk;
-        this.partial = "";
+        if (chunk.length === 0) return;
+
+        let data = chunk;
         let cursor = 0;
 
+        if (!this.inSequence && this.prefixTail.length > 0) {
+            data = this.prefixTail + chunk;
+            this.prefixTail = "";
+        }
+
         while (cursor < data.length) {
-            const start = data.indexOf(OSC52_PREFIX, cursor);
-            if (start < 0) {
-                this.partial = partialPrefixAtEnd(data.slice(cursor));
-                return;
-            }
-            const bodyStart = start + OSC52_PREFIX.length;
-            const bel = data.indexOf("\x07", bodyStart);
-            const st = data.indexOf("\x1b\\", bodyStart);
-            const terminator = bel < 0 ? st : st < 0 ? bel : Math.min(bel, st);
-            if (terminator < 0) {
-                if (data.length - start <= MAX_OSC52_SEQUENCE_BYTES) {
-                    this.partial = data.slice(start);
+            if (!this.inSequence) {
+                const start = data.indexOf(OSC52_PREFIX, cursor);
+                if (start < 0) {
+                    this.prefixTail = partialPrefixAtEnd(data, cursor);
                     return;
                 }
-                cursor = bodyStart;
+                this.inSequence = true;
+                this.bodyChunks = [];
+                this.bodyLength = 0;
+                this.pendingEsc = false;
+                cursor = start + OSC52_PREFIX.length;
                 continue;
             }
+
+            if (this.pendingEsc) {
+                this.pendingEsc = false;
+                if (data.charCodeAt(cursor) === 0x5c) {
+                    const totalBytes = OSC52_PREFIX.length + this.bodyLength + 2;
+                    const body =
+                        totalBytes <= MAX_OSC52_SEQUENCE_BYTES ? this.bodyChunks.join("") : null;
+                    this.clearSequence();
+                    if (body !== null) this.handle(body);
+                    cursor += 1;
+                    continue;
+                }
+                this.bodyChunks.push("\x1b");
+                this.bodyLength += 1;
+            }
+
+            const bel = data.indexOf("\x07", cursor);
+            const st = data.indexOf("\x1b\\", cursor);
+            const terminator = bel < 0 ? st : st < 0 ? bel : Math.min(bel, st);
+            if (terminator < 0) {
+                const endsWithEsc = data.charCodeAt(data.length - 1) === 0x1b;
+                const segmentEnd = endsWithEsc ? data.length - 1 : data.length;
+                const addedLength = segmentEnd - cursor;
+                const totalBytes =
+                    OSC52_PREFIX.length + this.bodyLength + addedLength + (endsWithEsc ? 1 : 0);
+                if (totalBytes <= MAX_OSC52_SEQUENCE_BYTES) {
+                    if (addedLength > 0) {
+                        this.bodyChunks.push(
+                            cursor === 0 && segmentEnd === data.length
+                                ? data
+                                : data.slice(cursor, segmentEnd),
+                        );
+                        this.bodyLength += addedLength;
+                    }
+                    this.pendingEsc = endsWithEsc;
+                    return;
+                }
+                this.clearSequence();
+                continue;
+            }
+
             const terminatorLength = terminator === st ? 2 : 1;
-            if (terminator + terminatorLength - start <= MAX_OSC52_SEQUENCE_BYTES) {
-                this.handle(data.slice(bodyStart, terminator));
+            const segmentLength = terminator - cursor;
+            const totalBytes =
+                OSC52_PREFIX.length + this.bodyLength + segmentLength + terminatorLength;
+            if (totalBytes <= MAX_OSC52_SEQUENCE_BYTES) {
+                if (segmentLength > 0) {
+                    this.bodyChunks.push(data.slice(cursor, terminator));
+                }
+                const body = this.bodyChunks.join("");
+                this.clearSequence();
+                this.handle(body);
+            } else {
+                this.clearSequence();
             }
             cursor = terminator + terminatorLength;
         }
     }
 
     reset(): void {
-        this.partial = "";
+        this.prefixTail = "";
+        this.clearSequence();
+    }
+
+    private clearSequence(): void {
+        this.inSequence = false;
+        this.bodyChunks = [];
+        this.bodyLength = 0;
+        this.pendingEsc = false;
     }
 
     private handle(body: string): void {

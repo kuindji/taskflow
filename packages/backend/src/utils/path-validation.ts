@@ -210,11 +210,40 @@ export async function assertWorkspaceRepo(taskStore: TaskStore, repoPath: string
     return resolvedRepoPath;
 }
 
-export function assertRepoFilePath(repoPath: string, filePath: string): void {
-    const resolvedFilePath = resolve(repoPath, filePath);
-    if (!isWithinRoot(resolvedFilePath, repoPath)) {
+export async function assertRepoFilePath(repoPath: string, filePath: string): Promise<string> {
+    if (filePath.length === 0) {
         throw new Error(`File path is outside repository: ${filePath}`);
     }
+    const resolvedRoot = await resolveWorkspacePath(repoPath);
+    const rawTarget = resolve(resolvedRoot, filePath);
+    if (
+        !isWithinRootCaseAware(rawTarget, resolvedRoot) ||
+        normalizeForComparison(rawTarget) === normalizeForComparison(resolvedRoot)
+    ) {
+        throw new Error(`File path is outside repository: ${filePath}`);
+    }
+    const resolvedEntry = await resolveWorkspaceEntry(rawTarget);
+    if (
+        !isWithinRootCaseAware(resolvedEntry, resolvedRoot) ||
+        normalizeForComparison(resolvedEntry) === normalizeForComparison(resolvedRoot)
+    ) {
+        throw new Error(`File path is outside repository: ${filePath}`);
+    }
+    const rel = relative(resolvedRoot, resolvedEntry);
+    if (rel.split(sep).some((segment) => normalizeForComparison(segment) === ".git")) {
+        throw new Error(`File path is inside .git directory: ${filePath}`);
+    }
+    if (await isInSecretsDir(resolvedEntry)) {
+        throw new Error(`File path is outside repository: ${filePath}`);
+    }
+    const isLink = await lstat(resolvedEntry).then(
+        (info) => info.isSymbolicLink(),
+        () => false,
+    );
+    if (!isLink && (await findSecretsDirBelow(resolvedEntry)) !== null) {
+        throw new Error(`File path is outside repository: ${filePath}`);
+    }
+    return resolvedEntry;
 }
 
 export function assertWorktreePath(repoPath: string, worktreePath: string): string {

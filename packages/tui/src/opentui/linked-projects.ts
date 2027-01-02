@@ -209,7 +209,8 @@ class LinkedProjects {
     }
 
     private rebuild(): void {
-        for (const child of [...this.dialog.getChildren()]) child.destroy();
+        if (this.renderable.isDestroyed) return;
+        for (const child of [...this.dialog.getChildren()]) child.destroyRecursively();
         this.noteInput = null;
         if (this.mode === "list") {
             this.dialog.add(this.line(` ${this.deps.project.name}`));
@@ -255,7 +256,7 @@ class LinkedProjects {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

@@ -2289,7 +2289,10 @@ describe("SdkSessionManager", () => {
             broadcast: () => {},
             gitService: {} as never,
             browserTabService: { closeForOwner: async () => {} },
-            flowStore: { getFlowRunsForOwner: async () => [] } as never,
+            flowStore: {
+                getFlowRunsForOwner: async () => [],
+                getAllActiveRuns: async () => [],
+            } as never,
             flowRunner: { failFlowByIds: async () => {} } as never,
         });
 
@@ -2589,7 +2592,10 @@ describe("SdkSessionManager", () => {
             broadcast: () => {},
             gitService: {} as never,
             browserTabService: { closeForOwner: async () => {} },
-            flowStore: { getFlowRunsForOwner: async () => [] } as never,
+            flowStore: {
+                getFlowRunsForOwner: async () => [],
+                getAllActiveRuns: async () => [],
+            } as never,
             flowRunner: { failFlowByIds: async () => {} } as never,
         });
         const masterToken = "P".repeat(43);

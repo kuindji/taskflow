@@ -634,6 +634,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
 
     async loadArchivedTasks(transport) {
         const gen = ++archivedLoadGeneration;
+        const tasksAtStart = get().tasks;
         const buffer: WsEvent[] = [];
         archivedTaskBuffer = buffer;
         try {
@@ -641,8 +642,8 @@ export const useMobileStore = create<MobileStoreState>((set, get) => ({
             // A newer load owns the list; this request itself succeeded.
             if (gen !== archivedLoadGeneration) return true;
             if (archivedTaskBuffer === buffer) archivedTaskBuffer = null;
-            set((state) => {
-                let nextTasks = state.tasks;
+            set(() => {
+                let nextTasks = tasksAtStart;
                 let nextArchived = res.tasks ?? [];
                 for (const ev of buffer) {
                     const updated = applyTaskEventToLists(nextTasks, nextArchived, ev);

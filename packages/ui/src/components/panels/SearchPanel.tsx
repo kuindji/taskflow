@@ -52,7 +52,10 @@ function SearchPanel() {
 
     // Auto-search with debounce
     useEffect(() => {
-        if (debounceRef.current) clearTimeout(debounceRef.current);
+        if (debounceRef.current) {
+            clearTimeout(debounceRef.current);
+            debounceRef.current = null;
+        }
 
         if (!workingDir || !backendId || !query) {
             return;
@@ -60,12 +63,16 @@ function SearchPanel() {
 
         if (query.length >= 3) {
             debounceRef.current = setTimeout(() => {
+                debounceRef.current = null;
                 void search(backendId, workingDir);
             }, 300);
         }
 
         return () => {
-            if (debounceRef.current) clearTimeout(debounceRef.current);
+            if (debounceRef.current) {
+                clearTimeout(debounceRef.current);
+                debounceRef.current = null;
+            }
         };
     }, [
         query,
@@ -88,6 +95,10 @@ function SearchPanel() {
         (e: React.KeyboardEvent) => {
             if (e.key === "Enter" && workingDir && backendId) {
                 e.preventDefault();
+                if (debounceRef.current) {
+                    clearTimeout(debounceRef.current);
+                    debounceRef.current = null;
+                }
                 void search(backendId, workingDir);
             }
             if (e.key === "Escape") {

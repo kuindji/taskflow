@@ -12,6 +12,7 @@ import {
 import type { ConnectionContextValue } from "../connection/useConnection";
 import { act, createElement, createRoot } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
+import { workspaceTarget } from "../navigation/workspace-target";
 
 const Box = (props: { children?: ReactNode }) => createElement("div", null, props.children);
 
@@ -116,6 +117,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     act(() => root.unmount());
+    workspaceTarget.clear();
 });
 
 test("sends the text as it is and shows the result", async () => {
@@ -187,6 +189,19 @@ test("can't be closed while it is sending", async () => {
     await press("Send");
     expect(button("Close").disabled).toBe(true);
     expect(button("Sending…").disabled).toBe(true);
+    expect(workspaceTarget.isSheetBusy()).toBe(true);
     await act(async () => pending.resolve(DONE));
     expect(button("Close").disabled).toBe(false);
+    expect(workspaceTarget.isSheetBusy()).toBe(false);
+});
+
+test("keeps the sheet marked busy after a failed send awaiting retry, and clears on close", async () => {
+    reply = () => Promise.reject(new Error("Connection lost"));
+    await render();
+    expect(workspaceTarget.isSheetBusy()).toBe(false);
+    await type("stop");
+    await press("Send");
+    expect(workspaceTarget.isSheetBusy()).toBe(true);
+    await render(false);
+    expect(workspaceTarget.isSheetBusy()).toBe(false);
 });

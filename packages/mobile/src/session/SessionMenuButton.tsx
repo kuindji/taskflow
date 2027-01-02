@@ -67,12 +67,38 @@ export function SessionMenuButton(props: {
 
     const [optionsOpen, setOptionsOpen] = useState(false);
     const [optionsError, setOptionsError] = useState<string | null>(null);
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [menuOpening, setMenuOpening] = useState(false);
     const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
     if (prevSessionKey !== sessionKey) {
         setPrevSessionKey(sessionKey);
         setOptionsOpen(false);
         setOptionsError(null);
+        setMenuOpen(false);
+        setMenuOpening(false);
     }
+
+    const dismissToken = `${sessionKey ?? ""}:${props.dismissKey ?? ""}`;
+    useEffect(() => {
+        setMenuOpening(false);
+    }, [dismissToken]);
+
+    // Clear `menuOpening` if the dropdown never mounts (e.g. layout aborted).
+    useEffect(() => {
+        if (!menuOpening) return undefined;
+        const timer = setTimeout(() => setMenuOpening(false), 600);
+        return () => clearTimeout(timer);
+    }, [menuOpening]);
+
+    const handleBeforeOpen = useCallback(() => {
+        refreshStopClock();
+        setMenuOpening(true);
+    }, []);
+
+    const handleMenuOpenChange = useCallback((open: boolean) => {
+        setMenuOpen(open);
+        if (open) setMenuOpening(false);
+    }, []);
 
     const context = useSessionContext(sessionId);
     const ref = context?.ref;
@@ -95,8 +121,10 @@ export function SessionMenuButton(props: {
     );
     const closed = meta?.state === "closed";
     const galleryKey = view === "chat" || view === "transcript" ? sessionKey : null;
+    // Only subscribe to `itemsById` and fetch older history pages while the menu is open/opening.
+    const activeGalleryKey = menuOpen || menuOpening ? galleryKey : null;
     const images = useChatImages(
-        galleryKey,
+        activeGalleryKey,
         sessionId,
         transport,
         context?.cwd,
@@ -367,8 +395,9 @@ export function SessionMenuButton(props: {
                 accessibilityLabel="Session actions"
                 color={theme.foreground}
                 options={options}
-                dismissKey={`${sessionKey ?? ""}:${props.dismissKey ?? ""}`}
-                onBeforeOpen={refreshStopClock}
+                dismissKey={dismissToken}
+                onBeforeOpen={handleBeforeOpen}
+                onOpenChange={handleMenuOpenChange}
                 onSelect={handleSelect}
             />
             {canControlLive ? (

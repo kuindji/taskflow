@@ -1,8 +1,47 @@
 import type { ChangeStats, WsEvent } from "@taskflow/shared";
 import { MSG } from "@taskflow/shared";
 import type { GitService } from "./git-service";
+import { realpathSync } from "fs";
 import { stat, readFile } from "fs/promises";
-import { join } from "path";
+import { basename, dirname, join } from "path";
+
+const CASE_INSENSITIVE_PATHS = process.platform === "win32" || process.platform === "darwin";
+
+function normalizeTrackPath(path: string): string {
+    let normalized = path.replace(/\\/g, "/");
+    if (normalized.length > 1 && !/^[A-Za-z]:\/$/.test(normalized)) {
+        normalized = normalized.replace(/\/+$/, "");
+    }
+    return CASE_INSENSITIVE_PATHS ? normalized.toLowerCase() : normalized;
+}
+
+function tryCanonicalTrackPath(path: string): string | null {
+    try {
+        return normalizeTrackPath(realpathSync.native(path));
+    } catch {
+        return null;
+    }
+}
+
+function resolveCanonicalTrackPath(path: string): string | null {
+    const direct = tryCanonicalTrackPath(path);
+    if (direct !== null) return direct;
+    const parent = dirname(path);
+    if (parent && parent !== path) {
+        try {
+            return normalizeTrackPath(join(realpathSync.native(parent), basename(path)));
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
+
+function isPathUnderRoot(candidate: string, root: string): boolean {
+    if (candidate === root) return true;
+    const prefix = root.endsWith("/") ? root : `${root}/`;
+    return candidate.startsWith(prefix);
+}
 
 const POLL_TICK = 3_000;
 const POLL_INTERVAL_LARGE = 10_000;
@@ -19,6 +58,8 @@ const BACKOFF_INTERVALS = [3_000, 10_000, 30_000, 60_000];
 interface TrackedTarget {
     id: string;
     path: string;
+    normalizedPath: string;
+    canonicalPath: string | null;
     stats: ChangeStats | null;
     /**
      * Which files changed and by how much, staged and unstaged apart. Staging a
@@ -63,9 +104,13 @@ export class ChangeTracker {
 
     track(id: string, path: string): void {
         if (this.targets.has(id)) return;
+        const normalizedPath = normalizeTrackPath(path);
+        const canonical = tryCanonicalTrackPath(path);
         this.targets.set(id, {
             id,
             path,
+            normalizedPath,
+            canonicalPath: canonical && canonical !== normalizedPath ? canonical : null,
             stats: null,
             layout: null,
             invalidated: true,
@@ -125,9 +170,30 @@ export class ChangeTracker {
     }
 
     private getTargetsForPath(path: string): TrackedTarget[] {
+        const normalized = normalizeTrackPath(path);
+        let canonical: string | null | undefined;
+        const getCanonical = (): string | null => {
+            if (canonical === undefined) {
+                canonical = resolveCanonicalTrackPath(path);
+            }
+            return canonical;
+        };
         const matches: TrackedTarget[] = [];
         for (const target of this.targets.values()) {
-            if (target.path === path || path.startsWith(target.path + "/")) {
+            if (
+                isPathUnderRoot(normalized, target.normalizedPath) ||
+                (target.canonicalPath !== null && isPathUnderRoot(normalized, target.canonicalPath))
+            ) {
+                matches.push(target);
+                continue;
+            }
+            const resolved = getCanonical();
+            if (
+                resolved !== null &&
+                (isPathUnderRoot(resolved, target.normalizedPath) ||
+                    (target.canonicalPath !== null &&
+                        isPathUnderRoot(resolved, target.canonicalPath)))
+            ) {
                 matches.push(target);
             }
         }
@@ -200,7 +266,11 @@ export class ChangeTracker {
         this.fetching = true;
         try {
             let anyChanged = false;
-            for (const target of this.targets.values()) {
+            const fetchedPaths = new Set<string>();
+            for (const target of [...this.targets.values()]) {
+                const key = target.canonicalPath ?? target.normalizedPath;
+                if (fetchedPaths.has(key)) continue;
+                fetchedPaths.add(key);
                 if (await this.git.fetch(target.path)) anyChanged = true;
             }
             // Linked worktrees share remote-tracking refs with their parent repo, so a
@@ -208,7 +278,7 @@ export class ChangeTracker {
             // target's own fetch reports nothing new. When any fetch updated refs,
             // re-poll everything — at most one extra pass per FETCH_INTERVAL.
             if (anyChanged) {
-                for (const target of this.targets.values()) {
+                for (const target of [...this.targets.values()]) {
                     await this.pollTarget(target);
                 }
             }

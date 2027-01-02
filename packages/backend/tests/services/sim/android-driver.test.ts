@@ -5,7 +5,10 @@ import {
     parseAndroidDiscoveryIni,
     type SpawnedAndroidEmulator,
 } from "../../../src/services/sim/android-driver";
-import type { AndroidGrpcClient, AndroidScreenshotFrame } from "../../../src/services/sim/android-grpc";
+import type {
+    AndroidGrpcClient,
+    AndroidScreenshotFrame,
+} from "../../../src/services/sim/android-grpc";
 
 async function expectReject(promise: Promise<unknown>): Promise<unknown> {
     try {
@@ -43,9 +46,7 @@ describe("AndroidPortPool & discovery ini parser", () => {
 
     test("parses grpc.port and grpc.token from discovery ini", () => {
         expect(
-            parseAndroidDiscoveryIni(
-                "port.serial=5554\ngrpc.port=8554\ngrpc.token=abc123\n",
-            ),
+            parseAndroidDiscoveryIni("port.serial=5554\ngrpc.port=8554\ngrpc.token=abc123\n"),
         ).toEqual({ grpcPort: 8554, grpcToken: "abc123" });
         expect(parseAndroidDiscoveryIni("grpc.port=8554\ngrpc.token=\n")).toEqual({
             grpcPort: 8554,
@@ -127,9 +128,12 @@ describe("createAndroidDriver lifecycle & stream recovery", () => {
             discoveryDirs: ["/fake/running"],
             pollIntervalMs: 10,
             run: async (cmd) => {
-                if (cmd.includes("-list-avds")) return { exitCode: 0, stdout: "PixelTest\n", stderr: "" };
-                if (cmd.includes("devices")) return { exitCode: 0, stdout: "List of devices attached\n", stderr: "" };
-                if (cmd.includes("get-state")) return { exitCode: 0, stdout: "device\n", stderr: "" };
+                if (cmd.includes("-list-avds"))
+                    return { exitCode: 0, stdout: "PixelTest\n", stderr: "" };
+                if (cmd.includes("devices"))
+                    return { exitCode: 0, stdout: "List of devices attached\n", stderr: "" };
+                if (cmd.includes("get-state"))
+                    return { exitCode: 0, stdout: "device\n", stderr: "" };
                 return { exitCode: 0, stdout: "", stderr: "" };
             },
             spawnEmulator: () => {
@@ -166,7 +170,13 @@ describe("createAndroidDriver lifecycle & stream recovery", () => {
         // Emit rotated landscape frame (rotation=1) and send touch bound to that epoch
         currentStreamOnFrame({ width: 960, height: 432, rotation: 1, png: new Uint8Array([9, 8]) });
         const latestEpoch = frames.at(-1)!.epoch;
-        await driver.sendInput({ type: "touch", action: "down", x: 0.2, y: 0.3, geometryEpoch: latestEpoch });
+        await driver.sendInput({
+            type: "touch",
+            action: "down",
+            x: 0.2,
+            y: 0.3,
+            geometryEpoch: latestEpoch,
+        });
         await driver.sendInput({ type: "button", button: "home" });
 
         expect(sentMouseEvents[0]).toEqual({
@@ -199,7 +209,8 @@ describe("createAndroidDriver lifecycle & stream recovery", () => {
             startupTimeoutMs: 150,
             pollIntervalMs: 10,
             run: async (cmd) => {
-                if (cmd.includes("-list-avds")) return { exitCode: 0, stdout: "PixelTest\n", stderr: "" };
+                if (cmd.includes("-list-avds"))
+                    return { exitCode: 0, stdout: "PixelTest\n", stderr: "" };
                 return { exitCode: 0, stdout: "", stderr: "" };
             },
             spawnEmulator: () => proc,
@@ -282,8 +293,10 @@ describe("createAndroidDriver lifecycle & stream recovery", () => {
             discoveryDirs: ["/fake/running"],
             pollIntervalMs: 10,
             run: async (cmd) => {
-                if (cmd.includes("-list-avds")) return { exitCode: 0, stdout: "PixelTest\n", stderr: "" };
-                if (cmd.includes("get-state")) return { exitCode: 0, stdout: "device\n", stderr: "" };
+                if (cmd.includes("-list-avds"))
+                    return { exitCode: 0, stdout: "PixelTest\n", stderr: "" };
+                if (cmd.includes("get-state"))
+                    return { exitCode: 0, stdout: "device\n", stderr: "" };
                 return { exitCode: 0, stdout: "", stderr: "" };
             },
             spawnEmulator: () => {
@@ -313,5 +326,63 @@ describe("createAndroidDriver lifecycle & stream recovery", () => {
         expect(exitErr).toBeInstanceOf(Error);
         expect((exitErr as Error).message).toContain("exited during initial capture");
         expect(fastPool.isReserved(5554)).toBe(false);
+    });
+
+    test("discovers advertised ini path when split across stdout chunks", async () => {
+        const portPool = new AndroidPortPool(
+            async () => true,
+            async () => 9602,
+        );
+        const { proc, pushOut, exitWith } = createFakeEmulator();
+        let receivedToken = "";
+
+        const driver = createAndroidDriver({
+            avdName: "PixelTest",
+            portPool,
+            resolveBinary: (name) => `/fake/${name}`,
+            discoveryDirs: [],
+            pollIntervalMs: 10,
+            run: async (cmd) => {
+                if (cmd.includes("-list-avds"))
+                    return { exitCode: 0, stdout: "PixelTest\n", stderr: "" };
+                if (cmd.includes("get-state"))
+                    return { exitCode: 0, stdout: "device\n", stderr: "" };
+                return { exitCode: 0, stdout: "", stderr: "" };
+            },
+            spawnEmulator: () => {
+                setTimeout(() => pushOut("Advertising in: /fake/split/"), 5);
+                setTimeout(() => pushOut("pid_7777_info.ini\n"), 15);
+                return proc;
+            },
+            readTextFile: async (path) => {
+                if (path === "/fake/split/pid_7777_info.ini") {
+                    return "grpc.port=9602\ngrpc.token=split-tok\n";
+                }
+                throw new Error("ENOENT");
+            },
+            createGrpcClient: (_port, token) => {
+                receivedToken = token;
+                return {
+                    async getStatus() {
+                        return { version: "36.5", booted: true, lcdWidth: 1080, lcdHeight: 2400 };
+                    },
+                    async getScreenshot() {
+                        return { width: 432, height: 960, rotation: 0, png: new Uint8Array([1]) };
+                    },
+                    streamScreenshot: () => () => {},
+                    async sendMouse() {},
+                    async sendKey() {},
+                    async setRotation() {},
+                    async shutdownVm() {
+                        exitWith(0);
+                    },
+                    close() {},
+                };
+            },
+        });
+
+        await driver.start();
+        expect(receivedToken).toBe("split-tok");
+        await driver.shutdown();
     });
 });

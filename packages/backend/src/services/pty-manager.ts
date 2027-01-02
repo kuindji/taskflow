@@ -428,16 +428,26 @@ export class PtyManager {
             }
         };
 
-        const pty = (this.deps.openPty ?? openPty)({
-            command: options.command,
-            args: options.args,
-            cwd: options.cwd,
-            env,
-            cols,
-            rows,
-            onData: (data) => batcher.add(data),
-            onExit: cleanup,
-        });
+        let pty: PtyHandle;
+        try {
+            pty = (this.deps.openPty ?? openPty)({
+                command: options.command,
+                args: options.args,
+                cwd: options.cwd,
+                env,
+                cols,
+                rows,
+                onData: (data) => batcher.add(data),
+                onExit: cleanup,
+            });
+        } catch (err) {
+            injected = true;
+            cancelInjection();
+            batcher.dispose();
+            serializer.dispose();
+            headless.dispose();
+            throw err;
+        }
 
         sessionEntry = {
             pty,

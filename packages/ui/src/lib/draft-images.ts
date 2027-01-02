@@ -99,6 +99,9 @@ export function forgetDraftImages(sessionKey: string, scope?: string): void {
         (image) =>
             image.sessionKey === sessionKey && (scope === undefined || image.scope === scope),
     );
+    if (scope === undefined) {
+        composers.delete(sessionKey);
+    }
 }
 
 export function chatsWithImages(): string[] {
@@ -198,6 +201,7 @@ export async function loadDraftImages(from: DraftImageDb): Promise<void> {
 export function unloadDraftImages(): void {
     images.clear();
     writes.clear();
+    composers.clear();
     missedChanges = [];
     loading = false;
     awaited = false;

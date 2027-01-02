@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { SdkQueuedPrompt } from "@taskflow/shared";
+import type { SdkTransport } from "../types";
+import { SdkMediaProvider } from "../media/MediaContext";
 import { SdkQueuedPrompts } from "./SdkQueuedPrompts";
 
 // @ts-expect-error react act env flag
@@ -267,5 +269,64 @@ describe("SdkQueuedPrompts", () => {
             sendNow?.click();
         });
         expect(sent).toEqual(["q1"]);
+    });
+
+    test("optimistic preview thumbnail keeps the lightbox open until unmounted", async () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        const transport: SdkTransport = {
+            sendRequest: () => Promise.reject(new Error("unexpected")),
+            subscribeEvents: () => () => {},
+        };
+        const optimistic = [
+            {
+                clientMessageId: "cm_preview",
+                text: "With image",
+                createdAt: "2026-12-21T00:00:00.000Z",
+                previewImages: [{ id: "p1", name: "shot.png", previewUrl: "blob:preview-1" }],
+            },
+        ];
+
+        await act(async () => {
+            root?.render(
+                <SdkMediaProvider sessionId="s1" transport={transport} media={undefined}>
+                    <SdkQueuedPrompts
+                        queuedPrompts={[]}
+                        optimisticQueuedPrompts={optimistic}
+                        queueHeld={false}
+                        isRunning={true}
+                        pendingRequestsCount={0}
+                    />
+                </SdkMediaProvider>,
+            );
+        });
+
+        const previewBtn = container.querySelector<HTMLButtonElement>(
+            "button[aria-label='Preview shot.png']",
+        );
+        expect(previewBtn).not.toBeNull();
+
+        await act(async () => {
+            previewBtn?.click();
+        });
+        expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+        // Removing the optimistic row closes the viewer showing its preview gallery.
+        await act(async () => {
+            root?.render(
+                <SdkMediaProvider sessionId="s1" transport={transport} media={undefined}>
+                    <SdkQueuedPrompts
+                        queuedPrompts={[]}
+                        optimisticQueuedPrompts={[]}
+                        queueHeld={false}
+                        isRunning={true}
+                        pendingRequestsCount={0}
+                    />
+                </SdkMediaProvider>,
+            );
+        });
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
 });

@@ -5,6 +5,8 @@ interface GitRunOptions {
     maxOutputBytes?: number;
     /** Gives up after this long. A read-only query always has a limit. */
     timeoutMs?: number;
+    /** Extra environment variables merged onto `process.env`. */
+    env?: Record<string, string | undefined>;
     /** Observe raw stdout bytes before UTF-8 decoding, for preview binary detection. */
     onStdout?(chunk: Uint8Array): void;
 }
@@ -23,6 +25,7 @@ interface GitRunnerDependencies {
     spawn(
         argv: string[],
         cwd: string,
+        env?: Record<string, string | undefined>,
     ): {
         stdout: ReadableStream<Uint8Array>;
         stderr: ReadableStream<Uint8Array>;
@@ -43,7 +46,8 @@ function createGitRunner(deps: GitRunnerDependencies) {
     ): Promise<{ stdout: string; stderr: string }> {
         const argv = ["git", "--no-optional-locks"];
         if (options.literalPathspecs) argv.push("--literal-pathspecs");
-        const proc = deps.spawn([...argv, ...args], cwd);
+        const spawnEnv = options.env ? { ...process.env, ...options.env } : undefined;
+        const proc = deps.spawn([...argv, ...args], cwd, spawnEnv);
         const maxOutputBytes = Math.min(
             options.readOnly ? QUERY_MAX_OUTPUT_BYTES : Infinity,
             options.maxOutputBytes ?? Infinity,
@@ -158,7 +162,8 @@ function createGitRunner(deps: GitRunnerDependencies) {
 }
 
 const { git, gitCapture } = createGitRunner({
-    spawn: (argv, cwd) => Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe" }),
+    spawn: (argv, cwd, env) =>
+        Bun.spawn(argv, { cwd, ...(env ? { env } : {}), stdout: "pipe", stderr: "pipe" }),
     timer: (callback, delayMs) => {
         const timer = setTimeout(callback, delayMs);
         return () => clearTimeout(timer);

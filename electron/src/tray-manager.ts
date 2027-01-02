@@ -237,10 +237,6 @@ function setRendererTrayState(status: TrayState): void {
     updateTrayIcon();
 }
 
-function resetRendererTraySync(): void {
-    rendererTrayStateSynced = false;
-}
-
 function onWindowClosed(): void {
     if (rendererTrayStateSynced) {
         backgroundTrayState = rendererTrayState;
@@ -256,7 +252,6 @@ export {
     startTrayStatePolling,
     stopTrayStatePolling,
     setRendererTrayState,
-    resetRendererTraySync,
     onWindowClosed,
     updateTrayIcon,
 };

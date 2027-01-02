@@ -50,6 +50,7 @@ function QueuedThumbnails({
     optimisticPreviews?: SdkOptimisticQueuedPrompt["previewImages"];
 }) {
     const media = useSessionMedia();
+    const closeViewer = media?.closeViewer;
     const optimisticGallery = useMemo(
         () =>
             optimisticPreviews && optimisticPreviews.length > 0
@@ -61,11 +62,11 @@ function QueuedThumbnails({
     useEffect(() => {
         return () => {
             if (openedGalleryRef.current) {
-                media?.closeViewer?.(openedGalleryRef.current);
+                closeViewer?.(openedGalleryRef.current);
                 openedGalleryRef.current = null;
             }
         };
-    }, [media, optimisticGallery]);
+    }, [closeViewer, optimisticGallery]);
     if (attachments.length > 0) {
         const gallery = messageMediaItems({ attachments: [...attachments] });
         return (

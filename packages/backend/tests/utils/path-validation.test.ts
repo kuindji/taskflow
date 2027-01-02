@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtemp, mkdir, rm, realpath, symlink } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
-import { assertMutableWorkspacePath, findProjectForPath } from "../../src/utils/path-validation";
+import {
+    assertMutableWorkspacePath,
+    assertRepoFilePath,
+    findProjectForPath,
+} from "../../src/utils/path-validation";
 import { TaskStore } from "../../src/services/task-store";
 
 describe("findProjectForPath", () => {
@@ -124,5 +128,33 @@ describe("findProjectForPath", () => {
         ).catch((e: unknown) => e);
         expect(error).toBeInstanceOf(Error);
         expect((error as Error).message).toMatch(/outside known workspaces/i);
+    });
+});
+
+describe("assertRepoFilePath", () => {
+    let tempDir: string;
+
+    beforeEach(async () => {
+        tempDir = await realpath(await mkdtemp(join(tmpdir(), "taskflow-repo-path-")));
+    });
+
+    afterEach(async () => {
+        await rm(tempDir, { recursive: true, force: true });
+    });
+
+    it("rejects empty paths, repo root, .git paths, and symlink parent escapes", async () => {
+        const repoDir = join(tempDir, "repo");
+        const outsideDir = join(tempDir, "outside");
+        await mkdir(join(repoDir, ".git"), { recursive: true });
+        await mkdir(outsideDir, { recursive: true });
+        await symlink(outsideDir, join(repoDir, "escape"));
+
+        for (const bad of ["", ".", "./", ".git", ".git/config", "../outside", "escape/file.txt"]) {
+            const err = await assertRepoFilePath(repoDir, bad).catch((e: unknown) => e);
+            expect(err).toBeInstanceOf(Error);
+        }
+
+        const ok = await assertRepoFilePath(repoDir, "src/index.ts");
+        expect(ok).toBe(join(repoDir, "src", "index.ts"));
     });
 });

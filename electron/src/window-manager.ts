@@ -4,6 +4,7 @@ import { join } from "path";
 import { pathToFileURL } from "url";
 import { backendOrigin } from "./backend-url";
 import * as browserHost from "./browser-host";
+import { isNavigableScheme } from "./browser-host/permission-policy";
 import { openExternalUrl } from "./external-url";
 
 interface SavedWindowBounds {
@@ -140,7 +141,12 @@ async function buildWindow(): Promise<void> {
         deps.onPageError(`${message} (${sourceId}:${lineNumber})`);
     });
 
-    mainWindow.webContents.on("will-attach-webview", (_event, webPreferences) => {
+    mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+        if (params.src && !isNavigableScheme(params.src)) {
+            event.preventDefault();
+            console.warn("Refused webview attachment to a non-web scheme", params.src);
+            return;
+        }
         webPreferences.nodeIntegration = false;
         webPreferences.nodeIntegrationInSubFrames = false;
         // Replace the app preload with a minimal browser preload that patches

@@ -36,6 +36,27 @@ describe("markdownImageSources", () => {
     test("ignores links and undefined references", () => {
         expect(markdownImageSources("[link](a.png) ![missing][nope]")).toEqual([]);
     });
+
+    test("preserves ordering, fence safety, and reference definitions across large multi-block markdown", () => {
+        const filler = "Lorem ipsum dolor sit amet. ".repeat(50);
+        const markdown = [
+            "![first](a.png)",
+            filler,
+            "```md\n![hidden](nope.png)\n\nstill fenced ![hidden2](nope2.png)\n```",
+            filler,
+            "![second](b.png) and ![dup](a.png)",
+            "![third](c.png)",
+        ].join("\n\n");
+        const first = markdownImageSources(markdown);
+        expect(first).toEqual(["a.png", "b.png", "c.png"]);
+        // Mutating the returned array must not corrupt the cached result.
+        first.push("mutated.png");
+        expect(markdownImageSources(markdown)).toEqual(["a.png", "b.png", "c.png"]);
+
+        // Large document with reference definition falls back to whole-doc parse.
+        const withRef = `${markdown}\n\n![fourth][ref]\n\n[ref]: d.png\n`;
+        expect(markdownImageSources(withRef)).toEqual(["a.png", "b.png", "c.png", "d.png"]);
+    });
 });
 
 describe("mediaItemFromDestination", () => {

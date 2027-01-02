@@ -16,6 +16,7 @@ import { Alert, PanResponder, StyleSheet, useWindowDimensions, View } from "reac
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
+import { buildAttentionList, type AttentionRow } from "../lib/attention-list";
 import { buildChatList, newChatWorkspace, type ChatRow } from "../lib/chat-list";
 import { errorMessage } from "../lib/composer-state";
 import type { HomeView } from "../lib/home-view";
@@ -127,7 +128,7 @@ export function HomeSplit(props: {
     /** Shown instead of the list when this machine can't be used; the pane is then empty. */
     problem: ReactElement | null;
     /** Puts the list (or the problem) into the main tabs. */
-    renderSide: (list: ReactElement) => ReactElement;
+    renderSide: (list: ReactElement, attention: AttentionRow[]) => ReactElement;
     onSettings: () => void;
     onArchived: () => void;
     onOpenSession: (sessionId: string) => void;
@@ -194,6 +195,7 @@ export function HomeSplit(props: {
 
     const sections = useSidebarSections(showArchivedProjects);
     const master = useMasterWorkspace();
+    const waiting = useMemo(() => buildAttentionList(sections, master), [sections, master]);
 
     /** The sidebar lists either kind; everything else finds its workspace in `sections`. */
     const listedSections = useMemo(
@@ -588,7 +590,7 @@ export function HomeSplit(props: {
                                   ]
                                 : styles.root
                         }>
-                        {props.renderSide(props.problem ?? list)}
+                        {props.renderSide(props.problem ?? list, waiting)}
                     </View>
                     {regular ? (
                         <>

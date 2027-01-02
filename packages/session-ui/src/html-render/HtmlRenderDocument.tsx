@@ -86,7 +86,7 @@ export function HtmlRenderDocument({
                 fromFrame: event.source === frame.contentWindow,
                 frameFocused: frame.ownerDocument.activeElement === frame,
                 userActivated: userActivation ? userActivation.isActive : true,
-                imageOpen: media?.viewerOpen === true,
+                imageOpen: media?.isViewerOpen?.() === true,
             });
             switch (action.kind) {
                 case "height":

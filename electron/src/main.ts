@@ -45,7 +45,6 @@ import {
     stopTrayStatePolling,
     setRendererTrayState,
     onWindowClosed as trayOnWindowClosed,
-    resetRendererTraySync,
     updateTrayIcon,
 } from "./tray-manager";
 import {
@@ -144,7 +143,6 @@ initWindowManager({
         pendingNotificationClick = null;
         windowFreeze.windowClosed();
         restartWait.setUnsaved(NOTHING_UNSAVED);
-        resetRendererTraySync();
         trayOnWindowClosed();
         // The browser host's park window keeps "window-all-closed" from firing; with no
         // windows left it fires by itself.

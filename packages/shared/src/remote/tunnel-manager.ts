@@ -43,8 +43,19 @@ interface PendingOpen {
 const READINESS_TIMEOUT_MS = 10_000;
 const LOCAL_PORT_ATTEMPTS = 3;
 
-function delay(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+        const onAbort = () => {
+            clearTimeout(timer);
+            resolve();
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener("abort", onAbort, { once: true });
+    });
 }
 
 /**
@@ -90,12 +101,15 @@ async function waitForBackend(
     localPort: number,
     expected: BackendRecord,
     stopped: () => boolean,
+    signal?: AbortSignal,
 ): Promise<"ready" | "other" | "not-ready"> {
     const deadline = Date.now() + READINESS_TIMEOUT_MS;
-    while (Date.now() < deadline && !stopped()) {
+    while (Date.now() < deadline && !stopped() && !signal?.aborted) {
         try {
+            const timeoutSignal = AbortSignal.timeout(1_000);
+            const fetchSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
             const response = await fetch(`http://127.0.0.1:${localPort}/`, {
-                signal: AbortSignal.timeout(1_000),
+                signal: fetchSignal,
             });
             const banner = response.ok ? readBackendBanner(await response.text(), expected) : null;
             if (banner === "match") return "ready";
@@ -103,7 +117,8 @@ async function waitForBackend(
         } catch {
             // Not up yet.
         }
-        await delay(200);
+        if (stopped() || signal?.aborted) break;
+        await delay(200, signal);
     }
     return "not-ready";
 }
@@ -442,11 +457,18 @@ function createTunnelManager() {
                 resolve(failure);
             });
         });
-        const ready = waitForBackend(localPort, record, () => isStopped(ctx)).then((answer) =>
-            answer === "ready" ? null : answer,
-        );
+        let probeStopped = false;
+        const probeController = new AbortController();
+        const ready = waitForBackend(
+            localPort,
+            record,
+            () => probeStopped || isStopped(ctx),
+            probeController.signal,
+        ).then((answer) => (answer === "ready" ? null : answer));
 
         const outcome = await Promise.race([exited, ready]);
+        probeStopped = true;
+        probeController.abort();
 
         if (isStopped(ctx)) {
             // Closed while probing. `closeTunnel` already killed a registered

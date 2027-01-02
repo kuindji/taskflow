@@ -642,6 +642,31 @@ describe("loadArchivedTasks", () => {
         };
         expect(await useMobileStore.getState().loadArchivedTasks(transport)).toBe(false);
     });
+
+    test("replays in-flight parent archive cascade using the pre-request active tasks snapshot", async () => {
+        const parent: Task = { ...task, id: "parent-1" };
+        const child: Task = { ...task, id: "child-1", parentId: "parent-1" };
+        useMobileStore.setState({ tasks: [parent, child], archivedTasks: [] });
+
+        const pending = Promise.withResolvers<{ tasks: Task[] }>();
+        const transport = {
+            sendRequest: <T>() => pending.promise as Promise<T>,
+            subscribeEvents: () => () => {},
+        };
+        const loading = useMobileStore.getState().loadArchivedTasks(transport);
+        // Parent archive event arrives while TASK_LIST_ARCHIVED is in flight,
+        // removing both parent and child from live `state.tasks`.
+        useMobileStore.getState().applyEvent({
+            type: MSG.TASK_UPDATED,
+            payload: { ...parent, status: "archived", archivedAt: "2026-12-24T00:00:00Z" },
+        });
+        pending.resolve({ tasks: [] });
+        expect(await loading).toBe(true);
+        expect(useMobileStore.getState().archivedTasks.map((t) => t.id)).toEqual([
+            "parent-1",
+            "child-1",
+        ]);
+    });
 });
 
 const action: ActionDefinition = {

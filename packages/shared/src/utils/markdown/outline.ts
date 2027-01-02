@@ -52,7 +52,7 @@ function stripInline(text: string): string {
  * or `---`) count too, or every later duplicate would get the wrong suffix.
  */
 function extractOutline(source: string): OutlineEntry[] {
-    const lines = source.split("\n");
+    const lines = source.split(/\r\n|\r|\n/);
     const slugger = new GithubSlugger();
     const out: OutlineEntry[] = [];
     let fence: { char: string; length: number } | null = null;

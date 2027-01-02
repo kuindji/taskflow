@@ -154,7 +154,10 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
     let currentWidth = 0;
     let currentHeight = 0;
     let geometryEpoch = 0;
-    const epochGeometry = new Map<number, { rotation: SimRotation; width: number; height: number }>();
+    const epochGeometry = new Map<
+        number,
+        { rotation: SimRotation; width: number; height: number }
+    >();
     let rotationDegrees = 0;
 
     const emitFrame = (frame: SimFrame) => {
@@ -198,7 +201,11 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
         const client = grpcClient;
         switch (msg.type) {
             case "touch": {
-                if (msg.action === "move" && msg.geometryEpoch !== geometryEpoch && !epochGeometry.has(msg.geometryEpoch)) {
+                if (
+                    msg.action === "move" &&
+                    msg.geometryEpoch !== geometryEpoch &&
+                    !epochGeometry.has(msg.geometryEpoch)
+                ) {
                     return;
                 }
                 const rot = rotationForEpoch(msg.geometryEpoch);
@@ -473,7 +480,9 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
 
         const emulatorBin = resolveBin("emulator");
         if (!emulatorBin) {
-            throw new SimUnavailableError("Android Emulator binary not found on PATH or ANDROID_HOME");
+            throw new SimUnavailableError(
+                "Android Emulator binary not found on PATH or ANDROID_HOME",
+            );
         }
         const adbBin = resolveBin("adb");
         if (!adbBin) {
@@ -535,26 +544,47 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
             child = spawned;
             childStartedAt = new Date().toISOString();
 
+            const handleLine = (line: string) => {
+                const m = /Advertising in:\s*(.+)/.exec(line);
+                if (m && m[1]) {
+                    advertisedPathRef.path = m[1].trim();
+                }
+                if (/address already in use|port.*not available|bind.*failed/i.test(line)) {
+                    portBindFailed = true;
+                }
+            };
             const consumeStream = (stream: ReadableStream<Uint8Array>) => {
                 void (async () => {
                     const reader = stream.getReader();
                     const decoder = new TextDecoder();
+                    let pending = "";
                     try {
                         for (;;) {
                             const { done, value } = await reader.read();
                             if (done) break;
                             const chunk = decoder.decode(value, { stream: true });
                             outputTail = (outputTail + chunk).slice(-3000);
-                            const m = /Advertising in:\s*(.+)/.exec(chunk);
-                            if (m && m[1]) {
-                                advertisedPathRef.path = m[1].trim();
+                            pending += chunk;
+                            const lines = pending.split(/\r?\n/);
+                            pending = lines.pop() ?? "";
+                            for (const line of lines) {
+                                handleLine(line);
                             }
-                            if (/address already in use|port.*not available|bind.*failed/i.test(chunk)) {
-                                portBindFailed = true;
+                        }
+                        const decodedFinal = decoder.decode();
+                        if (decodedFinal.length > 0) {
+                            outputTail = (outputTail + decodedFinal).slice(-3000);
+                            pending += decodedFinal;
+                        }
+                        if (pending.length > 0) {
+                            for (const line of pending.split(/\r?\n/)) {
+                                if (line.length > 0) handleLine(line);
                             }
                         }
                     } catch {
                         // Stream closed
+                    } finally {
+                        reader.releaseLock();
                     }
                 })();
             };

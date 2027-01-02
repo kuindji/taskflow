@@ -539,8 +539,9 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
         close() {
             if (closed) return;
             closed = true;
+            failActive(new Error("Android gRPC client closed"));
             try {
-                session.close();
+                session.destroy();
             } catch {
                 // Ignore
             }

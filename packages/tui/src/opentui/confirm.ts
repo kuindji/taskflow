@@ -85,7 +85,8 @@ class Confirm {
     }
 
     private rebuild(): void {
-        for (const child of [...this.dialog.getChildren()]) child.destroy();
+        if (this.renderable.isDestroyed) return;
+        for (const child of [...this.dialog.getChildren()]) child.destroyRecursively();
         this.dialog.add(
             new TextRenderable(this.deps.renderer, {
                 content: ` ${this.deps.messageFor?.(this.toggleValue) ?? this.deps.message}`,
@@ -114,7 +115,7 @@ class Confirm {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

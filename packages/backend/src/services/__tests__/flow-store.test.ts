@@ -364,6 +364,47 @@ describe("flow runs", () => {
         expect(store.getFlowRunsForOwner("task-1")).rejects.toThrow();
     });
 
+    test("getFlowRunsForOwner ignores unrelated corrupt files, rejects unsafe ids, and avoids prefix collisions", async () => {
+        await store.saveFlowRun({
+            taskId: "a",
+            flowId: "flow-1",
+            status: "running",
+            currentActionIndex: 0,
+            actions: [],
+            artifacts: [],
+            startedAt: new Date().toISOString(),
+        });
+        await store.saveFlowRun({
+            taskId: "a--b",
+            flowId: "flow-2",
+            status: "running",
+            currentActionIndex: 0,
+            actions: [],
+            artifacts: [],
+            startedAt: new Date().toISOString(),
+        });
+        await writeFile(join(tempDir, "flow-runs", "main", "other--flow-3.json"), "{corrupt");
+
+        expect(await store.getFlowRunsForOwner("../escape")).toEqual([]);
+        const runsA = await store.getFlowRunsForOwner("a");
+        expect(runsA.map((r) => r.flowId)).toEqual(["flow-1"]);
+    });
+
+    test("getAllActiveRuns skips valid JSON files missing an owner", async () => {
+        await writeFile(join(tempDir, "flow-runs", "main", "orphan--flow-1.json"), "{}");
+        await store.saveFlowRun({
+            taskId: "task-ok",
+            flowId: "flow-ok",
+            status: "running",
+            currentActionIndex: 0,
+            actions: [],
+            artifacts: [],
+            startedAt: new Date().toISOString(),
+        });
+        const active = await store.getAllActiveRuns();
+        expect(active.map((r) => r.flowId)).toEqual(["flow-ok"]);
+    });
+
     test("deleteFlowRun removes run", async () => {
         const run = {
             taskId: "task-1",

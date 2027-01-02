@@ -96,14 +96,14 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
     router.register(MSG.GIT_DIFF_FILE, async (payload) => {
         const { repoPath: rawRepoPath, filePath } = payload as GitDiffFilePayload;
         const repoPath = await resolveRepoRoot(rawRepoPath);
-        assertRepoFilePath(repoPath, filePath);
+        await assertRepoFilePath(repoPath, filePath);
         return await git.diffFile(repoPath, filePath);
     });
 
     router.register(MSG.GIT_DIFF_FILE_CONTENT, async (payload) => {
         const { repoPath: rawRepoPath, filePath } = payload as GitDiffFileContentPayload;
         const repoPath = await resolveRepoRoot(rawRepoPath);
-        assertRepoFilePath(repoPath, filePath);
+        await assertRepoFilePath(repoPath, filePath);
         return await git.getFileContentsForDiff(repoPath, filePath);
     });
 
@@ -129,9 +129,9 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
             previousPath,
         } = payload as GitCommitDiffFilePayload;
         const repoPath = await resolveRepoRoot(rawRepoPath);
-        assertRepoFilePath(repoPath, path);
+        await assertRepoFilePath(repoPath, path);
         if (previousPath) {
-            assertRepoFilePath(repoPath, previousPath);
+            await assertRepoFilePath(repoPath, previousPath);
         }
         return await git.commitDiffFile(repoPath, assertCommitHash(hash), path, previousPath);
     });
@@ -145,9 +145,9 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
         } = payload as GitRevertFilePayload;
         const workspacePath = await assertWorkspaceRepo(taskStore, rawRepoPath);
         const repoPath = await git.repoRoot(workspacePath);
-        assertRepoFilePath(repoPath, filePath);
+        await assertRepoFilePath(repoPath, filePath);
         if (previousPath) {
-            assertRepoFilePath(repoPath, previousPath);
+            await assertRepoFilePath(repoPath, previousPath);
         }
         await git.revertFile(repoPath, { path: filePath, status, previousPath });
         changeTracker?.invalidate(workspacePath);
@@ -158,7 +158,7 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
         const { repoPath: rawRepoPath, filePath } = payload as GitStagePayload;
         const workspacePath = await assertWorkspaceRepo(taskStore, rawRepoPath);
         const repoPath = await git.repoRoot(workspacePath);
-        if (filePath) assertRepoFilePath(repoPath, filePath);
+        if (filePath) await assertRepoFilePath(repoPath, filePath);
         await git.stage(repoPath, filePath);
         changeTracker?.invalidate(workspacePath);
         return { success: true };
@@ -168,7 +168,7 @@ export function registerGitHandlers(deps: GitHandlerDeps): void {
         const { repoPath: rawRepoPath, filePath } = payload as GitUnstagePayload;
         const workspacePath = await assertWorkspaceRepo(taskStore, rawRepoPath);
         const repoPath = await git.repoRoot(workspacePath);
-        if (filePath) assertRepoFilePath(repoPath, filePath);
+        if (filePath) await assertRepoFilePath(repoPath, filePath);
         await git.unstage(repoPath, filePath);
         changeTracker?.invalidate(workspacePath);
         return { success: true };

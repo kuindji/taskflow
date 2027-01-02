@@ -112,10 +112,11 @@ class SessionPicker {
     }
 
     private clear(): void {
-        for (const child of [...this.dialog.getChildren()]) child.destroy();
+        for (const child of [...this.dialog.getChildren()]) child.destroyRecursively();
     }
 
     private rebuild(): void {
+        if (this.renderable.isDestroyed) return;
         this.clear();
         if (this.loading) {
             this.dialog.add(
@@ -158,7 +159,7 @@ class SessionPicker {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

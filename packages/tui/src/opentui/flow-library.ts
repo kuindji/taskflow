@@ -139,7 +139,8 @@ class FlowLibrary {
     }
 
     private rebuild(): void {
-        for (const child of [...this.renderable.getChildren()]) child.destroy();
+        if (this.renderable.isDestroyed) return;
+        for (const child of [...this.renderable.getChildren()]) child.destroyRecursively();
         this.renderable.add(
             new TextRenderable(this.deps.renderer, {
                 content: ` ${this.tab === "flows" ? "[Flows]  Actions" : "Flows  [Actions]"}`,
@@ -186,7 +187,7 @@ class FlowLibrary {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

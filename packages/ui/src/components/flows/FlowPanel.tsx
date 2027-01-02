@@ -18,7 +18,11 @@ import {
 } from "@/components/ui/alert-dialog";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { getTaskWorkspaceKey, getProjectWorkspaceKey } from "@/hooks/useActiveWorkspace";
+import {
+    getTaskWorkspaceKey,
+    getProjectWorkspaceKey,
+    MASTER_WORKSPACE_KEY,
+} from "@/hooks/useActiveWorkspace";
 import { useLastValue } from "@/hooks/useLastValue";
 
 interface FlowPanelProps {
@@ -73,7 +77,9 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
         ? getTaskWorkspaceKey(run.taskId)
         : run.projectId
           ? getProjectWorkspaceKey(run.projectId)
-          : null;
+          : run.master
+            ? MASTER_WORKSPACE_KEY
+            : null;
 
     // Rows follow the run's own order; the definition may have been reordered or
     // edited since, so entries are looked up by id, never by position.

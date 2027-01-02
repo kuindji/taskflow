@@ -5,6 +5,8 @@ import type { Task, SessionRef } from "@taskflow/shared";
 import { useShallow } from "zustand/react/shallow";
 import { pullRequestLabels } from "@/lib/pull-request-labels";
 import { pullRequestKey, usePullRequestStore } from "@/stores/pull-request-store";
+import { useDiffStore } from "@/stores/diff-store";
+import { useFlowStore } from "@/stores/flow-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useTaskCreationStore } from "@/stores/task-creation-store";
 import { useUIStore } from "@/stores/ui-store";
@@ -42,7 +44,7 @@ import {
 import type { Scoped } from "@/lib/backend-scope";
 import { cn } from "@/lib/utils";
 import { KeyBadge } from "@/components/ui/key-badge";
-import { useRunMenu } from "@/hooks/useRunMenu";
+import { useRunMenu, type FlowInputState } from "@/hooks/useRunMenu";
 import { RunMenuItems } from "@/components/shared/RunMenuItems";
 import type { MenuComponents } from "@/components/shared/RunMenuItems";
 import { FlowInputDialog } from "@/components/flows/FlowInputDialog";
@@ -58,6 +60,85 @@ const contextMenuComponents: MenuComponents = {
 };
 
 const emptySessions: SessionRef[] = [];
+
+interface SubtaskIndex {
+    counts: Map<string, number>;
+    sessions: Map<string, SessionRef[]>;
+}
+
+const subtaskIndexCache = new WeakMap<Scoped<Task>[], SubtaskIndex>();
+
+function getSubtaskIndex(tasks: Scoped<Task>[]): SubtaskIndex {
+    let index = subtaskIndexCache.get(tasks);
+    if (!index) {
+        const counts = new Map<string, number>();
+        const sessions = new Map<string, SessionRef[]>();
+        for (const t of tasks) {
+            if (!t.parentId) continue;
+            counts.set(t.parentId, (counts.get(t.parentId) ?? 0) + 1);
+            if (t.sessions.length > 0) {
+                const list = sessions.get(t.parentId);
+                if (list) list.push(...t.sessions);
+                else sessions.set(t.parentId, [...t.sessions]);
+            }
+        }
+        index = { counts, sessions };
+        subtaskIndexCache.set(tasks, index);
+    }
+    return index;
+}
+
+interface TaskRunSubmenuProps {
+    backendId: string;
+    projectId: string;
+    projectPath: string;
+    taskId: string;
+    openEpoch: number;
+    onRequestFlowInput: (state: FlowInputState) => void;
+}
+
+function TaskRunSubmenu({
+    backendId,
+    projectId,
+    projectPath,
+    taskId,
+    openEpoch,
+    onRequestFlowInput,
+}: TaskRunSubmenuProps) {
+    const runMenu = useRunMenu({
+        backendId,
+        projectId,
+        projectPath,
+        taskId,
+        enabled: true,
+        openEpoch,
+        onRequestFlowInput,
+    });
+    // Keep Run mounted for the duration of an open menu once it appeared on open
+    // (for example, while loading scripts that resolve empty) so keyboard focus
+    // inside the menu never drops to document.body.
+    const showRunSubmenu = runMenu.hasItems || runMenu.data.loading || !!projectPath;
+    if (!showRunSubmenu) return null;
+
+    return (
+        <>
+            <ContextMenuSub>
+                <ContextMenuSubTrigger>
+                    <PenIcon name="play" className="h-3.5 w-3.5" />
+                    Run
+                </ContextMenuSubTrigger>
+                <ContextMenuSubContent>
+                    <RunMenuItems
+                        data={runMenu.data}
+                        callbacks={runMenu.callbacks}
+                        components={contextMenuComponents}
+                    />
+                </ContextMenuSubContent>
+            </ContextMenuSub>
+            <ContextMenuSeparator />
+        </>
+    );
+}
 
 /** What happens to a deleted task's worktree and branch. */
 const WORKTREE_CHOICES = {
@@ -82,8 +163,6 @@ interface TaskCardProps extends VariantProps<typeof sidebarRowVariants> {
     compact?: boolean;
     /** Shown as one line: the title and a status dot per agent. */
     collapsed?: boolean;
-    diffStats?: { additions: number; deletions: number } | null;
-    behind?: number;
     keyBadgeNumber?: number;
     isSubtask?: boolean;
     isExpanded?: boolean;
@@ -99,8 +178,6 @@ export function TaskCard({
     archived,
     compact,
     collapsed = false,
-    diffStats,
-    behind = 0,
     keyBadgeNumber,
     isSubtask,
     isExpanded,
@@ -112,6 +189,9 @@ export function TaskCard({
     const requestStatus = usePullRequestStore((state) =>
         requestKey ? state.byKey[requestKey] : undefined,
     );
+    const tracksDiff = !isSubtask && task.worktree.enabled;
+    const diffStats = useDiffStore((s) => (tracksDiff ? s.statsByProject[task.id] : undefined));
+    const behind = useDiffStore((s) => (tracksDiff ? (s.behindByProject[task.id] ?? 0) : 0));
     const currentPr = requestStatus?.status === "found" ? requestStatus.pr : task.worktree.pr;
     const labels = pullRequestLabels(
         requestStatus?.provider ?? (currentPr ? (currentPr.provider ?? "github") : null),
@@ -121,18 +201,19 @@ export function TaskCard({
     const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
     const [menuOpenEpoch, setMenuOpenEpoch] = useState(0);
+    const [flowInputState, setFlowInputState] = useState<FlowInputState | null>(null);
     const archiveTask = useTaskStore((s) => s.archiveTask);
     const unarchiveTask = useTaskStore((s) => s.unarchiveTask);
     const deleteTask = useTaskStore((s) => s.deleteTask);
     const updateTask = useTaskStore((s) => s.updateTask);
     const requestNewSubtask = useTaskCreationStore((s) => s.requestNewSubtask);
     const subtaskCount = useTaskStore((s) =>
-        isSubtask ? 0 : s.tasks.filter((t) => t.parentId === task.id).length,
+        isSubtask ? 0 : (getSubtaskIndex(s.tasks).counts.get(task.id) ?? 0),
     );
     const subtaskSessions = useTaskStore(
         useShallow((s) => {
             if (isSubtask || isExpanded) return emptySessions;
-            return s.tasks.filter((t) => t.parentId === task.id).flatMap((t) => t.sessions);
+            return getSubtaskIndex(s.tasks).sessions.get(task.id) ?? emptySessions;
         }),
     );
     const displaySessions = useMemo(
@@ -152,19 +233,25 @@ export function TaskCard({
         setContextMenuOpen(next);
         if (next) setMenuOpenEpoch((n) => n + 1);
     }, []);
-    const runMenu = useRunMenu({
-        backendId: task.backendId,
-        projectId,
-        projectPath,
-        taskId: task.id,
-        enabled: contextMenuOpen,
-        openEpoch: menuOpenEpoch,
-    });
-    // Keep Run mounted for the duration of an open menu once it appeared on open
-    // (for example, while loading scripts that resolve empty) so keyboard focus
-    // inside the menu never drops to document.body.
-    const showRunSubmenu =
-        runMenu.hasItems || runMenu.data.loading || (contextMenuOpen && !!projectPath);
+
+    const handleFlowInputSubmit = useCallback(
+        (values: Record<string, string>) => {
+            if (!flowInputState) return;
+            useTaskStore.getState().setActiveTask(task.id);
+            useUIStore.getState().setActiveProject(projectId);
+            useUIStore.getState().setFocusedPanel("workspace");
+            void useFlowStore.getState().startFlow(task.backendId, {
+                ...flowInputState.owner,
+                inputValues: values,
+            });
+            setFlowInputState(null);
+        },
+        [flowInputState, task.id, task.backendId, projectId],
+    );
+
+    const handleFlowInputCancel = useCallback(() => {
+        setFlowInputState(null);
+    }, []);
 
     const cardClasses = useMemo(
         () =>
@@ -377,23 +464,15 @@ export function TaskCard({
                             <ContextMenuSeparator />
                         </>
                     )}
-                    {showRunSubmenu && (
-                        <>
-                            <ContextMenuSub>
-                                <ContextMenuSubTrigger>
-                                    <PenIcon name="play" className="h-3.5 w-3.5" />
-                                    Run
-                                </ContextMenuSubTrigger>
-                                <ContextMenuSubContent>
-                                    <RunMenuItems
-                                        data={runMenu.data}
-                                        callbacks={runMenu.callbacks}
-                                        components={contextMenuComponents}
-                                    />
-                                </ContextMenuSubContent>
-                            </ContextMenuSub>
-                            <ContextMenuSeparator />
-                        </>
+                    {contextMenuOpen && (
+                        <TaskRunSubmenu
+                            backendId={task.backendId}
+                            projectId={projectId}
+                            projectPath={projectPath}
+                            taskId={task.id}
+                            openEpoch={menuOpenEpoch}
+                            onRequestFlowInput={setFlowInputState}
+                        />
                     )}
                     {archived ? (
                         <ContextMenuItem onSelect={openUnarchive}>
@@ -473,14 +552,14 @@ export function TaskCard({
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
-            {runMenu.flowInputState && (
+            {flowInputState && (
                 <FlowInputDialog
                     open
                     backendId={task.backendId}
-                    flowName={runMenu.flowInputState.flowName}
-                    inputs={runMenu.flowInputState.inputs}
-                    onSubmit={runMenu.onFlowInputSubmit}
-                    onCancel={runMenu.onFlowInputCancel}
+                    flowName={flowInputState.flowName}
+                    inputs={flowInputState.inputs}
+                    onSubmit={handleFlowInputSubmit}
+                    onCancel={handleFlowInputCancel}
                 />
             )}
         </>

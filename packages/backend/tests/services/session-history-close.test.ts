@@ -958,7 +958,10 @@ describe("closing a chat into history", () => {
                 taskStore: store,
                 ptyManager: ptyManager as unknown as PtyManager,
                 broadcast,
-                flowStore: { getFlowRunsForOwner: async () => [] } as unknown as FlowStore,
+                flowStore: {
+                    getFlowRunsForOwner: async () => [],
+                    getAllActiveRuns: async () => [],
+                } as unknown as FlowStore,
                 flowRunner: {} as FlowRunner,
                 withTaskCascadeRemoval: lifecycle.withTaskCascadeRemoval,
                 withProjectRemoval: lifecycle.withProjectRemoval,

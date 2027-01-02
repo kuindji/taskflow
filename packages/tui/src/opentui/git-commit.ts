@@ -116,7 +116,8 @@ class GitCommit {
     }
 
     private rebuild(): void {
-        for (const child of [...this.dialog.getChildren()]) child.destroy();
+        if (this.renderable.isDestroyed) return;
+        for (const child of [...this.dialog.getChildren()]) child.destroyRecursively();
         this.dialog.add(
             new TextRenderable(this.deps.renderer, {
                 content: " Only staged files will be committed. This never pushes.",
@@ -159,7 +160,7 @@ class GitCommit {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

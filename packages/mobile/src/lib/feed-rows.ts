@@ -100,8 +100,11 @@ export type FeedRow =
     | { kind: "secret-row"; id: string; label: string; text: string }
     | QueuedRow;
 
+const EMPTY_PLAN_APPROVALS = new Map<string, SdkPendingApprovalRequest>();
+
 /** Plan approvals by the plan item whose card shows them. */
 function planApprovalsOf(state: SdkSessionState): Map<string, SdkPendingApprovalRequest> {
+    if (state.pendingRequests.length === 0) return EMPTY_PLAN_APPROVALS;
     const planItems = state.itemOrder.flatMap((id): PlanItemRef[] => {
         const item = state.itemsById[id];
         return item?.kind === "proposed_plan"
@@ -367,6 +370,78 @@ export function sameWorkRow(a: WorkRow, b: WorkRow): boolean {
         a.itemIds.length === b.itemIds.length &&
         a.itemIds.every((id, index) => id === b.itemIds[index])
     );
+}
+
+/** `ToolImagesGroup`'s memo comparison: equal rows draw the same tool output images. */
+export function sameToolImagesRow(a: ToolImagesRow, b: ToolImagesRow): boolean {
+    if (a.id !== b.id || a.outputImages.length !== b.outputImages.length) return false;
+    for (let i = 0; i < a.outputImages.length; i++) {
+        const x = a.outputImages[i];
+        const y = b.outputImages[i];
+        if (x.itemId !== y.itemId || x.images.length !== y.images.length) return false;
+        for (let j = 0; j < x.images.length; j++) {
+            if (
+                x.images[j].index !== y.images[j].index ||
+                x.images[j].mimeType !== y.images[j].mimeType
+            ) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/** `QueuedRow`'s memo comparison: equal rows draw the same queued prompt and actions. */
+export function sameQueuedRow(a: QueuedRow, b: QueuedRow): boolean {
+    return (
+        a.id === b.id &&
+        a.promptId === b.promptId &&
+        a.text === b.text &&
+        a.attachments === b.attachments &&
+        a.pending === b.pending &&
+        a.held === b.held &&
+        a.uncertain === b.uncertain &&
+        a.canSendNow === b.canSendNow &&
+        a.readOnly === b.readOnly &&
+        sameSender(a.sender, b.sender)
+    );
+}
+
+/** Structural comparison for `LegendList.itemsAreEqual`, covering every `FeedRow` kind. */
+export function sameFeedRow(prev: FeedRow, next: FeedRow): boolean {
+    if (prev === next) return true;
+    switch (prev.kind) {
+        case "user":
+            return next.kind === "user" && sameUserRow(prev, next);
+        case "assistant":
+            return next.kind === "assistant" && sameAssistantRow(prev, next);
+        case "work":
+            return next.kind === "work" && sameWorkRow(prev, next);
+        case "working":
+            return next.kind === "working" && prev.id === next.id;
+        case "tool-images":
+            return next.kind === "tool-images" && sameToolImagesRow(prev, next);
+        case "html-render":
+            return next.kind === "html-render" && sameHtmlRenderRow(prev, next);
+        case "plan":
+            return (
+                next.kind === "plan" &&
+                prev.id === next.id &&
+                prev.itemId === next.itemId &&
+                prev.approval === next.approval
+            );
+        case "error":
+            return next.kind === "error" && prev.id === next.id && prev.message === next.message;
+        case "secret-row":
+            return (
+                next.kind === "secret-row" &&
+                prev.id === next.id &&
+                prev.label === next.label &&
+                prev.text === next.text
+            );
+        case "queued":
+            return next.kind === "queued" && sameQueuedRow(prev, next);
+    }
 }
 
 /**

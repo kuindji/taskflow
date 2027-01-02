@@ -63,6 +63,15 @@ function publish(byBackend: Record<string, AppSettings>): void {
     });
 }
 
+const inFlightSettingsFetches = new Map<string, Promise<void>>();
+const settingsRevisionByBackend = new Map<string, number>();
+
+function bumpSettingsRevision(backendId: string): number {
+    const next = (settingsRevisionByBackend.get(backendId) ?? 0) + 1;
+    settingsRevisionByBackend.set(backendId, next);
+    return next;
+}
+
 /** The machine's own settings, for a payload that machine will run; null until fetched. */
 export function settingsFor(backendId: string): AppSettings | null {
     return useSettingsStore.getState().byBackend[backendId] ?? null;
@@ -72,30 +81,48 @@ export const useSettingsStore = create<SettingsStore>((set) => ({
     byBackend: {},
     settings: null,
     dataDirInfo: null,
-    async fetchSettings(backendId) {
-        const settings = withSectionDefaults(
-            await sendRequest<ReceivedSettings>(backendId, MSG.SETTINGS_GET),
-        );
-        publish({ ...useSettingsStore.getState().byBackend, [backendId]: settings });
-        // Layout and window state are this app's, which only primary's settings drive.
-        if (backendId !== getPrimary()) return;
-        if (settings.layout?.panels) {
-            useUIStore.getState().hydrateLayout(settings.layout.panels);
-            useMarkdownInputStore
-                .getState()
-                .hydrateLayout(
-                    settings.layout.panels.markdownEditorPosition,
-                    settings.layout.panels.markdownEditorSize,
-                );
-        }
-        window.taskflow?.sendCompactSidebarState(settings.layout?.panels?.compactSidebar ?? false);
-        window.taskflow?.sendConfirmBeforeExitState(settings.general.confirmBeforeExit);
+    fetchSettings(backendId) {
+        const existing = inFlightSettingsFetches.get(backendId);
+        if (existing) return existing;
+        const revision = bumpSettingsRevision(backendId);
+        const request = (async () => {
+            const settings = withSectionDefaults(
+                await sendRequest<ReceivedSettings>(backendId, MSG.SETTINGS_GET),
+            );
+            if (settingsRevisionByBackend.get(backendId) !== revision) return;
+            publish({ ...useSettingsStore.getState().byBackend, [backendId]: settings });
+            // Layout and window state are this app's, which only primary's settings drive.
+            if (backendId !== getPrimary()) return;
+            if (settings.layout?.panels) {
+                useUIStore.getState().hydrateLayout(settings.layout.panels);
+                useMarkdownInputStore
+                    .getState()
+                    .hydrateLayout(
+                        settings.layout.panels.markdownEditorPosition,
+                        settings.layout.panels.markdownEditorSize,
+                    );
+            }
+            window.taskflow?.sendCompactSidebarState(
+                settings.layout?.panels?.compactSidebar ?? false,
+            );
+            window.taskflow?.sendConfirmBeforeExitState(settings.general.confirmBeforeExit);
+        })().finally(() => {
+            if (inFlightSettingsFetches.get(backendId) === request) {
+                inFlightSettingsFetches.delete(backendId);
+            }
+        });
+        inFlightSettingsFetches.set(backendId, request);
+        return request;
     },
     async updateSettings(partial) {
         const primary = primaryOrThrow();
+        bumpSettingsRevision(primary);
+        inFlightSettingsFetches.delete(primary);
         const settings = withSectionDefaults(
             await sendRequest<ReceivedSettings>(primary, MSG.SETTINGS_UPDATE, partial),
         );
+        bumpSettingsRevision(primary);
+        inFlightSettingsFetches.delete(primary);
         publish({ ...useSettingsStore.getState().byBackend, [primary]: settings });
         if (partial.general && "confirmBeforeExit" in partial.general) {
             window.taskflow?.sendConfirmBeforeExitState(settings.general.confirmBeforeExit);
@@ -123,6 +150,8 @@ export const useSettingsStore = create<SettingsStore>((set) => ({
 }));
 
 registerBackendReset("settings-mirror", (backendId) => {
+    bumpSettingsRevision(backendId);
+    inFlightSettingsFetches.delete(backendId);
     const { [backendId]: _dropped, ...rest } = useSettingsStore.getState().byBackend;
     publish(rest);
 });
@@ -132,6 +161,8 @@ registerBackendReset("settings-mirror", (backendId) => {
 const _unsubSettingsUpdated = onEvent(MSG.SETTINGS_UPDATED, (payload, backendId) => {
     const { settings: received } = payload as Partial<SettingsUpdatedEvent>;
     if (!received) return;
+    bumpSettingsRevision(backendId);
+    inFlightSettingsFetches.delete(backendId);
     const settings = withSectionDefaults(received);
     publish({ ...useSettingsStore.getState().byBackend, [backendId]: settings });
     if (backendId === getPrimary()) {

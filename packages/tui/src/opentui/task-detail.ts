@@ -308,10 +308,11 @@ class TaskDetail {
     }
 
     private rebuild(editValue?: string): void {
+        if (this.renderable.isDestroyed) return;
         const retainedEditValue = editValue ?? this.editInput?.value ?? "";
         // A fresh input puts the cursor at the end; an update keeps it where it was.
         const retainedCursor = editValue === undefined ? this.editInput?.cursorOffset : undefined;
-        for (const child of [...this.renderable.getChildren()]) child.destroy();
+        for (const child of [...this.renderable.getChildren()]) child.destroyRecursively();
         this.addLine(
             ` ${cleanMultiline(this.task.title)}${this.task.pinned ? "  [pinned]" : ""}`,
             true,
@@ -377,7 +378,7 @@ class TaskDetail {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

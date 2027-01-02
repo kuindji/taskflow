@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { MASTER_OWNER_ID } from "@taskflow/shared";
 import { WebSocketProvider } from "@/providers/WebSocketProvider";
 import { ConnectionOverlay } from "@/components/ConnectionOverlay";
 import { RestartCover } from "@/components/RestartCover";
@@ -9,6 +10,7 @@ import { hasSeveralMachines } from "@/lib/machines";
 import { useUIStore } from "@/stores/ui-store";
 import "@/lib/monaco-theme"; // Ensure module-level defineTheme runs
 import { AppShell } from "@/components/AppShell";
+import { ResizeHandle } from "@/components/ResizeHandle";
 import { AgentOperationsHelpDialog } from "@/components/AgentOperationsHelpDialog";
 import { BroadcastDialog } from "@/components/BroadcastDialog";
 import { CrashReportDialog } from "@/components/CrashReportDialog";
@@ -34,6 +36,84 @@ import { useBackendStore } from "@/stores/backend-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useFlowStore } from "@/stores/flow-store";
 import { TooltipProvider } from "@/components/ui/tooltip";
+
+const FLOW_PANEL_MIN = 150;
+const FLOW_PANEL_MAX = 400;
+
+function FlowPanelSlot() {
+    const masterWorkspaceActive = useUIStore((s) => s.masterWorkspaceActive);
+    const activeTaskId = useTaskStore((s) => s.activeTaskId);
+    const activeProjectId = useUIStore((s) => s.activeProjectId);
+    const activeOwnerId = masterWorkspaceActive
+        ? MASTER_OWNER_ID
+        : (activeTaskId ?? activeProjectId);
+    const activeFlowId = useFlowStore((s) =>
+        activeOwnerId ? s.activeRuns[activeOwnerId]?.flowId : undefined,
+    );
+    const activeFlowBackendId = useFlowStore((s) =>
+        activeOwnerId ? s.activeRuns[activeOwnerId]?.backendId : undefined,
+    );
+    const flowPanelOpen = useUIStore((s) => s.flowPanelOpen);
+    const flowPanelWidth = useUIStore((s) => s.flowPanelWidth);
+    const panelGap = useUIStore((s) => s.panelGap);
+    const setFlowPanelWidth = useUIStore((s) => s.setFlowPanelWidth);
+    const updateSettings = useSettingsStore((s) => s.updateSettings);
+    const innerPanelGap = Math.max(panelGap - 3, 0);
+
+    // Auto-open flow panel when a flow run appears
+    const prevFlowRunId = useRef<string | undefined>(undefined);
+    useEffect(() => {
+        if (activeFlowId && activeFlowId !== prevFlowRunId.current) {
+            useUIStore.getState().setFlowPanelOpen(true);
+        }
+        prevFlowRunId.current = activeFlowId;
+    }, [activeFlowId]);
+
+    const handleFlowPanelResize = useCallback(
+        (delta: number) => {
+            const current = useUIStore.getState().flowPanelWidth;
+            setFlowPanelWidth(Math.min(FLOW_PANEL_MAX, Math.max(FLOW_PANEL_MIN, current + delta)));
+        },
+        [setFlowPanelWidth],
+    );
+
+    const handleResizeEnd = useCallback(() => {
+        const { sidebarWidth, fileExplorerWidth, taskInfoWidth, flowPanelWidth } =
+            useUIStore.getState();
+        void updateSettings({
+            layout: {
+                panels: { sidebarWidth, fileExplorerWidth, taskInfoWidth, flowPanelWidth },
+            },
+        });
+    }, [updateSettings]);
+
+    const handleClose = useCallback(() => {
+        useUIStore.getState().setFlowPanelOpen(false);
+    }, []);
+
+    if (!flowPanelOpen || !activeFlowId || !activeFlowBackendId || !activeOwnerId) {
+        return null;
+    }
+
+    return (
+        <>
+            <div
+                className="bg-card border-border/50 flex shrink-0 flex-col overflow-hidden rounded-(--window-radius) border shadow-lg shadow-black/20"
+                style={{ width: flowPanelWidth }}>
+                <FlowPanel
+                    ownerId={activeOwnerId}
+                    backendId={activeFlowBackendId}
+                    onClose={handleClose}
+                />
+            </div>
+            <ResizeHandle
+                onResize={handleFlowPanelResize}
+                onResizeEnd={handleResizeEnd}
+                panelGap={innerPanelGap}
+            />
+        </>
+    );
+}
 
 export function App() {
     useTheme();
@@ -80,24 +160,7 @@ export function App() {
         window.taskflow?.sendBroadcastState(canBroadcast);
     }, [canBroadcast]);
 
-    const activeTaskId = useTaskStore((s) => s.activeTaskId);
-    const activeProjectId = useUIStore((s) => s.activeProjectId);
-    const activeOwnerId = activeTaskId ?? activeProjectId;
-    const activeFlowRun = useFlowStore((s) =>
-        activeOwnerId ? s.activeRuns[activeOwnerId] : undefined,
-    );
-    const flowPanelOpen = useUIStore((s) => s.flowPanelOpen);
     const shellKey = useBackendStore((s) => s.shellKey);
-
-    // Auto-open flow panel when a flow run appears
-    const prevFlowRunId = useRef<string | undefined>(undefined);
-    useEffect(() => {
-        const runId = activeFlowRun?.flowId;
-        if (runId && runId !== prevFlowRunId.current) {
-            useUIStore.getState().setFlowPanelOpen(true);
-        }
-        prevFlowRunId.current = runId;
-    }, [activeFlowRun?.flowId]);
 
     const wordWrap = useSettingsStore((s) => s.settings?.editor?.wordWrap);
     const updateSettings = useSettingsStore((s) => s.updateSettings);
@@ -155,15 +218,7 @@ export function App() {
                         searchPanel={<SearchPanel />}
                         wikiPanel={<WikiPanel />}
                         chatsPanel={<ChatsPanel />}
-                        flowPanel={
-                            flowPanelOpen && activeFlowRun && activeOwnerId ? (
-                                <FlowPanel
-                                    ownerId={activeOwnerId}
-                                    backendId={activeFlowRun.backendId}
-                                    onClose={() => useUIStore.getState().setFlowPanelOpen(false)}
-                                />
-                            ) : undefined
-                        }
+                        flowPanel={<FlowPanelSlot />}
                         workspace={<Workspace />}
                         taskInfo={<TaskInfoPanel />}
                         branchesPanel={<BranchesPanel />}

@@ -12,6 +12,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 
 import {
     parseWorkGroupMedia,
+    sameToolImagesRow,
     sameWorkRow,
     workGroupMediaKey,
     type FeedRow,
@@ -172,27 +173,6 @@ export const WorkGroup = memo(
 );
 
 const TOOL_IMAGE_FRAME = { width: VIEWED_MAX, height: VIEWED_MAX };
-
-function sameToolImagesRow(
-    a: Extract<FeedRow, { kind: "tool-images" }>,
-    b: Extract<FeedRow, { kind: "tool-images" }>,
-): boolean {
-    if (a.id !== b.id || a.outputImages.length !== b.outputImages.length) return false;
-    for (let i = 0; i < a.outputImages.length; i++) {
-        const x = a.outputImages[i];
-        const y = b.outputImages[i];
-        if (x.itemId !== y.itemId || x.images.length !== y.images.length) return false;
-        for (let j = 0; j < x.images.length; j++) {
-            if (
-                x.images[j].index !== y.images[j].index ||
-                x.images[j].mimeType !== y.images[j].mimeType
-            ) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
 
 /** Standalone tool-output images shown when work details are hidden. */
 export const ToolImagesGroup = memo(

@@ -18,6 +18,7 @@ interface CapturedLegendListProps {
     ref?: { current: { scrollToIndex?: (args: ScrollToIndexCall) => Promise<void> } | null };
     data: FeedRow[];
     extraData?: unknown;
+    itemsAreEqual?: (prev: FeedRow, next: FeedRow) => boolean;
     contentContainerStyle?: unknown;
     scrollIndicatorInsets?: { top?: number; bottom?: number };
     getItemType?: (item: FeedRow, index: number) => string;
@@ -275,7 +276,8 @@ describe("ChatFeed html-render sizing", () => {
         }
 
         // Window width 422 minus 16pt horizontal padding on each side = 390pt content width.
-        expect(initialProps.extraData).toBe(390);
+        expect(initialProps.extraData).toEqual({ contentWidth: 390, theme: mobileTheme });
+        expect(typeof initialProps.itemsAreEqual).toBe("function");
 
         const rows = initialProps.data;
         const assistantRow = requireRow(rows, (r) => r.kind === "assistant");
@@ -304,7 +306,7 @@ describe("ChatFeed html-render sizing", () => {
         const resizedProps = captured.listProps;
         if (!resizedProps?.getFixedItemSize) throw new Error("expected updated LegendList props");
         expect(resizedProps.data.map((r) => r.id)).toEqual(initialRowIds);
-        expect(resizedProps.extraData).toBe(728);
+        expect(resizedProps.extraData).toEqual({ contentWidth: 728, theme: mobileTheme });
         expect(resizedProps.getFixedItemSize(measuredRow, 3, "html-render")).toBe(
             32 + htmlRenderFrameHeight(measuredRender, 728) + 8,
         );

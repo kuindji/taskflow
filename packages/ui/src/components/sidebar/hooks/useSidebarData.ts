@@ -10,7 +10,6 @@ import { usePullRequestStore } from "@/stores/pull-request-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
-import { useDiffStore } from "@/stores/diff-store";
 import { useThemeStore } from "@/stores/theme-store";
 import { useNotificationStore } from "@/stores/notification-store";
 
@@ -38,8 +37,6 @@ function useSidebarData(connected: boolean) {
     const syncWithMasterSessions = useSessionStore((s) => s.syncWithMasterSessions);
     const fetchSettings = useSettingsStore((s) => s.fetchSettings);
     const fetchThemes = useThemeStore((s) => s.fetchThemes);
-    const diffStatsByProject = useDiffStore((s) => s.statsByProject);
-    const behindByProject = useDiffStore((s) => s.behindByProject);
     const notifications = useNotificationStore((s) => s.notifications);
     const updateTask = useTaskStore((s) => s.updateTask);
 
@@ -205,8 +202,6 @@ function useSidebarData(connected: boolean) {
         showArchivedProjects,
         tasksByProject,
         visibleProjects,
-        diffStatsByProject,
-        behindByProject,
         notifications,
     };
 }

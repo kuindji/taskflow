@@ -215,6 +215,13 @@ class MachineSession {
             await this.release(target);
             throw error;
         }
+        if (this.shutdownPromise !== null) {
+            this.opening = null;
+            unsubscribeStatus();
+            workspace.dispose();
+            await this.release(target);
+            return { ok: false, message: "Taskflow is quitting." };
+        }
         const exit = this.opening?.machineId === target.machineId ? this.opening.exit : null;
         this.opening = null;
         opened = {

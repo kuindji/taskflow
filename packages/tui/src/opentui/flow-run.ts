@@ -154,6 +154,7 @@ class FlowRun {
         try {
             await control();
         } catch (error) {
+            if (this.renderable.isDestroyed) return;
             this.pending = false;
             this.error = error instanceof Error ? error.message : String(error);
             this.rebuild();
@@ -179,7 +180,8 @@ class FlowRun {
         allowed: () => boolean,
         control: () => Promise<void>,
     ): Promise<void> {
-        if (!(await this.deps.confirm(message)) || !allowed()) return;
+        if (!(await this.deps.confirm(message)) || this.renderable.isDestroyed || !allowed())
+            return;
         await this.runControl(control);
     }
 
@@ -190,7 +192,8 @@ class FlowRun {
     }
 
     private rebuild(): void {
-        for (const child of [...this.renderable.getChildren()]) child.destroy();
+        if (this.renderable.isDestroyed) return;
+        for (const child of [...this.renderable.getChildren()]) child.destroyRecursively();
         this.renderable.add(
             new TextRenderable(this.deps.renderer, {
                 content: ` ${this.deps.flow?.name ?? this.run.flowId}  ${this.run.status}${this.run.loop ? `  iteration ${String(this.run.iteration ?? 1)}` : ""}`,
@@ -237,7 +240,7 @@ class FlowRun {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

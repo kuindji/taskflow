@@ -23,8 +23,6 @@ const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 350;
 const FILE_EXPLORER_MIN = 150;
 const FILE_EXPLORER_MAX = 500;
-const FLOW_PANEL_MIN = 150;
-const FLOW_PANEL_MAX = 400;
 const TASK_INFO_MIN = 150;
 const TASK_INFO_MAX = 500;
 
@@ -64,12 +62,10 @@ export function AppShell({
     const sidebarWidth = useUIStore((s) => s.sidebarWidth);
     const fileExplorerWidth = useUIStore((s) => s.fileExplorerWidth);
     const taskInfoWidth = useUIStore((s) => s.taskInfoWidth);
-    const flowPanelWidth = useUIStore((s) => s.flowPanelWidth);
     const panelGap = useUIStore((s) => s.panelGap);
     const setSidebarWidth = useUIStore((s) => s.setSidebarWidth);
     const setFileExplorerWidth = useUIStore((s) => s.setFileExplorerWidth);
     const setTaskInfoWidth = useUIStore((s) => s.setTaskInfoWidth);
-    const setFlowPanelWidth = useUIStore((s) => s.setFlowPanelWidth);
     const updateSettings = useSettingsStore((s) => s.updateSettings);
     const innerPanelGap = Math.max(panelGap - 3, 0);
 
@@ -87,14 +83,6 @@ export function AppShell({
             setFileExplorerWidth(clamp(current + delta, FILE_EXPLORER_MIN, FILE_EXPLORER_MAX));
         },
         [setFileExplorerWidth],
-    );
-
-    const handleFlowPanelResize = useCallback(
-        (delta: number) => {
-            const current = useUIStore.getState().flowPanelWidth;
-            setFlowPanelWidth(clamp(current + delta, FLOW_PANEL_MIN, FLOW_PANEL_MAX));
-        },
-        [setFlowPanelWidth],
     );
 
     const handleTaskInfoResize = useCallback(
@@ -253,21 +241,7 @@ export function AppShell({
                     />
                 )}
 
-                {flowPanel && (
-                    <div
-                        className="bg-card border-border/50 flex shrink-0 flex-col overflow-hidden rounded-(--window-radius) border shadow-lg shadow-black/20"
-                        style={{ width: flowPanelWidth }}>
-                        {flowPanel}
-                    </div>
-                )}
-
-                {flowPanel && (
-                    <ResizeHandle
-                        onResize={handleFlowPanelResize}
-                        onResizeEnd={handleResizeEnd}
-                        panelGap={innerPanelGap}
-                    />
-                )}
+                {flowPanel}
 
                 <div
                     className={cn(

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    type ReactNode,
+} from "react";
 import type { SdkSessionMedia, SdkTransport } from "../types";
 import {
     SessionMediaContext,
@@ -93,6 +101,11 @@ export function SdkMediaProvider({
     const openViewer = openViewerOverride ?? openLightbox;
 
     const viewerOpen = viewer !== null && !openViewerOverride;
+    const viewerOpenRef = useRef(viewerOpen);
+    useLayoutEffect(() => {
+        viewerOpenRef.current = viewerOpen;
+    }, [viewerOpen]);
+    const isViewerOpen = useCallback(() => viewerOpenRef.current, []);
     const onOpenFile = host?.onOpenFile;
     const findFile = host?.findFile;
     const onOpenFolder = host?.onOpenFolder;
@@ -106,7 +119,7 @@ export function SdkMediaProvider({
             cache,
             attachmentsSupported,
             htmlRenderSupported,
-            viewerOpen,
+            isViewerOpen,
             openViewer,
             closeViewer,
             host: {
@@ -124,7 +137,7 @@ export function SdkMediaProvider({
             sessionId,
             attachmentsSupported,
             htmlRenderSupported,
-            viewerOpen,
+            isViewerOpen,
             openViewer,
             closeViewer,
             onOpenFile,

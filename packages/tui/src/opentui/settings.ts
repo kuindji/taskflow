@@ -392,7 +392,8 @@ class Settings {
     }
 
     private rebuild(): void {
-        for (const child of [...this.renderable.getChildren()]) child.destroy();
+        if (this.renderable.isDestroyed) return;
+        for (const child of [...this.renderable.getChildren()]) child.destroyRecursively();
         this.renderable.add(
             new TextRenderable(this.deps.renderer, { content: " TUI settings", height: 1 }),
         );
@@ -437,7 +438,7 @@ class Settings {
     }
 
     destroy(): void {
-        this.renderable.destroy();
+        this.renderable.destroyRecursively();
     }
 }
 

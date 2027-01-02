@@ -205,6 +205,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
     let state: ConnectionState = { kind: "starting" };
     let live: LiveConnection | null = null;
     let generation = 0;
+    let initEpoch = 0;
     /** Bumped by pair, switch and remove, so an older intent's late result is dropped. */
     let intent = 0;
     let saveQueue: Promise<void> = Promise.resolve();
@@ -596,10 +597,13 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         },
 
         async init() {
+            const myEpoch = initEpoch;
             if (!(await ensureLoaded())) {
+                if (initEpoch !== myEpoch) return;
                 setState({ kind: "no-machines" });
                 return;
             }
+            if (initEpoch !== myEpoch) return;
             // Already connected (a pairing finished while the list loaded, or a re-init).
             if (live) return;
             const machine = list.machines.find((m) => m.id === list.lastUsedId) ?? list.machines[0];
@@ -802,8 +806,11 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         },
 
         dispose() {
+            initEpoch += 1;
             const l = live;
             if (!l) return;
+            // First, as in teardown: the draft discards go out before the transport shuts.
+            l.detach();
             live = null;
             setReadyEpoch(0);
             setMedia(null);
@@ -811,7 +818,6 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             generation += 1;
             stopUnreachableTimer(l);
             for (const off of l.unsubscribe) off();
-            l.detach();
             l.client.close();
         },
     };
