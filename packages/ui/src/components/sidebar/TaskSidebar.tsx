@@ -396,7 +396,7 @@ export function TaskSidebar() {
 
     return (
         <>
-            <Toolbar className="justify-between gap-2 border-none">
+            <Toolbar className="justify-between gap-2 border-transparent">
                 <div className="flex flex-1 items-center justify-end gap-1.5">
                     {showArchive ? (
                         <span className="text-muted-foreground px-1 text-xs font-medium">

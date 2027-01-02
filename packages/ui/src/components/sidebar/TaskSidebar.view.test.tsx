@@ -133,6 +133,19 @@ test("the buttons of the top bar don't drag the window", async () => {
     }
 });
 
+test("the top bar keeps the workspace header's icon size and bottom border space", async () => {
+    await render();
+    for (const label of ["Show projects", "Show chats", "New"]) {
+        const svg = button(label)?.querySelector("svg");
+        expect(svg).not.toBeNull();
+        expect(svg?.getAttribute("class") ?? "").not.toMatch(/\bsize-/);
+    }
+    const topToolbar = button("New")?.closest(".h-9");
+    expect(topToolbar?.className).toContain("border-b");
+    expect(topToolbar?.className).toContain("border-transparent");
+    expect(topToolbar?.className).not.toContain("border-none");
+});
+
 const menuItem = (label: string) =>
     [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
         item.textContent.startsWith(label),

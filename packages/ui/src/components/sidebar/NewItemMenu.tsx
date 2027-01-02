@@ -28,7 +28,7 @@ export function NewItemMenu({
                     tooltip="New chat, task or project"
                     tooltipSide="bottom"
                     className="[-webkit-app-region:no-drag]">
-                    <PenIcon name="plus" className="size-3.5" />
+                    <PenIcon name="plus" />
                 </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">

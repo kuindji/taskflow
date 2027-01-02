@@ -35,7 +35,7 @@ export function SidebarViewSwitch({
                         "h-5 w-7 rounded-[4px] [-webkit-app-region:no-drag]",
                         value !== view && "text-muted-foreground",
                     )}>
-                    <PenIcon name={icon} className="size-3.5" />
+                    <PenIcon name={icon} />
                 </Button>
             ))}
         </div>

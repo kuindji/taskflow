@@ -266,8 +266,10 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             size="icon-xs"
                             onClick={toggleChatsPanel}
                             aria-pressed={chatsPanelOpen}
-                            aria-label={chatsPanelOpen ? "Hide chats" : "Show chats"}
-                            tooltip={chatsPanelOpen ? "Hide chats" : "Show chats"}
+                            aria-label={
+                                chatsPanelOpen ? "Hide chats history" : "Show chats history"
+                            }
+                            tooltip={chatsPanelOpen ? "Hide chats history" : "Show chats history"}
                             tooltipSide="bottom"
                             className="[-webkit-app-region:no-drag]">
                             <PenIcon name="chats" className="h-4 w-4" />
