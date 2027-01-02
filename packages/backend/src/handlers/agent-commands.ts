@@ -1,12 +1,13 @@
 import { readdir } from "fs/promises";
-import { join } from "path";
+import { homedir } from "os";
+import { join, resolve } from "path";
 import { MSG } from "@taskflow/shared";
 import type { AgentCommand, AgentCommandsListPayload } from "@taskflow/shared";
 import type { Router } from "../ws/router";
 import { resolveAgentAccount } from "../services/agent-accounts";
 import type { SettingsStore } from "../services/settings-store";
 import type { TaskStore } from "../services/task-store";
-import { findProjectForPath } from "../utils/path-validation";
+import { assertWorkspacePath, findProjectForPath } from "../utils/path-validation";
 
 interface AgentCommandsHandlerDeps {
     router: Router;
@@ -70,8 +71,13 @@ export function registerAgentCommandsHandlers({
 }: AgentCommandsHandlerDeps): void {
     router.register(MSG.AGENT_COMMANDS_LIST, async (payload) => {
         const { path } = payload as AgentCommandsListPayload;
-        const projectDir = join(path, ".claude", "commands");
-        const userDir = await claudeUserCommandsDir(taskStore, settingsStore, path);
+        // Master workspace uses `$HOME`, which is not a registered project path.
+        const resolvedPath =
+            resolve(path) === resolve(homedir())
+                ? resolve(homedir())
+                : await assertWorkspacePath(taskStore, path);
+        const projectDir = join(resolvedPath, ".claude", "commands");
+        const userDir = await claudeUserCommandsDir(taskStore, settingsStore, resolvedPath);
 
         // When projectDir and userDir are the same (e.g. master workspace where
         // path is $HOME), skip the project scan to avoid duplicate entries.

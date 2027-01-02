@@ -7,6 +7,7 @@ import type { GitService } from "../../services/git-service";
 import type { ChangeTracker } from "../../services/change-tracker";
 import type { FlowStore } from "../../services/flow-store";
 import type { FlowRunner } from "../../services/flow-runner";
+import type { WikiIndexService } from "../../services/wiki-index";
 import type { OwnerRemovalOptions } from "../../services/session-lifecycle";
 import type { Project, WsEvent } from "@taskflow/shared";
 import { getFlowRunOwnerId, MSG } from "@taskflow/shared";
@@ -29,6 +30,7 @@ interface ProjectRouteDeps {
     broadcast: (event: WsEvent) => void;
     gitService: GitService;
     changeTracker?: ChangeTracker;
+    wikiIndex?: Pick<WikiIndexService, "evict">;
     flowStore?: FlowStore;
     flowRunner?: FlowRunner;
     withProjectRemoval?: <T>(
@@ -46,6 +48,7 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
         broadcast,
         gitService,
         changeTracker,
+        wikiIndex,
         browserTabService,
         flowStore,
         flowRunner,
@@ -161,6 +164,10 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
                     });
                     changeTracker?.untrack(params.id);
                     for (const task of tasks) changeTracker?.untrack(task.id);
+                    wikiIndex?.evict(project.path);
+                    for (const task of tasks) {
+                        if (task.worktree?.path) wikiIndex?.evict(task.worktree.path);
+                    }
                     broadcast({ type: MSG.PROJECT_REMOVED, payload: { id: params.id } });
                     return jsonResponse({ success: true });
                 },
@@ -272,6 +279,9 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
         }
 
         try {
+            const previousPath = updates.path
+                ? (await taskStore.getProject(params.id))?.path
+                : undefined;
             // Merging inside the updater keeps read-merge-write under the store's
             // projects lock, so two overlapping patches (the panel fires one per
             // dropdown) can't clobber each other's override.
@@ -287,6 +297,9 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
                     : updates,
             );
             if (updates.path) {
+                if (previousPath && previousPath !== updates.path) {
+                    wikiIndex?.evict(previousPath);
+                }
                 changeTracker?.untrack(params.id);
                 changeTracker?.track(params.id, updates.path);
             }

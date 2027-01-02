@@ -30,6 +30,7 @@ export function KeyboardAvoider(props: { children: ReactNode }): ReactElement {
 
     useEffect(() => {
         let current = 0;
+        let seq = 0;
         const apply = (next: number) => {
             current = next;
             setInset(next);
@@ -37,7 +38,9 @@ export function KeyboardAvoider(props: { children: ReactNode }): ReactElement {
         const show = Keyboard.addListener(SHOW_EVENT, (event) => {
             // iOS reports a zero-origin frame during cross-fade transitions; it is not a keyboard.
             if (event.endCoordinates.screenY === 0) return;
+            const token = ++seq;
             containerRef.current?.measureInWindow((x, y, width, height) => {
+                if (token !== seq) return;
                 const keyboard = event.endCoordinates;
                 const next = keyboardOverlap(
                     { x, y, width, height },
@@ -61,8 +64,12 @@ export function KeyboardAvoider(props: { children: ReactNode }): ReactElement {
                 apply(next);
             });
         });
-        const hide = Keyboard.addListener("keyboardDidHide", () => apply(0));
+        const hide = Keyboard.addListener("keyboardDidHide", () => {
+            seq += 1;
+            apply(0);
+        });
         return () => {
+            seq += 1;
             show.remove();
             hide.remove();
         };

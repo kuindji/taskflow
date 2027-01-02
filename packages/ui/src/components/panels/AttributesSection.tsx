@@ -138,9 +138,12 @@ function AttributesSection({
     // `pending` ref, never `owner`, so it stays correct even though `owner`
     // isn't in the deps.
     const ownerKey = `${backendId}:${owner.taskId ?? owner.projectId}`;
+    const activeOwnerKeyRef = useRef<string | null>(ownerKey);
     useEffect(() => {
+        activeOwnerKeyRef.current = ownerKey;
         const inFlight = pending.current;
         return () => {
+            activeOwnerKeyRef.current = null;
             for (const entry of [...inFlight.values()]) {
                 clearTimeout(entry.timer);
                 entry.run();
@@ -163,9 +166,13 @@ function AttributesSection({
         (attribute: Attribute, field: DraftField, text: string): (() => void) => {
             const targetBackend = backendId;
             const targetOwner = owner;
+            const targetOwnerKey = ownerKey;
             const siblings = attributes;
             const key = `${attribute.id}:${field}`;
-            const settle = () => clearDraftIfUnchanged(attribute.id, field, text);
+            const isSameOwner = () => activeOwnerKeyRef.current === targetOwnerKey;
+            const settle = () => {
+                if (isSameOwner()) clearDraftIfUnchanged(attribute.id, field, text);
+            };
             const current = () =>
                 inFlight.current.get(key) ??
                 latestAttributes.current.find((a) => a.id === attribute.id)?.[field] ??
@@ -186,10 +193,11 @@ function AttributesSection({
                         settle();
                         return;
                     }
-                    setError(null);
+                    if (isSameOwner()) setError(null);
                     void send(text, { value: text })
                         .then(settle)
                         .catch((err: unknown) => {
+                            if (!isSameOwner()) return;
                             setError(
                                 err instanceof Error ? err.message : "Failed to update attribute",
                             );
@@ -209,23 +217,24 @@ function AttributesSection({
                 // and wipe it out from under the user's cursor. Leave the
                 // draft alone so they can keep editing.
                 if (!name) {
-                    setError("Attribute name cannot be empty");
+                    if (isSameOwner()) setError("Attribute name cannot be empty");
                     return;
                 }
                 if (hasNameConflict(siblings, name, attribute.id)) {
-                    setError(`"${name}" already exists here`);
+                    if (isSameOwner()) setError(`"${name}" already exists here`);
                     return;
                 }
-                setError(null);
+                if (isSameOwner()) setError(null);
                 void send(name, { name })
                     .then(settle)
                     .catch((err: unknown) => {
+                        if (!isSameOwner()) return;
                         setError(err instanceof Error ? err.message : "Failed to rename attribute");
                         settle();
                     });
             };
         },
-        [attributes, backendId, clearDraftIfUnchanged, owner],
+        [attributes, backendId, clearDraftIfUnchanged, owner, ownerKey],
     );
 
     const handleChange = useCallback(
@@ -243,11 +252,13 @@ function AttributesSection({
             candidate = `new-attribute-${suffix}`;
             suffix += 1;
         }
+        const targetOwnerKey = ownerKey;
         setError(null);
         void createAttribute(backendId, owner, candidate, "").catch((err: unknown) => {
+            if (activeOwnerKeyRef.current !== targetOwnerKey) return;
             setError(err instanceof Error ? err.message : "Failed to add attribute");
         });
-    }, [attributes, backendId, owner]);
+    }, [attributes, backendId, owner, ownerKey]);
 
     const removeAttribute = useCallback(
         (attrId: string) => {
@@ -268,12 +279,14 @@ function AttributesSection({
                 const { [attrId]: _dropped, ...rest } = current;
                 return rest;
             });
+            const targetOwnerKey = ownerKey;
             setError(null);
             void deleteAttribute(backendId, owner, attrId).catch((err: unknown) => {
+                if (activeOwnerKeyRef.current !== targetOwnerKey) return;
                 setError(err instanceof Error ? err.message : "Failed to delete attribute");
             });
         },
-        [backendId, owner],
+        [backendId, owner, ownerKey],
     );
 
     return (

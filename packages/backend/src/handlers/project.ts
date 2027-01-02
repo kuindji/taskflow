@@ -16,6 +16,7 @@ import type { GitService } from "../services/git-service";
 import type { ChangeTracker } from "../services/change-tracker";
 import type { FlowStore } from "../services/flow-store";
 import type { FlowRunner } from "../services/flow-runner";
+import type { WikiIndexService } from "../services/wiki-index";
 import type { OwnerRemovalOptions } from "../services/session-lifecycle";
 import { mkdir, rm } from "fs/promises";
 import { dirname, join, resolve } from "path";
@@ -58,6 +59,7 @@ export function registerProjectHandlers(
     simTabService?: Pick<SimTabService, "closeForOwner">,
     flowStore?: FlowStore,
     flowRunner?: FlowRunner,
+    wikiIndex?: Pick<WikiIndexService, "evict">,
 ): void {
     async function failActiveFlowsForProject(projectId: string): Promise<void> {
         if (!flowStore || !flowRunner) return;
@@ -134,6 +136,10 @@ export function registerProjectHandlers(
                 });
                 changeTracker?.untrack(id);
                 for (const task of tasks) changeTracker?.untrack(task.id);
+                if (project?.path) wikiIndex?.evict(project.path);
+                for (const task of tasks) {
+                    if (task.worktree?.path) wikiIndex?.evict(task.worktree.path);
+                }
                 broadcast?.({ type: MSG.PROJECT_REMOVED, payload: { id } });
                 return { success: true };
             },
@@ -195,6 +201,7 @@ export function registerProjectHandlers(
         if (hasLinkedProjects) {
             updates.linkedProjects = linkedProjects;
         }
+        const previousPath = path ? (await store.getProject(id))?.path : undefined;
         // Merging inside the updater keeps read-merge-write under the store's
         // projects lock, so two overlapping patches (the panel fires one per
         // dropdown) can't clobber each other's override.
@@ -210,6 +217,9 @@ export function registerProjectHandlers(
                 : updates,
         );
         if (path) {
+            if (previousPath && previousPath !== path) {
+                wikiIndex?.evict(previousPath);
+            }
             changeTracker?.untrack(id);
             changeTracker?.track(id, path);
         }

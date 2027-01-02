@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { SettingsUpdatePayload } from "@taskflow/shared";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { SettingInput } from "@/components/settings/SettingInput";
@@ -7,6 +7,9 @@ import { useSettingsStore } from "@/stores/settings-store";
 import { FontFamilySelect } from "@/components/settings/FontFamilySelect";
 
 type FontSection = "general" | "terminal" | "editor" | "chat";
+
+const MIN_FONT_SIZE = 8;
+const MAX_FONT_SIZE = 32;
 
 const FONT_SECTIONS: { section: FontSection; title: string }[] = [
     { section: "general", title: "Workspace" },
@@ -24,6 +27,12 @@ interface FontRowProps {
 }
 
 function FontRow({ section, title, fontFamily, fontSize, onUpdate }: FontRowProps) {
+    const [sizeDraft, setSizeDraft] = useState(() => String(fontSize));
+
+    useEffect(() => {
+        setSizeDraft(String(fontSize));
+    }, [fontSize]);
+
     const handleFamily = useCallback(
         (family: string) => {
             onUpdate({ [section]: { fontFamily: family } });
@@ -31,14 +40,41 @@ function FontRow({ section, title, fontFamily, fontSize, onUpdate }: FontRowProp
         [onUpdate, section],
     );
 
-    const handleSize = useCallback(
-        (e: React.ChangeEvent<HTMLInputElement>) => {
-            const size = parseInt(e.target.value, 10);
-            if (!isNaN(size) && size > 0) {
-                onUpdate({ [section]: { fontSize: size } });
+    const commitSize = useCallback(
+        (raw: string) => {
+            const parsed = parseInt(raw.trim(), 10);
+            if (!Number.isFinite(parsed)) {
+                setSizeDraft(String(fontSize));
+                return;
+            }
+            const clamped = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, parsed));
+            setSizeDraft(String(clamped));
+            if (clamped !== fontSize) {
+                onUpdate({ [section]: { fontSize: clamped } });
             }
         },
-        [onUpdate, section],
+        [fontSize, onUpdate, section],
+    );
+
+    const handleSizeChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+        setSizeDraft(e.target.value);
+    }, []);
+
+    const handleSizeBlur = useCallback(() => {
+        commitSize(sizeDraft);
+    }, [commitSize, sizeDraft]);
+
+    const handleSizeKeyDown = useCallback(
+        (e: React.KeyboardEvent<HTMLInputElement>) => {
+            if (e.key === "Enter") {
+                commitSize(sizeDraft);
+                e.currentTarget.blur();
+            } else if (e.key === "Escape") {
+                setSizeDraft(String(fontSize));
+                e.currentTarget.blur();
+            }
+        },
+        [commitSize, fontSize, sizeDraft],
     );
 
     return (
@@ -55,10 +91,12 @@ function FontRow({ section, title, fontFamily, fontSize, onUpdate }: FontRowProp
                 </div>
                 <SettingInput
                     type="number"
-                    min={8}
-                    max={32}
-                    value={fontSize}
-                    onChange={handleSize}
+                    min={MIN_FONT_SIZE}
+                    max={MAX_FONT_SIZE}
+                    value={sizeDraft}
+                    onChange={handleSizeChange}
+                    onBlur={handleSizeBlur}
+                    onKeyDown={handleSizeKeyDown}
                     className="w-[80px] shrink-0"
                 />
             </div>

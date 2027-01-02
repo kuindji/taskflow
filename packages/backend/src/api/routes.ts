@@ -54,6 +54,7 @@ import type { HtmlRenderService } from "../services/html-render/html-render-serv
 import type { AttachmentStore } from "../services/media/attachments";
 import type { RestartCoordinator } from "../services/restart-coordinator";
 import type { RestartResumer } from "../services/restart-resumer";
+import type { WikiIndexService } from "../services/wiki-index";
 
 interface ApiRouteDeps {
     apiRouter: ApiRouter;
@@ -68,6 +69,7 @@ interface ApiRouteDeps {
     generateTitle?: (taskId: string, description: string, initCommand?: string) => void;
     createWorktree?: (taskId: string, nameSource: string, initCommand?: string) => Promise<void>;
     changeTracker?: ChangeTracker;
+    wikiIndex?: Pick<WikiIndexService, "evict">;
     agents: AgentAvailability[];
     sessionLifecycle: SessionRouteLifecycle;
     schedulerService: SchedulerService;

@@ -83,12 +83,37 @@ test("a result opens in the workspace on the machine it was found on", async () 
     expect(opened).toEqual([{ path: "/repo/src/a.ts", workspaceKey: "project:desktop" }]);
 });
 
-test("a result still shown after moving to another machine's workspace does not open there", async () => {
+test("moving to another machine's workspace clears stale results while preserving query", async () => {
     await act(async () => {
         root.render(<SearchPanel />);
     });
     await act(async () => {
         useBackend.setState({ id: "laptop" });
+    });
+    expect(useSearchStore.getState().results).toEqual([]);
+    expect(useSearchStore.getState().query).toBe("id");
+    expect(opened).toEqual([]);
+});
+
+test("a result still shown from another machine's workspace does not open there", async () => {
+    useBackend.setState({ id: "laptop" });
+    await act(async () => {
+        root.render(<SearchPanel />);
+    });
+    await act(async () => {
+        useSearchStore.setState({
+            query: "id",
+            results: [
+                {
+                    path: "/repo/src/a.ts",
+                    matches: [{ line: 7, column: 1, matchLength: 2, lineContent: "const id = 1;" }],
+                },
+            ],
+            totalMatches: 1,
+            searchBackendId: "desktop",
+            searchRoot: "/repo",
+            expandedFiles: new Set(["/repo/src/a.ts"]),
+        });
     });
     clickMatch();
     expect(opened).toEqual([]);

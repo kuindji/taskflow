@@ -393,6 +393,11 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
         if (state.activeProjectId === prevState.activeProjectId || !state.activeProjectId) {
             return;
         }
+        // Selecting a task also updates activeProjectId; only switch the project's
+        // status tab when the user is actually viewing the project workspace.
+        if (useTaskStore.getState().activeTaskId !== null) {
+            return;
+        }
 
         switchToStatusTab(store.getState(), getProjectWorkspaceKey(state.activeProjectId));
     });

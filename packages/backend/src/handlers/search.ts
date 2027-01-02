@@ -255,13 +255,16 @@ function createRgCollector(limits: RgLimits) {
     return { add, result };
 }
 
+const REPLACE_ALL_TIMEOUT_MS = 60_000;
+
 /** Runs rg and stops it at the limits. An rg that can't start finds nothing. */
 function runRg(
     args: string[],
     limits: RgLimits,
     onStart?: (child: ChildProcess) => void,
+    timeoutMs?: number,
 ): Promise<RgResult> {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
         const child = spawn(getRgPath(), args, {
             env: { ...process.env, PATH: buildShellPath() },
             stdio: ["ignore", "pipe", "ignore"],
@@ -273,6 +276,25 @@ function runRg(
         /** The parts of a line whose end hasn't come yet. */
         let pending: string[] = [];
         let isFull = false;
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+
+        const clearTimer = () => {
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+        };
+
+        if (timeoutMs !== undefined && timeoutMs > 0) {
+            timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                isFull = true;
+                child.kill("SIGTERM");
+                reject(new Error("Search timed out before replacements were applied"));
+            }, timeoutMs);
+        }
 
         child.stdout.on("data", (chunk: Buffer) => {
             if (isFull) return;
@@ -288,10 +310,18 @@ function runRg(
             }
         });
         child.on("close", () => {
+            clearTimer();
+            if (settled) return;
+            settled = true;
             if (!isFull) collector.add(pending.join(""));
             resolve(collector.result());
         });
-        child.on("error", () => resolve(collector.result()));
+        child.on("error", () => {
+            clearTimer();
+            if (settled) return;
+            settled = true;
+            resolve(collector.result());
+        });
     });
 }
 
@@ -445,7 +475,7 @@ export function registerSearchHandlers(deps: SearchHandlerDeps): void {
         );
 
         // All of them: `shown` picks from these, and rg finds its matches in any order.
-        const searchResult = await runRg(args, NO_LIMITS);
+        const searchResult = await runRg(args, NO_LIMITS, undefined, REPLACE_ALL_TIMEOUT_MS);
 
         const found = p.shown ? keepShown(searchResult.files, p.shown) : searchResult.files;
         const filesToProcess = p.filePath ? found.filter((f) => f.path === p.filePath) : found;

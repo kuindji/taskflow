@@ -208,7 +208,14 @@ describe("SessionController", () => {
         controller.reconcile({ kind: "master" }, [
             { ...ref("shell"), state: "interrupted", nativeSessionId: "native" },
         ]);
-        expect(controller.resume("shell", 80, 24)).rejects.toThrow("cannot be resumed");
+        let caught: unknown;
+        try {
+            await controller.resume("shell", 80, 24);
+        } catch (error) {
+            caught = error;
+        }
+        expect(caught).toBeInstanceOf(Error);
+        expect((caught as Error).message).toContain("cannot be resumed");
         expect(requests.filter((request) => request.type === "session:resume")).toHaveLength(0);
     });
 
@@ -222,7 +229,14 @@ describe("SessionController", () => {
         };
         controller.reconcile({ kind: "master" }, [interrupted]);
         setRequestError(new Error("resume failed"));
-        expect(controller.resume("a", 80, 24)).rejects.toThrow("resume failed");
+        let caught: unknown;
+        try {
+            await controller.resume("a", 80, 24);
+        } catch (error) {
+            caught = error;
+        }
+        expect(caught).toBeInstanceOf(Error);
+        expect((caught as Error).message).toContain("resume failed");
         expect(controller.tabs[0]?.state).toBe("interrupted");
         expect(created[0].calls.filter((call) => call === "attach")).toHaveLength(1);
         setRequestError(null);

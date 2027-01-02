@@ -31,9 +31,14 @@ function isWebContents(value: unknown): value is WebContents {
 export function createElectronViewFactory(deps: {
     getMainWindow(): BrowserWindow | null;
     getTabHost(): TabHost;
-}): ViewFactory & { installPolicy(): void; isParkWindow(window: BrowserWindow): boolean } {
+}): ViewFactory & {
+    installPolicy(): void;
+    isParkWindow(window: BrowserWindow): boolean;
+    shutdown(): void;
+} {
     let parkWindow: BrowserWindow | null = null;
     let policyInstalled = false;
+    let shuttingDown = false;
     const targets = new Map<number, Promise<string>>();
 
     function preferences(includePartition: boolean): WebPreferences {
@@ -135,6 +140,10 @@ export function createElectronViewFactory(deps: {
                 });
             },
             hide() {
+                if (shuttingDown) {
+                    detach();
+                    return;
+                }
                 if (!wc.isDestroyed()) move(park(), parkedBounds);
             },
             navigate(url) {
@@ -326,5 +335,12 @@ export function createElectronViewFactory(deps: {
         },
         installPolicy,
         isParkWindow: (window) => window === parkWindow,
+        shutdown() {
+            shuttingDown = true;
+            if (parkWindow && !parkWindow.isDestroyed()) {
+                parkWindow.destroy();
+            }
+            parkWindow = null;
+        },
     };
 }

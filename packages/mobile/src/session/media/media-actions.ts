@@ -34,6 +34,8 @@ interface MediaActions {
      * a `too-large` rejection (a `MediaFileError`) leaves the item with only its copy actions.
      */
     run(id: MediaActionId, context: ActionContext, item: MediaItem): Promise<void>;
+    /** Clears remembered `too-large` marks (e.g. on machine switch or disconnect reset). */
+    reset(): void;
 }
 
 const TITLES: Record<MediaActionId, string> = {
@@ -116,6 +118,10 @@ export function createMediaActions(deps: MediaActionDeps): MediaActions {
     return {
         actionsFor(item) {
             return mediaActionsFor(item, tooLarge.has(item.key));
+        },
+
+        reset() {
+            tooLarge.clear();
         },
 
         async run(id, context, item) {

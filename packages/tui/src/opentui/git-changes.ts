@@ -36,6 +36,7 @@ class GitChanges {
     private selected = 0;
     private pending = false;
     private error: string | null = null;
+    private lastDiffContent: string | null = null;
 
     constructor(private readonly deps: GitChangesDeps) {
         this.status = deps.status;
@@ -149,7 +150,6 @@ class GitChanges {
     private rebuild(): void {
         if (this.renderable.isDestroyed) return;
         this.clear(this.filesPane);
-        this.clear(this.diffPane);
         const branch = this.status?.branch ?? "no branch";
         this.filesPane.add(
             new TextRenderable(this.deps.renderer, {
@@ -211,15 +211,19 @@ class GitChanges {
                       " No text diff is available. The file may be binary or unchanged.")
                     : " Loading diff...";
         }
-        this.diffPane.add(
-            new TextRenderable(this.deps.renderer, {
-                content,
-                width: "100%",
-                minHeight: 1,
-                wrapMode: "char",
-                selectable: true,
-            }),
-        );
+        if (content !== this.lastDiffContent) {
+            this.lastDiffContent = content;
+            this.clear(this.diffPane);
+            this.diffPane.add(
+                new TextRenderable(this.deps.renderer, {
+                    content,
+                    width: "100%",
+                    minHeight: 1,
+                    wrapMode: "char",
+                    selectable: true,
+                }),
+            );
+        }
         this.revealSelection();
         this.deps.onStateChange?.();
     }

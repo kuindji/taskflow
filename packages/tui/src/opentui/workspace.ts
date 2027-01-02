@@ -46,6 +46,8 @@ interface WorkspaceContext {
     onQuit(): void;
     /** Absent when there is nothing to switch to, e.g. a hand-opened `--connect` tunnel. */
     onSwitchMachine?: () => void;
+    /** Optional overlay held open while `init()` runs so keypresses don't leak behind a picker. */
+    initialOverlay?: KeyOverlay;
 }
 
 type WorkspaceSelection = { projectId: string | null; taskId: string | null };
@@ -292,6 +294,7 @@ async function openWorkspace(net: NetLike, context: WorkspaceContext): Promise<W
             onQuit: () => context.onQuit(),
             machineLabel: context.machineLabel,
             onSwitchMachine: context.onSwitchMachine,
+            initialOverlay: context.initialOverlay,
         });
         app = createdApp;
         await createdApp.init();

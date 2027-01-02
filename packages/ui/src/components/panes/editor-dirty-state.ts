@@ -161,6 +161,10 @@ function saveViewState(
     machineMap(viewStates, backendId).set(filePath, state);
 }
 
+function clearViewState(backendId: string, filePath: string): void {
+    viewStates.get(backendId)?.delete(filePath);
+}
+
 function setPendingLine(backendId: string, filePath: string, line: number): void {
     machineMap(pendingLines, backendId).set(filePath, line);
 }
@@ -188,6 +192,7 @@ export {
     dirtyFilePathsOn,
     getViewState,
     saveViewState,
+    clearViewState,
     setPendingLine,
     consumePendingLine,
 };

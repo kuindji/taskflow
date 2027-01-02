@@ -45,6 +45,86 @@ type SidebarItem =
       }
     | { kind: "empty"; key: "empty" };
 
+function sameGit(a: WorkspaceModel["git"], b: WorkspaceModel["git"]): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return (
+        a.failed === b.failed &&
+        a.branch === b.branch &&
+        a.behind === b.behind &&
+        a.additions === b.additions &&
+        a.deletions === b.deletions
+    );
+}
+
+function samePills(a: readonly PillModel[], b: readonly PillModel[]): boolean {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        const pa = a[i];
+        const pb = b[i];
+        if (
+            pa.sessionId !== pb.sessionId ||
+            pa.type !== pb.type ||
+            pa.label !== pb.label ||
+            pa.mode !== pb.mode ||
+            pa.state !== pb.state ||
+            pa.status !== pb.status ||
+            pa.pending !== pb.pending ||
+            pa.pendingKind !== pb.pendingKind ||
+            pa.attention?.reason !== pb.attention?.reason ||
+            pa.attention?.since !== pb.attention?.since
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function sameWorkspace(a: WorkspaceModel, b: WorkspaceModel): boolean {
+    if (a === b) return true;
+    return (
+        a.id === b.id &&
+        a.kind === b.kind &&
+        a.title === b.title &&
+        a.description === b.description &&
+        a.branch === b.branch &&
+        a.canStart === b.canStart &&
+        a.pinnedSeparatorBefore === b.pinnedSeparatorBefore &&
+        a.collapsed === b.collapsed &&
+        sameGit(a.git, b.git) &&
+        samePills(a.pills, b.pills)
+    );
+}
+
+function sameSidebarItem(a: SidebarItem, b: SidebarItem): boolean {
+    if (a === b) return true;
+    if (a.kind !== b.kind || a.key !== b.key) return false;
+    if (a.kind === "empty" && b.kind === "empty") return true;
+    if (a.kind === "workspace" && b.kind === "workspace") {
+        return (
+            a.expanded === b.expanded &&
+            a.selected === b.selected &&
+            sameWorkspace(a.workspace, b.workspace)
+        );
+    }
+    if (a.kind === "project" && b.kind === "project") {
+        const aHasTaskPills = a.section.tasks.some((t) => t.pills.length > 0);
+        const bHasTaskPills = b.section.tasks.some((t) => t.pills.length > 0);
+        return (
+            a.folded === b.folded &&
+            a.expanded === b.expanded &&
+            a.selected === b.selected &&
+            a.section.name === b.section.name &&
+            a.section.branch === b.section.branch &&
+            a.section.aggregate === b.section.aggregate &&
+            aHasTaskPills === bHasTaskPills &&
+            sameWorkspace(a.section.workspace, b.section.workspace)
+        );
+    }
+    return false;
+}
+
 /**
  * The main screen's project view: floating header, pull-to-refresh, and flattened project/task
  * LegendList.
@@ -153,10 +233,12 @@ export function SidebarScreen(props: {
     }, [revealRequest, headerHeight, onRevealHandled, rows]);
 
     const isUnreachable = state.kind === "unreachable";
+    const listExtraData = useMemo(() => ({ isUnreachable, theme }), [isUnreachable, theme]);
     const { onToggleFold, onPressWorkspace, onOpenSession, onNewSession, onChats, onSetCollapsed } =
         props;
     const machineLabel = props.header.machine.label;
     const keyExtractor = useCallback((item: SidebarItem) => item.key, []);
+    const getItemType = useCallback((item: SidebarItem) => item.kind, []);
     const renderItem = useCallback(
         ({ item }: { item: SidebarItem }): ReactElement => {
             if (item.kind === "project") {
@@ -228,8 +310,10 @@ export function SidebarScreen(props: {
                         <LegendList
                             ref={listRef}
                             data={rows}
-                            extraData={isUnreachable}
+                            extraData={listExtraData}
                             keyExtractor={keyExtractor}
+                            getItemType={getItemType}
+                            itemsAreEqual={sameSidebarItem}
                             renderItem={renderItem}
                             estimatedItemSize={64}
                             ListHeaderComponent={ConnectionNotices}

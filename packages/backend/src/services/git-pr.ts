@@ -55,6 +55,33 @@ export interface GitPrDeps {
     }): Promise<{ stdout: string; stderr: string; exitCode: number }>;
 }
 
+const PR_CLI_TIMEOUT_MS = 30_000;
+
+async function readStreamCancellable(
+    stream: ReadableStream<Uint8Array>,
+): Promise<{ text: Promise<string>; cancel: () => Promise<void> }> {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    const text = (async () => {
+        const chunks: string[] = [];
+        try {
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value) chunks.push(decoder.decode(value, { stream: true }));
+            }
+            chunks.push(decoder.decode());
+            return chunks.join("");
+        } finally {
+            reader.releaseLock();
+        }
+    })();
+    return {
+        text,
+        cancel: () => reader.cancel().catch(() => undefined),
+    };
+}
+
 const defaultPrDeps: GitPrDeps = {
     remoteUrl: (path) => new GitService().getRemoteUrl(path),
     branch: (path) => new GitService().getBranch(path),
@@ -67,12 +94,46 @@ const defaultPrDeps: GitPrDeps = {
             stdout: "pipe",
             stderr: "pipe",
         });
-        const [stdout, stderr, exitCode] = await Promise.all([
-            new Response(proc.stdout).text(),
-            new Response(proc.stderr).text(),
-            proc.exited,
+        const [stdoutReader, stderrReader] = await Promise.all([
+            readStreamCancellable(proc.stdout),
+            readStreamCancellable(proc.stderr),
         ]);
-        return { stdout, stderr, exitCode };
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        let killTimer: ReturnType<typeof setTimeout> | null = null;
+        const completed = Promise.all([stdoutReader.text, stderrReader.text, proc.exited]);
+        const timeout = new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => {
+                try {
+                    proc.kill("SIGTERM");
+                } catch {
+                    // Already exited.
+                }
+                killTimer = setTimeout(() => {
+                    try {
+                        proc.kill("SIGKILL");
+                    } catch {
+                        // Already exited.
+                    }
+                }, 1_000);
+                void stdoutReader.cancel();
+                void stderrReader.cancel();
+                reject(
+                    new Error(
+                        `Timed out running ${command}. If you were creating a request, refresh request status before retrying.`,
+                    ),
+                );
+            }, PR_CLI_TIMEOUT_MS);
+        });
+        try {
+            const [stdout, stderr, exitCode] = await Promise.race([completed, timeout]);
+            return { stdout, stderr, exitCode };
+        } catch (err) {
+            completed.catch(() => undefined);
+            throw err;
+        } finally {
+            if (timer) clearTimeout(timer);
+            if (killTimer) clearTimeout(killTimer);
+        }
     },
 };
 

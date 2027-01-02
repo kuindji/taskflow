@@ -17,26 +17,30 @@ import {
 } from "../../native/media-viewer";
 import { mediaErrorText } from "./media-error";
 import { createMediaViewerSession, type MediaViewerSession } from "./MediaViewerSession";
+import { registerMediaViewerDismiss } from "./media-reset";
 import { svgRasteriser } from "./svg-raster-store";
 
 let instance: MediaViewerSession | null = null;
 
 /** One viewer for the app: opening another item replaces the open one. */
 export function mediaViewerSession(): MediaViewerSession {
-    instance ??= createMediaViewerSession({
-        native: {
-            presentFiles,
-            updateFile,
-            presentVideo,
-            dismissFile,
-            isFilePreviewFinished,
-            watchImagePages,
-        },
-        localOriginalFor: (request) => mediaFileCache().localOriginalFor(request),
-        rasteriseSvg: (svgUri, maxPixel) => svgRasteriser().rasterise(svgUri, maxPixel),
-        isSourceMounted: isPresentationSourceMounted,
-        holdLocalFile: (uri) => localFileHolds().hold(uri),
-        onError: (error) => Alert.alert("Couldn't open media", mediaErrorText(error)),
-    });
+    if (!instance) {
+        instance = createMediaViewerSession({
+            native: {
+                presentFiles,
+                updateFile,
+                presentVideo,
+                dismissFile,
+                isFilePreviewFinished,
+                watchImagePages,
+            },
+            localOriginalFor: (request) => mediaFileCache().localOriginalFor(request),
+            rasteriseSvg: (svgUri, maxPixel) => svgRasteriser().rasterise(svgUri, maxPixel),
+            isSourceMounted: isPresentationSourceMounted,
+            holdLocalFile: (uri) => localFileHolds().hold(uri),
+            onError: (error) => Alert.alert("Couldn't open media", mediaErrorText(error)),
+        });
+        registerMediaViewerDismiss(() => instance?.dismiss());
+    }
     return instance;
 }

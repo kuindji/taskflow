@@ -68,6 +68,10 @@ describe("workspace-guard", () => {
         // Dangling symlink and nested path under dangling symlink fail closed
         expect(await isPathInsideWorkspace("dangling-link", ws)).toBe(false);
         expect(await isPathInsideWorkspace("dangling-link/new.txt", ws)).toBe(false);
+        // Non-existent segment followed by .. into an escaping symlink fails closed
+        expect(await isPathInsideWorkspace("nonexistent/../escape-link/target.txt", ws)).toBe(
+            false,
+        );
     });
 
     test("rejects uncheckable paths (blank, NUL, tilde, URL scheme, POSIX backslash)", async () => {
@@ -280,5 +284,61 @@ describe("workspace-guard", () => {
                 },
             }),
         ).toEqual(["report.md "]);
+
+        // Polyglot patch mixing apply_patch with unified diff headers fails closed
+        expect(
+            extractAcpToolCallPaths({
+                kind: "edit",
+                rawInput: {
+                    patch: [
+                        "*** Begin Patch",
+                        "*** Update File: inside.ts",
+                        "@@",
+                        "-a",
+                        "+b",
+                        "*** End Patch",
+                        "diff --git a/../outside.ts b/../outside.ts",
+                    ].join("\n"),
+                },
+            }),
+        ).toBe("unknown");
+
+        expect(
+            extractAcpToolCallPaths({
+                kind: "edit",
+                rawInput: {
+                    patch: [
+                        "*** Begin Patch",
+                        "*** Update File: inside.ts",
+                        "@@",
+                        "-a",
+                        "+b",
+                        "*** End Patch",
+                        "--- a/../outside.ts",
+                        "+++ b/../outside.ts",
+                        "@@ -1 +1 @@",
+                        "-x",
+                        "+y",
+                    ].join("\n"),
+                },
+            }),
+        ).toBe("unknown");
+
+        // Deleting a SQL comment line ("-- note") inside apply_patch yields "--- note" and must still parse
+        expect(
+            extractAcpToolCallPaths({
+                kind: "edit",
+                rawInput: {
+                    patch: [
+                        "*** Begin Patch",
+                        "*** Update File: schema.sql",
+                        "@@",
+                        "--- note",
+                        "+-- updated note",
+                        "*** End Patch",
+                    ].join("\n"),
+                },
+            }),
+        ).toEqual(["schema.sql"]);
     });
 });

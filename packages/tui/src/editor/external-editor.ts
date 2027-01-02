@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -10,6 +10,7 @@ interface EditorFilesystem {
     readFile(path: string, encoding: "utf8"): Promise<string>;
     writeFile(path: string, contents: string): Promise<void>;
     rm(path: string, options: { recursive: true; force: true }): Promise<void>;
+    stat?: (path: string) => Promise<{ mtimeMs: number }>;
 }
 
 interface RendererControls {
@@ -60,7 +61,7 @@ function defaultExternalEditorDeps(
     restoreFocus: () => void,
 ): ExternalEditorDeps {
     return {
-        filesystem: { mkdtemp, readFile, rm, writeFile },
+        filesystem: { mkdtemp, readFile, rm, stat, writeFile },
         renderer,
         editor: "vi",
         tempRoot: tmpdir(),
@@ -114,15 +115,33 @@ async function editRecord<T>(options: EditRecordOptions<T>): Promise<T | null> {
     const file = join(directory, options.filename);
     try {
         await deps.filesystem.writeFile(file, options.initialContents);
+        let retried = false;
         while (true) {
+            const beforeMtime =
+                retried && deps.filesystem.stat
+                    ? await deps.filesystem
+                          .stat(file)
+                          .then((info) => info.mtimeMs)
+                          .catch(() => undefined)
+                    : undefined;
             const exitCode = await invokeEditor(file, deps);
             if (exitCode !== 0) return null;
+            if (retried && beforeMtime !== undefined && deps.filesystem.stat) {
+                const afterMtime = await deps.filesystem
+                    .stat(file)
+                    .then((info) => info.mtimeMs)
+                    .catch(() => undefined);
+                // Exiting without saving (`:q`, `:q!`, nano Ctrl+X) after a
+                // validation or save error abandons the edit instead of looping.
+                if (afterMtime !== undefined && afterMtime === beforeMtime) return null;
+            }
             const contents = withoutValidationError(await deps.filesystem.readFile(file, "utf8"));
             try {
                 const value = options.validate(contents);
                 await options.save(value);
                 return value;
             } catch (error) {
+                retried = true;
                 await deps.filesystem.writeFile(
                     file,
                     withValidationError(contents, validationMessage(error)),

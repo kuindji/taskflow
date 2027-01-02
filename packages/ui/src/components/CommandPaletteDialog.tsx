@@ -95,13 +95,28 @@ function CommandPaletteDialog() {
             return scored.map((s) => s.row);
         };
 
-        const actionRows: PaletteRow[] = data.standaloneActions.map((action) => ({
-            entry: { kind: "action", action },
-            label: action.name,
-            detail: data.online ? action.sessionType : "offline",
-            disabled: !data.online,
-            indices: [],
-        }));
+        const actionRows: PaletteRow[] = data.standaloneActions.map((action) => {
+            const isShell = action.sessionType === "shell";
+            const agentInfo = isShell
+                ? undefined
+                : data.agents.find((a) => a.type === action.sessionType);
+            const agentUnavailable = !isShell && agentInfo !== undefined && !agentInfo.available;
+            const disabled = !isShell && (!data.online || agentUnavailable);
+            const detail = isShell
+                ? action.sessionType
+                : !data.online
+                  ? "offline"
+                  : agentUnavailable
+                    ? "not installed"
+                    : action.sessionType;
+            return {
+                entry: { kind: "action", action },
+                label: action.name,
+                detail,
+                disabled,
+                indices: [],
+            };
+        });
 
         const scriptRows: PaletteRow[] = Object.keys(data.scripts).map((name) => ({
             entry: { kind: "script", name },
@@ -115,7 +130,15 @@ function CommandPaletteDialog() {
             { title: "Actions", rows: filterRows(actionRows) },
             { title: "package.json", rows: filterRows(scriptRows) },
         ].filter((group) => group.rows.length > 0);
-    }, [hasContext, data.standaloneActions, data.scripts, data.defaultRuntime, data.online, query]);
+    }, [
+        hasContext,
+        data.standaloneActions,
+        data.scripts,
+        data.defaultRuntime,
+        data.online,
+        data.agents,
+        query,
+    ]);
 
     const flatRows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
 

@@ -57,6 +57,7 @@ interface SearchStore {
     toggleFileExpanded(path: string): void;
     removeMatch(filePath: string, match: SearchMatch): void;
     removeFile(filePath: string): void;
+    clearResults(): void;
     clear(): void;
 }
 
@@ -310,6 +311,7 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
     async replaceMatch(filePath, match) {
         const { searchBackendId, searchRoot, searchedWith, replacement } = get();
         if (!searchBackendId || !searchRoot || !searchedWith) return;
+        const activeSearch = searchedWith;
         try {
             const { replacedCount } = await sendRequest<SearchReplaceResponse>(
                 searchBackendId,
@@ -326,6 +328,7 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
                 },
             );
 
+            if (get().searchedWith !== activeSearch) return;
             if (replacedCount === 0) {
                 set({
                     error: `Not replaced: the file ${SKIPPED_REASON}`,
@@ -336,6 +339,7 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
             // moves onto its coordinates.
             get().removeMatch(filePath, match);
             set((s) => {
+                if (s.searchedWith !== activeSearch) return s;
                 const results = s.results.map((file) =>
                     file.path === filePath
                         ? { ...file, matches: shiftAfterReplace(file.matches, match, replacement) }
@@ -344,6 +348,7 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
                 return { results };
             });
         } catch (err) {
+            if (get().searchedWith !== activeSearch) return;
             set({ error: err instanceof Error ? err.message : "Replace failed" });
         }
     },
@@ -351,6 +356,7 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
     async replaceInFile(filePath) {
         const { searchBackendId, searchRoot, searchedWith, replacement, results } = get();
         if (!searchBackendId || !searchRoot || !searchedWith) return;
+        const activeSearch = searchedWith;
         try {
             const { replacedCount } = await sendRequest<SearchReplaceAllResponse>(
                 searchBackendId,
@@ -364,8 +370,10 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
                 } satisfies SearchReplaceAllPayload,
             );
 
+            if (get().searchedWith !== activeSearch) return;
             settleBulkReplace(replacedCount, filePath);
         } catch (err) {
+            if (get().searchedWith !== activeSearch) return;
             set({ error: err instanceof Error ? err.message : "Replace failed" });
         }
     },
@@ -373,6 +381,7 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
     async replaceAll(filePath) {
         const { searchBackendId, searchRoot, searchedWith, replacement, results } = get();
         if (!searchBackendId || !searchRoot || !searchedWith) return;
+        const activeSearch = searchedWith;
         try {
             // Only what is still listed: a dismissed file or match stays as it is.
             const { replacedCount } = await sendRequest<SearchReplaceAllResponse>(
@@ -387,8 +396,10 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
                 } satisfies SearchReplaceAllPayload,
             );
 
+            if (get().searchedWith !== activeSearch) return;
             settleBulkReplace(replacedCount, filePath);
         } catch (err) {
+            if (get().searchedWith !== activeSearch) return;
             set({ error: err instanceof Error ? err.message : "Replace all failed" });
         }
     },
@@ -428,6 +439,28 @@ export const useSearchStore = create<SearchStore>((set, get) => ({
             const results = s.results.filter((f) => f.path !== filePath);
             const totalMatches = results.reduce((sum, f) => sum + f.matches.length, 0);
             return { results, totalMatches };
+        });
+    },
+
+    clearResults() {
+        ++searchGeneration;
+        const target = takeCancelTarget();
+        if (target) {
+            void sendRequest(target.cancelBackendId, MSG.SEARCH_CANCEL, {
+                searchId: target.cancelId,
+            }).catch(() => {});
+        }
+        set({
+            results: [],
+            totalMatches: 0,
+            truncated: false,
+            searchId: null,
+            searchBackendId: null,
+            searchRoot: null,
+            searchedWith: null,
+            searching: false,
+            expandedFiles: new Set<string>(),
+            error: null,
         });
     },
 

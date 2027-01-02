@@ -153,15 +153,30 @@ function ScheduleManagementDialog() {
     const handleDelete = useCallback(async (id: string) => {
         const store = useScheduleStore.getState();
         const schedule = store.schedules.find((sc) => sc.id === id);
-        if (schedule) await store.deleteSchedule(schedule);
-        setSelectedId(null);
-        setCreating(false);
+        if (!schedule) return;
+        setTriggerError(null);
+        try {
+            await store.deleteSchedule(schedule);
+            setSelectedId(null);
+            setCreating(false);
+        } catch (err) {
+            const name = schedule.name || schedule.prompt.slice(0, 40);
+            const reason = err instanceof Error ? err.message : String(err);
+            setTriggerError(`Failed to delete "${name}": ${reason}`);
+        }
     }, []);
 
     const handleToggleEnabled = useCallback(async (schedule: Scoped<Schedule>) => {
-        await useScheduleStore.getState().updateSchedule(schedule, {
-            enabled: !schedule.enabled,
-        });
+        setTriggerError(null);
+        try {
+            await useScheduleStore.getState().updateSchedule(schedule, {
+                enabled: !schedule.enabled,
+            });
+        } catch (err) {
+            const name = schedule.name || schedule.prompt.slice(0, 40);
+            const reason = err instanceof Error ? err.message : String(err);
+            setTriggerError(`Failed to update "${name}": ${reason}`);
+        }
     }, []);
 
     const handleTrigger = useCallback(async (id: string) => {
@@ -179,6 +194,7 @@ function ScheduleManagementDialog() {
     }, []);
 
     const startCreating = useCallback(() => {
+        setTriggerError(null);
         setSelectedId(null);
         setCreating(true);
     }, []);

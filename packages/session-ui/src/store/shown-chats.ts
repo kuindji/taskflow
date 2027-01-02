@@ -15,16 +15,38 @@ export function createShownChats(
 ): ShownChats {
     /** How many panes show each chat. */
     const panes = new Map<string, number>();
+    const leaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+    function cancelPendingLeave(sessionKey: string): void {
+        const existing = leaveTimers.get(sessionKey);
+        if (existing !== undefined) {
+            clearTimeout(existing);
+            leaveTimers.delete(sessionKey);
+        }
+    }
+
     return {
         show(sessionKey) {
+            cancelPendingLeave(sessionKey);
             panes.set(sessionKey, (panes.get(sessionKey) ?? 0) + 1);
+            let released = false;
             return () => {
+                if (released) return;
+                released = true;
                 const others = (panes.get(sessionKey) ?? 1) - 1;
-                if (others > 0) panes.set(sessionKey, others);
-                else panes.delete(sessionKey);
-                setTimeout(() => {
+                if (others > 0) {
+                    panes.set(sessionKey, others);
+                    return;
+                }
+                panes.delete(sessionKey);
+                cancelPendingLeave(sessionKey);
+                const timer = setTimeout(() => {
+                    if (leaveTimers.get(sessionKey) === timer) {
+                        leaveTimers.delete(sessionKey);
+                    }
                     if (!panes.has(sessionKey)) onLeft(sessionKey);
                 }, delayMs);
+                leaveTimers.set(sessionKey, timer);
             };
         },
         keys: () => [...panes.keys()],

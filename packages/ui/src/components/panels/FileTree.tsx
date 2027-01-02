@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { cva } from "class-variance-authority";
 import type { FileNode } from "@taskflow/shared";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -50,7 +50,7 @@ interface FileTreeProps {
     rootPath?: string;
 }
 
-function FileTree({
+const FileTree = memo(function FileTree({
     node,
     depth = 0,
     gitFiles,
@@ -236,6 +236,6 @@ function FileTree({
             </CollapsibleContent>
         </Collapsible>
     );
-}
+});
 
 export { FileTree };

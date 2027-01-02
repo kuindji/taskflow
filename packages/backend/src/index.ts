@@ -850,6 +850,7 @@ async function main() {
             simTabService,
             flowStore,
             flowRunner,
+            wikiIndex,
         );
         registerTaskHandlers({
             router,
@@ -985,7 +986,7 @@ async function main() {
             },
         });
         registerThemeHandlers(router, themeService);
-        registerScriptsHandlers(router);
+        registerScriptsHandlers(router, store);
         registerAgentCommandsHandlers({ router, taskStore: store, settingsStore });
         registerFlowHandlers({ router, flowStore, flowRunner, scheduleStore });
         registerBuiltinActionHandlers({ router, builtinActions });
@@ -1133,6 +1134,7 @@ async function main() {
             generateTitle,
             createWorktree,
             changeTracker,
+            wikiIndex,
             agents,
             sessionLifecycle,
             schedulerService,
@@ -1328,6 +1330,7 @@ async function main() {
             pushNotifier.dispose();
             apnsClient.dispose();
             relayClient.dispose();
+            remoteAgentService.dispose();
             // Immediately clear Tailscale authority & disconnect mobile WebSockets synchronously,
             // and run bounded Serve teardown in parallel with session shutdown so a hung tailscaled
             // never blocks Electron's 5s graceful quit deadline.

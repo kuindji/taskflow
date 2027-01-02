@@ -3392,6 +3392,19 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                         });
                     }
                     const existing = toolItemsById.get(toolUseId);
+                    // Completed non-background tool items are compacted in memory after
+                    // tool_result; a late reconciling assistant message must not overwrite
+                    // the live UI or transcript with the compacted stub.
+                    if (
+                        existing &&
+                        existing.kind !== "proposed_plan" &&
+                        existing.kind !== "secret_request" &&
+                        "status" in existing &&
+                        existing.status !== "running" &&
+                        !backgroundToolUseIds.has(toolUseId)
+                    ) {
+                        continue;
+                    }
                     const createdAt = existing?.createdAt ?? now;
                     const preservedStatus: SdkItemStatus =
                         existing &&

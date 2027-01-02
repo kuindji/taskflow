@@ -1,10 +1,15 @@
-import { readFile } from "fs/promises";
+import { copyFile, mkdir, readFile } from "fs/promises";
+import { dirname } from "path";
 import type { Schedule } from "@taskflow/shared";
+import { acquireFileMutationLock } from "./file-mutation-lock";
 import { writeJsonAtomic } from "./write-file-atomic";
 
 function isMissingFileError(error: unknown): error is NodeJS.ErrnoException {
     return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
+
+const TORN_READ_RETRIES = 2;
+const TORN_READ_DELAY_MS = 25;
 
 class ScheduleStore {
     private mutations = new Map<string, Promise<void>>();
@@ -80,16 +85,40 @@ class ScheduleStore {
     }
 
     private async readJsonFile<T>(filePath: string): Promise<T | null> {
-        let data: string;
-        try {
-            data = await readFile(filePath, "utf-8");
-        } catch (error) {
-            if (isMissingFileError(error)) {
-                return null;
+        for (let attempt = 0; attempt <= TORN_READ_RETRIES; attempt++) {
+            let data: string;
+            try {
+                data = await readFile(filePath, "utf-8");
+            } catch (error) {
+                if (isMissingFileError(error)) {
+                    return null;
+                }
+                throw error;
             }
-            throw error;
+            try {
+                const parsed: unknown = JSON.parse(data);
+                if (!Array.isArray(parsed)) {
+                    throw new SyntaxError("Schedules file is not a JSON array");
+                }
+                return parsed as T;
+            } catch (error) {
+                if (error instanceof SyntaxError) {
+                    if (attempt < TORN_READ_RETRIES) {
+                        await new Promise((resolve) => setTimeout(resolve, TORN_READ_DELAY_MS));
+                        continue;
+                    }
+                    const backupPath = `${filePath}.corrupt.${Date.now()}`;
+                    await copyFile(filePath, backupPath).catch(() => undefined);
+                    console.error(
+                        `Corrupt schedules file ${filePath} (copied to ${backupPath}); returning empty list:`,
+                        error,
+                    );
+                    return null;
+                }
+                throw error;
+            }
         }
-        return JSON.parse(data) as T;
+        return null;
     }
 
     private async withMutation<T>(key: string, mutation: () => Promise<T>): Promise<T> {
@@ -102,7 +131,13 @@ class ScheduleStore {
         this.mutations.set(key, queued);
         await previous.catch(() => undefined);
         try {
-            return await mutation();
+            await mkdir(dirname(this.schedulesFile), { recursive: true });
+            const releaseLock = await acquireFileMutationLock(this.schedulesFile);
+            try {
+                return await mutation();
+            } finally {
+                await releaseLock().catch(() => undefined);
+            }
         } finally {
             release();
             if (this.mutations.get(key) === queued) {

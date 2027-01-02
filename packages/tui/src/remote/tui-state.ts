@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from "fs/promises";
+import { randomUUID } from "crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "fs/promises";
 import { join } from "path";
 
 interface TuiState {
@@ -74,9 +75,14 @@ async function readTuiState(dir: string): Promise<TuiState> {
 async function writeTuiState(dir: string, state: TuiState): Promise<void> {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const file = join(dir, STATE_FILE_NAME);
-    const temp = `${file}.tmp`;
-    await writeFile(temp, JSON.stringify(state, null, 2));
-    await rename(temp, file);
+    const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+        await writeFile(temp, JSON.stringify(state, null, 2));
+        await rename(temp, file);
+    } catch (error) {
+        await rm(temp, { force: true }).catch(() => undefined);
+        throw error;
+    }
 }
 
 export { readTuiState, writeTuiState };

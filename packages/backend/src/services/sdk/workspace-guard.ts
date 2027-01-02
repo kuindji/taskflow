@@ -91,7 +91,8 @@ function parsePatchTargets(patchText: string): { paths: string[]; complete: bool
             /^\*\*\* Move to: /.test(line),
     );
     if (hasApplyPatchMarkers) {
-        for (const line of lines) {
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
             const match = /^\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)$/.exec(line);
             if (match?.[1] !== undefined) {
                 addTarget(match[1]);
@@ -102,6 +103,19 @@ function parsePatchTargets(patchText: string): { paths: string[]; complete: bool
                 line !== "*** Begin Patch" &&
                 line !== "*** End Patch" &&
                 line !== "*** End of File"
+            ) {
+                complete = false;
+                continue;
+            }
+            // Reject polyglot patches mixing apply_patch markers with git/unified diff headers.
+            if (line.startsWith("diff --git ")) {
+                complete = false;
+                continue;
+            }
+            if (
+                line.startsWith("--- ") &&
+                lines[i + 1]?.startsWith("+++ ") &&
+                /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.test(lines[i + 2] ?? "")
             ) {
                 complete = false;
             }
@@ -265,6 +279,11 @@ async function canonicalizeForContainment(targetPath: string): Promise<string | 
     for (;;) {
         try {
             const resolvedAncestor = await realpath(candidate);
+            // If missing segments contain `..`, lexical resolution would collapse
+            // `nonexistent/../symlink` without resolving the symlink target.
+            if (missingSuffix.includes("..")) {
+                return undefined;
+            }
             return resolve(resolvedAncestor, ...missingSuffix);
         } catch (cause) {
             if (!isErrnoCode(cause, "ENOENT")) {

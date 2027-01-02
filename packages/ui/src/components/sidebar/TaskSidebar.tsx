@@ -74,6 +74,7 @@ export function TaskSidebar() {
     });
     const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
     const [notificationPopoverOpen, setNotificationPopoverOpen] = useState(false);
+    const selectedNotificationId = useNotificationStore((s) => s.selectedNotificationId);
 
     const {
         projects,
@@ -241,8 +242,8 @@ export function TaskSidebar() {
     }, []);
 
     const handleMasterWorkspace = useCallback(() => {
-        setActiveTask(null);
         setActiveProject(null);
+        setActiveTask(null);
         setMasterWorkspaceActive(true);
     }, [setActiveTask, setActiveProject, setMasterWorkspaceActive]);
 
@@ -459,7 +460,9 @@ export function TaskSidebar() {
                         masterWorkspaceActive={masterWorkspaceActive}
                         onMasterWorkspace={handleMasterWorkspace}
                     />
-                    {notifications.length > 0 && (
+                    {(notifications.length > 0 ||
+                        notificationPopoverOpen ||
+                        selectedNotificationId !== null) && (
                         <NotificationPopover
                             open={notificationPopoverOpen}
                             onOpenChange={setNotificationPopoverOpen}

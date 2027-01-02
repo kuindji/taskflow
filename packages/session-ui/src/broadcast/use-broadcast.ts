@@ -34,6 +34,28 @@ export function useBroadcast(transport: Pick<SdkTransport, "sendRequest"> | null
     const [result, setResult] = useState<SdkBroadcastResponse | null>(null);
     /** Kept until the text changes: a retry must not reach a chat twice. */
     const idRef = useRef<string | null>(null);
+    const transportRef = useRef(transport);
+    const mountedRef = useRef(true);
+    const sendSeqRef = useRef(0);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
+    // Reset target count and transient errors on transport change without clearing
+    // `text` or `idRef` so a brief disconnect and retry cannot deliver twice.
+    useEffect(() => {
+        transportRef.current = transport;
+        sendSeqRef.current += 1;
+        setCount(null);
+        setUnavailable(false);
+        setError(null);
+        setResult(null);
+        setSending(false);
+    }, [transport]);
 
     const counting = !sending && result === null;
     useEffect(() => {
@@ -76,14 +98,44 @@ export function useBroadcast(transport: Pick<SdkTransport, "sendRequest"> | null
         if (!canSend) return;
         idRef.current ??= crypto.randomUUID();
         const payload: SdkBroadcastPayload = { broadcastId: idRef.current, text };
+        const activeTransport = transport;
+        const seq = ++sendSeqRef.current;
         setSending(true);
         setError(null);
-        transport
+        activeTransport
             .sendRequest<SdkBroadcastResponse>(MSG.SDK_BROADCAST, payload)
-            .then(setResult, (failure: unknown) => {
-                setError(failure instanceof Error ? failure.message : String(failure));
-            })
-            .finally(() => setSending(false));
+            .then(
+                (res) => {
+                    if (
+                        !mountedRef.current ||
+                        transportRef.current !== activeTransport ||
+                        sendSeqRef.current !== seq
+                    ) {
+                        return;
+                    }
+                    setResult(res);
+                },
+                (failure: unknown) => {
+                    if (
+                        !mountedRef.current ||
+                        transportRef.current !== activeTransport ||
+                        sendSeqRef.current !== seq
+                    ) {
+                        return;
+                    }
+                    setError(failure instanceof Error ? failure.message : String(failure));
+                },
+            )
+            .finally(() => {
+                if (
+                    !mountedRef.current ||
+                    transportRef.current !== activeTransport ||
+                    sendSeqRef.current !== seq
+                ) {
+                    return;
+                }
+                setSending(false);
+            });
     };
 
     return { text, setText, count, unavailable, sending, error, result, canSend, send };

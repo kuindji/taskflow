@@ -112,12 +112,14 @@ crashReporter.start({ uploadToServer: false });
 
 // --- Single instance lock ---
 
+let singleInstanceAcquired = true;
 if (devBranch) {
     // Dev mode: skip single-instance lock to allow multiple dev instances
     // from different branches. Each dev instance already has isolated userData.
 } else {
     const gotLock = app.requestSingleInstanceLock();
     if (!gotLock) {
+        singleInstanceAcquired = false;
         app.quit();
     } else {
         app.on("second-instance", () => {
@@ -433,47 +435,49 @@ function setUpWebAuthn(): void {
 
 // --- App lifecycle ---
 
-void app.whenReady().then(async () => {
-    setUpWebAuthn();
-    disposeRemoteWakeup = installRemoteWakeup({
-        source: powerMonitor,
-        notify: () => getMainWindow()?.webContents.send("remote-resume"),
-    });
-    try {
-        // Its stores keep the folder they opened with, so a data folder change
-        // ends in a relaunch that reopens them all on the new one.
-        const { port, token } = await startBackend(devBranch, restartWait.dataFolderChanged);
-        setBackendPort(port);
-        setBackendToken(token);
-        await browserHost.initBrowserHost({ getBackendPort, getMainWindow, backendFetch });
-        console.log(`Backend started on port ${port}`);
-        // Main does not redial persisted records: the renderer does, through
-        // `attachedRecordIds()`, because only it can finish the handshake.
-        await registry.init();
-        startTrayStatePolling();
-        notificationPoller.start();
-        await createWindow();
-        buildAppMenu();
-        setupMenuBarTray();
-        if (process.argv.includes(UPDATE_INSTALL_FAILED_ARG)) {
-            void showMessage({
-                type: "warning",
-                message: "The update couldn't be installed.",
-                detail: "Taskflow is running the previous version and will offer the update again.",
-            });
+if (singleInstanceAcquired) {
+    void app.whenReady().then(async () => {
+        setUpWebAuthn();
+        disposeRemoteWakeup = installRemoteWakeup({
+            source: powerMonitor,
+            notify: () => getMainWindow()?.webContents.send("remote-resume"),
+        });
+        try {
+            // Its stores keep the folder they opened with, so a data folder change
+            // ends in a relaunch that reopens them all on the new one.
+            const { port, token } = await startBackend(devBranch, restartWait.dataFolderChanged);
+            setBackendPort(port);
+            setBackendToken(token);
+            await browserHost.initBrowserHost({ getBackendPort, getMainWindow, backendFetch });
+            console.log(`Backend started on port ${port}`);
+            // Main does not redial persisted records: the renderer does, through
+            // `attachedRecordIds()`, because only it can finish the handshake.
+            await registry.init();
+            startTrayStatePolling();
+            notificationPoller.start();
+            await createWindow();
+            buildAppMenu();
+            setupMenuBarTray();
+            if (process.argv.includes(UPDATE_INSTALL_FAILED_ARG)) {
+                void showMessage({
+                    type: "warning",
+                    message: "The update couldn't be installed.",
+                    detail: "Taskflow is running the previous version and will offer the update again.",
+                });
+            }
+            loginItem.follow();
+            await clearUpdaterCache();
+            setupAutoUpdater();
+        } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            const stderr = getBackendStderrBuffer().trim();
+            const detail = stderr ? `${message}\n\nBackend output:\n${stderr}` : message;
+            console.error("Failed to start backend:", err);
+            dialog.showErrorBox("Taskflow failed to start", detail);
+            app.quit();
         }
-        loginItem.follow();
-        await clearUpdaterCache();
-        setupAutoUpdater();
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        const stderr = getBackendStderrBuffer().trim();
-        const detail = stderr ? `${message}\n\nBackend output:\n${stderr}` : message;
-        console.error("Failed to start backend:", err);
-        dialog.showErrorBox("Taskflow failed to start", detail);
-        app.quit();
-    }
-});
+    });
+}
 
 function onAllAppWindowsClosed(): void {
     if (process.platform !== "darwin") {
@@ -539,6 +543,9 @@ const handleBeforeQuit = createBeforeQuitCoordinator({
         }
         registry.stop();
         tunnels.closeAllTunnels();
+        // Shut down hosted browser views and parkWindow during confirmed quit so
+        // mainWindow's close handler cannot recreate a hidden parkWindow mid-exit.
+        browserHost.shutdown();
         // An installer must not replace a backend that still runs.
         if (!(await stopBackendGracefully())) skipInstallOnQuit();
         await cleanupBackendArtifacts();
@@ -548,4 +555,6 @@ const handleBeforeQuit = createBeforeQuitCoordinator({
     },
 });
 
-app.on("before-quit", handleBeforeQuit);
+if (singleInstanceAcquired) {
+    app.on("before-quit", handleBeforeQuit);
+}

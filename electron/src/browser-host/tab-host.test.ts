@@ -364,3 +364,17 @@ test("reportClosed of a parent keeps its child alive and promotes it to root", a
     ]);
     expect(host.claimPopupName("other", "oauth")).toBe(false);
 });
+
+test("closing one sibling preserves popup name ownership for another sibling sharing the frame name", async () => {
+    const { host } = setup();
+    await host.ensure(request);
+    const first = host.reportChildOpened("a", fakeView("child-1").view, "oauth");
+    const second = host.reportChildOpened("a", fakeView("child-2").view, "oauth");
+
+    host.close(first);
+    expect(host.claimPopupName("other", "oauth")).toBe(false);
+    expect(host.claimPopupName("a", "oauth")).toBe(true);
+
+    host.close(second);
+    expect(host.claimPopupName("other", "oauth")).toBe(true);
+});

@@ -154,6 +154,28 @@ function extractImportSpecifier(lineContent: string): ImportSpecifierMatch | nul
     return null;
 }
 
+const MAX_PLACEHOLDER_MODELS = 32;
+const placeholderModelUris = new Set<string>();
+
+function evictOldestPlaceholders(): void {
+    const attachedModels = new Set(monaco.editor.getEditors().map((e) => e.getModel()));
+    for (const uriStr of [...placeholderModelUris]) {
+        if (placeholderModelUris.size <= MAX_PLACEHOLDER_MODELS) break;
+        const model = monaco.editor.getModel(monaco.Uri.parse(uriStr));
+        if (!model || model.isDisposed()) {
+            placeholderModelUris.delete(uriStr);
+            continue;
+        }
+        // Never dispose a model currently attached to an editor or populated with content.
+        if (attachedModels.has(model) || model.getValueLength() > 0) {
+            placeholderModelUris.delete(uriStr);
+            continue;
+        }
+        model.dispose();
+        placeholderModelUris.delete(uriStr);
+    }
+}
+
 /**
  * Ensure a Monaco model exists for the given file URI so that
  * Monaco's GotoDefinitionAtPosition contribution can resolve it
@@ -161,6 +183,7 @@ function extractImportSpecifier(lineContent: string): ImportSpecifierMatch | nul
  * contribution silently skips adding the underline decoration.
  */
 function ensureModel(fileUri: monaco.Uri): void {
+    const uriStr = fileUri.toString();
     if (!monaco.editor.getModel(fileUri)) {
         // Create a placeholder model. It will be replaced with real
         // content if/when the user actually opens the file. The language
@@ -168,6 +191,14 @@ function ensureModel(fileUri: monaco.Uri): void {
         // infer it from, and the pane reuses this model as it finds it.
         const filePath = pathFromModelUri(fileUri);
         monaco.editor.createModel("", getLanguage(filePath), fileUri);
+        placeholderModelUris.add(uriStr);
+        if (placeholderModelUris.size > MAX_PLACEHOLDER_MODELS) {
+            evictOldestPlaceholders();
+        }
+    } else if (placeholderModelUris.has(uriStr)) {
+        // Touch LRU order.
+        placeholderModelUris.delete(uriStr);
+        placeholderModelUris.add(uriStr);
     }
 }
 
@@ -195,6 +226,7 @@ function registerImportNavigation(openFile: OpenFileCallback): void {
                 // The path lives in the fragment; `resource.path` is "/".
                 const backendId = backendFromModelUri(resource);
                 if (backendId === null) return false;
+                placeholderModelUris.delete(resource.toString());
                 openFile(backendId, pathFromModelUri(resource));
                 return true;
             },

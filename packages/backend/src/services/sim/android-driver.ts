@@ -144,7 +144,7 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
     let shuttingDown = false;
     let shutdownPromise: Promise<void> | null = null;
     let currentDeadlineMs: number | undefined;
-    let wakeShutdownWaiter: (() => void) | null = null;
+    const wakeShutdownWaiters = new Set<() => void>();
     let closedNotified = false;
     let started = false;
 
@@ -291,7 +291,7 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
                 if (done) return;
                 done = true;
                 if (timer) clearTimeout(timer);
-                if (wakeShutdownWaiter === reschedule) wakeShutdownWaiter = null;
+                wakeShutdownWaiters.delete(reschedule);
                 resolve(completed);
             };
             const reschedule = () => {
@@ -304,7 +304,7 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
                 }
                 timer = setTimeout(() => finish(false), ms);
             };
-            wakeShutdownWaiter = reschedule;
+            wakeShutdownWaiters.add(reschedule);
             reschedule();
             void promise.then(
                 () => finish(true),
@@ -382,7 +382,7 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
         if (opts?.deadlineMs !== undefined) {
             if (currentDeadlineMs === undefined || opts.deadlineMs < currentDeadlineMs) {
                 currentDeadlineMs = opts.deadlineMs;
-                wakeShutdownWaiter?.();
+                for (const wake of [...wakeShutdownWaiters]) wake();
             }
         }
         if (!shutdownPromise) {
@@ -715,6 +715,12 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
                 };
             } catch (err) {
                 lastLaunchError = err instanceof Error ? err : new Error(String(err));
+                if (shuttingDown) {
+                    // Delegate teardown to graceful shutdown so we don't race SIGKILL
+                    // against an in-flight shutdownVm RPC.
+                    await shutdown();
+                    throw lastLaunchError;
+                }
                 stopStreamLoops();
                 if (grpcClient) {
                     grpcClient.close();
@@ -732,7 +738,7 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
                     portReservation = null;
                     reservation.release();
                 }
-                if (!portBindFailed || shuttingDown) {
+                if (!portBindFailed) {
                     throw lastLaunchError;
                 }
                 // Port collision right at startup — loop and retry with fresh ports

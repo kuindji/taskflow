@@ -534,6 +534,41 @@ export class GitService {
         return deleteBranchImpl(repoPath, branch);
     }
 
+    /**
+     * Deduplication key for background `git fetch`: common git directory plus
+     * the branch's configured remote (falling back to `origin`), so linked
+     * worktrees sharing a repository and remote don't fetch redundantly.
+     */
+    async getFetchDedupeKey(repoPath: string): Promise<string | null> {
+        try {
+            const [commonDirRaw, branchRaw] = await Promise.all([
+                git(["rev-parse", "--path-format=absolute", "--git-common-dir"], repoPath, {
+                    readOnly: true,
+                }),
+                git(["rev-parse", "--abbrev-ref", "HEAD"], repoPath, { readOnly: true }).catch(
+                    () => "",
+                ),
+            ]);
+            const commonDir = commonDirRaw.trim();
+            if (!commonDir) return null;
+            const branch = branchRaw.trim();
+            let remote = "origin";
+            if (branch && branch !== "HEAD") {
+                const configured = await git(
+                    ["config", "--get", `branch.${branch}.remote`],
+                    repoPath,
+                    {
+                        readOnly: true,
+                    },
+                ).catch(() => "");
+                if (configured.trim()) remote = configured.trim();
+            }
+            return `${commonDir}\0${remote}`;
+        } catch {
+            return null;
+        }
+    }
+
     /** Fetch from the default remote. Returns true when any refs were updated. */
     async fetch(repoPath: string): Promise<boolean> {
         try {

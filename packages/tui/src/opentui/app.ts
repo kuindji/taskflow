@@ -164,6 +164,8 @@ interface OpenTuiAppDeps {
     /** Shown as the main panel's title. */
     machineLabel?: string;
     onSwitchMachine?: () => void;
+    /** Optional initial overlay blocking key input until the caller replaces or closes it. */
+    initialOverlay?: KeyOverlay;
 }
 
 /**
@@ -241,12 +243,24 @@ function activeRowSource(store: StoreLike): RowSource {
 /** Each subtask directly after its parent. A subtask whose parent is absent stays top level. */
 function nestTasks(tasks: readonly Task[]): Array<{ task: Task; nested: boolean }> {
     const ids = new Set(tasks.map((task) => task.id));
+    const childrenByParent = new Map<string, Task[]>();
+    for (const task of tasks) {
+        if (task.parentId && ids.has(task.parentId)) {
+            let children = childrenByParent.get(task.parentId);
+            if (!children) {
+                children = [];
+                childrenByParent.set(task.parentId, children);
+            }
+            children.push(task);
+        }
+    }
     const entries: Array<{ task: Task; nested: boolean }> = [];
     for (const task of tasks) {
         if (task.parentId && ids.has(task.parentId)) continue;
         entries.push({ task, nested: false });
-        for (const child of tasks) {
-            if (child.parentId === task.id) entries.push({ task: child, nested: true });
+        const children = childrenByParent.get(task.id);
+        if (children) {
+            for (const child of children) entries.push({ task: child, nested: true });
         }
     }
     return entries;
@@ -281,22 +295,23 @@ function buildRows(
             ? nestTasks(tasks)
             : tasks.map((task) => ({ task, nested: false }));
         // A nested row stays when its parent matches, and a parent stays when one of its subtasks does.
-        const matchingTasks =
-            query === "" || projectMatches
-                ? entries
-                : entries.filter(({ task, nested }) => {
-                      if (matches(task)) return true;
-                      if (nested) {
-                          const parent = tasks.find((candidate) => candidate.id === task.parentId);
-                          return parent !== undefined && matches(parent);
-                      }
-                      return entries.some(
-                          (entry) =>
-                              entry.nested &&
-                              entry.task.parentId === task.id &&
-                              matches(entry.task),
-                      );
-                  });
+        let matchingTasks = entries;
+        if (query !== "" && !projectMatches) {
+            const directMatchIds = new Set<string>();
+            const parentWithMatchingChild = new Set<string>();
+            for (const { task, nested } of entries) {
+                if (matches(task)) {
+                    directMatchIds.add(task.id);
+                    if (nested && task.parentId) parentWithMatchingChild.add(task.parentId);
+                }
+            }
+            matchingTasks = entries.filter(
+                ({ task, nested }) =>
+                    directMatchIds.has(task.id) ||
+                    (nested && task.parentId !== undefined && directMatchIds.has(task.parentId)) ||
+                    parentWithMatchingChild.has(task.id),
+            );
+        }
         if (query !== "" && !projectMatches && matchingTasks.length === 0) continue;
         rows.push({
             kind: "project",
@@ -510,7 +525,14 @@ class OpenTuiApp {
         this.root.add(this.footer);
         deps.renderer.root.add(this.root);
         for (const session of this.sessions) {
-            if (session.bridge) this.pane.add(session.bridge.renderable);
+            if (session.bridge) {
+                const bridge = session.bridge;
+                bridge.renderable.onTerminalFocus = () => this.onTerminalRenderableFocus(bridge);
+                this.pane.add(bridge.renderable);
+            }
+        }
+        if (deps.initialOverlay) {
+            this.overlay = deps.initialOverlay;
         }
         if (this.sessions.length === 0) this.pane.add(this.emptyState);
         this.pane.add(this.sdkState);
@@ -879,6 +901,34 @@ class OpenTuiApp {
         this.deps.renderer.requestRender();
     }
 
+    private hasBlockingView(): boolean {
+        return Boolean(
+            this.overlay ||
+            this.productConfirm ||
+            this.confirm ||
+            this.projectDialog ||
+            this.picker ||
+            this.taskCreate ||
+            this.gitCommit ||
+            this.flowInput ||
+            this.ownerFilter ||
+            this.help ||
+            this.mainView !== "sessions",
+        );
+    }
+
+    private onTerminalRenderableFocus(bridge: SessionBridgeLike): void {
+        if (this.destroyed) return;
+        if (this.hasBlockingView()) {
+            bridge.blur();
+            return;
+        }
+        if (this.activeBridge() !== bridge || this.focusTarget === "session") return;
+        this.focusTarget = "session";
+        this.updateFooter();
+        this.deps.renderer.requestRender();
+    }
+
     private handleKey(event: KeyEvent): void {
         if (this.overlay) {
             deliverKeyToView(event, this.overlay);
@@ -945,7 +995,9 @@ class OpenTuiApp {
             return;
         }
         if (this.mainView !== "sessions" && this.productView) {
-            if (commandForUiKey(event)?.kind === "help") {
+            const capturesText =
+                this.productView instanceof TaskDetail && this.productView.capturesText;
+            if (!capturesText && commandForUiKey(event)?.kind === "help") {
                 event.preventDefault();
                 event.stopPropagation();
                 this.openHelp();
@@ -1458,11 +1510,13 @@ class OpenTuiApp {
         try {
             const archived = await this.deps.taskStore.archive(task.id);
             if (this.destroyed) return;
+            const previousOwnerKey = ownerKey(this.selectedOwnerState);
             if (this.productView === view) {
                 this.selectedOwnerState = { kind: "project", projectId: task.projectId };
                 this.showSessions();
             }
             this.deps.store.applyServerTask(archived);
+            this.refreshRows(true, previousOwnerKey);
         } catch (error) {
             if (this.destroyed || this.productView !== view) return;
             view.setError(`Could not archive task: ${this.errorMessage(error)}`);
@@ -1565,6 +1619,7 @@ class OpenTuiApp {
             const created = await this.deps.taskStore.create(payload);
             if (this.destroyed) return;
             if (this.taskCreate === view) {
+                const previousOwnerKey = ownerKey(this.selectedOwnerState);
                 this.selectedOwnerState = {
                     kind: "task",
                     taskId: created.id,
@@ -1572,6 +1627,7 @@ class OpenTuiApp {
                 };
                 this.closeTaskCreate(view);
                 this.deps.store.applyServerTask(created);
+                this.refreshRows(true, previousOwnerKey);
                 this.openTaskDetail();
             } else {
                 this.deps.store.applyServerTask(created);
@@ -1728,10 +1784,13 @@ class OpenTuiApp {
         this.reloadArchive();
     }
 
-    private leaveArchive(): void {
+    private leaveArchive(previousOwnerKey = ownerKey(this.selectedOwnerState)): void {
         this.sidebarMode = "active";
         this.sidebar.title = undefined;
-        this.refreshRows(true);
+        this.refreshRows(true, previousOwnerKey);
+        // Archive mode suppressed owner product loads; refresh them even when the
+        // selected owner key did not change (e.g. leaving archive on a project row).
+        void this.loadOwnerProducts().catch(() => undefined);
     }
 
     /** Fetch the archive and redraw it. A failure is shown, never thrown. */
@@ -1773,12 +1832,13 @@ class OpenTuiApp {
                     loadError = error;
                 }
                 if (this.destroyed) return;
+                const previousOwnerKey = ownerKey(this.selectedOwnerState);
                 this.selectedOwnerState = {
                     kind: "task",
                     taskId: restored.id,
                     projectId: restored.projectId,
                 };
-                this.leaveArchive();
+                this.leaveArchive(previousOwnerKey);
                 if (loadError !== null) {
                     this.showCommandNotice(
                         ` Could not reload tasks: ${this.errorMessage(loadError)}`,
@@ -2828,8 +2888,11 @@ class OpenTuiApp {
             this.closeConfirm(confirm.view);
         }
         for (const session of this.sessions) {
-            if (session.bridge && session.bridge.renderable.parent !== this.pane)
-                this.pane.add(session.bridge.renderable);
+            if (session.bridge) {
+                const bridge = session.bridge;
+                bridge.renderable.onTerminalFocus = () => this.onTerminalRenderableFocus(bridge);
+                if (bridge.renderable.parent !== this.pane) this.pane.add(bridge.renderable);
+            }
         }
         if (this.sessions.length === 0) {
             this.activeSession = 0;

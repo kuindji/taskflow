@@ -15,6 +15,8 @@ import {
     workspaceOfSession,
 } from "../lib/sidebar-model";
 import { openSession } from "./open-session";
+import { fullscreenHtmlRender } from "../session/html-render/fullscreen-render-store";
+import { dismissMediaViewer } from "../session/media/media-reset";
 import type { RootStackParamList } from "./types";
 import { workspaceTarget } from "./workspace-target";
 
@@ -37,6 +39,8 @@ export function openAlert(
     const workspaceId = workspaceOfSession(sections, master, sessionId);
     if (workspaceId === null || findWorkspace(sections, master, workspaceId) === null)
         return "missing";
+    dismissMediaViewer();
+    fullscreenHtmlRender.close();
     const target = { workspaceId, sessionId, requestId };
     // An iPhone opens the session as a screen; everything else is the sidebar's selection.
     if (!isRegularWidth(Dimensions.get("window").width)) {

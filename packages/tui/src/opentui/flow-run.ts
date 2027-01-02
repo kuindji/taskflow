@@ -155,9 +155,12 @@ class FlowRun {
             await control();
         } catch (error) {
             if (this.renderable.isDestroyed) return;
-            this.pending = false;
             this.error = error instanceof Error ? error.message : String(error);
-            this.rebuild();
+        } finally {
+            if (!this.renderable.isDestroyed && this.pending) {
+                this.pending = false;
+                this.rebuild();
+            }
         }
     }
 

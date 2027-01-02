@@ -614,6 +614,7 @@ export const useBackendStore = create<BackendStore>((_set, get) => ({
             };
         }
 
+        const toDrop: Array<{ id: string; wasLive: boolean }> = [];
         useBackendStore.setState((state) => {
             // A discovered machine that is not saved is not a machine yet: the
             // menu offers to add it, and attaching or switching to it has no record.
@@ -664,16 +665,26 @@ export const useBackendStore = create<BackendStore>((_set, get) => ({
                     rows.unshift(previous);
                 }
             }
+            const nextRows = rows.map((row) => {
+                if (!row.keepAttached && row.state !== "offline") {
+                    return { ...row, state: "offline" as const };
+                }
+                return row;
+            });
             for (const previous of state.machines) {
-                const row = rows.find((m) => m.id === previous.id);
+                const row = nextRows.find((m) => m.id === previous.id);
                 if (!row || !row.keepAttached) {
-                    removeRecovery(previous.id);
-                    nextAttempt(previous.id);
-                    drop(previous.id);
+                    toDrop.push({ id: previous.id, wasLive: previous.state !== "offline" });
                 }
             }
-            return { machines: rows };
+            return { machines: nextRows };
         });
+        for (const { id, wasLive } of toDrop) {
+            removeRecovery(id);
+            nextAttempt(id);
+            drop(id);
+            if (wasLive) resetBackend(id);
+        }
     },
 
     async bootstrapBackend(id) {

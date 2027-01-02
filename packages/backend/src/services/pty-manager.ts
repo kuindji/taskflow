@@ -420,6 +420,7 @@ export class PtyManager {
                 serializer.dispose();
                 headless.dispose();
                 this.sessions.delete(id);
+                for (const listener of [...parsedListeners]) listener();
             }
             try {
                 options.onExit(exitCode, closed);

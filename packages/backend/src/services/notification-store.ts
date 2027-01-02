@@ -1,12 +1,17 @@
 import type { Notification } from "@taskflow/shared";
-import { readFile } from "fs/promises";
+import { copyFile, mkdir, readFile } from "fs/promises";
+import { dirname } from "path";
 import { randomUUID } from "crypto";
+import { acquireFileMutationLock } from "./file-mutation-lock";
 import { defaultFileOperations, writeJsonAtomic } from "./write-file-atomic";
 import type { FileOperations } from "./write-file-atomic";
 
 function isMissingFileError(error: unknown): error is NodeJS.ErrnoException {
     return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
+
+const TORN_READ_RETRIES = 2;
+const TORN_READ_DELAY_MS = 25;
 
 export class NotificationStore {
     private filePath: string;
@@ -29,24 +34,48 @@ export class NotificationStore {
         await previous.catch(() => undefined);
 
         try {
-            return await fn();
+            await mkdir(dirname(this.filePath), { recursive: true });
+            const releaseLock = await acquireFileMutationLock(this.filePath);
+            try {
+                return await fn();
+            } finally {
+                await releaseLock().catch(() => undefined);
+            }
         } finally {
             release();
         }
     }
 
     private async readAll(): Promise<Notification[]> {
-        try {
-            const raw = await readFile(this.filePath, "utf-8");
-            return JSON.parse(raw) as Notification[];
-        } catch (error) {
-            if (isMissingFileError(error)) return [];
-            throw error;
+        for (let attempt = 0; attempt <= TORN_READ_RETRIES; attempt++) {
+            try {
+                const raw = await readFile(this.filePath, "utf-8");
+                const parsed: unknown = JSON.parse(raw);
+                if (!Array.isArray(parsed)) {
+                    throw new SyntaxError("Notifications file is not a JSON array");
+                }
+                return parsed as Notification[];
+            } catch (error) {
+                if (isMissingFileError(error)) return [];
+                if (error instanceof SyntaxError) {
+                    if (attempt < TORN_READ_RETRIES) {
+                        await new Promise((resolve) => setTimeout(resolve, TORN_READ_DELAY_MS));
+                        continue;
+                    }
+                    const backupPath = `${this.filePath}.corrupt.${Date.now()}`;
+                    await copyFile(this.filePath, backupPath).catch(() => undefined);
+                    console.error(
+                        `Corrupt notifications file ${this.filePath} (copied to ${backupPath}); returning empty list:`,
+                        error,
+                    );
+                    return [];
+                }
+                throw error;
+            }
         }
+        return [];
     }
 
-    // Atomic: list() reads outside the mutation queue and must never see a
-    // truncated file mid-write.
     private async writeAll(notifications: Notification[]): Promise<void> {
         await writeJsonAtomic(this.filePath, notifications, this.fileOperations);
     }

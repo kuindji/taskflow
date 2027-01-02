@@ -3,9 +3,9 @@ import { BACKEND_RESTARTABLE_ENV } from "@taskflow/shared";
 import type { PortHandshake } from "@taskflow/shared";
 import { app } from "electron";
 import { spawn, type ChildProcess } from "child_process";
+import { randomBytes } from "crypto";
 import { accessSync, constants } from "fs";
-import { access, readFile, rm } from "fs/promises";
-import { tmpdir } from "os";
+import { access, mkdir, readFile, rm } from "fs/promises";
 import { join } from "path";
 import { withAppPriority } from "./backend-priority";
 import { watchBackendRestart } from "./backend-restart";
@@ -90,7 +90,11 @@ async function waitForBackendHandshake(
         try {
             await access(portFile, constants.F_OK);
             const handshake = parsePortHandshake(await readFile(portFile, "utf-8"));
-            if (handshake) return handshake;
+            if (handshake) {
+                await rm(portFile, { force: true }).catch(() => undefined);
+                if (backendPortFile === portFile) backendPortFile = null;
+                return handshake;
+            }
         } catch {
             // Keep polling until the backend writes a complete handshake.
         }
@@ -117,7 +121,12 @@ async function startBackend(
     devBranch: string | null,
     onRestart: () => void,
 ): Promise<PortHandshake> {
-    backendPortFile = join(tmpdir(), `taskflow-port-${process.pid}-${Date.now()}`);
+    const runDir = join(app.getPath("userData"), "run");
+    await mkdir(runDir, { recursive: true, mode: 0o700 });
+    backendPortFile = join(
+        runDir,
+        `taskflow-port-${process.pid}-${randomBytes(16).toString("hex")}`,
+    );
 
     const { binary, args } = withAppPriority(getBackendPath());
     const rgPath = resolveRgPathForBackend();

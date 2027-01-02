@@ -71,6 +71,13 @@ const ESC = 0x1b;
  * Kitty encodings and modified CSI keys already start with ESC.
  */
 class SessionTerminalRenderable extends EmbeddedTerminalRenderable {
+    onTerminalFocus?: () => void;
+
+    override focus(): void {
+        super.focus();
+        this.onTerminalFocus?.();
+    }
+
     override encodeKey(key: KeyEvent): Uint8Array {
         const bytes = super.encodeKey(key);
         if (!key.option || key.super || key.hyper) return bytes;

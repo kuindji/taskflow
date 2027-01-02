@@ -86,6 +86,11 @@ export function SdkMediaProvider({
             : null;
 
     const [viewer, setViewer] = useState<ViewerState | null>(null);
+    const [viewerSessionId, setViewerSessionId] = useState(sessionId);
+    if (viewerSessionId !== sessionId) {
+        setViewerSessionId(sessionId);
+        if (viewer !== null) setViewer(null);
+    }
     const openLightbox = useCallback<SessionMedia["openViewer"]>((items, index, opts) => {
         setViewer((current) => ({
             items,

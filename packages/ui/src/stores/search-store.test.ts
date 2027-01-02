@@ -407,4 +407,72 @@ describe("search-store async races", () => {
         expect(useSearchStore.getState().searching).toBe(false);
         expect(useSearchStore.getState().searchId).toBe("search-2");
     });
+
+    test("clearResults clears results while preserving query and replacement", async () => {
+        const server = await attach("a");
+        useSearchStore.getState().setQuery("needle");
+        useSearchStore.getState().setReplacement("thread");
+        await useSearchStore.getState().search("a", "/repo");
+        expect(useSearchStore.getState().results).toHaveLength(1);
+        expect(requests(server, MSG.SEARCH_QUERY)).toHaveLength(1);
+
+        useSearchStore.getState().clearResults();
+        expect(useSearchStore.getState().results).toEqual([]);
+        expect(useSearchStore.getState().query).toBe("needle");
+        expect(useSearchStore.getState().replacement).toBe("thread");
+    });
+
+    test("a replaceAll that settles after a new search does not clear the newer search's results", async () => {
+        let releaseReplace = () => {};
+        const holdReplace = new Promise<void>((resolve) => {
+            releaseReplace = resolve;
+        });
+        let queryCount = 0;
+        const server = startTestServer("a", (type) => {
+            if (type === MSG.SEARCH_QUERY) {
+                queryCount++;
+                return {
+                    result: {
+                        searchId: `search-${queryCount}`,
+                        totalMatches: 1,
+                        files: [
+                            {
+                                path: `/repo/file-${queryCount}.ts`,
+                                matches: [
+                                    {
+                                        line: 1,
+                                        column: 1,
+                                        matchLength: 4,
+                                        lineContent: `hit ${queryCount}`,
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                };
+            }
+            if (type === MSG.SEARCH_REPLACE_ALL) {
+                return holdReplace.then(() => ({ replacedCount: 1, modifiedFiles: 1 }));
+            }
+            return {};
+        });
+        servers.push(server);
+        await openConnection("a", server.origin);
+
+        useSearchStore.getState().setQuery("old");
+        useSearchStore.getState().setReplacement("new");
+        await useSearchStore.getState().search("a", "/repo");
+
+        const replacing = useSearchStore.getState().replaceAll();
+        while (requests(server, MSG.SEARCH_REPLACE_ALL).length === 0) await Bun.sleep(5);
+
+        useSearchStore.getState().setQuery("newer");
+        await useSearchStore.getState().search("a", "/repo");
+        expect(useSearchStore.getState().results[0]?.path).toBe("/repo/file-2.ts");
+
+        releaseReplace();
+        await replacing;
+
+        expect(useSearchStore.getState().results[0]?.path).toBe("/repo/file-2.ts");
+    });
 });

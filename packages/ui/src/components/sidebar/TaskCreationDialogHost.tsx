@@ -145,8 +145,8 @@ export function TaskCreationDialogHost() {
             // A failed create rejects to the dialog, which keeps the draft.
             const task = await createTask(taskCreationBackend(data, projects, tasks), data);
             try {
-                setActiveProject(task.projectId);
                 setActiveTask(task.id);
+                setActiveProject(task.projectId);
                 // A worktree task, or a subtask of one, waits for the worktree
                 // to be set up; otherwise the agent runs in the main checkout.
                 const deferred = task.worktree.enabled && !task.worktree.path;

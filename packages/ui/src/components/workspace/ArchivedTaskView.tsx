@@ -84,6 +84,7 @@ function ArchivedTaskView({ task }: { task: Scoped<Task> }) {
                     <Separator className="my-4" />
 
                     <AttributesSection
+                        key={`${task.backendId}:task:${task.id}`}
                         backendId={task.backendId}
                         owner={{ taskId: task.id }}
                         attributes={task.attributes}

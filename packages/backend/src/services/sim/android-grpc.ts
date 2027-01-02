@@ -282,7 +282,7 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
     }
 
     function callUnary(method: string, payload: Uint8Array, timeoutMs = 5000): Promise<Uint8Array> {
-        if (closed || session.destroyed) {
+        if (closed || session.destroyed || session.closed) {
             return Promise.reject(new Error("Android gRPC client is closed"));
         }
         return new Promise((resolve, reject) => {
@@ -393,11 +393,17 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
             return decodeScreenshotImage(bytes);
         },
         streamScreenshot(width, height, onFrame, onEnd) {
-            if (closed || session.destroyed) {
+            if (closed || session.destroyed || session.closed) {
                 onEnd(new Error("Android gRPC client is closed"));
                 return () => {};
             }
-            const req = session.request(headers("streamScreenshot"));
+            let req: http2.ClientHttp2Stream;
+            try {
+                req = session.request(headers("streamScreenshot"));
+            } catch (err) {
+                onEnd(err instanceof Error ? err : new Error(String(err)));
+                return () => {};
+            }
             const chunks: Buffer[] = [];
             let headOffset = 0;
             let totalBytes = 0;

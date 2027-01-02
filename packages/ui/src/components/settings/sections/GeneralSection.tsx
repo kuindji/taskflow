@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { DISCOVERY_MAX_DISPLAY_NAME } from "@taskflow/shared";
 import { Button } from "@/components/ui/button";
@@ -51,6 +52,35 @@ function GeneralSection({
     onDiscoverableChange,
     onDisplayNameChange,
 }: GeneralSectionProps) {
+    const [displayNameDraft, setDisplayNameDraft] = useState(displayName);
+    const displayNameDraftRef = useRef(displayNameDraft);
+    const savedDisplayNameRef = useRef(displayName);
+    const onDisplayNameChangeRef = useRef(onDisplayNameChange);
+
+    useEffect(() => {
+        displayNameDraftRef.current = displayNameDraft;
+        savedDisplayNameRef.current = displayName;
+        onDisplayNameChangeRef.current = onDisplayNameChange;
+    }, [displayNameDraft, displayName, onDisplayNameChange]);
+
+    useEffect(() => {
+        setDisplayNameDraft(displayName);
+    }, [displayName]);
+
+    useEffect(() => {
+        return () => {
+            if (displayNameDraftRef.current !== savedDisplayNameRef.current) {
+                onDisplayNameChangeRef.current(displayNameDraftRef.current);
+            }
+        };
+    }, []);
+
+    const commitDisplayName = () => {
+        if (displayNameDraft !== displayName) {
+            onDisplayNameChange(displayNameDraft);
+        }
+    };
+
     return (
         <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
             <div className="hover:bg-island-base flex flex-col gap-3 rounded-md px-3 py-3 transition-colors">
@@ -139,7 +169,7 @@ function GeneralSection({
                 className="px-3 py-2">
                 <SettingInput
                     id="network-display-name"
-                    value={displayName}
+                    value={displayNameDraft}
                     placeholder={hostname}
                     // Not cosmetic: past this length the announcement is
                     // dropped unparsed by every listener, so this machine
@@ -147,7 +177,14 @@ function GeneralSection({
                     // advertiser clamps too, for names that got in by other
                     // routes.
                     maxLength={DISCOVERY_MAX_DISPLAY_NAME}
-                    onChange={(event) => onDisplayNameChange(event.target.value)}
+                    onChange={(event) => setDisplayNameDraft(event.target.value)}
+                    onBlur={commitDisplayName}
+                    onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                            commitDisplayName();
+                            event.currentTarget.blur();
+                        }
+                    }}
                 />
             </SettingRow>
         </div>

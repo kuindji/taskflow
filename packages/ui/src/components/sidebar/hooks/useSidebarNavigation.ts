@@ -169,8 +169,8 @@ function useSidebarNavigation(
             // Cmd+0: master workspace
             if (e.key === "0" && !e.altKey) {
                 e.preventDefault();
-                useTaskStore.getState().setActiveTask(null);
                 state.setActiveProject(null);
+                useTaskStore.getState().setActiveTask(null);
                 state.setMasterWorkspaceActive(true);
                 state.setSidebarFocusedItem(null);
                 return;

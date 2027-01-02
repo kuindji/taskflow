@@ -4419,7 +4419,21 @@ export class SdkSessionManager {
             images = await claim(sessionId, attachmentIds);
         }
         // Synchronous critical section right before invoking the driver or enqueueing.
-        const current = this.requireMutableSession(sessionId);
+        const restoreImages = () => {
+            if (images && images.length > 0) {
+                this.restoreOrReclaimAttachments(
+                    session,
+                    images.map((i) => i.id),
+                );
+            }
+        };
+        let current: LiveSdkSession;
+        try {
+            current = this.requireMutableSession(sessionId);
+        } catch (err) {
+            restoreImages();
+            throw err;
+        }
         if (current !== session) {
             if (images && images.length > 0) {
                 this.reclaimUnreferencedQueuedAttachments(
@@ -4433,12 +4447,7 @@ export class SdkSessionManager {
             this.assertAndBindMobileMutationSync(sessionId, callerCtx);
             session.handle.validatePrompt?.(wireText, images);
         } catch (err) {
-            if (images && images.length > 0) {
-                this.restoreOrReclaimAttachments(
-                    session,
-                    images.map((i) => i.id),
-                );
-            }
+            restoreImages();
             throw err;
         }
 
@@ -4522,14 +4531,25 @@ export class SdkSessionManager {
                 session.ingestionClosed ||
                 this.liveSessions.get(sessionId) !== session
             ) {
+                restoreImages();
                 throw new Error(`SDK session is not running: ${sessionId}`);
             }
-            this.assertMobileMutationSync(sessionId, callerCtx);
+            try {
+                this.assertMobileMutationSync(sessionId, callerCtx);
+            } catch (err) {
+                restoreImages();
+                throw err;
+            }
             session.dispatchingPrompt = true;
             try {
                 await this.sendDirect(session, buildEntry("uncertain"), "first", () =>
                     session.handle.sendPrompt(wireText, images),
                 );
+            } catch (err) {
+                if (err instanceof SdkDefinitivePreDeliveryError) {
+                    restoreImages();
+                }
+                throw err;
             } finally {
                 session.dispatchingPrompt = false;
                 this.scheduleQueueDrain(session);
@@ -4607,18 +4627,25 @@ export class SdkSessionManager {
                             }),
                             { bypassAdmissionCap: true },
                         ).catch(() => undefined);
-                        if (isLostForSender()) throw err;
+                        if (isLostForSender()) {
+                            restoreImages();
+                            throw err;
+                        }
                         if (canStartInstead()) return await startImmediately();
                         return await enqueuePrompt({ forceHold: isStoppedForSender() });
                     }
                     if (err instanceof SdkDefinitivePreDeliveryError) {
-                        if (isLostForSender()) throw err;
+                        if (isLostForSender()) {
+                            restoreImages();
+                            throw err;
+                        }
                         if (canStartInstead()) return await startImmediately();
                         // Nobody is there to send another agent's message again.
                         if (sender) {
                             return await enqueuePrompt({ forceHold: isStoppedForSender() });
                         }
                         if (ahead || this.isHeld(session)) return await enqueuePrompt();
+                        restoreImages();
                         throw err;
                     }
                     // Uncertain steer failure: record as uncertain + held so it's neither lost

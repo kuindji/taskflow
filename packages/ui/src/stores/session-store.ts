@@ -64,6 +64,25 @@ import { registerBackendReset } from "./store-reset";
  * owner — the createSession caller will place the tab explicitly.
  */
 const pendingSessionCreates = new Set<string>();
+const pendingSessionCreateCounts = new Map<string, number>();
+
+function incrementPendingSessionCreate(key: string): void {
+    const next = (pendingSessionCreateCounts.get(key) ?? 0) + 1;
+    pendingSessionCreateCounts.set(key, next);
+    pendingSessionCreates.add(key);
+}
+
+function decrementPendingSessionCreate(key: string): boolean {
+    const current = pendingSessionCreateCounts.get(key) ?? 0;
+    if (current <= 0) return false;
+    if (current === 1) {
+        pendingSessionCreateCounts.delete(key);
+        pendingSessionCreates.delete(key);
+    } else {
+        pendingSessionCreateCounts.set(key, current - 1);
+    }
+    return true;
+}
 
 /** The task and project workspace keys each machine's last sync covered. */
 const workspaceKeysByBackend = new Map<string, Set<string>>();
@@ -290,8 +309,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             projects: !!owner.projectId,
             master: !!owner.master,
         };
+        let incrementedPending = false;
         if (targetWorkspaceKey && pendingKey) {
-            pendingSessionCreates.add(pendingKey);
+            incrementPendingSessionCreate(pendingKey);
+            incrementedPending = true;
         }
 
         const lastTerminalSize = get().lastTerminalSize;
@@ -320,11 +341,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                     }),
                 },
             ));
-            if (pendingKey) pendingSessionCreates.delete(pendingKey);
+            if (incrementedPending && pendingKey) {
+                decrementPendingSessionCreate(pendingKey);
+                incrementedPending = false;
+            }
         } catch (error) {
             // A failed create must not keep syncs from placing the owner's sessions,
             // and has to bring those that came meanwhile.
-            if (pendingKey && pendingSessionCreates.delete(pendingKey)) {
+            if (incrementedPending && pendingKey && decrementPendingSessionCreate(pendingKey)) {
                 void refetchRecords(backendId, records);
             }
             throw error;
@@ -420,20 +444,28 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
             // If the session was placed in a split pane (:right key) but a
             // broadcast-driven sync already added it to the sibling pane (or
-            // vice-versa), remove the duplicate from the sibling.
+            // vice-versa), remove the duplicate from the sibling and keep the
+            // sibling's active tab valid.
+            const nextActive = { ...s.activeTabByWorkspace, [workspaceKey]: tab.id };
             if (tab.sessionId) {
                 const siblingKey = workspaceKey.endsWith(":right")
                     ? workspaceKey.slice(0, -":right".length)
                     : `${workspaceKey}:right`;
                 const siblingTabs = nextTabs[siblingKey];
-                if (siblingTabs?.some((t) => t.sessionId === tab.sessionId)) {
-                    nextTabs[siblingKey] = siblingTabs.filter((t) => t.sessionId !== tab.sessionId);
+                const removed = siblingTabs?.find((t) => t.sessionId === tab.sessionId);
+                if (siblingTabs && removed) {
+                    const remaining = siblingTabs.filter((t) => t.sessionId !== tab.sessionId);
+                    nextTabs[siblingKey] = remaining;
+                    if (s.activeTabByWorkspace[siblingKey] === removed.id) {
+                        const fallback = withoutClosing(remaining, s.closingTabs).at(-1);
+                        nextActive[siblingKey] = fallback?.id ?? "";
+                    }
                 }
             }
 
             return {
                 tabsByWorkspace: nextTabs,
-                activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspaceKey]: tab.id },
+                activeTabByWorkspace: nextActive,
             };
         });
     },

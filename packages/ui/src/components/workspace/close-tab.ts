@@ -6,6 +6,7 @@ import {
     isEditorDirty,
     clearEditorDirty,
     clearDiskState,
+    clearViewState,
     disposeUnusedEditorModel,
 } from "@/components/panes/editor-dirty-state";
 import { workspaceBackendId } from "@/hooks/useActiveWorkspace";
@@ -67,6 +68,7 @@ function requestCloseTab(workspaceKey: string, tab: Tab): void {
                     ) {
                         clearEditorDirty(backendId, tab.filePath);
                         clearDiskState(backendId, tab.filePath);
+                        clearViewState(backendId, tab.filePath);
                         disposeUnusedEditorModel(backendId, tab.filePath);
                     }
                     if (!tab.sessionId || tab.sessionMode === "sdk") return;

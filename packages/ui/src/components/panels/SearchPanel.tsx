@@ -44,11 +44,23 @@ function SearchPanel() {
     const setExcludePattern = useSearchStore((s) => s.setExcludePattern);
     const search = useSearchStore((s) => s.search);
     const replaceAll = useSearchStore((s) => s.replaceAll);
+    const clearResults = useSearchStore((s) => s.clearResults);
     const clear = useSearchStore((s) => s.clear);
 
     const [showFilters, setShowFilters] = useState(false);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // Clear stale results when workspace changes so old results never linger beside a new workspace.
+    useEffect(() => {
+        const state = useSearchStore.getState();
+        if (
+            state.searchRoot !== null &&
+            (state.searchRoot !== workingDir || state.searchBackendId !== backendId)
+        ) {
+            clearResults();
+        }
+    }, [workingDir, backendId, clearResults]);
 
     // Auto-search with debounce
     useEffect(() => {
@@ -58,6 +70,7 @@ function SearchPanel() {
         }
 
         if (!workingDir || !backendId || !query) {
+            if (!query) clearResults();
             return;
         }
 
@@ -84,6 +97,7 @@ function SearchPanel() {
         workingDir,
         backendId,
         search,
+        clearResults,
     ]);
 
     // Focus search input on mount

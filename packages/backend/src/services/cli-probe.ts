@@ -105,6 +105,32 @@ interface CaptureCliOptions {
     waitForExit?: boolean;
 }
 
+function readCliStream(stream: ReadableStream<Uint8Array>): {
+    text: Promise<string>;
+    cancel: () => Promise<void>;
+} {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    const text = (async () => {
+        const chunks: string[] = [];
+        try {
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value) chunks.push(decoder.decode(value, { stream: true }));
+            }
+            chunks.push(decoder.decode());
+            return chunks.join("");
+        } finally {
+            reader.releaseLock();
+        }
+    })();
+    return {
+        text,
+        cancel: () => reader.cancel().catch(() => undefined),
+    };
+}
+
 /**
  * Spawn a CLI command and capture stdout/stderr, stopping the process and
  * returning null if it does not finish within `timeoutMs`. Callers pick a
@@ -130,12 +156,12 @@ async function captureCliOutput(
         cwd,
         detached: waitForExit && !isWindows(),
     });
+    const stdoutReader = readCliStream(proc.stdout);
+    const stderrReader = readCliStream(proc.stderr);
     // A process can close its output and keep running, so the exit is under the deadline too.
-    const run = Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-        proc.exited,
-    ]).then(([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode }));
+    const run = Promise.all([stdoutReader.text, stderrReader.text, proc.exited]).then(
+        ([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode }),
+    );
     let giveUp = () => {};
     const stopped = new Promise<null>((resolve) => {
         giveUp = () => resolve(null);
@@ -144,8 +170,29 @@ async function captureCliOutput(
     signal?.addEventListener("abort", giveUp, { once: true });
     try {
         const result = await Promise.race([run, stopped]);
-        if (waitForExit) await stopProbeTree(proc);
-        else if (!result) proc.kill();
+        if (!result) {
+            run.catch(() => undefined);
+            void stdoutReader.cancel();
+            void stderrReader.cancel();
+        }
+        if (waitForExit) {
+            await stopProbeTree(proc);
+        } else if (!result) {
+            try {
+                proc.kill("SIGTERM");
+            } catch {
+                // Already exited.
+            }
+            const killTimer = setTimeout(() => {
+                try {
+                    proc.kill("SIGKILL");
+                } catch {
+                    // Already exited.
+                }
+            }, 500);
+            killTimer.unref?.();
+            void proc.exited.finally(() => clearTimeout(killTimer));
+        }
         return result;
     } finally {
         clearTimeout(timer);

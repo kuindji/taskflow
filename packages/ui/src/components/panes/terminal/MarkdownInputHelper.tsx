@@ -36,7 +36,6 @@ interface EditorPanelProps {
 }
 
 function EditorPanel({ sessionId, containerRef, onSend, onInsert, onClose }: EditorPanelProps) {
-    const editorState = useMarkdownInputStore((s) => getEditor(s, sessionId));
     const globalPosition = useMarkdownInputStore((s) => s.position);
     const globalSize = useMarkdownInputStore((s) => s.size);
     const setPosition = useMarkdownInputStore((s) => s.setPosition);
@@ -81,8 +80,9 @@ function EditorPanel({ sessionId, containerRef, onSend, onInsert, onClose }: Edi
             if (!node) return;
             if (monacoRef.current) return; // Already created
 
+            const initialBuffer = getEditor(useMarkdownInputStore.getState(), sessionId).buffer;
             const editor = monaco.editor.create(node, {
-                value: editorState.buffer,
+                value: initialBuffer,
                 language: "markdown",
                 theme: MONACO_THEME_NAME,
                 fontFamily,

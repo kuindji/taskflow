@@ -165,7 +165,14 @@ class MachineSession {
         const previous = this.current;
         if (previous?.workspace.hasOpenEditor()) return { ok: false, message: EDITOR_OPEN_MESSAGE };
         // Dialing the open machine again would replace the tunnel its socket uses.
-        if (previous !== null && isCurrentRow(row, previous)) return { ok: true };
+        // Allow re-picking "This machine" if its local backend disconnected/died.
+        if (
+            previous !== null &&
+            isCurrentRow(row, previous) &&
+            (!previous.local || previous.net.isConnected())
+        ) {
+            return { ok: true };
+        }
 
         const target = await this.connectRow(row);
         if (target.kind === "failed") return { ok: false, message: target.message };
@@ -198,6 +205,7 @@ class MachineSession {
             if (opened !== null) this.reconcile(opened);
         });
         let workspace: SessionWorkspace;
+        const activePicker = this.picker;
         try {
             workspace = await this.deps.openWorkspace(guard, {
                 renderer: this.deps.renderer,
@@ -208,12 +216,19 @@ class MachineSession {
                 onSwitchMachine: () => {
                     this.openPicker().catch((error: unknown) => this.deps.onFatal(error));
                 },
+                ...(activePicker ? { initialOverlay: activePicker.view } : {}),
             });
         } catch (error) {
             this.opening = null;
             unsubscribeStatus();
             await this.release(target);
             throw error;
+        }
+        if (activePicker && this.picker === activePicker) {
+            // Re-bind the picker overlay onto the newly created workspace so closing
+            // the picker clears its initialOverlay slot cleanly.
+            activePicker.overlay.close();
+            activePicker.overlay = workspace.showOverlay(activePicker.view);
         }
         if (this.shutdownPromise !== null) {
             this.opening = null;
@@ -252,7 +267,11 @@ class MachineSession {
         const selection = state.selections[target.machineId];
         if (selection) workspace.restoreSelection(selection);
         state.lastMachineId = target.machineId;
-        await this.deps.writeState(state);
+        try {
+            await this.deps.writeState(state);
+        } catch {
+            // Persisting last-selected machine is best-effort; never crash a completed switch.
+        }
         return { ok: true };
     }
 
@@ -605,30 +624,43 @@ class MachineSession {
     }
 
     private async connectLocal(): Promise<Target> {
-        if (this.localBackend === null) {
-            this.localBackend = await this.deps.startBackend((stop) => {
-                this.stopSpawnedBackend = stop;
-            });
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const reused = this.localBackend !== null;
+            if (this.localBackend === null) {
+                this.localBackend = await this.deps.startBackend((stop) => {
+                    this.stopSpawnedBackend = stop;
+                });
+            }
+            const net = this.deps.createLocalClient(
+                this.localBackend.port,
+                this.localBackend.token,
+            );
+            try {
+                await net.connect();
+                const info = await net.request<SystemInfo>(MSG.SYSTEM_INFO);
+                // Lets the registry drop this machine's own beacon from the rows.
+                if (info.backendUid) this.deps.machines.registry.setLocalUid(info.backendUid);
+                return {
+                    kind: "connected",
+                    machineId: LOCAL_MACHINE_ID,
+                    label: "This machine",
+                    local: true,
+                    net,
+                };
+            } catch (error) {
+                net.close();
+                if (error instanceof BackendUnauthorizedError)
+                    throw new Error(LOCAL_ACCESS_TOKEN_REJECTED, { cause: error });
+                if (reused && attempt === 0) {
+                    // The cached local backend exited while we were on another machine;
+                    // stop and discard the stale handle, then respawn once.
+                    await this.stopLocalBackend();
+                    continue;
+                }
+                throw error;
+            }
         }
-        const net = this.deps.createLocalClient(this.localBackend.port, this.localBackend.token);
-        try {
-            await net.connect();
-            const info = await net.request<SystemInfo>(MSG.SYSTEM_INFO);
-            // Lets the registry drop this machine's own beacon from the rows.
-            if (info.backendUid) this.deps.machines.registry.setLocalUid(info.backendUid);
-        } catch (error) {
-            net.close();
-            if (error instanceof BackendUnauthorizedError)
-                throw new Error(LOCAL_ACCESS_TOKEN_REJECTED, { cause: error });
-            throw error;
-        }
-        return {
-            kind: "connected",
-            machineId: LOCAL_MACHINE_ID,
-            label: "This machine",
-            local: true,
-            net,
-        };
+        throw new Error("Could not connect to the local backend.");
     }
 
     private async connectRemote(entry: MenuEntry): Promise<Target> {

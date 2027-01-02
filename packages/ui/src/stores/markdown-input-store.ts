@@ -24,8 +24,10 @@ interface MarkdownInputState {
     cleanup: (sessionId: string) => void;
 }
 
+const EMPTY_EDITOR: EditorState = Object.freeze({ buffer: "", isOpen: false });
+
 function getEditor(state: MarkdownInputState, sessionId: string): EditorState {
-    return state.editors[sessionId] ?? { buffer: "", isOpen: false };
+    return state.editors[sessionId] ?? EMPTY_EDITOR;
 }
 
 const useMarkdownInputStore = create<MarkdownInputState>((set) => ({

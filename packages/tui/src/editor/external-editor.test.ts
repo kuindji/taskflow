@@ -147,4 +147,38 @@ describe("external editor", () => {
         expect(twice).not.toContain("first");
         expect(twice).toContain("second");
     });
+
+    it("cancels on retry when editor exits without rewriting the file (unchanged mtime)", async () => {
+        const test = harness();
+        const mtimes = new Map<string, number>();
+        let clock = 1000;
+        const origWrite = test.deps.filesystem.writeFile;
+        test.deps.filesystem.writeFile = async (path, contents) => {
+            await origWrite(path, contents);
+            clock += 100;
+            mtimes.set(path, clock);
+        };
+        test.deps.filesystem.stat = async (path) => ({ mtimeMs: mtimes.get(path) ?? 0 });
+
+        let validations = 0;
+        const result = await editRecord({
+            filename: "flow.yaml",
+            initialContents: "name: Flow\n",
+            validate: () => {
+                validations += 1;
+                throw new Error("bad field");
+            },
+            save: async () => {
+                test.calls.push("save");
+            },
+            deps: test.deps,
+        });
+
+        // First open submits (or user edits) -> validation fails -> second open exits untouched -> cancels.
+        expect(result).toBeNull();
+        expect(validations).toBe(1);
+        expect(test.calls).not.toContain("save");
+        expect(test.calls.filter((c) => c.startsWith("editor:"))).toHaveLength(2);
+        expect(test.calls.at(-1)).toBe("rm");
+    });
 });

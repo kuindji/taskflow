@@ -375,6 +375,39 @@ function createBrowserTabService(deps: BrowserTabServiceDeps): BrowserTabService
             publish();
         },
         hostHeartbeat(hb) {
+            if (typeof hb !== "object" || hb === null) {
+                throw new BrowserTabInputError("Invalid browser host heartbeat");
+            }
+            if (typeof hb.controlUrl !== "string") {
+                throw new BrowserTabInputError("Invalid browser host controlUrl");
+            }
+            let parsedControl: URL;
+            try {
+                parsedControl = new URL(hb.controlUrl);
+            } catch {
+                throw new BrowserTabInputError("Invalid browser host controlUrl");
+            }
+            const hostName = parsedControl.hostname.toLowerCase();
+            if (
+                (parsedControl.protocol !== "http:" && parsedControl.protocol !== "https:") ||
+                (hostName !== "127.0.0.1" &&
+                    hostName !== "localhost" &&
+                    hostName !== "::1" &&
+                    hostName !== "[::1]")
+            ) {
+                throw new BrowserTabInputError("Browser host controlUrl must target loopback");
+            }
+            if (
+                typeof hb.debugPort !== "number" ||
+                !Number.isInteger(hb.debugPort) ||
+                hb.debugPort < 1 ||
+                hb.debugPort > 65535
+            ) {
+                throw new BrowserTabInputError("Invalid browser host debugPort");
+            }
+            if (!Array.isArray(hb.appTargetIds) || !Array.isArray(hb.loaded)) {
+                throw new BrowserTabInputError("Invalid browser host heartbeat arrays");
+            }
             const before = JSON.stringify(list());
             host = { controlUrl: hb.controlUrl, debugPort: hb.debugPort, lastSeen: now() };
             appTargetIds = new Set(hb.appTargetIds);
@@ -426,7 +459,7 @@ function createBrowserTabService(deps: BrowserTabServiceDeps): BrowserTabService
                 tab.url = url;
                 tab.title = entry.title;
                 setTarget(tab.id, entry.targetId);
-                if (changed && !tab.parentId) {
+                if (changed && !tab.parentId && !closing.has(tab.id)) {
                     void store.put(tab).catch((error: unknown) => {
                         console.error("Failed to save browser tab heartbeat", error);
                     });
@@ -440,6 +473,9 @@ function createBrowserTabService(deps: BrowserTabServiceDeps): BrowserTabService
             if (before !== JSON.stringify(list())) publish();
         },
         async hostEvent(ev) {
+            if (typeof ev !== "object" || ev === null || typeof ev.tabId !== "string") {
+                throw new BrowserTabInputError("Invalid browser host event");
+            }
             if (ev.type === "closed") {
                 if (closing.has(ev.tabId)) return;
                 if (!(await closeTab(ev.tabId, false))) await store.remove(ev.tabId);
@@ -461,8 +497,11 @@ function createBrowserTabService(deps: BrowserTabServiceDeps): BrowserTabService
                 if (before !== JSON.stringify(list())) publish();
                 return;
             }
+            if (ev.type !== "navigated") {
+                throw new BrowserTabInputError("Invalid browser host event type");
+            }
             const tab = tabs.get(ev.tabId);
-            if (!tab) return;
+            if (!tab || closing.has(ev.tabId)) return;
             tab.url = ev.url;
             tab.title = ev.title;
             if (!tab.parentId) await store.put(tab);

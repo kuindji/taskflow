@@ -2,7 +2,7 @@ import { useState, useCallback } from "react";
 import type { FlowActionState } from "@taskflow/shared";
 import { latestArtifactsByType } from "@taskflow/shared";
 import { useFlowStore } from "@/stores/flow-store";
-import { useSessionStore } from "@/stores/session-store";
+import { activateTab } from "@/lib/open-session";
 import { originFor } from "@/lib/connection-registry";
 import { Button } from "@/components/ui/button";
 import { Toolbar } from "@/components/ui/toolbar";
@@ -112,12 +112,7 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
 
     const handleActionClick = (action: FlowActionState) => {
         if (!action.sessionId || !workspaceKey) return;
-        const sessionStore = useSessionStore.getState();
-        const tabs = sessionStore.getTabs(workspaceKey);
-        const tab = tabs.find((t) => t.sessionId === action.sessionId);
-        if (tab) {
-            sessionStore.setActiveTab(workspaceKey, tab.id);
-        }
+        activateTab(workspaceKey, (t) => t.sessionId === action.sessionId);
     };
 
     const handleRerun = (e: React.MouseEvent, index: number) => {

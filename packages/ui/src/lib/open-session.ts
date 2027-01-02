@@ -20,8 +20,8 @@ function openWorkspace(backendId: string, owner: SessionOwnerRef): string | null
         // Only the primary machine's Master workspace is shown.
         if (backendId !== getPrimary()) return null;
         ui.setFocusedPanel("workspace");
-        setActiveTask(null);
         ui.setActiveProject(null);
+        setActiveTask(null);
         ui.setMasterWorkspaceActive(true);
         return MASTER_WORKSPACE_KEY;
     }
@@ -35,8 +35,13 @@ function openWorkspace(backendId: string, owner: SessionOwnerRef): string | null
         .projects.find((p) => p.backendId === backendId && p.id === projectId);
     if (!project) return null;
     ui.setFocusedPanel("workspace");
-    ui.setActiveProject(project.id);
-    setActiveTask(task?.id ?? null);
+    if (task) {
+        setActiveTask(task.id);
+        ui.setActiveProject(project.id);
+    } else {
+        ui.setActiveProject(project.id);
+        setActiveTask(null);
+    }
     return task ? getTaskWorkspaceKey(task.id) : getProjectWorkspaceKey(project.id);
 }
 
@@ -60,8 +65,8 @@ export async function openTask(backendId: string, taskId: string): Promise<void>
     const ui = useUIStore.getState();
     useTaskStore.getState().setShowArchive(true);
     ui.setFocusedPanel("workspace");
-    ui.setActiveProject(task.projectId);
     useTaskStore.getState().setActiveTask(task.id);
+    ui.setActiveProject(task.projectId);
 }
 
 /** Activates the first tab that matches, in whichever split pane holds it. */

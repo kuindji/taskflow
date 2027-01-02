@@ -10,14 +10,12 @@ import type {
 import { DEFAULT_TERMINAL_SHELL, MASTER_OWNER_ID, MSG } from "@taskflow/shared";
 import type { useActiveWorkspace } from "@/hooks/useActiveWorkspace";
 import { useSessionStore } from "@/stores/session-store";
-import type { Tab } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useFlowStore, filterByProject } from "@/stores/flow-store";
 import { resolveTerminalShellPath } from "@/lib/terminal-shells";
 import { getPrimary, sendRequest } from "@/lib/connection-registry";
 import { onBackendReady } from "@/lib/backend-ready";
 
-const emptyTabs: Tab[] = [];
 const emptyScripts: Record<string, string> = {};
 const emptyAgentCommands: AgentCommand[] = [];
 
@@ -31,9 +29,6 @@ interface ResolvedShell {
 type Workspace = ReturnType<typeof useActiveWorkspace>;
 
 interface SessionSyncResult {
-    tabs: Tab[];
-    activeTab: Tab | undefined;
-    activeTabId: string;
     scripts: Record<string, string>;
     agentCommands: AgentCommand[];
     defaultShellPath: string | null;
@@ -48,16 +43,6 @@ interface SessionSyncResult {
 }
 
 function useSessionSync(workspace: Workspace): SessionSyncResult {
-    const tabs = useSessionStore((s) =>
-        workspace.workspaceKey
-            ? (s.tabsByWorkspace[workspace.workspaceKey] ?? emptyTabs)
-            : emptyTabs,
-    );
-    const activeTabId = useSessionStore((s) =>
-        workspace.workspaceKey ? (s.activeTabByWorkspace[workspace.workspaceKey] ?? "") : "",
-    );
-    const setActiveTab = useSessionStore((s) => s.setActiveTab);
-
     const [scripts, setScripts] = useState<Record<string, string>>(emptyScripts);
     const [agentCommands, setAgentCommands] = useState<AgentCommand[]>(emptyAgentCommands);
     const [resolvedShell, setResolvedShell] = useState<ResolvedShell | null>(null);
@@ -205,24 +190,40 @@ function useSessionSync(workspace: Workspace): SessionSyncResult {
             ? resolvedShell.path
             : null;
 
-    // Sync active tab when tabs change
-    const visibleTabs = tabs;
-    const activeTab = visibleTabs.find((t) => t.id === activeTabId) ?? visibleTabs[0];
-
+    // Repair stale/missing active tab imperatively without subscribing WorkspaceContent
+    // to every tabsByWorkspace update.
     useEffect(() => {
-        if (!workspace.workspaceKey || !activeTab || activeTab.id === activeTabId) {
-            return;
-        }
-        setActiveTab(workspace.workspaceKey, activeTab.id);
-    }, [activeTab, activeTabId, setActiveTab, workspace.workspaceKey]);
+        const key = workspace.workspaceKey;
+        if (!key) return;
+        const repair = () => {
+            const state = useSessionStore.getState();
+            for (const paneKey of [key, `${key}:right`]) {
+                const paneTabs = state.tabsByWorkspace[paneKey];
+                if (!paneTabs || paneTabs.length === 0) continue;
+                const shown = paneTabs.filter((t) => !state.closingTabs[t.id]);
+                if (shown.length === 0) continue;
+                const currentActive = state.activeTabByWorkspace[paneKey] ?? "";
+                if (!shown.some((t) => t.id === currentActive)) {
+                    state.setActiveTab(paneKey, shown[0].id);
+                }
+            }
+        };
+        repair();
+        return useSessionStore.subscribe((state, prev) => {
+            if (
+                state.tabsByWorkspace !== prev.tabsByWorkspace ||
+                state.activeTabByWorkspace !== prev.activeTabByWorkspace ||
+                state.closingTabs !== prev.closingTabs
+            ) {
+                repair();
+            }
+        });
+    }, [workspace.workspaceKey]);
 
     const flowRunsReady = flowRunsHydratedOwnerId === ownerId;
     const hasScripts = Object.keys(scripts).length > 0;
 
     return {
-        tabs: visibleTabs,
-        activeTab,
-        activeTabId,
         scripts,
         agentCommands,
         defaultShellPath,

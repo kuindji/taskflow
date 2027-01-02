@@ -146,7 +146,9 @@ export class ChangeTracker {
 
     /** Called when a file changes in a watched directory */
     onFileChanged(filePath: string): void {
-        for (const target of this.getTargetsForPath(filePath)) {
+        // Watcher paths are already rooted at canonical watched directories, so
+        // avoid synchronous realpathSync calls on every file-change event.
+        for (const target of this.getTargetsForPath(filePath, false)) {
             const existing = this.debounceTimers.get(target.id);
             if (existing) clearTimeout(existing);
             this.debounceTimers.set(
@@ -169,7 +171,7 @@ export class ChangeTracker {
         }
     }
 
-    private getTargetsForPath(path: string): TrackedTarget[] {
+    private getTargetsForPath(path: string, allowCanonicalFallback = true): TrackedTarget[] {
         const normalized = normalizeTrackPath(path);
         let canonical: string | null | undefined;
         const getCanonical = (): string | null => {
@@ -187,6 +189,7 @@ export class ChangeTracker {
                 matches.push(target);
                 continue;
             }
+            if (!allowCanonicalFallback) continue;
             const resolved = getCanonical();
             if (
                 resolved !== null &&
@@ -266,11 +269,20 @@ export class ChangeTracker {
         this.fetching = true;
         try {
             let anyChanged = false;
-            const fetchedPaths = new Set<string>();
+            const fetchedKeys = new Set<string>();
             for (const target of [...this.targets.values()]) {
-                const key = target.canonicalPath ?? target.normalizedPath;
-                if (fetchedPaths.has(key)) continue;
-                fetchedPaths.add(key);
+                const rawKey =
+                    (await this.git.getFetchDedupeKey?.(target.path)) ??
+                    target.canonicalPath ??
+                    target.normalizedPath;
+                const key = rawKey.includes("\0")
+                    ? (() => {
+                          const [dir, remote] = rawKey.split("\0");
+                          return `${normalizeTrackPath(dir)}\0${remote}`;
+                      })()
+                    : normalizeTrackPath(rawKey);
+                if (fetchedKeys.has(key)) continue;
+                fetchedKeys.add(key);
                 if (await this.git.fetch(target.path)) anyChanged = true;
             }
             // Linked worktrees share remote-tracking refs with their parent repo, so a

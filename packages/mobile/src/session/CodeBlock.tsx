@@ -1,4 +1,4 @@
-import { memo, useContext, useMemo, type ReactElement } from "react";
+import { memo, useContext, useEffect, useMemo, useState, type ReactElement } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { codeRoleColor, highlightCode } from "../lib/highlight";
@@ -25,6 +25,8 @@ function canHighlightCode(code: string): boolean {
     return true;
 }
 
+const STREAM_HIGHLIGHT_DEBOUNCE_MS = 150;
+
 /** A fenced code block: highlighted spans in theme colours, a horizontal scroll and a Copy button. */
 export const CodeBlock = memo(function CodeBlock(props: {
     code: string;
@@ -33,12 +35,24 @@ export const CodeBlock = memo(function CodeBlock(props: {
     const theme = useTheme();
     const muted = useContext(MarkdownMutedContext);
     const { copied, copy } = useCopy(props.code);
+    // Highlight immediately on initial mount (static/completed blocks), but debounce
+    // re-tokenization while `code` is actively changing chunk-by-chunk during streaming.
+    const [settledCode, setSettledCode] = useState(props.code);
+    useEffect(() => {
+        if (props.code === settledCode) return undefined;
+        const timer = setTimeout(() => {
+            setSettledCode(props.code);
+        }, STREAM_HIGHLIGHT_DEBOUNCE_MS);
+        return () => clearTimeout(timer);
+    }, [props.code, settledCode]);
+
+    const isSettled = props.code === settledCode;
     const lines = useMemo(
         () =>
-            muted || !canHighlightCode(props.code)
+            muted || !isSettled || !canHighlightCode(settledCode)
                 ? null
-                : highlightCode(props.code, props.language || undefined),
-        [muted, props.code, props.language],
+                : highlightCode(settledCode, props.language || undefined),
+        [muted, isSettled, settledCode, props.language],
     );
 
     return (

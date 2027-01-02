@@ -189,12 +189,15 @@ function ScheduleForm({
         expression.trim().length > 0 &&
         projectId.length > 0;
 
+    const [saveError, setSaveError] = useState<string | null>(null);
+
     const handleSave = useCallback(async () => {
         if (!canSave || saving || !hasChanges) return;
 
         const effectiveTimeout = normalizeTimeout(timeout);
 
         setSaving(true);
+        setSaveError(null);
         try {
             if (isEditing) {
                 const payload: ScheduleUpdatePayload = {
@@ -229,6 +232,8 @@ function ScheduleForm({
                 };
                 await onSave(payload);
             }
+        } catch (err) {
+            setSaveError(err instanceof Error ? err.message : "Failed to save schedule");
         } finally {
             setSaving(false);
         }
@@ -499,6 +504,13 @@ function ScheduleForm({
             </div>
 
             {/* Footer */}
+            {saveError && (
+                <div
+                    role="alert"
+                    className="text-destructive border-border border-t px-4 py-1.5 text-xs">
+                    {saveError}
+                </div>
+            )}
             <div className="border-border flex justify-end gap-2 border-t px-4 py-2">
                 <Button variant="secondary" size="sm" onClick={onCancel}>
                     Cancel

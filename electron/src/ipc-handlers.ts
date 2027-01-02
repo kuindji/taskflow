@@ -20,9 +20,10 @@ import type { UiCrash } from "./ui-crash";
 import { isUnsavedReport, type WindowFreeze } from "./window-freeze";
 
 function isSafeExternalFilePath(filePath: string): boolean {
-    if (!filePath || filePath.includes("\0")) return false;
-    // Refuse UNC paths so opening a link cannot trigger SMB auth to a remote host.
-    if (filePath.startsWith("\\\\") || filePath.startsWith("//")) return false;
+    if (typeof filePath !== "string" || !filePath || filePath.includes("\0")) return false;
+    // Refuse UNC paths (including mixed-separator `\/` and `/\` on Windows) so
+    // opening a link cannot trigger SMB auth to a remote host.
+    if (/^[\\/]{2}/.test(filePath)) return false;
     if (!isAbsolute(filePath)) return false;
     return !filePath.split(/[\\/]/).includes("..");
 }

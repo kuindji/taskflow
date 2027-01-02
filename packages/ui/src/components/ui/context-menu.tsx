@@ -60,9 +60,11 @@ interface ContextMenuProps {
 function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
     ensureModalityListeners();
     const [open, setOpen] = React.useState(false);
+    const [anchorMounted, setAnchorMounted] = React.useState(false);
     const [point, setPoint] = React.useState({ x: 0, y: 0 });
     const [opening, setOpening] = React.useState(0);
     const openingRef = React.useRef(0);
+    const unmountTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const invokerRef = React.useRef<HTMLElement | null>(null);
     const contentElRef = React.useRef<HTMLDivElement | null>(null);
     const interactedOutsideRef = React.useRef(false);
@@ -70,8 +72,22 @@ function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
 
     const handleOpenChange = React.useCallback(
         (next: boolean) => {
-            if (!next && activeContextMenuCloser === closerRef.current) {
-                activeContextMenuCloser = null;
+            if (next) {
+                if (unmountTimerRef.current) {
+                    clearTimeout(unmountTimerRef.current);
+                    unmountTimerRef.current = null;
+                }
+                setAnchorMounted(true);
+            } else {
+                if (activeContextMenuCloser === closerRef.current) {
+                    activeContextMenuCloser = null;
+                }
+                if (unmountTimerRef.current) clearTimeout(unmountTimerRef.current);
+                // Keep the virtual anchor mounted briefly so Radix's close animation finishes cleanly.
+                unmountTimerRef.current = setTimeout(() => {
+                    unmountTimerRef.current = null;
+                    setAnchorMounted(false);
+                }, 300);
             }
             setOpen(next);
             onOpenChange?.(next);
@@ -94,6 +110,10 @@ function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
 
     React.useEffect(
         () => () => {
+            if (unmountTimerRef.current) {
+                clearTimeout(unmountTimerRef.current);
+                unmountTimerRef.current = null;
+            }
             if (activeContextMenuCloser === closerRef.current) {
                 activeContextMenuCloser = null;
             }
@@ -180,9 +200,10 @@ function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
                     onOpenChange={handleOpenChange}
                     dir={dir}
                     modal={false}>
-                    {typeof document !== "undefined"
-                        ? createPortal(virtualAnchor, document.body)
-                        : virtualAnchor}
+                    {anchorMounted &&
+                        (typeof document !== "undefined"
+                            ? createPortal(virtualAnchor, document.body)
+                            : virtualAnchor)}
                     {children}
                 </DropdownMenuPrimitive.Root>
             </ContextMenuStateContext.Provider>

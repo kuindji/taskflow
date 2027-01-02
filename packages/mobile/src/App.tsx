@@ -60,10 +60,15 @@ function usePairingLinks(): { onReady: () => void } {
  */
 function useMediaMachine(): void {
     const { state } = useConnection();
-    const machineId = "machine" in state ? state.machine.id : null;
+    const shouldClear = state.kind === "no-machines" || state.kind === "revoked";
+    const machineId = !shouldClear && "machine" in state ? state.machine.id : null;
     useEffect(() => {
-        if (machineId !== null) mediaFileCache().setMachine(machineId);
-    }, [machineId]);
+        if (shouldClear) {
+            mediaFileCache().setMachine(null);
+        } else if (machineId !== null) {
+            mediaFileCache().setMachine(machineId);
+        }
+    }, [machineId, shouldClear]);
 }
 
 function Navigation(): ReactElement {

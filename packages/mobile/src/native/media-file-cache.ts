@@ -163,10 +163,11 @@ interface LocalThumbnail extends Lease {
 
 export interface MediaFileCache {
     /**
-     * The connected machine. Switching deletes the previous machine's folder and forgets its
-     * files; the first call of the process also clears what an earlier run left behind.
+     * The connected machine, or `null` when no machine is active (revoked or removed).
+     * Switching deletes the previous machine's folder and forgets its files; the first call
+     * of the process also clears what an earlier run left behind.
      */
-    setMachine(machineId: string): void;
+    setMachine(machineId: string | null): void;
     /**
      * The item's bytes as a local file, leased to the caller (call `release` when it is no
      * longer shown or read). Resource items use the URL the session cache already keeps fresh
@@ -507,7 +508,7 @@ export function createMediaFileCache(
             flights.clear();
             generation++;
             machineId = id;
-            machineDir = `${deps.rootUri}/${fnv1a64(id)}`;
+            machineDir = id === null ? null : `${deps.rootUri}/${fnv1a64(id)}`;
         },
 
         async localOriginalFor(request) {

@@ -1,6 +1,6 @@
 import { mixColors } from "@taskflow/shared";
 import * as Haptics from "expo-haptics";
-import { useMemo, type ReactElement } from "react";
+import { memo, useMemo, type ReactElement } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import {
@@ -29,7 +29,7 @@ import { SwipeRow } from "./SwipeRow";
  * Also the master workspace's row, which stands at the projects' level: its icon takes the place
  * of a project's chevron.
  */
-export function TaskCard(props: {
+export const TaskCard = memo(function TaskCard(props: {
     workspace: WorkspaceModel;
     expanded: boolean;
     selected: boolean;
@@ -173,7 +173,7 @@ export function TaskCard(props: {
             </View>
         </View>
     );
-}
+});
 
 const styles = StyleSheet.create({
     separator: {

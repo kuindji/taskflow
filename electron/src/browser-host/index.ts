@@ -16,6 +16,10 @@ let factory: ReturnType<typeof createElectronViewFactory> | undefined;
 export function detachAll(): void {
     host?.detachAll();
 }
+export function shutdown(): void {
+    factory?.shutdown();
+    host?.destroyAll();
+}
 export function isParkWindow(window: BrowserWindow): boolean {
     return factory?.isParkWindow(window) ?? false;
 }

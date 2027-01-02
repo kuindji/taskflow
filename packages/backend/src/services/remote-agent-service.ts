@@ -147,6 +147,17 @@ class RemoteAgentService {
         return this.getStatus();
     }
 
+    /**
+     * Stop scheduling restarts during backend shutdown without closing the live
+     * session here (so `prepareForShutdown` can record its interrupted state).
+     */
+    dispose(): void {
+        this.explicitlyStopped = true;
+        this.clearRestartTimer();
+        this.clearStabilityTimer();
+        this.restartAttempts = 0;
+    }
+
     async stop(): Promise<RemoteAgentStatusPayload> {
         this.explicitlyStopped = true;
         this.clearRestartTimer();

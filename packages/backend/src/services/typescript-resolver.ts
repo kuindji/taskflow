@@ -1,47 +1,5 @@
-import { resolve, dirname } from "path";
-import { access } from "fs/promises";
+import { dirname } from "path";
 import ts from "typescript";
-
-/**
- * Try to load TypeScript from the project's node_modules.
- * Falls back to the bundled version (imported at top of this file).
- */
-async function loadProjectTs(projectRoot: string): Promise<typeof ts> {
-    const projectTsPath = resolve(projectRoot, "node_modules", "typescript");
-    try {
-        await access(resolve(projectTsPath, "lib", "typescript.js"));
-        // Dynamic import of the project's TypeScript
-        const projectTs = (await import(resolve(projectTsPath, "lib", "typescript.js"))) as {
-            default?: typeof ts;
-        };
-        return projectTs.default ?? ts;
-    } catch {
-        return ts;
-    }
-}
-
-/** Cache of project root → TypeScript instance */
-const tsInstanceCache = new Map<string, typeof ts>();
-
-async function getTsForProject(filePath: string): Promise<typeof ts> {
-    // Walk up to find the nearest directory with node_modules/typescript
-    let dir = dirname(filePath);
-    while (dir !== dirname(dir)) {
-        const cached = tsInstanceCache.get(dir);
-        if (cached) {
-            return cached;
-        }
-        try {
-            await access(resolve(dir, "node_modules", "typescript", "lib", "typescript.js"));
-            const instance = await loadProjectTs(dir);
-            tsInstanceCache.set(dir, instance);
-            return instance;
-        } catch {
-            dir = dirname(dir);
-        }
-    }
-    return ts;
-}
 
 interface LoadedTsconfig {
     tsconfigPath: string;
@@ -51,20 +9,15 @@ interface LoadedTsconfig {
 
 /**
  * Find and parse the nearest tsconfig.json for a given file path, using
- * TypeScript's own `findConfigFile` and `readConfigFile`. Read on every call
- * (nothing is cached): the user edits `paths` or adds a tsconfig while the
- * backend runs, and a stale parse would send navigation to the old target.
+ * TypeScript's own `findConfigFile` and `readConfigFile`. Always uses the
+ * backend's bundled TypeScript so opening an untrusted workspace can never
+ * execute arbitrary code from workspace `node_modules/typescript`.
  */
-async function loadTsconfig(filePath: string): Promise<LoadedTsconfig | null> {
-    const tsInstance = await getTsForProject(filePath);
-    const tsconfigPath = tsInstance.findConfigFile(
-        dirname(filePath),
-        tsInstance.sys.fileExists,
-        "tsconfig.json",
-    );
+function loadTsconfig(filePath: string): LoadedTsconfig | null {
+    const tsconfigPath = ts.findConfigFile(dirname(filePath), ts.sys.fileExists, "tsconfig.json");
     if (!tsconfigPath) return null;
 
-    const configFile = tsInstance.readConfigFile(tsconfigPath, tsInstance.sys.readFile);
+    const configFile = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
     if (configFile.error) return null;
 
     const configJson = configFile.config as
@@ -72,9 +25,9 @@ async function loadTsconfig(filePath: string): Promise<LoadedTsconfig | null> {
 
     // Only the options are needed; an empty directory listing keeps TypeScript
     // from expanding `include` globs over the whole project on each request.
-    const parsed = tsInstance.parseJsonConfigFileContent(
+    const parsed = ts.parseJsonConfigFileContent(
         configJson,
-        { ...tsInstance.sys, readDirectory: () => [] },
+        { ...ts.sys, readDirectory: () => [] },
         dirname(tsconfigPath),
     );
 
@@ -90,7 +43,7 @@ export async function resolveTsconfig(filePath: string): Promise<{
     tsconfigPath: string | null;
     compilerOptions: Record<string, unknown>;
 }> {
-    const loaded = await loadTsconfig(filePath);
+    const loaded = loadTsconfig(filePath);
     if (!loaded) return { tsconfigPath: null, compilerOptions: {} };
     return { tsconfigPath: loaded.tsconfigPath, compilerOptions: loaded.raw };
 }
@@ -103,15 +56,9 @@ export async function resolveImport(
     sourceFilePath: string,
     importSpecifier: string,
 ): Promise<string | null> {
-    const tsInstance = await getTsForProject(sourceFilePath);
-    const compilerOptions = (await loadTsconfig(sourceFilePath))?.compilerOptions ?? {};
+    const compilerOptions = loadTsconfig(sourceFilePath)?.compilerOptions ?? {};
 
-    const result = tsInstance.resolveModuleName(
-        importSpecifier,
-        sourceFilePath,
-        compilerOptions,
-        tsInstance.sys,
-    );
+    const result = ts.resolveModuleName(importSpecifier, sourceFilePath, compilerOptions, ts.sys);
 
     if (result.resolvedModule) {
         return result.resolvedModule.resolvedFileName;

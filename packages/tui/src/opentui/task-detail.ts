@@ -228,6 +228,10 @@ class TaskDetail {
         }
     }
 
+    get capturesText(): boolean {
+        return this.editKind !== null;
+    }
+
     private moveAttribute(delta: number): void {
         if (this.attributes.length === 0) return;
         this.selectedAttribute = Math.min(

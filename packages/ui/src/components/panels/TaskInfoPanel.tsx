@@ -433,6 +433,7 @@ function TaskInfoPanel() {
                         <Separator className="my-4" />
 
                         <AttributesSection
+                            key={`${project.backendId}:project:${project.id}`}
                             backendId={project.backendId}
                             owner={{ projectId: project.id }}
                             attributes={project.attributes}
@@ -606,6 +607,7 @@ function TaskInfoPanel() {
                     <Separator className="my-4" />
 
                     <AttributesSection
+                        key={`${task.backendId}:task:${task.id}`}
                         backendId={task.backendId}
                         owner={{ taskId: task.id }}
                         attributes={task.attributes}

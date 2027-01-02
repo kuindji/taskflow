@@ -231,16 +231,10 @@ function MarkdownPaneImpl({ filePath, tabId, workspaceKey }: MarkdownPaneImplPro
     const handleScroll = useCallback(() => {
         const top = scrollRef.current?.scrollTop;
         if (top !== undefined) lastScrollTopRef.current = top;
-        if (scrollWriteRef.current) return;
-        scrollWriteRef.current = setTimeout(() => {
-            scrollWriteRef.current = null;
-            useSessionStore
-                .getState()
-                .setTabScrollTop(workspaceKey, tabId, lastScrollTopRef.current);
-        }, 150);
-    }, [tabId, workspaceKey]);
+    }, []);
 
-    // Flush the pending offset on unmount (the preview→edit swap unmounts this pane).
+    // Flush the scroll offset on unmount (the preview→edit swap unmounts this pane)
+    // instead of mutating `tabsByWorkspace` every 150ms during scrolling.
     useEffect(() => {
         return () => {
             if (scrollWriteRef.current) clearTimeout(scrollWriteRef.current);

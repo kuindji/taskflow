@@ -84,6 +84,7 @@ class SchedulerService {
     // replayed once the run is recorded.
     private launching = new Set<string>();
     private earlyExits = new Map<string, number>();
+    private earlyCompletions = new Set<string>();
     /** Schedules with a run being checked, launched or in progress, and when it began (ISO). */
     private admitted = new Map<string, string>();
     private conditionChecks = new Map<string, AbortController>();
@@ -138,7 +139,12 @@ class SchedulerService {
 
     async init(): Promise<void> {
         if (this.deps.enabled === false || this.stopped) return;
-        this.initialization ??= this.initialize();
+        if (!this.initialization) {
+            this.initialization = this.initialize().catch((error: unknown) => {
+                this.initialization = null;
+                throw error;
+            });
+        }
         await this.initialization;
     }
 
@@ -148,17 +154,22 @@ class SchedulerService {
             if (schedule.runningSessionId) {
                 // The server accepts triggers before init (it waits on the
                 // connectivity probe), so only a run this boot did not record is stale.
-                await this.deps.scheduleStore.update(schedule.id, (s) =>
-                    !s.runningSessionId ||
-                    this.runningSessions.get(s.id)?.sessionId === s.runningSessionId
-                        ? s
-                        : {
-                              ...s,
-                              runningSessionId: null,
-                              lastError: "Previous run did not complete (app restarted)",
-                              updatedAt: new Date(this.now()).toISOString(),
-                          },
-                );
+                try {
+                    await this.deps.scheduleStore.update(schedule.id, (s) =>
+                        !s.runningSessionId ||
+                        this.runningSessions.get(s.id)?.sessionId === s.runningSessionId
+                            ? s
+                            : {
+                                  ...s,
+                                  runningSessionId: null,
+                                  lastError: "Previous run did not complete (app restarted)",
+                                  updatedAt: new Date(this.now()).toISOString(),
+                              },
+                    );
+                } catch (error) {
+                    const message = error instanceof Error ? error.message : String(error);
+                    if (!message.startsWith("Schedule not found:")) throw error;
+                }
             }
         }
         this.startTick();
@@ -426,16 +437,39 @@ class SchedulerService {
             keepAdmission = false;
             throw error;
         } finally {
-            if (this.launching.delete(scheduleId)) this.replayEarlyExit(result, keepAdmission);
+            if (this.launching.delete(scheduleId))
+                this.replayEarlyEvents(scheduleId, result, keepAdmission);
             if (!keepAdmission) this.admitted.delete(scheduleId);
             if (rearm && !this.stopped) await this.scheduleNext(scheduleId);
         }
     }
 
-    private replayEarlyExit(result: SpawnResult | undefined, recorded: boolean): void {
+    private replayEarlyEvents(
+        scheduleId: string,
+        result: SpawnResult | undefined,
+        recorded: boolean,
+    ): void {
+        const completed = result ? this.earlyCompletions.has(result.sessionId) : false;
         const exitCode = result ? this.earlyExits.get(result.sessionId) : undefined;
-        if (result) this.earlyExits.delete(result.sessionId);
-        if (this.launching.size === 0) this.earlyExits.clear();
+        if (result) {
+            this.earlyCompletions.delete(result.sessionId);
+            this.earlyExits.delete(result.sessionId);
+        }
+        if (this.launching.size === 0) {
+            this.earlyCompletions.clear();
+            this.earlyExits.clear();
+        }
+        if (result && recorded && completed) {
+            this.ending(
+                this.finishRun(
+                    scheduleId,
+                    result.sessionId,
+                    null,
+                    exitCode !== undefined ? "no" : "last",
+                ),
+            );
+            return;
+        }
         if (result && recorded && exitCode !== undefined) {
             this.ending(this.handleSessionExit(result.sessionId, exitCode));
         }
@@ -495,6 +529,19 @@ class SchedulerService {
     }
 
     async handleComplete(sessionId: string): Promise<void> {
+        for (const [scheduleId, runInfo] of this.runningSessions) {
+            if (runInfo.sessionId !== sessionId) continue;
+            if (this.launching.has(scheduleId)) {
+                this.earlyCompletions.add(sessionId);
+                return;
+            }
+            await this.finishRun(scheduleId, sessionId, null, "last");
+            return;
+        }
+        if (this.launching.size > 0) {
+            this.earlyCompletions.add(sessionId);
+            return;
+        }
         const schedule = await this.deps.scheduleStore.findBySessionId(sessionId);
         if (schedule) await this.finishRun(schedule.id, sessionId, null, "last");
     }

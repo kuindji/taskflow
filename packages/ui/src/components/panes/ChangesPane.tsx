@@ -235,14 +235,19 @@ function ChangesPane({
         [className],
     );
 
+    const statusRequestIdRef = useRef(0);
+
     const fetchStatus = useCallback(
         async (repoVersion = repoVersionRef.current) => {
+            const requestId = ++statusRequestIdRef.current;
             try {
                 const { status } = await request<GitStatusResponse>(MSG.GIT_STATUS, {
                     path: repoPath,
                 });
                 if (repoVersion !== repoVersionRef.current) return null;
-                setStatus(status);
+                if (requestId === statusRequestIdRef.current) {
+                    setStatus(status);
+                }
                 return status;
             } catch (err: unknown) {
                 if (repoVersion !== repoVersionRef.current) return null;
@@ -255,6 +260,7 @@ function ChangesPane({
 
     useEffect(() => {
         const repoVersion = ++repoVersionRef.current;
+        statusRequestIdRef.current += 1;
         diffRequestIdRef.current += 1;
         setSelectedFile(null);
         setDiffContent(null);

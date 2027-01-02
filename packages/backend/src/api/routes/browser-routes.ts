@@ -41,9 +41,9 @@ function registerBrowserRoutes({
     }
 
     function register(method: string, path: string, handler: Parameters<ApiRouter["register"]>[2]) {
-        apiRouter.register(method, path, async (req, params) => {
+        apiRouter.register(method, path, async (req, params, ctx) => {
             try {
-                return await handler(req, params);
+                return await handler(req, params, ctx);
             } catch (error) {
                 if (error instanceof BrowserTabInputError) return errorResponse(error.message, 400);
                 if (error instanceof BrowserTabNotFoundError)
@@ -101,11 +101,13 @@ function registerBrowserRoutes({
             throw new BrowserTabNotFoundError("Browser tab not found");
         return jsonResponse({ success: true });
     });
-    register("PUT", "/api/browser/host", async (req) => {
+    register("PUT", "/api/browser/host", async (req, _params, ctx) => {
+        if (ctx?.principal !== "local") return errorResponse("Forbidden", 403);
         browserTabService.hostHeartbeat((await readBody(req)) as BrowserHostHeartbeat);
         return jsonResponse({ ok: true });
     });
-    register("POST", "/api/browser/host/events", async (req) => {
+    register("POST", "/api/browser/host/events", async (req, _params, ctx) => {
+        if (ctx?.principal !== "local") return errorResponse("Forbidden", 403);
         await browserTabService.hostEvent((await readBody(req)) as BrowserHostEvent);
         return jsonResponse({ ok: true });
     });

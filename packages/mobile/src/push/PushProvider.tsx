@@ -151,6 +151,10 @@ export function PushProvider(props: {
     const foreground = useForeground();
 
     useEffect(() => {
+        return () => sync.dispose();
+    }, [sync]);
+
+    useEffect(() => {
         latestTransport.set(transport);
         sync.sync();
     }, [sync, latestTransport, readyEpoch, transport, alerts, someChatNotifies, foreground]);

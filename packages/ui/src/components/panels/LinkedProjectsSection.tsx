@@ -186,14 +186,29 @@ function LinkedProjectsSection({ project }: LinkedProjectsSectionProps) {
             linkedProjectsRef.current = updated;
             setNoteDrafts((prev) => ({ ...prev, [targetProjectId]: "" }));
             lastSavedNotes.current[targetProjectId] = "";
-            void saveLinkedProjects(updated);
             setAddPopoverOpen(false);
+            void saveLinkedProjects(updated).catch((err: unknown) => {
+                console.error("Failed to link project:", err);
+                linkedProjectsRef.current = linkedProjectsRef.current.filter(
+                    (lp) => lp.projectId !== targetProjectId,
+                );
+                setNoteDrafts((prev) => {
+                    const { [targetProjectId]: _, ...rest } = prev;
+                    return rest;
+                });
+                const { [targetProjectId]: _, ...restSaved } = lastSavedNotes.current;
+                lastSavedNotes.current = restSaved;
+            });
         },
         [saveLinkedProjects],
     );
 
     const handleRemove = useCallback(
         (targetProjectId: string) => {
+            const removedEntry = linkedProjectsRef.current.find(
+                (lp) => lp.projectId === targetProjectId,
+            );
+            const removedNote = removedEntry?.note ?? lastSavedNotes.current[targetProjectId] ?? "";
             const updated = linkedProjectsRef.current.filter(
                 (lp) => lp.projectId !== targetProjectId,
             );
@@ -204,7 +219,17 @@ function LinkedProjectsSection({ project }: LinkedProjectsSectionProps) {
             });
             const { [targetProjectId]: _, ...restSaved } = lastSavedNotes.current;
             lastSavedNotes.current = restSaved;
-            void saveLinkedProjects(updated);
+            void saveLinkedProjects(updated).catch((err: unknown) => {
+                console.error("Failed to unlink project:", err);
+                if (!linkedProjectsRef.current.some((lp) => lp.projectId === targetProjectId)) {
+                    linkedProjectsRef.current = [
+                        ...linkedProjectsRef.current,
+                        { projectId: targetProjectId, note: removedNote },
+                    ];
+                }
+                setNoteDrafts((prev) => ({ ...prev, [targetProjectId]: removedNote }));
+                lastSavedNotes.current[targetProjectId] = removedNote;
+            });
         },
         [saveLinkedProjects],
     );

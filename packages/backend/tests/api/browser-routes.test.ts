@@ -59,6 +59,7 @@ async function call(
     path = "/api/browser/tabs",
     body?: unknown,
     headers: Record<string, string> = {},
+    principal: "local" | "sdk-agent" = "local",
 ) {
     const response = await router.handle(
         new Request(`http://localhost${path}`, {
@@ -66,6 +67,9 @@ async function call(
             headers: { "Content-Type": "application/json", Host: "127.0.0.1:7123", ...headers },
             ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         }),
+        principal === "sdk-agent"
+            ? { principal: "sdk-agent", sessionId: "s1", owner: { master: true } }
+            : { principal: "local" },
     );
     if (!response) throw new Error(`No route for ${method} ${path}`);
     return response;
@@ -214,6 +218,28 @@ it("POST /api/browser/host/events passes the event to the service", async () => 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
     expect(fake.hostEvent).toHaveBeenCalledWith(event);
+});
+
+it("rejects non-local principals on PUT /api/browser/host and POST /api/browser/host/events", async () => {
+    const hbRes = await call(
+        "PUT",
+        "/api/browser/host",
+        { controlUrl: "http://127.0.0.1:1234", debugPort: 5678, loaded: [], appTargetIds: [] },
+        {},
+        "sdk-agent",
+    );
+    expect(hbRes.status).toBe(403);
+    expect(fake.hostHeartbeat).not.toHaveBeenCalled();
+
+    const evRes = await call(
+        "POST",
+        "/api/browser/host/events",
+        { type: "navigated", tabId: tab.id, url: tab.url, title: "Example" },
+        {},
+        "sdk-agent",
+    );
+    expect(evRes.status).toBe(403);
+    expect(fake.hostEvent).not.toHaveBeenCalled();
 });
 
 for (const suffix of ["/json/version", "/json/version/"]) {

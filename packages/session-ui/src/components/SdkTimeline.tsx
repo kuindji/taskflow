@@ -701,11 +701,17 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
 function TimelineTailScroller({
     sessionKey,
     scrollerRef,
+    contentEl,
     pinnedRef,
+    loadingHistory,
+    prevScrollHeightRef,
 }: {
     sessionKey: string;
     scrollerRef: React.RefObject<HTMLDivElement | null>;
+    contentEl: HTMLDivElement | null;
     pinnedRef: React.RefObject<boolean>;
+    loadingHistory: boolean;
+    prevScrollHeightRef: React.RefObject<number | null>;
 }) {
     const lastSequence = useSdkSessionStore(
         (state) => state.sessions[sessionKey]?.lastSequence ?? 0,
@@ -720,26 +726,79 @@ function TimelineTailScroller({
         (state) => state.sessions[sessionKey]?.optimisticQueuedPrompts?.length ?? 0,
     );
 
-    useLayoutEffect(() => {
-        const scroller = scrollerRef.current;
-        if (scroller && pinnedRef.current) {
-            scroller.scrollTop = scroller.scrollHeight;
-        }
-    }, [lastSequence, itemCount, queueRevision, optimisticCount, scrollerRef, pinnedRef]);
+    const loadingHistoryRef = useRef(loadingHistory);
+    const rafRef = useRef<number | null>(null);
 
-    // Keep a pinned timeline anchored to the bottom when the viewport shrinks or the space kept
-    // for the floating composer grows: both change the content box.
+    useLayoutEffect(() => {
+        loadingHistoryRef.current = loadingHistory;
+    }, [loadingHistory]);
+
+    const scheduleScrollToBottom = useCallback(() => {
+        if (rafRef.current !== null) return;
+        const run = () => {
+            rafRef.current = null;
+            const scroller = scrollerRef.current;
+            if (
+                scroller &&
+                pinnedRef.current &&
+                !loadingHistoryRef.current &&
+                prevScrollHeightRef.current === null
+            ) {
+                scroller.scrollTop = scroller.scrollHeight;
+            }
+        };
+        if (typeof requestAnimationFrame === "function") {
+            rafRef.current = requestAnimationFrame(run);
+        } else {
+            run();
+        }
+    }, [scrollerRef, pinnedRef, prevScrollHeightRef]);
+
+    useLayoutEffect(() => {
+        return () => {
+            if (rafRef.current !== null && typeof cancelAnimationFrame === "function") {
+                cancelAnimationFrame(rafRef.current);
+                rafRef.current = null;
+            }
+        };
+    }, []);
+
+    useLayoutEffect(() => {
+        if (
+            pinnedRef.current &&
+            !loadingHistoryRef.current &&
+            prevScrollHeightRef.current === null
+        ) {
+            scheduleScrollToBottom();
+        }
+    }, [
+        lastSequence,
+        itemCount,
+        queueRevision,
+        optimisticCount,
+        pinnedRef,
+        prevScrollHeightRef,
+        scheduleScrollToBottom,
+    ]);
+
+    // Keep a pinned timeline anchored to the bottom when the viewport shrinks, the space kept
+    // for the floating composer grows, or async content (HTML renders, images, details) expands.
     useLayoutEffect(() => {
         const scroller = scrollerRef.current;
         if (!scroller || typeof ResizeObserver === "undefined") return undefined;
         const observer = new ResizeObserver(() => {
-            if (pinnedRef.current) {
-                scroller.scrollTop = scroller.scrollHeight;
+            if (
+                pinnedRef.current &&
+                !loadingHistoryRef.current &&
+                prevScrollHeightRef.current === null
+            ) {
+                scheduleScrollToBottom();
             }
         });
         observer.observe(scroller);
+        if (contentEl) observer.observe(contentEl);
         return () => observer.disconnect();
-    }, [scrollerRef, pinnedRef]);
+    }, [scrollerRef, contentEl, pinnedRef, prevScrollHeightRef, scheduleScrollToBottom]);
 
     return null;
 }
@@ -832,6 +891,7 @@ export const SdkTimeline = memo(function SdkTimeline({
     });
 
     const scrollerRef = useRef<HTMLDivElement>(null);
+    const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
     const pinnedRef = useRef(true);
     const prevScrollHeightRef = useRef<number | null>(null);
     const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -916,7 +976,9 @@ export const SdkTimeline = memo(function SdkTimeline({
                         Send a prompt to start the conversation.
                     </div>
                 ) : (
-                    <div className="mx-auto flex w-full max-w-3xl flex-col gap-1">
+                    <div
+                        ref={setContentEl}
+                        className="mx-auto flex w-full max-w-3xl flex-col gap-1">
                         {segments.map((segment) => {
                             if (segment.type === "work_group") {
                                 const itemIdsKey = segment.itemIds.join("\0");
@@ -994,7 +1056,10 @@ export const SdkTimeline = memo(function SdkTimeline({
             <TimelineTailScroller
                 sessionKey={sessionKey}
                 scrollerRef={scrollerRef}
+                contentEl={contentEl}
                 pinnedRef={pinnedRef}
+                loadingHistory={loadingHistory}
+                prevScrollHeightRef={prevScrollHeightRef}
             />
         </div>
     );

@@ -126,6 +126,17 @@ export class TabHost {
         for (const tabId of this.generations.keys()) this.hide(tabId);
     }
 
+    destroyAll(): void {
+        const entries = [...this.views.values()];
+        this.pending.clear();
+        this.views.clear();
+        this.generations.clear();
+        this.popupNames.clear();
+        for (const entry of entries) {
+            entry.view.destroy();
+        }
+    }
+
     async freeze(tabId: string): Promise<string> {
         if (!this.views.has(tabId) && !this.pending.has(tabId)) return "";
         const generation = this.bump(tabId);
@@ -225,13 +236,23 @@ export class TabHost {
 
     private forget(tabId: string): void {
         const entry = this.views.get(tabId);
-        if (entry?.frameName) this.popupNames.delete(entry.frameName);
+        const root = this.familyRoot(tabId);
+        this.views.delete(tabId);
+        if (entry?.frameName && this.popupNames.get(entry.frameName) === root) {
+            let stillUsed = false;
+            for (const [id, other] of this.views) {
+                if (other.frameName === entry.frameName && this.familyRoot(id) === root) {
+                    stillUsed = true;
+                    break;
+                }
+            }
+            if (!stillUsed) this.popupNames.delete(entry.frameName);
+        }
         if (!entry?.parentId) {
             for (const [name, owner] of this.popupNames) {
                 if (owner === tabId) this.popupNames.delete(name);
             }
         }
-        this.views.delete(tabId);
         if (!this.pending.has(tabId)) this.generations.delete(tabId);
     }
 }

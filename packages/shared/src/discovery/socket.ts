@@ -202,6 +202,8 @@ const groupSends = new WeakMap<GroupSocket, Promise<void>>();
  * previous one's callback, and calls queue behind each other for the same
  * reason: an announcement answering a probe can overlap the interval one.
  */
+const PROBE_REPLY_MIN_INTERVAL_MS = 500;
+
 function sendToGroup(
     socket: GroupSocket,
     bytes: Uint8Array,
@@ -211,6 +213,21 @@ function sendToGroup(
     groupSends.set(
         socket,
         previous.then(async () => {
+            if (addresses.length === 0) {
+                await new Promise<void>((resolve) => {
+                    try {
+                        socket.setMulticastInterface("0.0.0.0");
+                    } catch {
+                        // Ignore interface reset errors on loopback-only hosts.
+                    }
+                    try {
+                        socket.send(bytes, DISCOVERY_PORT, DISCOVERY_GROUP, () => resolve());
+                    } catch {
+                        resolve();
+                    }
+                });
+                return;
+            }
             for (const address of addresses) {
                 await new Promise<void>((resolve) => {
                     try {
@@ -234,12 +251,43 @@ function createAdvertiser(opts: { payload: () => BeaconAnnounce }): DiscoveryHan
     let socket: dgram.Socket | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
     let membershipTimer: ReturnType<typeof setInterval> | null = null;
+    let probeReplyTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastProbeReplyAt = 0;
     /** The current `start()`'s resolver while its bind is still in flight. */
     let pendingSettle: (() => void) | null = null;
 
     function announceNow(): void {
         if (!socket) return;
         sendToGroup(socket, encodeAnnounce(opts.payload()));
+    }
+
+    function clearProbeReplyTimer(): void {
+        if (probeReplyTimer) {
+            clearTimeout(probeReplyTimer);
+            probeReplyTimer = null;
+        }
+    }
+
+    function scheduleProbeReply(): void {
+        if (!socket) return;
+        const now = Date.now();
+        const elapsed = now - lastProbeReplyAt;
+        if (elapsed >= PROBE_REPLY_MIN_INTERVAL_MS && !probeReplyTimer) {
+            lastProbeReplyAt = now;
+            announceNow();
+            return;
+        }
+        if (probeReplyTimer) return;
+        probeReplyTimer = setTimeout(
+            () => {
+                probeReplyTimer = null;
+                if (!socket) return;
+                lastProbeReplyAt = Date.now();
+                announceNow();
+            },
+            Math.max(0, PROBE_REPLY_MIN_INTERVAL_MS - elapsed),
+        );
+        probeReplyTimer.unref?.();
     }
 
     return {
@@ -259,13 +307,14 @@ function createAdvertiser(opts: { payload: () => BeaconAnnounce }): DiscoveryHan
                 const bound: dgram.Socket = bindDiscoverySocket(
                     (bytes) => {
                         const message = parseDatagram(bytes);
-                        if (message && "probe" in message) announceNow();
+                        if (message && "probe" in message) scheduleProbeReply();
                     },
                     (error) =>
                         discoveryFailureHandler(
                             bound,
                             () => {
                                 socket = null;
+                                clearProbeReplyTimer();
                                 if (timer) clearInterval(timer);
                                 timer = null;
                                 if (membershipTimer) clearInterval(membershipTimer);
@@ -291,6 +340,7 @@ function createAdvertiser(opts: { payload: () => BeaconAnnounce }): DiscoveryHan
             });
         },
         stop() {
+            clearProbeReplyTimer();
             if (timer) clearInterval(timer);
             timer = null;
             if (membershipTimer) clearInterval(membershipTimer);

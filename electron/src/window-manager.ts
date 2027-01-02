@@ -1,7 +1,7 @@
 import type { BackendFetch } from "./backend-fetch";
 import { app, BrowserWindow, screen } from "electron";
-import { join } from "path";
-import { pathToFileURL } from "url";
+import { join, resolve } from "path";
+import { fileURLToPath } from "url";
 import { backendOrigin } from "./backend-url";
 import * as browserHost from "./browser-host";
 import { isNavigableScheme } from "./browser-host/permission-policy";
@@ -40,6 +40,24 @@ function initWindowManager(d: WindowManagerDeps): void {
         contents.on("before-input-event", (_inputEvent, input) => {
             if (input.type === "keyDown") deps.onKeyPress();
         });
+        if (contents.getType?.() === "webview") {
+            const guardWebviewNav = (event: { preventDefault(): void }, url: string) => {
+                if (isNavigableScheme(url)) return;
+                event.preventDefault();
+                console.warn("Refused webview navigation to a non-web scheme", url);
+            };
+            contents.on("will-navigate", (event, url) => guardWebviewNav(event, url));
+            contents.on("will-frame-navigate", (event) => guardWebviewNav(event, event.url));
+            contents.on("will-redirect", (event, url) => guardWebviewNav(event, url));
+            contents.setWindowOpenHandler(({ url }) => {
+                if (isNavigableScheme(url)) {
+                    openExternalUrl(url).catch((error: unknown) => {
+                        console.error("Could not open a link in the system browser", error);
+                    });
+                }
+                return { action: "deny" };
+            });
+        }
     });
 }
 
@@ -149,6 +167,10 @@ async function buildWindow(): Promise<void> {
         }
         webPreferences.nodeIntegration = false;
         webPreferences.nodeIntegrationInSubFrames = false;
+        webPreferences.contextIsolation = true;
+        webPreferences.sandbox = true;
+        webPreferences.webSecurity = true;
+        params.partition = browserHost.BROWSER_PARTITION;
         // Replace the app preload with a minimal browser preload that patches
         // automation fingerprints (e.g. navigator.webdriver).
         webPreferences.preload = join(appPath, "dist", "browser-preload.js");
@@ -193,15 +215,17 @@ async function buildWindow(): Promise<void> {
 
     const devUrl = deps.getUIDevServerURL();
     const allowedOrigin = devUrl ? new URL(devUrl).origin : null;
-    const allowedFileUrl = devUrl ? null : pathToFileURL(deps.getUIPath()).href;
+    const normalizeFsPath = (filePath: string) =>
+        process.platform === "win32" ? resolve(filePath).toLowerCase() : resolve(filePath);
+    const allowedFilePath = devUrl ? null : normalizeFsPath(deps.getUIPath());
     const isAllowedMainNavigation = (url: string): boolean => {
         try {
             const parsed = new URL(url);
             if (allowedOrigin !== null) {
                 return parsed.origin === allowedOrigin;
             }
-            if (allowedFileUrl !== null) {
-                return `${parsed.origin}${parsed.pathname}` === allowedFileUrl;
+            if (allowedFilePath !== null && parsed.protocol === "file:") {
+                return normalizeFsPath(fileURLToPath(parsed)) === allowedFilePath;
             }
         } catch {
             return false;

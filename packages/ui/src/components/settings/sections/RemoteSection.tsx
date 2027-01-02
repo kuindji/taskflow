@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { SettingInput } from "@/components/settings/SettingInput";
@@ -25,6 +26,35 @@ interface RemoteSectionProps {
 }
 
 function RemoteSection({ settings, remoteAgent, onUpdate }: RemoteSectionProps) {
+    const [appNameDraft, setAppNameDraft] = useState(settings.appName);
+    const appNameDraftRef = useRef(appNameDraft);
+    const savedAppNameRef = useRef(settings.appName);
+    const onUpdateRef = useRef(onUpdate);
+
+    useEffect(() => {
+        appNameDraftRef.current = appNameDraft;
+        savedAppNameRef.current = settings.appName;
+        onUpdateRef.current = onUpdate;
+    }, [appNameDraft, settings.appName, onUpdate]);
+
+    useEffect(() => {
+        setAppNameDraft(settings.appName);
+    }, [settings.appName]);
+
+    useEffect(() => {
+        return () => {
+            if (appNameDraftRef.current !== savedAppNameRef.current) {
+                onUpdateRef.current({ appName: appNameDraftRef.current });
+            }
+        };
+    }, []);
+
+    const commitAppName = () => {
+        if (appNameDraft !== settings.appName) {
+            onUpdate({ appName: appNameDraft });
+        }
+    };
+
     return (
         <>
             <SettingRow
@@ -46,8 +76,15 @@ function RemoteSection({ settings, remoteAgent, onUpdate }: RemoteSectionProps) 
                 <SettingInput
                     className="w-[180px]"
                     placeholder="Auto-generated"
-                    value={settings.appName}
-                    onChange={(e) => onUpdate({ appName: e.target.value })}
+                    value={appNameDraft}
+                    onChange={(e) => setAppNameDraft(e.target.value)}
+                    onBlur={commitAppName}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                            commitAppName();
+                            e.currentTarget.blur();
+                        }
+                    }}
                 />
             </SettingRow>
             <SettingRow label="Headless" hint="Run without showing a session tab" className="h-7">

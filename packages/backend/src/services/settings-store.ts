@@ -50,6 +50,26 @@ import type {
     SettingsUpdatePayload,
 } from "@taskflow/shared";
 
+const MIN_FONT_SIZE = 8;
+const MAX_FONT_SIZE = 32;
+
+function clampFontSize(value: unknown, fallback: number): number {
+    if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+    return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(value)));
+}
+
+function normalizeFontSizes(settings: AppSettings, defaults: AppSettings): boolean {
+    let changed = false;
+    for (const key of ["general", "terminal", "editor", "chat"] as const) {
+        const clamped = clampFontSize(settings[key].fontSize, defaults[key].fontSize);
+        if (settings[key].fontSize !== clamped) {
+            settings[key].fontSize = clamped;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 const DEFAULTS: AppSettings = {
     general: {
         fontFamily: DEFAULT_GENERAL_FONT_FAMILY,
@@ -638,6 +658,7 @@ export class SettingsStore {
                 needsMigration = true;
             }
             needsMigration = replaceRetiredFonts(result, defaults) || needsMigration;
+            needsMigration = normalizeFontSizes(result, defaults) || needsMigration;
             needsMigration = normalizeChatSettings(result.chat, defaults.chat) || needsMigration;
             needsMigration =
                 normalizeClaudeSettings(result.claude, defaults.claude) || needsMigration;
@@ -677,18 +698,34 @@ export class SettingsStore {
             const { settings: current } = await this.read(true);
             if (partial.general) {
                 applyNullable(current.general, partial.general);
+                current.general.fontSize = clampFontSize(
+                    current.general.fontSize,
+                    DEFAULTS.general.fontSize,
+                );
                 if (!isSessionMode(current.general.defaultSessionMode)) {
                     current.general.defaultSessionMode = DEFAULTS.general.defaultSessionMode;
                 }
             }
             if (partial.terminal) {
                 applyNullable(current.terminal, partial.terminal);
+                current.terminal.fontSize = clampFontSize(
+                    current.terminal.fontSize,
+                    DEFAULTS.terminal.fontSize,
+                );
             }
             if (partial.editor) {
                 applyNullable(current.editor, partial.editor);
+                current.editor.fontSize = clampFontSize(
+                    current.editor.fontSize,
+                    DEFAULTS.editor.fontSize,
+                );
             }
             if (partial.chat) {
                 applyNullable(current.chat, partial.chat);
+                current.chat.fontSize = clampFontSize(
+                    current.chat.fontSize,
+                    DEFAULTS.chat.fontSize,
+                );
                 normalizeChatSettings(current.chat, DEFAULTS.chat);
             }
             if (partial.layout?.window) {

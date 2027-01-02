@@ -732,6 +732,7 @@ export class MobileClient implements SdkTransport {
                 return;
             case "foreground-long": {
                 this.backgrounded = false;
+                if (this.status === "unauthorized") return;
                 if (this.networkChangedWhileBackgrounded) {
                     this.networkChangedWhileBackgrounded = false;
                     this.redialNow();
@@ -742,24 +743,28 @@ export class MobileClient implements SdkTransport {
                     this.probeAfterLongWake(ws);
                     return;
                 }
-                if (this.status === "connected") return;
                 this.redialNow();
                 return;
             }
             case "foreground-probe": {
                 this.backgrounded = false;
+                if (this.status === "unauthorized") return;
                 if (this.networkChangedWhileBackgrounded) {
                     this.networkChangedWhileBackgrounded = false;
                     this.redialNow();
                     return;
                 }
+                const ws = this.ws;
                 if (this.status === "connected") {
-                    this.resetBackoff();
-                    void this.runHeartbeat();
+                    if (ws && ws.readyState === WS_OPEN) {
+                        this.resetBackoff();
+                        void this.runHeartbeat();
+                        return;
+                    }
+                    this.redialNow();
                     return;
                 }
-                if (this.status === "unauthorized" || this.wakeProbe !== null) return;
-                const ws = this.ws;
+                if (this.wakeProbe !== null) return;
                 // An open socket whose wake probe was dropped by a background: probe it again.
                 if (ws && this.settleCurrentAttempt === null && ws.readyState === WS_OPEN) {
                     this.resetBackoff();

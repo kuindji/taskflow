@@ -34,6 +34,7 @@ import { createNativeWebSocket } from "../native/websocket";
 import { attachmentDrafts } from "../session/attachment-drafts-store";
 import { forgetSessionState } from "../session/forget-session-state";
 import { fullscreenHtmlRender } from "../session/html-render/fullscreen-render-store";
+import { dismissMediaViewer, resetMediaActions } from "../session/media/media-reset";
 import { createSecretSweeper } from "../session/secret-sweeper";
 import { sessionUi } from "../session/session-ui-store";
 import { createConnectionDrafts } from "./connection-drafts";
@@ -260,6 +261,8 @@ export function createAppConnection(): AppConnection {
             if (previous) useSdkSessionStore.getState().clearBackend(previous.backendId);
             sessionUi.clearAll();
             attachmentDrafts.disposeAll();
+            dismissMediaViewer();
+            resetMediaActions();
             fullscreenHtmlRender.close();
             eventTap?.reset();
             archiveWanted = false;

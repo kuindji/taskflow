@@ -9,7 +9,18 @@ import {
 } from "./agent-options";
 
 const modelsCache = new Map<string, FetchAgentModelsResult>();
-const inFlightFetches = new Map<string, Promise<FetchAgentModelsResult>>();
+const inFlightFetches = new Map<
+    string,
+    { promise: Promise<FetchAgentModelsResult>; epoch: number; keyToken: number }
+>();
+const keyTokens = new Map<string, number>();
+let cacheEpoch = 0;
+
+function bumpKeyToken(key: string): number {
+    const next = (keyTokens.get(key) ?? 0) + 1;
+    keyTokens.set(key, next);
+    return next;
+}
 
 function cacheKeyOf(
     backendId: string,
@@ -21,8 +32,10 @@ function cacheKeyOf(
 }
 
 export function clearAgentModelsCache(): void {
+    cacheEpoch += 1;
     modelsCache.clear();
     inFlightFetches.clear();
+    keyTokens.clear();
 }
 
 export interface UseSdkComposerConfigOptionsInput {
@@ -73,21 +86,28 @@ export function useSdkComposerConfigOptions({
         setLoadingKey(key);
         setErrorKey((prev) => (prev === key ? null : prev));
 
-        let promise = inFlightFetches.get(key);
-        if (!promise) {
-            promise = fetchAgentModels(transport, agentType, { projectId, account }).finally(() => {
-                if (inFlightFetches.get(key) === promise) {
-                    inFlightFetches.delete(key);
-                }
-            });
-            inFlightFetches.set(key, promise);
+        let entry = inFlightFetches.get(key);
+        if (!entry) {
+            const epoch = cacheEpoch;
+            const keyToken = keyTokens.get(key) ?? 0;
+            const promise = fetchAgentModels(transport, agentType, { projectId, account }).finally(
+                () => {
+                    if (inFlightFetches.get(key)?.promise === promise) {
+                        inFlightFetches.delete(key);
+                    }
+                },
+            );
+            entry = { promise, epoch, keyToken };
+            inFlightFetches.set(key, entry);
         }
 
+        const { promise, epoch, keyToken } = entry;
         void promise.then((result) => {
-            if (result.ok) {
+            const isFresh = epoch === cacheEpoch && (keyTokens.get(key) ?? 0) === keyToken;
+            if (result.ok && isFresh) {
                 modelsCache.set(key, result);
             }
-            if (cancelled) return;
+            if (cancelled || !isFresh) return;
             setLoadingKey((prev) => (prev === key ? null : prev));
             if (result.ok) {
                 setErrorKey((prev) => (prev === key ? null : prev));
@@ -99,16 +119,23 @@ export function useSdkComposerConfigOptions({
 
         return () => {
             cancelled = true;
+            setLoadingKey((prev) => (prev === key ? null : prev));
         };
     }, [enabled, key, transport, agentType, projectId, account, retryNonce]);
 
     const retryModels = useCallback(() => {
         if (!key) return;
+        bumpKeyToken(key);
         modelsCache.delete(key);
         inFlightFetches.delete(key);
+        setFetchedByKey((prev) => {
+            if (!(key in prev)) return prev;
+            const { [key]: _, ...rest } = prev;
+            return rest;
+        });
         setErrorKey((prev) => (prev === key ? null : prev));
         setRetryNonce((n) => n + 1);
-    }, [key, setErrorKey, setRetryNonce]);
+    }, [key, setErrorKey, setFetchedByKey, setRetryNonce]);
 
     const configOptions = useMemo(
         () =>

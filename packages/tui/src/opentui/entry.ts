@@ -1,11 +1,17 @@
 import { homedir } from "node:os";
 import { TextRenderable, type CliRenderer } from "@opentui/core";
-import { MSG, BackendUnauthorizedError, ACCESS_TOKEN_REJECTED } from "@taskflow/shared";
-import type { MenuEntry } from "@taskflow/shared";
+import {
+    MSG,
+    PROTOCOL_VERSION,
+    BackendUnauthorizedError,
+    ACCESS_TOKEN_REJECTED,
+} from "@taskflow/shared";
+import type { MenuEntry, SystemInfo } from "@taskflow/shared";
 import { resolveBackendBinary } from "../backend/binary";
 import { startBackend } from "../backend/manager";
 import { parseArgs } from "../cli";
 import { WsClient } from "../net/client";
+import { OfflineGuardNet } from "../net/offline-guard";
 import { connectMachine } from "../remote/connect";
 import { createMachines } from "../remote/machines";
 import { findMachineByName } from "../remote/picker-model";
@@ -69,22 +75,51 @@ async function main(): Promise<void> {
             owner.ownSocket(net);
             try {
                 await net.connect();
-                await net.request(MSG.SYSTEM_INFO);
+                const info = await net.request<SystemInfo>(MSG.SYSTEM_INFO);
+                if (info.protocolVersion !== PROTOCOL_VERSION) {
+                    throw new Error(
+                        `Backend protocol version ${String(info.protocolVersion)} does not match TUI version ${String(PROTOCOL_VERSION)}.`,
+                    );
+                }
             } catch (error) {
                 if (error instanceof BackendUnauthorizedError)
                     throw new Error(ACCESS_TOKEN_REJECTED, { cause: error });
                 throw error;
             }
+            const guard = new OfflineGuardNet(net);
+            let workspace: Awaited<ReturnType<typeof openWorkspace>> | null = null;
+            const reconcileStatus = () => {
+                if (net.isConnected()) {
+                    guard.offline = false;
+                    workspace?.setMachineStatus({ state: "online" });
+                    return;
+                }
+                guard.offline = true;
+                workspace?.setMachineStatus({
+                    state: "offline",
+                    reason: net.wasUnauthorized()
+                        ? ACCESS_TOKEN_REJECTED
+                        : "Disconnected from backend.",
+                });
+            };
+            const unsubscribeStatus = net.onStatusChange(reconcileStatus);
             const renderer = await owner.create();
-            const workspace = await openWorkspace(net, {
-                renderer,
-                machineId: `connect:${target}`,
-                machineLabel: target,
-                local: false,
-                onQuit: () => void finish(0),
-            });
+            try {
+                workspace = await openWorkspace(guard, {
+                    renderer,
+                    machineId: `connect:${target}`,
+                    machineLabel: target,
+                    local: false,
+                    onQuit: () => void finish(0),
+                });
+            } catch (error) {
+                unsubscribeStatus();
+                throw error;
+            }
+            reconcileStatus();
             owner.setShutdownHook(() => {
-                workspace.dispose();
+                unsubscribeStatus();
+                workspace?.dispose();
                 return Promise.resolve();
             });
             return;

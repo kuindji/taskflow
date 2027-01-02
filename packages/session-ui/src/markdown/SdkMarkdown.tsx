@@ -746,13 +746,14 @@ export const SdkMarkdown = memo(function SdkMarkdown({
         () => ({ mediaItems: gallery, folders, onOpenFile, muted }),
         [gallery, folders, onOpenFile, muted],
     );
-    const blocks = useMemo(
-        () => (isStreaming ? splitMarkdownBlocks(text) : null),
-        [isStreaming, text],
-    );
+    const blocks = useMemo(() => {
+        if (!text) return null;
+        return splitMarkdownBlocks(text) ?? [text];
+    }, [text]);
 
-    if (!text) return null;
+    if (!text || !blocks) return null;
 
+    const lastIndex = blocks.length - 1;
     return (
         <MarkdownMessageContext.Provider value={context}>
             <div
@@ -761,23 +762,13 @@ export const SdkMarkdown = memo(function SdkMarkdown({
                     muted ? "text-muted-foreground text-xs" : "text-foreground text-sm",
                     className,
                 )}>
-                {blocks && blocks.length > 1 ? (
-                    <>
-                        {blocks.slice(0, -1).map((block, index) => (
-                            <MemoizedMarkdownBlock key={`completed-${index}`} text={block} />
-                        ))}
-                        <StreamingTailContext.Provider value={true}>
-                            <MemoizedMarkdownBlock
-                                key="streaming-tail"
-                                text={blocks[blocks.length - 1] ?? ""}
-                            />
-                        </StreamingTailContext.Provider>
-                    </>
-                ) : (
-                    <StreamingTailContext.Provider value={isStreaming}>
-                        <MemoizedMarkdownBlock text={text} />
+                {blocks.map((block, index) => (
+                    <StreamingTailContext.Provider
+                        key={`block-${index}`}
+                        value={isStreaming && index === lastIndex}>
+                        <MemoizedMarkdownBlock text={block} />
                     </StreamingTailContext.Provider>
-                )}
+                ))}
             </div>
         </MarkdownMessageContext.Provider>
     );

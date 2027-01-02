@@ -350,7 +350,9 @@ function EditorPaneImpl({ filePath }: EditorPaneImplProps) {
             diskReadIdRef.current += 1;
             access.reset();
             const state = editor.saveViewState();
-            if (state) {
+            // Do not re-add view state if this was the last tab and close-tab already
+            // disposed the model before unmount ran.
+            if (state && !model.isDisposed()) {
                 saveViewState(backendId, filePath, state);
             }
             if (editorRef.current === editor) {

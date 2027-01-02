@@ -123,26 +123,29 @@ function NotificationPopover({
                             </div>
                         ) : (
                             sorted.map((notification) => (
-                                <button
+                                <div
                                     key={notification.id}
-                                    type="button"
-                                    onClick={() => handleItemClick(notification)}
-                                    className="flex w-full items-start gap-2 px-3 py-2 text-left [-webkit-app-region:no-drag]">
-                                    <span
-                                        className={cn(
-                                            "mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full",
-                                            notification.read ? "bg-transparent" : "bg-accent",
-                                        )}
-                                    />
-                                    <div className="min-w-0 flex-1">
-                                        <p className="text-foreground truncate text-sm">
-                                            {notification.message}
-                                        </p>
-                                        <p className="text-ansi-comment mt-0.5 text-xs">
-                                            {getProjectName(notification)} ·{" "}
-                                            {formatRelativeTime(notification.createdAt)}
-                                        </p>
-                                    </div>
+                                    className="flex w-full items-start gap-2 px-3 py-2 [-webkit-app-region:no-drag]">
+                                    <button
+                                        type="button"
+                                        onClick={() => handleItemClick(notification)}
+                                        className="flex min-w-0 flex-1 items-start gap-2 text-left">
+                                        <span
+                                            className={cn(
+                                                "mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full",
+                                                notification.read ? "bg-transparent" : "bg-accent",
+                                            )}
+                                        />
+                                        <div className="min-w-0 flex-1">
+                                            <p className="text-foreground truncate text-sm">
+                                                {notification.message}
+                                            </p>
+                                            <p className="text-ansi-comment mt-0.5 text-xs">
+                                                {getProjectName(notification)} ·{" "}
+                                                {formatRelativeTime(notification.createdAt)}
+                                            </p>
+                                        </div>
+                                    </button>
                                     <div className="mt-0.5 flex shrink-0 items-center gap-0.5">
                                         <Button
                                             variant="ghost"
@@ -161,7 +164,7 @@ function NotificationPopover({
                                             <PenIcon name="close" className="h-3 w-3" />
                                         </Button>
                                     </div>
-                                </button>
+                                </div>
                             ))
                         )}
                     </div>

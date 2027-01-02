@@ -1,6 +1,8 @@
 import type { SimDeviceInfo } from "@taskflow/shared";
 import { accessSync, constants as fsConstants } from "fs";
 import { dirname, join } from "path";
+import { stopProbeTree } from "../cli-probe";
+import { isWindows } from "../platform";
 import { SimTabInputError, SimUnavailableError } from "./types";
 
 interface SimctlDevice {
@@ -25,6 +27,32 @@ export type RunSubprocess = (
     opts?: { timeoutMs?: number },
 ) => Promise<RunSubprocessResult>;
 
+function readStreamCancellable(stream: ReadableStream<Uint8Array>): {
+    text: Promise<string>;
+    cancel: () => Promise<void>;
+} {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    const text = (async () => {
+        const chunks: string[] = [];
+        try {
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value) chunks.push(decoder.decode(value, { stream: true }));
+            }
+            chunks.push(decoder.decode());
+            return chunks.join("");
+        } finally {
+            reader.releaseLock();
+        }
+    })();
+    return {
+        text,
+        cancel: () => reader.cancel().catch(() => undefined),
+    };
+}
+
 export async function defaultRunSubprocess(
     cmd: string[],
     opts?: { timeoutMs?: number },
@@ -32,34 +60,37 @@ export async function defaultRunSubprocess(
     const proc = Bun.spawn(cmd, {
         stdout: "pipe",
         stderr: "pipe",
+        detached: !isWindows(),
     });
-    let timedOut = false;
+    const stdoutReader = readStreamCancellable(proc.stdout);
+    const stderrReader = readStreamCancellable(proc.stderr);
+    const completed = Promise.all([stdoutReader.text, stderrReader.text, proc.exited]).then(
+        ([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode }),
+    );
     let timer: ReturnType<typeof setTimeout> | undefined;
-    if (opts?.timeoutMs && opts.timeoutMs > 0) {
-        timer = setTimeout(() => {
-            timedOut = true;
-            try {
-                proc.kill("SIGKILL");
-            } catch {
-                // Already exited
-            }
-        }, opts.timeoutMs);
-        timer.unref?.();
-    }
     try {
-        const [stdout, stderr, exitCode] = await Promise.all([
-            new Response(proc.stdout).text(),
-            new Response(proc.stderr).text(),
-            proc.exited,
-        ]);
-        if (timedOut) {
+        if (!opts?.timeoutMs || opts.timeoutMs <= 0) {
+            return await completed;
+        }
+        const timeout = new Promise<"timeout">((resolve) => {
+            timer = setTimeout(() => resolve("timeout"), opts.timeoutMs);
+            timer.unref?.();
+        });
+        const outcome = await Promise.race([completed, timeout]);
+        if (outcome === "timeout") {
+            completed.catch(() => undefined);
+            void stdoutReader.cancel();
+            void stderrReader.cancel();
+            // Stop the entire process tree only on timeout so a successful command
+            // (e.g. `adb` auto-starting its daemon) never kills shared background servers.
+            await stopProbeTree(proc);
             return {
                 exitCode: 124,
-                stdout,
-                stderr: stderr || `Command timed out after ${opts?.timeoutMs}ms`,
+                stdout: "",
+                stderr: `Command timed out after ${opts.timeoutMs}ms`,
             };
         }
-        return { exitCode, stdout, stderr };
+        return outcome;
     } finally {
         if (timer) clearTimeout(timer);
     }

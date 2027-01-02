@@ -548,6 +548,13 @@ export const SdkComposer = memo(function SdkComposer({
     const interruptInProgress = turnKey !== null && interruptedTurnKey === turnKey;
     const showForceStop = turnKey !== null && forceReadyTurnKey === turnKey;
 
+    useEffect(() => {
+        if (turnKey === null) {
+            setInterruptedTurnKey(null);
+            setForceReadyTurnKey(null);
+        }
+    }, [turnKey]);
+
     const permissionField = configOptions?.permissionField ?? "permissionMode";
     const currentPermissionValue = resolvePermissionFieldValue(
         config,

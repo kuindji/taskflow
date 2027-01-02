@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { memo, type ReactElement } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import {
@@ -23,7 +23,7 @@ import { SwipeRow } from "./SwipeRow";
  * leading 38 pt chevron column (with folded status dot tucked inside it) keeps
  * project name, project pills, and expanded body pinned to exact x = 44 pt.
  */
-export function ProjectRow(props: {
+export const ProjectRow = memo(function ProjectRow(props: {
     section: ProjectSection;
     folded: boolean;
     expanded: boolean;
@@ -128,7 +128,7 @@ export function ProjectRow(props: {
             ) : null}
         </View>
     );
-}
+});
 
 const styles = StyleSheet.create({
     // 6 pt margin + 38 pt non-overlapping chevron column = 44 pt left rail.

@@ -16,8 +16,23 @@ import { onEvent, sendRequest } from "@/lib/connection-registry";
 import { onBackendReady } from "@/lib/backend-ready";
 import { registerBackendReset } from "./store-reset";
 
-function setChildrenAtPath(root: FileNode, targetPath: string, children: FileNode[]): FileNode {
-    if (root.path === targetPath) {
+function isWindowsStylePath(p: string): boolean {
+    return /^[A-Za-z]:[\\/]/.test(p);
+}
+
+function normPath(p: string, windowsStyle: boolean): string {
+    return windowsStyle ? p.replace(/\\/g, "/") : p;
+}
+
+function setChildrenAtPath(
+    root: FileNode,
+    targetPath: string,
+    children: FileNode[],
+    windowsStyle = isWindowsStylePath(root.path) || isWindowsStylePath(targetPath),
+): FileNode {
+    const normRoot = normPath(root.path, windowsStyle);
+    const normTarget = normPath(targetPath, windowsStyle);
+    if (normRoot === normTarget) {
         // A listing is one level deep: a directory still listed keeps what was loaded below it.
         const previous = new Map(root.children?.map((child) => [child.path, child]));
         return {
@@ -34,42 +49,59 @@ function setChildrenAtPath(root: FileNode, targetPath: string, children: FileNod
     if (!root.children) return root;
     return {
         ...root,
-        children: root.children.map((child) =>
-            child.type === "directory" &&
-            (targetPath === child.path || targetPath.startsWith(child.path + "/"))
-                ? setChildrenAtPath(child, targetPath, children)
-                : child,
-        ),
+        children: root.children.map((child) => {
+            if (child.type !== "directory") return child;
+            const normChild = normPath(child.path, windowsStyle);
+            return normTarget === normChild || normTarget.startsWith(normChild + "/")
+                ? setChildrenAtPath(child, targetPath, children, windowsStyle)
+                : child;
+        }),
     };
 }
 
-function isDirLoaded(root: FileNode, dirPath: string): boolean {
-    if (root.path === dirPath) return root.loaded === true;
+function isDirLoaded(
+    root: FileNode,
+    dirPath: string,
+    windowsStyle = isWindowsStylePath(root.path) || isWindowsStylePath(dirPath),
+): boolean {
+    const normRoot = normPath(root.path, windowsStyle);
+    const normDir = normPath(dirPath, windowsStyle);
+    if (normRoot === normDir) return root.loaded === true;
     if (!root.children) return false;
     for (const child of root.children) {
-        if (
-            child.type === "directory" &&
-            (dirPath === child.path || dirPath.startsWith(child.path + "/"))
-        ) {
-            if (isDirLoaded(child, dirPath)) return true;
+        if (child.type !== "directory") continue;
+        const normChild = normPath(child.path, windowsStyle);
+        if (normDir === normChild || normDir.startsWith(normChild + "/")) {
+            if (isDirLoaded(child, dirPath, windowsStyle)) return true;
         }
     }
     return false;
 }
 
 function isSameOrChild(path: string, root: string): boolean {
-    return path === root || path.startsWith(root + "/");
+    const windowsStyle = isWindowsStylePath(root) || isWindowsStylePath(path);
+    const normP = normPath(path, windowsStyle);
+    const normR = normPath(root, windowsStyle);
+    return normP === normR || normP.startsWith(normR + "/");
 }
 
-function collectLoadedDirs(root: FileNode, prefix: string, out: Set<string>): void {
+function collectLoadedDirs(
+    root: FileNode,
+    prefix: string,
+    out: Set<string>,
+    windowsStyle = isWindowsStylePath(root.path) || isWindowsStylePath(prefix),
+): void {
     if (root.type !== "directory") return;
-    const inside = root.path === prefix || root.path.startsWith(prefix + "/");
+    const normRoot = normPath(root.path, windowsStyle);
+    const normPrefix = normPath(prefix, windowsStyle);
+    const inside = normRoot === normPrefix || normRoot.startsWith(normPrefix + "/");
     if (inside && root.loaded === true) out.add(root.path);
     if (!root.children) return;
     for (const child of root.children) {
         if (child.type !== "directory") continue;
-        if (inside || prefix === child.path || prefix.startsWith(child.path + "/")) {
-            collectLoadedDirs(child, prefix, out);
+        const normChild = normPath(child.path, windowsStyle);
+        if (inside || normPrefix === normChild || normPrefix.startsWith(normChild + "/")) {
+            collectLoadedDirs(child, prefix, out, windowsStyle);
         }
     }
 }
@@ -306,6 +338,7 @@ export const useFileStore = create<FileStore>((set, get) => ({
     pendingMove: null,
     async fetchTree(backendId, path) {
         const requestId = ++treeRequestId;
+        relistDirs.clear();
         set((state) => {
             const same = state.treePath === path && state.treeBackendId === backendId;
             return {
@@ -325,7 +358,7 @@ export const useFileStore = create<FileStore>((set, get) => ({
             );
             if (requestId !== treeRequestId) return;
             const rootNode: FileNode = {
-                name: path.split("/").pop() ?? path,
+                name: path.split(/[\\/]/).filter(Boolean).pop() ?? path,
                 path,
                 type: "directory",
                 children: entries,
@@ -349,6 +382,7 @@ export const useFileStore = create<FileStore>((set, get) => ({
     async fetchDir(dirPath) {
         const backendId = get().treeBackendId;
         if (!backendId) return;
+        const reqTreeId = treeRequestId;
         if (get().loadingDirs.has(dirPath)) {
             relistDirs.add(dirPath);
             return;
@@ -362,6 +396,7 @@ export const useFileStore = create<FileStore>((set, get) => ({
                 MSG.FILE_LIST_DIR,
                 { path: dirPath },
             );
+            if (reqTreeId !== treeRequestId) return;
             set((state) => {
                 // The explorer moved to another machine while this was answered.
                 if (state.treeBackendId !== backendId) {
@@ -379,10 +414,15 @@ export const useFileStore = create<FileStore>((set, get) => ({
                     loadingDirs: updatedLoading,
                 };
             });
-            if (relistDirs.delete(dirPath) && get().treeBackendId === backendId) {
+            if (
+                relistDirs.delete(dirPath) &&
+                reqTreeId === treeRequestId &&
+                get().treeBackendId === backendId
+            ) {
                 await get().fetchDir(dirPath);
             }
         } catch {
+            if (reqTreeId !== treeRequestId) return;
             relistDirs.delete(dirPath);
             set((state) => {
                 const updatedLoading = new Set(state.loadingDirs);
@@ -420,16 +460,20 @@ export const useFileStore = create<FileStore>((set, get) => ({
                 if (!watched || fromBackendId !== watched.backendId) return;
                 const { backendId: watchedBackendId, path: watchedPath } = watched;
                 if (!isSameOrChild(event.path, watchedPath)) return;
+                const windowsStyle = isWindowsStylePath(watchedPath);
+                const normWatched = normPath(watchedPath, windowsStyle);
+                const mapToRootSpelling = (dir: string) =>
+                    normPath(dir, windowsStyle) === normWatched ? watchedPath : dir;
                 if (event.recursive) {
-                    pendingRecursiveDirs.add(event.path);
+                    pendingRecursiveDirs.add(mapToRootSpelling(event.path));
                     // The collapsed directory itself may be gone; its parent's listing shows that.
-                    if (event.path !== watchedPath) {
-                        pendingChangedDirs.add(
-                            event.path.substring(0, event.path.lastIndexOf("/")),
-                        );
+                    if (normPath(event.path, windowsStyle) !== normWatched) {
+                        const parent = event.path.substring(0, event.path.lastIndexOf("/"));
+                        if (parent) pendingChangedDirs.add(mapToRootSpelling(parent));
                     }
                 } else {
-                    pendingChangedDirs.add(event.path.substring(0, event.path.lastIndexOf("/")));
+                    const parent = event.path.substring(0, event.path.lastIndexOf("/"));
+                    if (parent) pendingChangedDirs.add(mapToRootSpelling(parent));
                 }
                 if (fileChangeRefreshTimer) clearTimeout(fileChangeRefreshTimer);
                 fileChangeRefreshTimer = setTimeout(() => {
@@ -481,6 +525,7 @@ export const useFileStore = create<FileStore>((set, get) => ({
         treeRequestId += 1;
         gitStatusRequestId += 1;
         gitStatusBackendId = null;
+        relistDirs.clear();
         set({
             tree: null,
             treePath: null,
@@ -544,7 +589,11 @@ export const useFileStore = create<FileStore>((set, get) => ({
             expected,
         });
         const watched = get().watched;
-        if (result.success && watched?.backendId === backendId && path.startsWith(watched.path)) {
+        if (
+            result.success &&
+            watched?.backendId === backendId &&
+            isSameOrChild(path, watched.path)
+        ) {
             // Not awaited: the write has landed, and its answer (the new hash)
             // must reach the caller even if the status refresh is slow or fails.
             get().fetchGitStatus(backendId, watched.path).catch(console.error);

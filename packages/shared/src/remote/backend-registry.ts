@@ -435,10 +435,20 @@ function createRegistry(deps: RegistryDeps) {
                     failure: unknownFailure("No candidate port"),
                 };
                 let port = 0;
+                const terminalKinds = new Set([
+                    "unknown-host-key",
+                    "changed-host-key",
+                    "auth-refused",
+                    "bad-destination",
+                    "no-ssh-binary",
+                ]);
                 for (const candidate of candidates.ports) {
                     tunnel = await deps.openTunnel(record, candidate);
                     if (tunnel.ok) {
                         port = candidate;
+                        break;
+                    }
+                    if (terminalKinds.has(tunnel.failure.kind)) {
                         break;
                     }
                     if (!candidates.refreshed && candidate === candidates.ports.at(-1)) {

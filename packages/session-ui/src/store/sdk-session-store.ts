@@ -1231,9 +1231,20 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
 
         set((state) => {
             const current = state.sessions[runtime.key];
-            if (!current || current.syncing) return state;
+            if (!current) return state;
+            const resetError = current.connectionState === "error";
+            if (current.syncing && !resetError) return state;
             return {
-                sessions: { ...state.sessions, [runtime.key]: { ...current, syncing: true } },
+                sessions: {
+                    ...state.sessions,
+                    [runtime.key]: {
+                        ...current,
+                        syncing: true,
+                        ...(resetError
+                            ? { connectionState: "loading" as const, error: undefined }
+                            : {}),
+                    },
+                },
             };
         });
 
@@ -1930,13 +1941,29 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             const token = ++nextTranscriptLoadToken;
             transcriptLoadTokens.set(key, token);
             const isCurrent = () => transcriptLoadTokens.get(key) === token && !runtimes.has(key);
-            if (!get().sessions[key]) {
+            const existing = get().sessions[key];
+            if (!existing) {
                 set((state) => ({
                     sessions: {
                         ...state.sessions,
                         [key]: createInitialSessionState(backendId, sessionId, options?.agentType),
                     },
                 }));
+            } else if (existing.connectionState === "error") {
+                set((state) => {
+                    const current = state.sessions[key];
+                    if (!current || current.connectionState !== "error") return state;
+                    return {
+                        sessions: {
+                            ...state.sessions,
+                            [key]: {
+                                ...current,
+                                connectionState: "loading",
+                                error: undefined,
+                            },
+                        },
+                    };
+                });
             }
             try {
                 const payload: SdkSessionTranscriptPayload = { sessionId };
